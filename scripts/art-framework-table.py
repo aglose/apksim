@@ -5,9 +5,9 @@
 
 App themes inherit from android:Theme.* and android:Widget.*, whose values live in the device, not in the APK.
 This keeps the public resource values an app can inherit or name: styles, dimensions, colours, integers, booleans,
-fractions, arrays, default-language strings and the public row layouts, with the small XML selectors, shapes and curves they refer to,
+fractions, arrays, strings (those an app can name in every language) and the public row layouts, with the small XML selectors, shapes and curves they refer to,
 and what art/kit's widgets name (run it again after adding one of those).
-It keeps each bitmap once, in the phone's density where there is one. It drops translations, the wallpaper and mouse pointers, layouts no app can name, code and device-specific variants. Resource IDs are unchanged.
+It keeps each bitmap once, in the phone's density where there is one. It drops the other translations, the wallpaper and mouse pointers, layouts no app can name, code and device-specific variants. Resource IDs are unchanged.
 The data comes from the Android Open Source Project (Apache License 2.0, see THIRD-PARTY-NOTICES.md).
 """
 import re
@@ -70,6 +70,14 @@ def wanted(cfg):
     return cfg[29] & 15 in (0, 1, 4)
 
 
+def translation(cfg):
+    """Whether a variant is one for a language and nothing else. en-XA and ar-XB are made up, for testing layouts."""
+    size = u32(cfg, 0)
+    cfg = cfg[:size] + bytes(max(0, 64 - size))
+    if not u32(cfg, 8) or cfg[8:12] in (b"enXA", b"arXB"): return False
+    return not (cfg[4:8] + cfg[12:36] + cfg[48:]).strip(b"\0")
+
+
 def public(jar):
     """The integer constants of android.R's nested classes."""
     out = []
@@ -122,8 +130,8 @@ def protected(b):
     return sorted(out)
 
 
-def read(b, p, types, entries):
-    """Add one package's types and wanted entries."""
+def read(b, p, types, entries, translated):
+    """Add one package's types and wanted entries, and the strings of the other languages."""
     names = pool(b, p + u32(b, p + 268))
     types += names[len(types):]
     keys = pool(b, p + u32(b, p + 276))
@@ -134,7 +142,8 @@ def read(b, p, types, entries):
             types[kind - 1] = names[kind - 1] # in the packages before, one with no name
             head, count, base = u16(b, at + 2), u32(b, at + 12), at + u32(b, at + 16)
             cfg = b[at + 20:at + head]
-            if wanted(cfg):
+            other = names[kind - 1] == "string" and translation(cfg)
+            if other or wanted(cfg):
                 items = {}
                 for i in range(count):
                     if b[at + 9] & 1:
@@ -156,7 +165,7 @@ def read(b, p, types, entries):
                     else:
                         v = e + u16(b, e)
                         items[index] = (keys[u32(b, e + 4)], None, (b[v + 3], u32(b, v + 4)))
-                if items: entries.setdefault(kind, []).append((cfg, items))
+                if items: (translated if other else entries).setdefault(kind, []).append((cfg, items))
         at += u32(b, at + 4)
 
 
@@ -167,10 +176,10 @@ def main():
     b = jar.read("resources.arsc")
     strings = pool(b, 12)
     p = 12 + u32(b, 16)
-    types, entries = [], {}
+    types, entries, translated = [], {}, {}
     # The numbered resources, then a package for each release's staged ones, with type numbers of their own.
     while p < len(b):
-        if u16(b, p) == 0x200: read(b, p, types, entries)
+        if u16(b, p) == 0x200: read(b, p, types, entries, translated)
         p += u32(b, p + 4)
 
     # Follow references from every style and public scalar, and copy the XML files they reach.
@@ -193,6 +202,13 @@ def main():
     for kind, variants in entries.items():
         for _, items in variants:
             for index in [i for i in items if 1 << 24 | kind << 16 | i not in seen]: del items[index]
+
+    # Of the translations, the strings that an app or a widget can name: what stands on a dialog's buttons.
+    named = set(public(jar) + kit(paths))
+    for kind, variants in translated.items():
+        for cfg, items in variants:
+            kept = {i: item for i, item in items.items() if 1 << 24 | kind << 16 | i in named}
+            if kept: entries[kind].append((cfg, kept))
 
     out_strings, index_of, out_keys, key_of, files = [], {}, [], {}, set()
     def intern(value, table, where):
@@ -226,6 +242,7 @@ def main():
         for cfg, items in variants:
             if not items: continue
             body, offsets = bytearray(), [0xffffffff] * size
+            few = translation(cfg)
             for index, (key, parent, payload) in sorted(items.items()):
                 if name in ("attr", "^attr-private"): # names only: attribute formats are a tooling concern
                     parent, payload = None, (16, 0)
@@ -245,9 +262,12 @@ def main():
                         tag, data = value(kind, (tag, data))
                         body += struct.pack("<IHBBI", attr, 8, 0, tag, data)
             head = 20 + len(cfg)
-            start = head + 4 * size
-            out.append(struct.pack("<HHIBBHII", 0x201, head, start + len(body), kind, 0, 0, size, start) + cfg
-                       + b"".join(struct.pack("<I", o) for o in offsets) + bytes(body))
+            # A language has few of the type's entries: list those (the format's "sparse" flag), not a place for each.
+            places = [struct.pack("<HH", i, o // 4) for i, o in enumerate(offsets) if o != 0xffffffff] if few \
+                else [struct.pack("<I", o) for o in offsets]
+            start = head + 4 * len(places)
+            out.append(struct.pack("<HHIBBHII", 0x201, head, start + len(body), kind, few, 0, len(places), start) + cfg
+                       + b"".join(places) + bytes(body))
     type_pool, key_pool = write_pool(types), write_pool(out_keys)
     package = struct.pack("<I", 1) + "android".encode("utf-16-le").ljust(256, b"\0") \
         + struct.pack("<IIIII", 288, 0, 288 + len(type_pool), 0, 0)

@@ -124,8 +124,8 @@ record Apk(ArtManifest manifest, List<DexFile> files, ApkIndex index) {
               ApkIndex.Entry arsc = index.entry("resources.arsc");
               if (arsc != null) {
                 if (arsc.size() < 12 || arsc.size() > 256L << 20) throw new IOException("invalid resources.arsc size");
-                table = new Table(index.mapEntry(arsc, arsc.size()), false,
-                    () -> ResConfig.of(Locale.ROOT, 0, 0, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+                table = new Table(index.mapEntry(arsc, arsc.size()), 0,
+                    () -> ResConfig.of(Locale.ROOT, 0, 0, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
               }
             } catch (IOException e) { throw new UncheckedIOException(e); }
           }
@@ -155,7 +155,7 @@ record Apk(ArtManifest manifest, List<DexFile> files, ApkIndex index) {
           if (!read) {
             read = true;
             try {
-              table = Resources.readTable(zip, () -> ResConfig.of(Locale.ROOT, 0, 0, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+              table = Resources.readTable(zip, () -> ResConfig.of(Locale.ROOT, 0, 0, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
             } catch (IOException e) { throw new UncheckedIOException(e); }
           }
           for (int depth = 0; table != null && depth < 16; depth++) {

@@ -81,25 +81,41 @@ final class TextMethods {
     Resources.Value v = vm.resources.resolve(id, 0);
     if (v == null || v.type() != 3) throw vm.resources.missing(id);
     String path = vm.resources.string(v.data());
-    if (path.endsWith(".xml")) {
-      // A family lists its files by weight. The regular one stands for the family here, as TextView starts from it.
-      int best = 0, distance = Integer.MAX_VALUE;
-      for (Layouts.Tag font : Layouts.read(vm, id).children()) {
-        int file = font.attrs().ref("font", 0);
-        var weight = font.attrs().byName("fontWeight");
-        var style = font.attrs().byName("fontStyle");
-        int off = Math.abs((weight == null ? 400 : weight.value().data()) - 400) + (style != null && style.value().data() != 0 ? 1000 : 0);
-        if (file != 0 && off < distance) { best = file; distance = off; }
-      }
-      if (best == 0) throw new UnsupportedOperationException("downloadable font " + path);
-      return font(vm, best);
-    }
-    return FONTS.computeIfAbsent(vm, key -> new java.util.concurrent.ConcurrentHashMap<>()).computeIfAbsent(id, key -> {
-      try (InputStream in = vm.resources.file(id, path)) {
+    if (path.endsWith(".xml")) return family(vm, id, v.data(), path);
+    return FONTS.computeIfAbsent(vm, key -> new java.util.concurrent.ConcurrentHashMap<>()).computeIfAbsent(v.data(), key -> { // its string names the APK too
+      try (InputStream in = vm.resources.file(id)) {
         if (in == null) throw vm.resources.missing(id);
         return Typefaces.load(vm, in.readAllBytes());
       } catch (IOException e) { throw vm.resources.missing(id); }
     });
+  }
+  /** A family lists its files by weight and slant: the typeface starts at the regular one and can become the others. */
+  private static Obj family(Vm vm, int id, int key, String path) {
+    var known = FONTS.computeIfAbsent(vm, k -> new java.util.concurrent.ConcurrentHashMap<>());
+    Obj had = known.get(key);
+    if (had != null) return had;
+    java.util.List<Typefaces.Face> faces = new java.util.ArrayList<>();
+    for (Layouts.Tag font : Layouts.read(vm, id).children()) {
+      int file = font.attrs().ref("font", 0);
+      if (file == 0) continue;
+      var weight = font.attrs().byName("fontWeight");
+      var style = font.attrs().byName("fontStyle");
+      var ttc = font.attrs().byName("ttcIndex");
+      var axes = font.attrs().byName("fontVariationSettings");
+      Typefaces.Face read;
+      try (InputStream in = vm.resources.file(file)) {
+        read = in == null ? null : Typefaces.read(in.readAllBytes(), ttc == null ? 0 : ttc.value().data());
+      } catch (IOException e) { read = null; }
+      if (read == null) throw vm.resources.missing("Font resource", id);
+      if (axes != null && axes.literal() != null)
+        read = Typefaces.vary(read, (Object[]) vm.callStatic(Typefaces.AXIS, "fromFontVariationSettings", "(Ljava/lang/String;)[" + Typefaces.AXIS, axes.literal()));
+      faces.add(new Typefaces.Face(read.name(), weight == null ? read.weight() : weight.value().data(),
+          style == null ? read.italic() : style.value().data() != 0, read.file(), read.fileWeight()));
+    }
+    if (faces.isEmpty()) throw new UnsupportedOperationException("downloadable font " + path);
+    Obj made = Typefaces.typeface(vm, Typefaces.pick(java.util.List.copyOf(faces), java.util.List.of(), 400, false));
+    Obj raced = known.putIfAbsent(key, made);
+    return raced != null ? raced : made;
   }
   private static final java.util.Map<Vm, java.util.Map<Integer, Obj>> FONTS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 

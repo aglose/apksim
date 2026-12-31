@@ -501,7 +501,7 @@ final class Layouts implements Hosts.Attached {
   static Tag read(Vm vm, int id) {
     String path = vm.resources.text(id);
     if (!path.startsWith("res/")) throw new IllegalArgumentException("invalid layout path");
-    try (InputStream stream = vm.resources.file(id, path)) {
+    try (InputStream stream = vm.resources.file(id)) {
       if (stream == null) throw new IllegalArgumentException("missing " + path);
       return new Parser(stream.readAllBytes()).parse();
     } catch (IOException e) { throw new Vm.Thrown(e); }

@@ -272,7 +272,9 @@ class Text extends Widget implements GuestText.Watcher {
   void setText(int id) { if (has("setText", "(" + CHARS + ")V")) up("setText", "(" + CHARS + ")V", string(id)); else setText(string(id)); }
   void setText(int id, Obj type) { setText(string(id), type); }
   @Hosts.Sig("([CII)") void setText(char[] v, int from, int n) { setText(new String(v, from, n)); }
-  final Object string(int id) { return vm.resources.lookup(null, "getText(I)Ljava/lang/CharSequence;", new Object[]{id}); }
+  final Object string(int id) {
+    return Contexts.within(vm, (Obj) context, () -> vm.resources.lookup(null, "getText(I)Ljava/lang/CharSequence;", new Object[]{id}));
+  }
   @Hosts.Sig("(Ljava/lang/CharSequence;)") void setTextKeepState(Object v) {
     int from = getSelectionStart(), to = getSelectionEnd();
     setText(v);

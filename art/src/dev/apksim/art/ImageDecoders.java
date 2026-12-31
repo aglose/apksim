@@ -86,7 +86,7 @@ final class ImageDecoders {
           var value = vm.resources.resolve((int) a[1], 0);
           int density = vm.resources.density((int) a[1]);
           source = new Source(() -> {
-            InputStream in = value == null || value.type() != 3 ? null : vm.resources.classResource(vm.resources.string(value.data()));
+            InputStream in = value == null || value.type() != 3 ? null : vm.resources.content(value.data());
             if (in == null) throw new java.io.FileNotFoundException("resource 0x" + Integer.toHexString((int) a[1]));
             return in.readAllBytes();
           }, density);

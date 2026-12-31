@@ -10,7 +10,12 @@ final class Themes {
   static final String ARRAY = "Landroid/content/res/TypedArray;";
   static final String VALUE = "Landroid/util/TypedValue;";
   private static final String KEY = "@theme";
-  private record Applied(int style, boolean force) {}
+  /** A style, or the values that it left in a theme copied to resources without it. */
+  private record Applied(int style, boolean force, Map<Integer, Value> fixed) {
+    Map<Integer, Value> values(Resources resources) { return fixed != null ? fixed : resources.style(style); }
+  }
+  /** The resources the theme is for, when not the app's own. */
+  Resources.Scope scope;
   private final List<Applied> applied = new ArrayList<>();
   // Android copies a style's attributes into the theme when it is applied, so a lookup is one step.
   private Map<Integer, Value> values = new HashMap<>();
@@ -57,7 +62,7 @@ final class Themes {
 
   private synchronized void apply(int style, boolean force) {
     if (style == 0) return;
-    applied.add(new Applied(style, force));
+    applied.add(new Applied(style, force, null));
     configuration = null;
   }
 
@@ -68,13 +73,58 @@ final class Themes {
     configuration = other.configuration;
   }
 
+  /** A copy for resources with other APKs: IDs and strings of those it is from mean nothing there, all else does. */
+  private void copy(Resources resources, Themes other, boolean same) {
+    if (same) { copy(other); return; }
+    List<Applied> kept = new ArrayList<>();
+    Resources.Entered before = other.scope == null ? resources.enterOwn() : resources.enter(other.scope);
+    try {
+      synchronized (other) {
+        for (Applied a : other.applied) {
+          if (a.fixed != null || a.style >>> 24 == 1) { kept.add(a); continue; }
+          Map<Integer, Value> values = new HashMap<>();
+          a.values(resources).forEach((attr, v) -> {
+            boolean platform = v.type() == 1 || v.type() == 2 ? v.data() >>> 24 <= 1 : v.type() != 3 || v.data() >>> 24 == Table.PLATFORM >>> 24;
+            if (attr >>> 24 == 1 && platform) values.put(attr, v);
+          });
+          kept.add(new Applied(a.style, a.force, values));
+        }
+      }
+    } finally { resources.leave(before); }
+    synchronized (this) {
+      applied.clear();
+      applied.addAll(kept);
+      values = new HashMap<>();
+      configuration = null;
+    }
+  }
+
+  /** The configuration changes that can give the theme other values. */
+  private synchronized int changes(Resources resources) {
+    int mask = 0;
+    for (Applied a : applied) if (a.fixed == null) mask |= resources.styleChanges(a.style);
+    return mask;
+  }
+
+  /** Those of the style that set an attribute. */
+  private synchronized int changes(Resources resources, int attr) {
+    Applied from = null;
+    for (int i = applied.size() - 1; i >= 0; i--) {
+      Applied a = applied.get(i);
+      if (!a.values(resources).containsKey(attr)) continue;
+      from = a;
+      if (a.force) break; // it replaced what the ones before set
+    }
+    return from == null || from.fixed != null ? 0 : resources.styleChanges(from.style);
+  }
+
   synchronized Value attribute(Resources resources, int attr) {
     Object now = resources.configuration();
     if (!now.equals(configuration)) {
       Map<Integer, Value> next = new HashMap<>();
       for (Applied a : applied) {
-        if (a.force) next.putAll(resources.style(a.style));
-        else resources.style(a.style).forEach(next::putIfAbsent);
+        if (a.force) next.putAll(a.values(resources));
+        else a.values(resources).forEach(next::putIfAbsent);
       }
       values = next;
       configuration = now;
@@ -83,7 +133,10 @@ final class Themes {
     return v != null && v.type() == 0 && v.data() == 0 ? null : v;
   }
 
-  record Resolved(Value value, int id, String text) {
+  /** Changes are those of the references on the way to the last ID. */
+  record Resolved(Value value, int id, String text, int changes) {
+    Resolved(Value value, int id, String text) { this(value, id, text, 0); }
+    int changing(Resources resources) { return id == 0 ? changes : changes | resources.changing(id); }
     void put(Resources resources, Obj target) {
       if (target.fields == null) target.fields = new HashMap<>();
       target.fields.put("type", value.type());
@@ -92,12 +145,12 @@ final class Themes {
       target.fields.put("resourceId", id);
       target.fields.put("string", text);
       target.fields.put("density", id == 0 || value.type() != 3 ? 0 : resources.folder(id));
-      target.fields.put("changingConfigurations", id == 0 ? 0 : resources.changing(id));
+      target.fields.put("changingConfigurations", changing(resources));
     }
   }
 
   Resolved resolve(Resources resources, Value value, boolean references) {
-    int id = 0;
+    int id = 0, changes = 0;
     for (int n = 0; n < 32 && value != null; n++) {
       if (value.type() == 2) {
         value = value.data() == 0 ? null : attribute(resources, value.data());
@@ -105,6 +158,7 @@ final class Themes {
       }
       if ((value.type() == 1 || value.type() == 7) && references) {
         if (value.data() == 0) return null;
+        if (id != 0) changes |= resources.changing(id);
         id = value.data();
         Value result = resources.rawValue(id);
         if (result != null) {
@@ -112,7 +166,7 @@ final class Themes {
           continue;
         }
       }
-      return new Resolved(value, id, value.type() == 3 ? resources.string(value.data()) : null);
+      return new Resolved(value, id, value.type() == 3 ? resources.string(value.data()) : null, changes);
     }
     return null;
   }
@@ -142,6 +196,14 @@ final class Themes {
       Resolved result = find(resources, key);
       seen.put(key, result);
       return result;
+    }
+
+    /** The style that set a value. 0 for one of the tag itself or the theme. */
+    int origin(Resources resources, int index) {
+      int key = keys[index];
+      if (xml != null && xml.get(key) != null) return 0;
+      int from = explicit == 0 ? 0 : resources.origin(explicit, key);
+      return from != 0 || defaultStyle == 0 ? from : resources.origin(defaultStyle, key);
     }
 
     void named(Resources resources, java.util.function.IntConsumer each) {
@@ -262,7 +324,10 @@ final class Themes {
         }
         case "hasValueOrEmpty(I)Z" -> { return item == null ? 0 : 1; }
         case "getNonResourceString(I)Ljava/lang/String;" -> { return item == null || item.id != 0 ? null : item.text; }
-        case "getSourceResourceId(II)I" -> { return item == null || item.id == 0 ? a[1] : item.id; }
+        case "getSourceResourceId(II)I" -> {
+          int from = item == null ? 0 : attrs.origin(vm.resources, (int) a[0]);
+          return from == 0 ? a[1] : from;
+        }
         case "getTextArray(I)[Ljava/lang/CharSequence;" -> {
           return item == null || item.id == 0 ? null : vm.resources.lookup(null, "getTextArray(I)[Ljava/lang/CharSequence;", new Object[]{item.id});
         }
@@ -274,7 +339,7 @@ final class Themes {
           int mask = 0;
           for (int i = 0; i < attrs.keys.length; i++) {
             Resolved r = attrs.get(vm.resources, i);
-            if (r != null && r.id != 0) mask |= vm.resources.changing(r.id);
+            if (r != null) mask |= r.changing(vm.resources);
           }
           return mask;
         }
@@ -327,7 +392,7 @@ final class Themes {
         case "applyStyle(IZ)V" -> { theme.apply((int) a[0], (int) a[1] != 0); return null; }
         case "setTo(" + THEME + ")V" -> {
           Themes other = (Themes) ((Obj) a[0]).data;
-          if (theme != other) theme.copy(other);
+          if (theme != other) theme.copy(vm.resources, other, Resources.same(theme.scope, other.scope));
           return null;
         }
         // The next lookup already rebuilds the values when the configuration changed.
@@ -336,7 +401,12 @@ final class Themes {
           Resolved value = theme.resolve(vm.resources, theme.attribute(vm.resources, (int) a[0]), (int) a[2] != 0);
           if (value == null) return 0;
           value.put(vm.resources, (Obj) a[1]);
+          ((Obj) a[1]).fields.merge("changingConfigurations", theme.changes(vm.resources, (int) a[0]), (had, more) -> (int) had | (int) more);
           return 1;
+        }
+        case "getChangingConfigurations()I" -> { return theme.changes(vm.resources); }
+        case "getExplicitStyle(Landroid/util/AttributeSet;)I" -> {
+          return a[0] == null ? 0 : attributes(vm, theme, a[0], new int[0], 0, 0).explicit;
         }
       }
     }

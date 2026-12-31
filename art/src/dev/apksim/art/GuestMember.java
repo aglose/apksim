@@ -43,6 +43,11 @@ final class GuestMember implements Dynamic.Target {
       new GuestMember(Modifier.PUBLIC | Modifier.FINAL, Keys.TYPE, "getDisplayId", "I"),
       // API 31's hidden overload lets a test driver skip the animation wait.
       new GuestMember(Modifier.PUBLIC, "Landroid/app/UiAutomation;", "injectInputEvent", "Z", "Landroid/view/InputEvent;", "Z", "Z"),
+      // How apps load the resources of another APK.
+      new GuestMember(Modifier.PUBLIC, Resources.ASSETS, "<init>", "V"),
+      new GuestMember(Modifier.PUBLIC, Resources.ASSETS, "addAssetPath", "I", STRING),
+      new GuestMember(Modifier.PUBLIC, Resources.ASSETS, "getApkAssets", "[" + Resources.APK),
+      new GuestMember(Modifier.PUBLIC, Resources.APK, "getAssetPath", STRING),
       // Not public API, but every device answers it and native library loaders ask.
       new GuestMember(Modifier.PUBLIC, "Ldalvik/system/BaseDexClassLoader;", "getLdLibraryPath", STRING),
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/ApplicationInfo;", "isOnBackInvokedCallbackEnabled", "Z"),
@@ -195,8 +200,8 @@ final class GuestMember implements Dynamic.Target {
           found.add(field);
         }
         List<GuestMember> members = library(d, target, declared);
-        if (target.equals(METHOD)) for (GuestMember boot : d.equals(GuestAtomics.TYPE) ? UnsafeMemory.MEMBERS : BOOT)
-          if (boot.owner().equals(d) && (declared || Modifier.isPublic(boot.flags))
+        if (!target.equals(FIELD)) for (GuestMember boot : d.equals(GuestAtomics.TYPE) ? UnsafeMemory.MEMBERS : BOOT)
+          if (boot.owner().equals(d) && boot.descriptor().equals(target) && (declared || Modifier.isPublic(boot.flags))
               && members.stream().noneMatch(m -> m.same(boot))) members.add(new GuestMember(boot.flags, d, boot.name(), boot.method.ret, boot.method.params));
         for (GuestMember m : members) {
           if (single) {

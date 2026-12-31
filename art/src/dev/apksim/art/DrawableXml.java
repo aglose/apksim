@@ -235,7 +235,7 @@ final class DrawableXml {
       cache.put(key, new SoftReference<>(bitmap));
     }
     return Bitmaps.image(bitmap) instanceof Bitmaps.Pixels p && p.patch != null
-        ? Drawables.wrap(vm, "NinePatchDrawable", new ImageDrawables.Nine(bitmap, p.patch)) : Drawables.bitmap(vm, bitmap);
+        ? Drawables.wrap(vm, "NinePatchDrawable", new ImageDrawables.Nine(bitmap, p.patch, Resources.units().dpi())) : Drawables.bitmap(vm, bitmap);
   }
 
   private static int density(Vm vm, int id) { return vm.resources.density(id); }
@@ -250,7 +250,7 @@ final class DrawableXml {
   }
 
   static byte[] bytes(Vm vm, int id) {
-    try (InputStream in = vm.resources.file(id, vm.resources.text(id))) {
+    try (InputStream in = vm.resources.file(id)) {
       if (in == null) throw vm.resources.missing(id);
       return in.readAllBytes();
     } catch (IOException e) { throw new UncheckedIOException(e); }

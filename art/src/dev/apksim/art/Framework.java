@@ -611,7 +611,7 @@ final class Framework {
   }
 
   private Object inScope(String owner, MethodKey called, Object receiver, Object[] a) {
-    Resources.Scope scope = vm.resources.scoped && receiver instanceof Obj self ? Contexts.scope(vm, self) : null;
+    Resources.Scope scope = vm.resources.scoped && receiver instanceof Obj self ? Contexts.scope(vm, self, called.name) : null;
     if (scope == null) return answer(owner, called, receiver, a);
     Resources.Entered before = vm.resources.enter(scope);
     try {

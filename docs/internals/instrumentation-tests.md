@@ -1128,6 +1128,10 @@ dialog keeps its decor attached and gives window focus back to the activity.
 InstrumentationTest exercises these paths when both Compose APKs are available. The simple
 event listener does not reproduce the system accessibility service's entire event stream.
 
+`Instrumentation.runOnMainSync` is a message at the back of the main queue on ART too, unless the test holds the queue
+(`TestLooperManager`). It ran at once, ahead of what was queued: Compose steps its test clock in it, and a state the test had just
+written was told to Compose after the step (`ComposeBlockingReadTest`).
+
 ## Standalone ART permission tests
 
 UiAutomation verifies the target package and applies normal or dangerous permission changes

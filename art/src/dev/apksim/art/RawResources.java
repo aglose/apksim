@@ -19,7 +19,7 @@ final class RawResources {
 
   static Object call(Vm vm, String method, Obj self, Object[] a) {
     switch (method) {
-      case "<init>(Landroid/content/res/AssetManager;" + Configs.METRICS + Configs.CONFIG + ")V" -> { vm.resources.make(self, (Obj) a[1], (Obj) a[2]); return null; }
+      case "<init>(Landroid/content/res/AssetManager;" + Configs.METRICS + Configs.CONFIG + ")V" -> { vm.resources.make(self, (Obj) a[0], (Obj) a[1], (Obj) a[2]); return null; }
       case "getValueForDensity(II" + VALUE + "Z)V" -> {
         if ((int) a[1] == 0) return vm.call(self, "getValue", "(I" + VALUE + "Z)V", a[0], a[2], a[3]);
         var before = vm.resources.dense(self, (int) a[1]);
@@ -40,7 +40,7 @@ final class RawResources {
       case "parseBundleExtras(Landroid/content/res/XmlResourceParser;Landroid/os/Bundle;)V" ->
           { return vm.callStatic("Landroid/content/res/Tags;", "extras", "(Landroid/content/res/Resources;Landroid/content/res/XmlResourceParser;Landroid/os/Bundle;)V", self, a[0], a[1]); }
       case "openRawResource(I)" + STREAM, "openRawResource(I" + VALUE + ")" + STREAM -> {
-        Object in = vm.resources.classResource(path(vm, (int) a[0]));
+        Object in = vm.resources.file((int) a[0]);
         if (in == null) throw vm.resources.missing((int) a[0]);
         return in;
       }
@@ -48,35 +48,22 @@ final class RawResources {
         return vm.callStatic("Landroid/graphics/Movie;", "decodeStream", "(Ljava/io/InputStream;)Landroid/graphics/Movie;", vm.call(self, "openRawResource", "(I)" + STREAM, a[0]));
       }
       case "openRawResourceFd(I)" + FD -> {
-        Obj fd = descriptor(vm, path(vm, (int) a[0]));
+        Obj fd;
+        try { fd = vm.resources.place((int) a[0]); } catch (IOException e) { throw new Vm.Thrown(e); }
         if (fd == null) throw vm.resources.missing((int) a[0]); // a compressed file has no place in the APK to point at
         return fd;
       }
       case "openFd(Ljava/lang/String;)" + FD -> {
-        Obj fd = descriptor(vm, "assets/" + a[0]);
+        Obj fd;
+        try { fd = vm.resources.placeOfAsset((String) a[0]); } catch (IOException e) { throw new Vm.Thrown(e); }
         if (fd == null) throw new Vm.Thrown(new FileNotFoundException("This file can not be opened as a file descriptor; it is probably compressed"));
         return fd;
       }
       case "getFont(I)Landroid/graphics/Typeface;" -> {
-        String path = path(vm, (int) a[0]);
-        if (path.endsWith(".xml")) return Platform.MISSING; // a font family file
-        try (var in = vm.resources.classResource(path)) {
-          Obj face = in == null ? null : Typefaces.load(vm, in.readAllBytes());
-          if (face == null) throw vm.resources.missing((int) a[0]);
-          return face;
-        } catch (IOException e) { throw new Vm.Thrown(e); }
+        if (vm.resources.resolve((int) a[0], 0) == null) throw vm.resources.missing("Font resource", (int) a[0]);
+        return TextMethods.font(vm, (int) a[0]);
       }
       default -> { return Platform.MISSING; }
     }
-  }
-
-  /** The bytes of an uncompressed entry, in place in the installed APK. Null when the entry is compressed. */
-  private static Obj descriptor(Vm vm, String name) {
-    try {
-      long[] place = vm.resources.files().place(name);
-      if (place == null) return null;
-      Object file = vm.construct("Ljava/io/File;", "(Ljava/lang/String;)V", vm.framework.context.sourceDir());
-      return Descriptors.asset(Descriptors.open(vm, file, 0x10000000), place[0], place[1]);
-    } catch (IOException e) { throw new Vm.Thrown(e); }
   }
 }

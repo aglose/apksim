@@ -350,7 +350,7 @@ final class HostCalls {
     PlatformCall call = PlatformCall.find(link.known, o);
     if (call == null && (call = link.learn(o)) == null || !call.reaches(link.reached, o, link.key)) return null;
     // An object with resources of its own has them in force during the call.
-    return link.vm.resources.scoped && Contexts.scope(link.vm, o) != null ? null : o.data;
+    return link.vm.resources.scoped && Contexts.scope(link.vm, o, link.key.name) != null ? null : o.data;
   }
 
   static Object argument(Object o, Class<?> want) {

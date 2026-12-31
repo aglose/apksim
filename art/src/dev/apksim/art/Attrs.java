@@ -109,7 +109,13 @@ final class Attrs {
     return r.id() == 0 || type != 3 ? null : drawable(vm, theme, r.id());
   }
 
-  static Obj drawable(Vm vm, Themes theme, int id) { return id == 0 ? null : Drawables.load(vm, id, theme.peer()); }
+  /** A drawable by a theme, from the resources that the theme is for. */
+  static Obj drawable(Vm vm, Themes theme, int id) {
+    if (id == 0) return null;
+    if (theme.scope == null) return Drawables.load(vm, id, theme.peer());
+    Resources.Entered before = vm.resources.enter(theme.scope);
+    try { return Drawables.load(vm, id, theme.peer()); } finally { vm.resources.leave(before); }
+  }
 
   /** A tint mode's number in XML as a PorterDuff.Mode; null for none. */
   static Obj mode(Vm vm, int mode) {

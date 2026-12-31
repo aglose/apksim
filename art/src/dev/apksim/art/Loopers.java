@@ -95,6 +95,9 @@ final class Loopers {
    * UI pump available for synchronous requests, but never take a message behind its back. */
   private TestQueue acquired;
 
+  /** Whether a test takes the main queue's messages itself. */
+  boolean held() { synchronized (main) { return acquired != null; } }
+
   Obj acquire(Obj looper) {
     if (looper != main.looper) throw new UnsupportedOperationException("acquireLooperManager on a secondary looper");
     synchronized (main) {

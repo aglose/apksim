@@ -564,9 +564,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   the page store. `CookieManager.flush()` saves cookies in the guest's data directory.
   AndroidX profiles isolate cookies and DOM storage. Select a profile before loading a page.
   With a data slot, saved cookies survive a restart. DOM storage lasts for the current guest.
-- `--locale TAG` selects the device locale (default `en-US`). The resource reader handles scalar strings,
-  integers, booleans and colors with default, language, region and SDK qualifiers. Asset reads are capped
-  at 8 MiB per file. Try `--locale pt-BR testapks/locale-fixture/locale-fixture.apk` to see the application
+- `--locale TAG` selects the device locale (default `en-US`). A context from `createConfigurationContext`
+  or an activity with its own night mode reads its own values, and an `AssetManager` that the app makes can add other APKs
+  (`addAssetPath`), as skins and plug-ins do. The platform's own strings that an app can name are there in every language;
+  its other texts are in English. Asset reads are capped at 8 MiB per file. Try `--locale pt-BR testapks/locale-fixture/locale-fixture.apk` to see the application
   log its localized greeting and finish.
 - **Use trusted APKs only.** The interpreter lacks Android's verifier and process isolation. On a Mac the launcher runs it
   in [a sandbox](#the-mac-sandbox). On Linux run it in a container. On Windows nothing confines it. Guest files, SQLite databases and preferences live for one launch unless

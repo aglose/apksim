@@ -39,6 +39,7 @@ final class InstrumentationApi {
     // when both packages use 0x7f. The archive is the launcher's test APK, never a guest path.
     test = new Resources(guest);
     test.configure(apk, locale);
+    test.path = "/data/app/" + testPackage + "/base.apk";
     manifest.resources = id -> {
       var value = test.resolve(id, 0);
       return value == null ? 0 : value.data();
@@ -50,12 +51,13 @@ final class InstrumentationApi {
     arguments = Extras.peer(extras);
     testContext.data = new Dynamic.Target() {
       public boolean matches(String key) {
-        return key.equals("getPackageName()Ljava/lang/String;") || key.equals("getResources()Landroid/content/res/Resources;")
+        return key.equals("getPackageName()Ljava/lang/String;") || key.equals("getPackageCodePath()Ljava/lang/String;") || key.equals("getPackageResourcePath()Ljava/lang/String;") || key.equals("getResources()Landroid/content/res/Resources;")
             || test.handles("Landroid/content/Context;", key, testContext, null);
       }
       public Object call(Vm vm, String key, Object[] words) {
         return switch (key) {
           case "getPackageName()Ljava/lang/String;" -> testPackage;
+          case "getPackageCodePath()Ljava/lang/String;", "getPackageResourcePath()Ljava/lang/String;" -> test.path;
           case "getResources()Landroid/content/res/Resources;" -> resources;
           default -> test.lookup(resources, key, java.util.Arrays.copyOfRange(words, 1, words.length));
         };
@@ -202,7 +204,12 @@ final class InstrumentationApi {
            "sendStringSync(Ljava/lang/String;)V", "sendPointerSync(Landroid/view/MotionEvent;)V",
            "sendTrackballEventSync(Landroid/view/MotionEvent;)V" -> { return TestInput.send(vm, k.name, args[0]); }
       case "runOnMainSync(Ljava/lang/Runnable;)V" -> {
-        return main(vm, () -> vm.call(args[0], "run", "()V"));
+        // A message like any other: what was posted before it runs first. Compose's test clock steps in one, and the
+        // state that the test wrote just before is told in the message ahead of it.
+        if (vm.threads.isMain() || app.loopers.held()) return main(vm, () -> vm.call(args[0], "run", "()V"));
+        FutureTask<Object> task = new FutureTask<>(() -> vm.call(args[0], "run", "()V"));
+        app.loopers.postMain(task);
+        return await(task);
       }
       case "waitForIdleSync()V" -> {
         return main(vm, () -> { idle(vm); return null; });

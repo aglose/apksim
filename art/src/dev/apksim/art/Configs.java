@@ -72,7 +72,7 @@ final class Configs {
     shared.fields = now;
     setMetrics(metrics);
     Resources.units(units(shared));
-    wanted = settings(now);
+    wanted = settings(now, null);
     return before == null ? 0 : diff(before, now);
   }
 
@@ -103,17 +103,27 @@ final class Configs {
   private static int value(Map<String, Object> fields, String name) { return (int) fields.getOrDefault(name, 0); }
 
   /** What resource selection asks for with these values. */
-  private ResConfig settings(Map<String, Object> f) {
+  private ResConfig settings(Map<String, Object> f, Resources.Assets set) {
     List<Locale> locales = locales(f);
+    if (locales.size() > 1) locales = List.of(supported(locales, vm.resources.languages(set)));
     int keys = value(f, "keyboardHidden") == 2 ? 2 : value(f, "hardKeyboardHidden") == 2 ? 3 : 1;
     return ResConfig.of(locales.isEmpty() ? vm.resources.locale() : locales.get(0), value(f, "orientation"), value(f, "touchscreen"), value(f, "densityDpi"),
         value(f, "keyboard"), value(f, "navigation"), keys | value(f, "navigationHidden") << 2, vm.framework.width, vm.framework.height,
         value(f, "screenLayout") & 255, value(f, "uiMode"), value(f, "smallestScreenWidthDp"), value(f, "screenWidthDp"), value(f, "screenHeightDp"),
-        value(f, "colorMode"));
+        value(f, "colorMode"), value(f, "mcc"), value(f, "mnc"));
   }
 
-  /** The configuration of a context made for another one, as resource selection sees it. */
-  ResConfig settings(Obj config) { return settings(config.fields); }
+  /** Of the languages the user prefers, the first that the resources have. English counts as one they do. */
+  private static Locale supported(List<Locale> wanted, Set<String> have) {
+    for (Locale l : wanted) {
+      String language = l.getLanguage();
+      if (language.equals("en") || have.stream().anyMatch(h -> h.equals(language) || h.startsWith(language + "-"))) return l;
+    }
+    return wanted.get(0);
+  }
+
+  /** The configuration of a context made for another one, as resource selection sees it with these APKs, or the app's own. */
+  ResConfig settings(Obj config, Resources.Assets set) { return settings(config.fields, set); }
 
   /** The shared configuration with another laid over it. */
   Obj overlay(Obj base, Obj delta) {
@@ -131,7 +141,7 @@ final class Configs {
     if (!locales.isEmpty()) vm.resources.locale(locales.get(0));
     int mode = value(shared.fields, "uiMode") & 48;
     if (mode != 0) vm.framework.context.nightMode = mode == 32 ? 2 : 1;
-    wanted = settings(shared.fields);
+    wanted = settings(shared.fields, null);
     Resources.units(units(shared));
     metrics.fields = metrics(units(shared)).fields;
   }

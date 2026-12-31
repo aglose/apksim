@@ -15,20 +15,21 @@ import java.util.function.Supplier;
  * are kept. Of the variants that suit the device, the best is chosen by Android's order of qualifiers.
  */
 final class Table {
-  /** String indexes of the platform table carry this bit, so one int still identifies any string. */
+  /** The platform table's base. Those of the APKs an app adds follow it (Resources.Source). */
   static final int PLATFORM = 0x40000000;
   final ByteBuffer b;
-  final boolean platform;
+  /** What its string indexes start from, so that an index names its table too: 0 for the app's own. */
+  private final int base;
   private final int strings;
   private final Map<Integer, Integer> packages = new HashMap<>();
   private final Map<ResConfig, Map<Integer, int[]>> chunks = new HashMap<>();
   private final Supplier<ResConfig> wanted;
   private Map<String, Map<String, Integer>> namesByType;
 
-  Table(ByteBuffer data, boolean platform, Supplier<ResConfig> wanted) {
+  Table(ByteBuffer data, int base, Supplier<ResConfig> wanted) {
     b = data;
     this.wanted = wanted;
-    this.platform = platform;
+    this.base = base;
     if (u16(0) != 2) throw new IllegalArgumentException("invalid resources.arsc");
     strings = u16(2);
     if (u16(strings) != 1) throw new IllegalArgumentException("missing resource string pool");
@@ -49,11 +50,11 @@ final class Table {
 
   boolean has(int pkg) { return packages.containsKey(pkg); }
   java.util.Set<Integer> packageIds() { return packages.keySet(); }
-  String string(int index) { return Resources.string(b, strings, index & ~PLATFORM); }
+  String string(int index) { return Resources.string(b, strings, index - base); }
 
   /** Style runs of a pool string as (tag, first, last) triples. */
   List<Object[]> runs(int index) {
-    index &= ~PLATFORM;
+    index -= base;
     int count = b.getInt(strings + 12);
     if (index >= count) return List.of();
     int at = strings + b.getInt(strings + 24) + b.getInt(strings + u16(strings + 2) + 4 * (b.getInt(strings + 8) + index));
@@ -80,17 +81,23 @@ final class Table {
   // ActivityInfo's bits for the table's, which count from mcc and mnc up to color mode.
   private static final int[] CHANGES = {1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80, 0x1000, 0x400, 0, 0x100, 0x200, 0x800, 0x2000, 0, 0x4000};
   int changing(int id) {
-    Integer p = packages.get(id >>> 24);
-    if (p == null) return 0;
-    for (int t = p + u16(p + 2); t < end(p); t = end(t)) {
-      if (u16(t) != 0x202 || u8(t + 8) != (id >>> 16 & 255)) continue;
-      int index = id & 65535, out = 0;
-      if (index >= b.getInt(t + 12)) return 0;
-      int flags = b.getInt(t + u16(t + 2) + 4 * index);
-      for (int i = 0; i < CHANGES.length; i++) if ((flags >> i & 1) != 0) out |= CHANGES[i];
-      return out;
-    }
-    return 0;
+    int t = specs().getOrDefault(id >>> 16, -1), index = id & 65535, out = 0;
+    if (t < 0 || index >= b.getInt(t + 12)) return 0;
+    int flags = b.getInt(t + u16(t + 2) + 4 * index);
+    if (flags != 0) for (int i = 0; i < CHANGES.length; i++) if ((flags >> i & 1) != 0) out |= CHANGES[i];
+    return out;
+  }
+
+  private volatile Map<Integer, Integer> specs;
+  /** Where each type says what its entries vary by. A table has hundreds of chunks, and a theme asks for every value. */
+  private Map<Integer, Integer> specs() {
+    Map<Integer, Integer> known = specs;
+    if (known != null) return known;
+    known = new HashMap<>();
+    for (var p : packages.entrySet())
+      for (int at = p.getValue(), t = at + u16(at + 2); t < end(at); t = end(t))
+        if (u16(t) == 0x202) known.putIfAbsent(p.getKey() << 8 | u8(t + 8), t);
+    return specs = known;
   }
 
   private int offset(int t, int index) {
@@ -239,7 +246,7 @@ final class Table {
     return n;
   }
 
-  Value value(int type, int data) { return new Value(type, type == 3 && platform ? data | PLATFORM : data); }
+  Value value(int type, int data) { return new Value(type, type == 3 ? data + base : data); }
 
   int key(int entry, int i) { return b.getInt(entry + u16(entry) + 12 * i); }
   Value item(int entry, int i) {

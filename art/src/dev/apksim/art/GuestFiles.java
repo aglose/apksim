@@ -580,6 +580,21 @@ final class GuestFiles {
   }
 
 
+  /** What changes when a file does, or null without the file. */
+  synchronized String stamp(String raw) {
+    Node n = node(canonical(name(raw).path));
+    return n == null || n.folder() ? null : n.id + ":" + n.size + ":" + n.modified;
+  }
+
+  /** A copy of a guest file for the engine to read as an archive, or null when there is none. */
+  java.nio.file.Path archive(String raw) throws IOException {
+    if (stamp(raw) == null) return null;
+    java.nio.file.Path copy = java.nio.file.Files.createTempFile("apksim-art-", ".apk");
+    copy.toFile().deleteOnExit();
+    try (InputStream in = contents(raw)) { java.nio.file.Files.copy(in, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+    return copy;
+  }
+
   synchronized String[] databases() {
     String[] names = list(data + "/databases");
     return names == null ? new String[0] : Arrays.stream(names)

@@ -544,7 +544,7 @@ final class Bitmaps {
         Resources.Value value = vm.resources.resolve((int) a[1], 0);
         if (value == null || value.type() != 3) return null;
         String path = vm.resources.string(value.data());
-        InputStream in = path.endsWith(".xml") ? null : vm.resources.classResource(path);
+        InputStream in = path.endsWith(".xml") ? null : vm.resources.content(value.data());
         return decode(vm, in, options, vm.resources.density((int) a[1]), null);
       }
       default -> throw new UnsupportedOperationException("Landroid/graphics/BitmapFactory;." + method);
@@ -560,6 +560,11 @@ final class Bitmaps {
 
   /** Decode as BitmapFactory: a density to scale from, an integer reduction, and the results in the options. */
   private static Obj decode(Vm vm, InputStream in, Obj options, int resourceDensity, Rectangle region) {
+    return decode(vm, in, options, resourceDensity, region, false);
+  }
+
+  /** With whole patches, a nine-patch for a lower density keeps its pixels: it is enlarged when it is drawn. */
+  private static Obj decode(Vm vm, InputStream in, Obj options, int resourceDensity, Rectangle region, boolean wholePatches) {
     if (options != null) {
       Beans.set(options, "outWidth", -1);
       Beans.set(options, "outHeight", -1);
@@ -585,7 +590,7 @@ final class Bitmaps {
         Beans.set(options, "inTargetDensity", to);
       }
       if (from > 0) p.density = from;
-      if (from > 0 && to > 0 && from != to && (int) option(options, "inScaled", 1) != 0) {
+      if (from > 0 && to > 0 && from != to && (int) option(options, "inScaled", 1) != 0 && !(wholePatches && p.patch != null && to > from)) {
         float k = (float) to / from;
         Patch patch = p.patch;
         p = scaled(p, Math.max(1, (int) (p.getWidth() * k + .5f)), Math.max(1, (int) (p.getHeight() * k + .5f)), true);
@@ -615,7 +620,7 @@ final class Bitmaps {
 
   /** An image file of the package, scaled to the display. Null when it is not one. */
   static Obj resource(Vm vm, byte[] bytes, int density) {
-    return decode(vm, new java.io.ByteArrayInputStream(bytes), null, density, null);
+    return decode(vm, new java.io.ByteArrayInputStream(bytes), null, density, null, vm.framework.targetSdk() >= 28);
   }
 
   private static void describe(Vm vm, Obj options, Images.Info info, int w, int h) {

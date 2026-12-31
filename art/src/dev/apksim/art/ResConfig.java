@@ -40,8 +40,8 @@ record ResConfig(int mcc, int mnc, String language, String region, String script
   }
 
   static ResConfig of(Locale locale, int orientation, int touchscreen, int density, int keyboard, int navigation, int input, int screenWidth, int screenHeight,
-      int layout, int uiMode, int smallest, int widthDp, int heightDp, int color) {
-    return new ResConfig(0, 0, modern(locale.getLanguage()), locale.getCountry(), locale.getScript(), orientation, touchscreen, density, keyboard, navigation,
+      int layout, int uiMode, int smallest, int widthDp, int heightDp, int color, int mcc, int mnc) {
+    return new ResConfig(mcc, mnc, modern(locale.getLanguage()), locale.getCountry(), locale.getScript(), orientation, touchscreen, density, keyboard, navigation,
         input, 0, screenWidth, screenHeight, 37, layout, uiMode, smallest, widthDp, heightDp, 1, color);
   }
 

@@ -27,18 +27,57 @@ final class Contexts {
     return own != null ? own : vm.framework.context.instance(RES);
   }
 
-  /** The other configuration a call on this object is about, or null. */
-  static Resources.Scope scope(Vm vm, Obj self) {
+  // The calls that Android answers with what getResources returns. Asking an app's context during any other would
+  // make its resources too early: AppCompat refuses another configuration once they have been asked for.
+  private static final Set<String> READS = Set.of("getDrawable", "getColor", "getColorStateList", "getString", "getText", "getTheme", "obtainStyledAttributes", "getAssets");
+
+  /** Runs with a context's resources in force: for the calls of a view or a dialog that take a resource's ID. */
+  static <T> T within(Vm vm, Obj context, java.util.function.Supplier<T> body) {
+    Resources.Scope scope = vm.resources.scoped && context != null ? scope(vm, context, "getText") : null;
+    if (scope == null) return body.get();
+    Resources.Entered before = vm.resources.enter(scope);
+    try { return body.get(); } finally { vm.resources.leave(before); }
+  }
+
+  /** The other configuration a call of this name on this object is about, or null. */
+  static Resources.Scope scope(Vm vm, Obj self, String name) {
     if (self.data instanceof Resources.Scope scope) return scope;
-    if (self.data instanceof Layouts inflater) return inflater.context == null ? null : scope(vm, inflater.context);
+    if (self.data instanceof Resources.Assets set) return vm.resources.scope(set);
+    if (self.data instanceof Layouts inflater) return inflater.context == null ? null : scope(vm, inflater.context, name.startsWith("<") ? name : "getTheme");
+    Resources.Scope given = READS.contains(name) ? overridden(vm, self, name) : null;
+    if (given != null) return given;
     Obj own = own(self);
     return own != null && own.data instanceof Resources.Scope scope ? scope : null;
+  }
+
+  private static final String GET = "()Landroid/content/res/Resources;";
+  private static final ThreadLocal<Obj> ASKED = new ThreadLocal<>();
+
+  /** The resources that an app's own context class answers with, whose getDrawable and the like are about them too. */
+  private static Resources.Scope overridden(Vm vm, Obj self, String name) {
+    try { return ask(vm, self); } catch (Vm.Thrown e) {
+      if (!name.equals("getTheme")) throw e;
+      return null; // still being constructed
+    }
+  }
+
+  private static Resources.Scope ask(Vm vm, Obj self) {
+    for (Obj at = self; at != null && at != ASKED.get(); at = at.data instanceof Obj base ? base : null) {
+      if (Vm.platform(at.type) || !vm.hasMethod(at, "getResources", GET) || !vm.isInstance(at, TYPE)) continue;
+      Obj before = ASKED.get();
+      ASKED.set(at);
+      try {
+        return vm.call(at, "getResources", GET) instanceof Obj r && r.data instanceof Resources.Scope scope ? scope : null;
+      } finally { if (before == null) ASKED.remove(); else ASKED.set(before); }
+    }
+    return null;
   }
 
   /** A theme or an array read from it keeps the configuration it came from. */
   static void keep(Obj made, Resources.Scope scope) {
     Obj resources = new Obj(RES);
     resources.data = scope;
+    if (made.data instanceof Themes theme) theme.scope = scope;
     synchronized (made) {
       if (made.fields == null) made.fields = java.util.Collections.synchronizedMap(new java.util.HashMap<>());
       made.fields.put(KEY, resources);
@@ -47,7 +86,8 @@ final class Contexts {
 
   private static void configure(Vm vm, Obj context, Obj base, Obj delta) {
     Obj from = own(base);
-    keep(context, (Resources.Scope) vm.resources.scoped(Configs.of(vm).overlay(from == null ? null : ((Resources.Scope) from.data).config(), delta)).data);
+    keep(context, (Resources.Scope) vm.resources.scoped(Configs.of(vm).overlay(from == null ? null : ((Resources.Scope) from.data).config(), delta),
+        from == null ? null : ((Resources.Scope) from.data).set()).data);
   }
 
   /** A wrapper around a context the app wrote passes each call on, so that the app's overrides are seen. */

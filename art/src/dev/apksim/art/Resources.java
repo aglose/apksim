@@ -12,11 +12,14 @@ import java.util.zip.ZipFile;
 /** Scalar resources. Resolve individual entries in the APK's table without expanding its string pool. */
 final class Resources {
   private final Vm vm;
-  private Table app, platform;
-  private Path apk;
-  private ApkIndex files;
-  private boolean noTable;
-  private final Vm.Obj assets = new Vm.Obj("Landroid/content/res/AssetManager;");
+  static final String ASSETS = "Landroid/content/res/AssetManager;", APK = "Landroid/content/res/ApkAssets;";
+  private Table platform;
+  private Source own = new Source(null, null, 0);
+  /** What apps added, in the order of the bases of their string indexes. */
+  private final List<Source> added = new java.util.concurrent.CopyOnWriteArrayList<>();
+  /** The name the app knows the APK by, when that is not the installed app's. */
+  String path;
+  private final Vm.Obj assets = new Vm.Obj(ASSETS);
   private volatile Locale locale = Locale.US, system = locale;
 
   Resources(Vm vm) { this.vm = vm; assets.data = this; }
@@ -24,10 +27,7 @@ final class Resources {
   void configure(Path apk, String tag) { configure(apk, null, tag); }
 
   void configure(Path apk, ApkIndex index, String tag) {
-    this.apk = apk;
-    files = apk == null ? null : index != null ? index : new ApkIndex(apk);
-    app = null;
-    noTable = false;
+    own = new Source(apk, apk == null ? null : index != null ? index : new ApkIndex(apk), 0);
     try {
       system = locale = new Locale.Builder().setLanguageTag(tag.replace('_', '-')).build();
     } catch (IllformedLocaleException e) {
@@ -43,35 +43,86 @@ final class Resources {
   /** The device's language. */
   void system(Locale chosen) { system = chosen; }
   Locale system() { return system; }
-  Path apk() { return apk; }
-  ApkIndex files() { return files; }
+  Path apk() { return own.apk; }
+  ApkIndex files() { return own.files; }
 
-  private Table app() {
-    if (app != null || apk == null || noTable) return app;
-    try {
-      if (files != null) {
+  /** An APK: the installed one, or one that the app gave an AssetManager of its own. */
+  final class Source {
+    private final Path apk;
+    final ApkIndex files;
+    private final int base;
+    private Table table;
+    private boolean read;
+    String name, stamp; // null: the installed app's
+
+    Source(Path apk, ApkIndex files, int base) {
+      this.apk = apk;
+      this.files = files;
+      this.base = base;
+    }
+
+    String path() { return name != null ? name : path != null ? path : vm.framework.context.sourceDir(); }
+
+    synchronized Table table() {
+      if (read || files == null) return table;
+      try {
         ApkIndex.Entry entry = files.entry("resources.arsc");
-        if (entry == null) { noTable = true; return null; }
-        if (entry.size() < 12 || entry.size() > 256L << 20) throw new IOException("invalid resources.arsc size");
-        app = new Table(files.mapEntry(entry, entry.size()), false, this::wanted);
-        return app;
+        if (entry != null) {
+          if (entry.size() < 12 || entry.size() > 256L << 20) throw new IOException("invalid resources.arsc size");
+          table = new Table(files.mapEntry(entry, entry.size()), base, Resources.this::wanted);
+        }
+        read = true;
+        return table;
+      } catch (IOException e) {
+        throw new IllegalArgumentException(e.getMessage(), e);
       }
-      try (ZipFile zip = new ZipFile(apk.toFile())) {
-        app = readTable(zip, this::wanted);
-        noTable = app == null;
-        return app;
-      }
-    } catch (IOException e) {
-      throw new IllegalArgumentException(e.getMessage(), e);
     }
   }
+
+  /** An AssetManager that the app made, with the APKs it added: how apps load a skin's or a plug-in's resources. */
+  static final class Assets {
+    final Vm.Obj manager;
+    final List<Source> sources = new java.util.concurrent.CopyOnWriteArrayList<>();
+    Assets(Vm.Obj manager) { this.manager = manager; }
+  }
+
+  /** {@code addAssetPath}: the cookie of the APK, or 0 when there is none. */
+  private int add(Assets to, String name) {
+    if (name == null) throw new Vm.Thrown(new NullPointerException("path"));
+    for (Source s : to.sources) if (s.path().equals(name)) return 2 + to.sources.indexOf(s);
+    Source found = name.equals(own.path()) ? own : null;
+    String stamp = vm.storage.stamp(name);
+    for (Source s : added) if (found == null && s.path().equals(name) && java.util.Objects.equals(s.stamp, stamp)) found = s;
+    if (found == null) {
+      Resources test = vm.instrumentation == null ? null : vm.instrumentation.test;
+      int base = Table.PLATFORM + (added.size() + 1 << 24);
+      if (base < 0) throw new UnsupportedOperationException("more than 62 APKs with resources");
+      try {
+        if (test != null && name.equals(test.own.path())) found = new Source(test.own.apk, test.own.files, base);
+        else {
+          Path copy = vm.storage.archive(name);
+          if (copy == null) return 0;
+          ApkIndex index = new ApkIndex(copy);
+          index.entry("resources.arsc"); // fails when it is no APK
+          found = new Source(copy, index, base);
+        }
+      } catch (IOException notAnApk) { return 0; }
+      found.name = name;
+      found.stamp = stamp;
+      added.add(found);
+    }
+    to.sources.add(found);
+    return 1 + to.sources.size(); // the first is the platform's
+  }
+
+  private Table app() { return own.table(); }
 
   static Table readTable(ZipFile zip, java.util.function.Supplier<ResConfig> wanted) throws IOException {
     var entry = zip.getEntry("resources.arsc");
     if (entry == null) return null;
     if (entry.getSize() < 12 || entry.getSize() > 256L << 20) throw new IOException("invalid resources.arsc size");
     try (var in = zip.getInputStream(entry)) {
-      return new Table(Apk.readEntry(in, (int) entry.getSize(), entry.getSize()).order(ByteOrder.LITTLE_ENDIAN), false, wanted);
+      return new Table(Apk.readEntry(in, (int) entry.getSize(), entry.getSize()).order(ByteOrder.LITTLE_ENDIAN), 0, wanted);
     }
   }
 
@@ -83,29 +134,47 @@ final class Resources {
     } catch (IOException e) { throw new UncheckedIOException(e); }
   }
 
-  /** The table that defines an ID, set up for the current device, or null. */
   /** The ActivityInfo.CONFIG_ changes that can give a resource another value. */
   int changing(int id) { Table t = table(id); return t == null ? 0 : t.changing(id); }
 
-  private synchronized Table table(int id) {
-    Table t;
-    if (id >>> 24 == 1) {
-      ByteBuffer built = platform == null ? JarFiles.resources() : null;
-      if (platform == null && built == null) throw new IllegalStateException("art.jar lacks framework/resources.arsc, run scripts/build-art.sh");
-      if (platform == null) platform = new Table(built.order(ByteOrder.LITTLE_ENDIAN), true, this::wanted);
-      t = platform;
-    } else t = app();
-    return t;
+  /** The table that defines an ID, set up for the current device, or null. */
+  private Table table(int id) {
+    if (id >>> 24 == 1) return platform();
+    Assets set = set();
+    if (set == null) return app();
+    // As Android: of two APKs that have an entry, the one that was added first.
+    Table first = null;
+    for (Source s : set.sources) {
+      Table t = s.table();
+      if (t == null || !t.has(id >>> 24)) continue;
+      if (t.find(id) >= 0) return t;
+      if (first == null) first = t;
+    }
+    return first;
   }
 
-  String string(int index) {
-    if (index < 0) return SystemText.at(index);
-    return index >= Table.PLATFORM ? table(0x01000000).string(index) : app().string(index);
+  private synchronized Table platform() {
+    if (platform != null) return platform;
+    ByteBuffer built = JarFiles.resources();
+    if (built == null) throw new IllegalStateException("art.jar lacks framework/resources.arsc, run scripts/build-art.sh");
+    return platform = new Table(built.order(ByteOrder.LITTLE_ENDIAN), Table.PLATFORM, this::wanted);
   }
+
+  /** The APK that a string index is from, or null for the platform's. */
+  private Source source(int index) {
+    return index < Table.PLATFORM ? own : index >>> 24 == Table.PLATFORM >>> 24 ? null : added.get((index - Table.PLATFORM >>> 24) - 1);
+  }
+
+  private Table stringTable(int index) {
+    Source s = source(index);
+    return s == null ? platform() : s.table();
+  }
+
+  String string(int index) { return index < 0 ? SystemText.at(index) : stringTable(index).string(index); }
 
   /** A string with its inline styles, as Android's getText returns it. */
   Object styled(int index) {
-    Table t = index >= Table.PLATFORM ? table(0x01000000) : app();
+    Table t = stringTable(index);
     var runs = t.runs(index);
     return runs.isEmpty() ? t.string(index) : StyledText.styled(vm, t.string(index), runs);
   }
@@ -153,18 +222,27 @@ final class Resources {
   /** The app changed its own configuration in place. */
   static void units(Units all) { shared = all; }
 
-  record Entered(ResConfig wanted, Units units) {}
+  private final ThreadLocal<Assets> set = new ThreadLocal<>();
+  private Assets set() { return scoped ? set.get() : null; }
+
+  record Entered(ResConfig wanted, Units units, Assets set) {}
   Entered enter(Scope to) {
-    Entered before = new Entered(scope.get(), UNITS.get());
-    scope.set(to.wanted());
-    if (to.units() != shared) mixed = true;
-    UNITS.set(to.units());
+    Entered before = new Entered(scope.get(), UNITS.get(), set.get());
+    to.enter();
+    return before;
+  }
+
+  /** The app's own resources, whatever is in force. */
+  Entered enterOwn() {
+    Entered before = new Entered(scope.get(), UNITS.get(), set.get());
+    leave(new Entered(null, null, null));
     return before;
   }
 
   void leave(Entered before) {
     if (before.wanted == null) scope.remove(); else scope.set(before.wanted);
     if (before.units == null) UNITS.remove(); else UNITS.set(before.units);
+    if (before.set == null) set.remove(); else set.set(before.set);
   }
 
   private ResConfig wanted() {
@@ -182,7 +260,7 @@ final class Resources {
   String name(int id, String method) {
     Table t = table(id);
     String key = t == null ? null : t.entryName(id);
-    if (key == null) throw missing(id);
+    if (key == null) throw missing("Unable to find resource", id);
     if (method.startsWith("getResourcePackageName")) return t.packageName(id);
     if (method.startsWith("getResourceEntryName")) return key;
     return method.startsWith("getResourceTypeName") ? t.typeName(id) : t.packageName(id) + ":" + t.typeName(id) + "/" + key;
@@ -210,7 +288,16 @@ final class Resources {
     }
     if (type == null) return 0;
     if ("android".equals(pkg)) return table(0x01000000).identifier(type, name);
-    Table t = table(0x7f000000);
+    Assets set = set();
+    if (set == null) return identifier(app(), name, type, pkg);
+    for (Source s : set.sources) {
+      int id = identifier(s.table(), name, type, pkg);
+      if (id != 0) return id;
+    }
+    return 0;
+  }
+
+  private int identifier(Table t, String name, String type, String pkg) {
     if (t == null) return 0;
     // The app's own table answers to its manifest package too, which a build variant may rename.
     String wanted = pkg;
@@ -239,20 +326,65 @@ final class Resources {
     return null;
   }
 
-  private final Map<Integer, Map<Integer, Value>> styles = new HashMap<>();
-  private Object styleConfiguration;
+  /** What the styles come to in one configuration(). */
+  private record Merged(Object configuration, Map<Integer, Map<Integer, Value>> styles, Map<Integer, Integer> changes) {}
+  /** Those in use, the last one first: an app with a context for the night goes from one to another. */
+  private final ArrayDeque<Merged> merged = new ArrayDeque<>();
+  private record Choice(ResConfig wanted, Assets set, int size) {}
+
+  private Merged merged() {
+    Object now = configuration();
+    Merged last = merged.peekFirst();
+    if (last != null && last.configuration.equals(now)) return last;
+    Merged found = null;
+    for (Merged m : merged) if (m.configuration.equals(now)) found = m;
+    if (found != null) merged.remove(found);
+    else {
+      if (merged.size() >= 3) merged.removeLast();
+      found = new Merged(now, new HashMap<>(), new HashMap<>());
+    }
+    merged.addFirst(found);
+    return found;
+  }
 
   /** Changes whenever a different resource variant could be chosen. */
-  Object configuration() { return wanted(); }
+  Object configuration() {
+    Assets set = set();
+    return set == null ? wanted() : new Choice(wanted(), set, set.sources.size());
+  }
 
   /** A style's own and inherited attributes. Views ask for dozens at a time, so keep the merged styles in use. */
-  synchronized Map<Integer, Value> style(int id) {
-    Object now = configuration();
-    if (!now.equals(styleConfiguration)) {
-      styles.clear();
-      styleConfiguration = now;
+  synchronized Map<Integer, Value> style(int id) { return merged().styles.computeIfAbsent(id, this::merge); }
+
+  /** The style that sets an attribute: this one or one it inherits from. 0 when none does. */
+  int origin(int styleId, int attr) {
+    for (int depth = 0; depth < 64 && styleId != 0; depth++) {
+      Table t = table(styleId);
+      int entry = t == null ? -1 : t.find(styleId);
+      if (entry < 0) break;
+      if (t.bag(entry)) {
+        for (int i = 0, n = t.count(entry); i < n; i++) if (t.key(entry, i) == attr) return styleId;
+        styleId = t.parent(entry);
+      } else styleId = t.raw(entry).type == 1 ? t.raw(entry).data : 0;
     }
-    return styles.computeIfAbsent(id, this::merge);
+    return 0;
+  }
+
+  /** The configuration changes that can give a style, or one it inherits from, other values. */
+  synchronized int styleChanges(int styleId) {
+    return merged().changes.computeIfAbsent(styleId, this::mergeChanges);
+  }
+
+  private int mergeChanges(int styleId) {
+    int mask = 0;
+    for (int depth = 0; depth < 64 && styleId != 0; depth++) {
+      Table t = table(styleId);
+      int entry = t == null ? -1 : t.find(styleId);
+      if (entry < 0) break;
+      mask |= t.changing(styleId);
+      styleId = t.bag(entry) ? t.parent(entry) : t.raw(entry).type == 1 ? t.raw(entry).data : 0;
+    }
+    return mask;
   }
 
   private Map<Integer, Value> merge(int styleId) {
@@ -320,16 +452,18 @@ final class Resources {
   }
 
   /** The items of an array resource, with references followed. */
-  Value[] array(int id) {
+  Value[] array(int id) { return array("Array resource", id); }
+
+  private Value[] array(String kind, int id) {
     Table t = table(id);
     int entry = t == null ? -1 : t.find(id);
     for (int depth = 0; entry >= 0 && !t.bag(entry) && depth < 16; depth++) {
       Value v = t.raw(entry);
-      if (v.type != 1) throw missing(id);
+      if (v.type != 1) throw missing(kind, id);
       t = table(v.data);
       entry = t == null ? -1 : t.find(v.data);
     }
-    if (entry < 0) throw missing(id);
+    if (entry < 0) throw missing(kind, id);
     Value[] values = new Value[t.count(entry)];
     for (int i = 0; i < values.length; i++) values[i] = t.item(entry, i);
     return values;
@@ -337,8 +471,8 @@ final class Resources {
 
   private Value follow(Value v) { return v != null && v.type == 1 ? resolve(v.data, 0) : v; }
 
-  private String[] strings(int id) {
-    Value[] values = array(id);
+  private String[] strings(String kind, int id) {
+    Value[] values = array(kind, id);
     String[] out = new String[values.length];
     for (int i = 0; i < out.length; i++) {
       Value v = follow(values[i]);
@@ -365,33 +499,40 @@ final class Resources {
   private String quantity(int id, int count) {
     Table t = table(id);
     int entry = t == null ? -1 : t.find(id);
-    if (entry < 0 || !t.bag(entry)) throw missing(id);
-    int wanted = Plurals.key(locale, count);
+    if (entry < 0 || !t.bag(entry)) throw missing("Plural resource", id);
+    int wanted = Plurals.key(language(), count);
     Value other = null;
     for (int i = 0, n = t.count(entry); i < n; i++) {
       if (t.key(entry, i) == wanted) return string(follow(t.item(entry, i)).data);
       if (t.key(entry, i) == 0x01000004) other = t.item(entry, i);
     }
-    if (other == null) throw missing(id);
+    if (other == null) throw missing("Plural resource", id);
     return string(follow(other).data);
   }
 
-  Vm.Thrown missing(int id) {
+  Vm.Thrown missing(int id) { return missing("Resource", id); }
+
+  /** What Android says about an ID that nothing has, by the kind of value that was asked for. */
+  Vm.Thrown missing(String kind, int id) { return notFound(kind + " ID #0x" + Integer.toHexString(id)); }
+
+  private Vm.Thrown notFound(String message) {
     Vm.Obj error = vm.allocate("Landroid/content/res/Resources$NotFoundException;");
-    error.data = "resource 0x" + Integer.toHexString(id);
+    error.data = message;
     return new Vm.Thrown(error);
   }
 
   private int data(int id, int first, int last) {
     Value v = resolve(id, 0);
-    if (v == null || v.type < first || v.type > last) throw missing(id);
+    if (v == null) throw missing(id);
+    if (v.type < first || v.type > last)
+      throw notFound("Resource ID #0x" + Integer.toHexString(id) + " type #0x" + Integer.toHexString(v.type) + " is not valid");
     return v.data;
   }
 
   String text(int id) {
     Value v = resolve(id, 0);
     String text = v == null ? null : v.type == 3 ? string(v.data) : coerce(v);
-    if (text == null) throw missing(id);
+    if (text == null) throw missing("String resource", id);
     return text;
   }
 
@@ -402,47 +543,92 @@ final class Resources {
 
   // Copy only a requested small asset. Neither the archive nor a host stream escapes into app code.
   private Object asset(String path, boolean list) {
-    return entry("assets/", path, list);
+    try {
+      if (!list) return entry(holder("assets/" + path), "assets/", path);
+      Assets set = set();
+      String folder = "assets/" + path + (path.endsWith("/") ? "" : "/");
+      if (set == null) {
+        check(own, path);
+        return own.files.list(folder);
+      }
+      Set<String> all = new java.util.TreeSet<>();
+      for (Source s : set.sources) {
+        check(s, path);
+        all.addAll(Arrays.asList((String[]) s.files.list(folder)));
+      }
+      return all.toArray(String[]::new);
+    } catch (IOException error) {
+      throw new Vm.Thrown(error);
+    }
   }
 
   // SoLoader enumerates the installed APK to find uncompressed ABI entries. The path
   // comes from ApplicationInfo. Never pass a guest-supplied filename to the host.
   /** The installed APK's entries, or null when the path is another file. */
   List<ZipEntry> archive(String path) throws IOException {
-    if (apk == null || !vm.framework.context.sourceDir().equals(path)) return null;
-    try (ZipFile zip = new ZipFile(apk.toFile())) { return zip.stream().map(ZipEntry::new).toList(); }
+    if (own.apk == null || !vm.framework.context.sourceDir().equals(path)) return null;
+    try (ZipFile zip = new ZipFile(own.apk.toFile())) { return zip.stream().map(ZipEntry::new).toList(); }
   }
 
 
-  /** A compiled resource file: the platform's own for a platform ID, else the APK's. */
-  InputStream file(int id, String path) {
-    if (platformValue(id)) {
-      byte[] data = platformFile(path);
-      return data == null ? null : new ByteArrayInputStream(data);
-    }
-    return classResource(path);
-  }
-
-  private boolean platformValue(int id) {
+  /** A resource's file, or null: the platform's own for a platform ID, else one of the APK that has the resource. */
+  InputStream file(int id) {
     Value v = resolve(id, 0);
-    return v != null && v.type == 3 && v.data >= Table.PLATFORM;
+    return v == null || v.type != 3 || v.data < 0 ? null : content(v.data);
   }
 
+  /** The file that a string of a table names. */
+  InputStream content(int index) {
+    Source from = source(index);
+    if (from != null) return file(from, string(index));
+    byte[] data = platformFile(string(index));
+    return data == null ? null : new ByteArrayInputStream(data);
+  }
+
+  /** Where a resource's uncompressed file is in its APK, or null when that is compressed. */
+  Vm.Obj place(int id) throws IOException {
+    Value v = resolve(id, 0);
+    return v == null || v.type != 3 || source(v.data) == null ? null : descriptor(source(v.data), string(v.data));
+  }
+
+  Vm.Obj placeOfAsset(String name) throws IOException { return descriptor(holder("assets/" + name), "assets/" + name); }
+
+  private Vm.Obj descriptor(Source from, String name) throws IOException {
+    long[] place = from.files == null ? null : from.files.place(name);
+    if (place == null) return null;
+    Object file = vm.construct("Ljava/io/File;", "(Ljava/lang/String;)V", from.path());
+    return Descriptors.asset(Descriptors.open(vm, file, 0x10000000), place[0], place[1]);
+  }
+
+  /** The APK of the current set that has a file: of two, the one added last. */
+  private Source holder(String name) throws IOException {
+    Assets set = set();
+    if (set == null) return own;
+    for (int i = set.sources.size() - 1; i >= 0; i--) if (set.sources.get(i).files.entry(name) != null) return set.sources.get(i);
+    return new Source(null, null, 0);
+  }
+
+  /** A file of the installed APK. */
   InputStream classResource(String path) {
-    try { return (InputStream) entry("", path, false); }
+    return file(own, path);
+  }
+
+  private InputStream file(Source from, String path) {
+    try { return (InputStream) entry(from, "", path); }
     catch (Vm.Thrown e) {
       if (e.value instanceof FileNotFoundException) return null;
       throw e;
     }
   }
 
-  private Object entry(String prefix, String path, boolean list) {
-    String name = prefix + path;
+  private static void check(Source from, String path) throws IOException {
+    if (from.files == null || path.startsWith("/") || Arrays.asList(path.split("/")).contains("..")) throw new FileNotFoundException(path);
+  }
+
+  private Object entry(Source from, String prefix, String path) {
     try {
-      if (apk == null || path.startsWith("/") || Arrays.asList(path.split("/")).contains(".."))
-        throw new FileNotFoundException(path);
-      if (list) return files.list(name.endsWith("/") ? name : name + "/");
-      byte[] data = files.read(name);
+      check(from, path);
+      byte[] data = from.files.read(prefix + path);
       if (data == null) throw new FileNotFoundException(path);
       return new ByteArrayInputStream(data);
     } catch (IOException error) {
@@ -451,12 +637,57 @@ final class Resources {
   }
 
   /** What a Resources object is for when it is not the app's own configuration. */
-  record Scope(Vm.Obj config, ResConfig wanted, Units units) {}
+  final class Scope {
+    private Vm.Obj config;
+    private final Assets set;
+    private ResConfig wanted;
+    private Units units;
 
-  Vm.Obj scoped(Vm.Obj config) {
+    Scope(Vm.Obj config, Assets set) {
+      this.set = set;
+      configure(config);
+    }
+
+    Vm.Obj config() { return config; }
+    Assets set() { return set; }
+
+    /** Its contexts and themes follow. */
+    synchronized void configure(Vm.Obj to) {
+      config = to;
+      wanted = Configs.of(vm).settings(to, set);
+      units = Configs.units(to);
+    }
+
+    private synchronized void enter() {
+      scope.set(wanted);
+      if (units != shared) mixed = true;
+      UNITS.set(units);
+      Resources.this.set.set(set);
+    }
+  }
+
+  /** Whether two scopes read the same APKs. */
+  static boolean same(Scope a, Scope b) {
+    Assets one = a == null ? null : a.set, two = b == null ? null : b.set;
+    return one == two || one != null && two != null && one.sources.equals(two.sources);
+  }
+
+  /** The languages that the app's resources have, or those of a set. */
+  Set<String> languages(Assets set) {
+    Set<String> all = new java.util.TreeSet<>();
+    for (Source s : set == null ? List.of(own) : set.sources) if (s.table() != null) all.addAll(s.table().languages());
+    return all;
+  }
+
+  /** What the calls on an AssetManager of the app's are about. */
+  Scope scope(Assets set) {
+    return new Scope(Configs.of(vm).shared(), set);
+  }
+
+  Vm.Obj scoped(Vm.Obj config, Assets set) {
     scoped = true;
     Vm.Obj made = vm.allocate("Landroid/content/res/Resources;");
-    made.data = new Scope(config, Configs.of(vm).settings(config), Configs.units(config));
+    made.data = new Scope(config, set);
     return made;
   }
 
@@ -465,25 +696,62 @@ final class Resources {
     Vm.Obj config = vm.allocate(Configs.CONFIG);
     config.fields = new java.util.HashMap<>((self.data instanceof Scope own ? own.config : Configs.of(vm).shared()).fields);
     config.fields.put("densityDpi", dpi);
-    return enter((Scope) scoped(config).data);
+    return enter((Scope) scoped(config, self.data instanceof Scope own ? own.set : null).data);
   }
 
   /** Resources an app makes for a configuration. With the app's own they stay the app's, and follow it. */
-  void make(Vm.Obj self, Vm.Obj metrics, Vm.Obj config) {
+  void make(Vm.Obj self, Vm.Obj from, Vm.Obj metrics, Vm.Obj config) {
+    Assets set = from != null && from.data instanceof Assets given ? given : null;
     Vm.Obj own = vm.allocate(Configs.CONFIG);
     Configs all = Configs.of(vm);
     own.fields = new java.util.HashMap<>((config == null ? all.shared() : config).fields);
-    if (metrics != null) own.fields.put("densityDpi", metrics.fields.get("densityDpi"));
-    if (!all.settings(own).equals(all.wanted()) || !Configs.units(own).equals(shared)) self.data = scoped(own).data;
+    if (metrics != null && (int) own.fields.getOrDefault("densityDpi", 0) == 0) own.fields.put("densityDpi", metrics.fields.get("densityDpi"));
+    if (set != null || !all.settings(own, null).equals(all.wanted()) || !Configs.units(own).equals(shared)) self.data = scoped(own, set).data;
+  }
+
+  /** The language of the resources asked, whose rules their plurals and formats follow. */
+  private Locale language() {
+    ResConfig own = scoped ? scope.get() : null;
+    return own == null || own.language().isEmpty() ? locale : new Locale.Builder().setLanguage(own.language()).setRegion(own.region()).setScript(own.script()).build();
   }
 
   private String format(String text, Object[] given) {
     Object[] args = given.clone();
     for (int i = 0; i < args.length; i++) if (!(args[i] instanceof Integer)) args[i] = Interpreter.identity(args[i]);
-    return String.format(locale, text, args);
+    return String.format(language(), text, args);
+  }
+
+  private Object manager(Vm.Obj self, String method, Object[] a) {
+    return switch (method) {
+      case "<init>()V" -> {
+        self.data = new Assets(self);
+        scoped = true;
+        yield null;
+      }
+      case "addAssetPath(Ljava/lang/String;)I" -> {
+        if (!(self.data instanceof Assets made)) throw new UnsupportedOperationException(ASSETS + ".addAssetPath of the app's own AssetManager");
+        yield add(made, (String) a[0]);
+      }
+      case "getApkAssets()[" + APK -> {
+        List<Object> all = new ArrayList<>();
+        all.add("/system/framework/framework-res.apk");
+        if (self.data instanceof Assets made) for (Source s : made.sources) all.add(s.path());
+        else all.add(own.path());
+        Object[] out = (Object[]) Interpreter.newArray(vm, "[" + APK, all.size());
+        for (int i = 0; i < out.length; i++) ((Vm.Obj) (out[i] = vm.allocate(APK))).data = all.get(i);
+        yield out;
+      }
+      case "close()V" -> null;
+      default -> Platform.MISSING;
+    };
   }
 
   Object lookup(Vm.Obj self, String method, Object[] a) {
+    if (self != null && self.type.equals(APK) && method.equals("getAssetPath()Ljava/lang/String;")) return self.data;
+    if (self != null && self.type.equals(ASSETS)) {
+      Object answer = manager(self, method, a);
+      if (answer != Platform.MISSING) return answer;
+    }
     return switch (method) {
       case "getXml(I)" + Layouts.PARSER, "getLayout(I)" + Layouts.PARSER, "getAnimation(I)" + Layouts.PARSER ->
           Layouts.Pull.open(vm, (int) a[0]);
@@ -493,7 +761,7 @@ final class Resources {
           identifier((String) a[0], (String) a[1], (String) a[2]);
       case "getResourcePackageName(I)Ljava/lang/String;", "getResourceEntryName(I)Ljava/lang/String;",
            "getResourceTypeName(I)Ljava/lang/String;", "getResourceName(I)Ljava/lang/String;" -> name((int) a[0], method);
-      case "getAssets()Landroid/content/res/AssetManager;" -> assets;
+      case "getAssets()Landroid/content/res/AssetManager;" -> set() != null ? set().manager : assets;
       case "list(Ljava/lang/String;)[Ljava/lang/String;" -> asset((String) a[0], true);
       case "open(Ljava/lang/String;)Ljava/io/InputStream;", "open(Ljava/lang/String;I)Ljava/io/InputStream;" ->
           asset((String) a[0], false);
@@ -501,7 +769,11 @@ final class Resources {
         yield format(text((int) a[0]), (Object[]) a[1]);
       }
       case "updateConfiguration(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V" -> {
-        if (!(self.data instanceof Scope)) Configs.of(vm).change((Vm.Obj) a[0]);
+        if (!(self.data instanceof Scope to)) Configs.of(vm).change((Vm.Obj) a[0]);
+        else if (a[0] != null) {
+          to.configure(Configs.of(vm).overlay(to.config, (Vm.Obj) a[0]));
+          to.enter(); // the caller's frame leaves it
+        }
         yield null;
       }
       case "getConfiguration()" + Configs.CONFIG -> self.data instanceof Scope own ? own.config : Configs.of(vm).shared();
@@ -514,7 +786,7 @@ final class Resources {
       }
       case "getQuantityText(II)Ljava/lang/CharSequence;", "getQuantityString(II)Ljava/lang/String;" -> quantity((int) a[0], (int) a[1]);
       case "getQuantityString(II[Ljava/lang/Object;)Ljava/lang/String;" -> format(quantity((int) a[0], (int) a[1]), (Object[]) a[2]);
-      case "getIntArray(I)[I" -> Arrays.stream(array((int) a[0])).mapToInt(v -> v.type == 1 ? resolve(v.data, 0).data : v.data).toArray();
+      case "getIntArray(I)[I" -> Arrays.stream(array("Int array resource", (int) a[0])).mapToInt(v -> v.type == 1 ? resolve(v.data, 0).data : v.data).toArray();
       case "getFraction(III)F" -> {
         int bits = data((int) a[0], 6, 6);
         float n = Math.scalb((float) (bits >> 8), -switch (bits >> 4 & 3) { case 0 -> 0; case 1 -> 7; case 2 -> 15; default -> 23; });
@@ -522,7 +794,8 @@ final class Resources {
       }
       case "getFloat(I)F" -> data((int) a[0], 4, 4);
       case "getBoolean(I)Z" -> data((int) a[0], 16, 18) == 0 ? 0 : 1;
-      case "getStringArray(I)[Ljava/lang/String;", "getTextArray(I)[Ljava/lang/CharSequence;" -> strings((int) a[0]);
+      case "getStringArray(I)[Ljava/lang/String;", "getTextArray(I)[Ljava/lang/CharSequence;" ->
+          strings(method.startsWith("getS") ? "String array resource" : "Text array resource", (int) a[0]);
       case "getDimension(I)F" -> Float.floatToRawIntBits(pixels(data((int) a[0], 5, 5)));
       case "getDimensionPixelOffset(I)I" -> (int) pixels(data((int) a[0], 5, 5));
       case "getDimensionPixelSize(I)I" -> {
@@ -531,8 +804,7 @@ final class Resources {
         yield size == 0 && n != 0 ? (int) Math.signum(n) : size;
       }
       case "getLocales()[Ljava/lang/String;", "getNonSystemLocales()[Ljava/lang/String;" -> {
-        java.util.Set<String> all = new java.util.TreeSet<>();
-        if (app() != null) all.addAll(app().languages());
+        Set<String> all = languages(set());
         if (method.startsWith("getL")) { all.add(""); all.add("en-US"); } // the platform's own
         yield all.toArray(String[]::new);
       }
@@ -554,7 +826,7 @@ final class Resources {
   }
 
   boolean handles(String owner, String method, Vm.Obj self, Object[] args) {
-    if (self == assets || self != null && self.data instanceof Resources) return true;
+    if (self == assets || self != null && self.data instanceof Resources || owner.equals(ASSETS) || owner.equals(APK)) return true;
     if (owner.equals("Landroid/content/res/Resources;")) return true;
     if (self == null || !method.startsWith("get")) return false;
     boolean match = method.startsWith("getAssets(") || method.startsWith("getString(") || method.startsWith("getText(") || method.startsWith("getColor(");
