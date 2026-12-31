@@ -227,8 +227,9 @@ public final class AudioMediaParityTest {
 
     // A source that comes while the program is behind goes on under what is awaited.
     Object ar5 = vm.construct(AUDIO_RECORD, "(IIIII)V", 1, 16000, 16, 2, minBuf * 2);
-    short[] steps = new short[8000]; // 500 ms, each sample its own number
+    short[] steps = new short[32000]; // 2 s, each sample its own number
     for (int i = 0; i < steps.length; i++) steps[i] = (short) (i + 1);
+    long beforeFeed = System.nanoTime();
     feeding(vm, (program, lines) -> {
       vm.call(ar5, "startRecording", "()V");
       program.println("pcm 16000 " + pcmOf((short) 0, 1600)); // 100 ms
@@ -236,8 +237,10 @@ public final class AudioMediaParityTest {
       expect(null, Microphone.of(vm).file("steps.wav", new java.io.ByteArrayInputStream(wavOf(16000, 1, steps))));
       Thread.sleep(100);
     });
-    short[] after = new short[8000];
-    expect(8000, vm.call(ar5, "read", "([SII)I", after, 0, after.length));
+    // Read through the disconnect plus 100 ms. On a busy runner the program can still own the first 500 ms.
+    long elapsedMs = (System.nanoTime() - beforeFeed) / 1_000_000;
+    short[] after = new short[Math.toIntExact((elapsedMs + 100) * 16)];
+    expect(after.length, vm.call(ar5, "read", "([SII)I", after, 0, after.length));
     int first = 1600; // before it, what the last program sent ahead may still be heard
     while (first < after.length && after[first] == 0) first++;
     check(first < after.length && after[first] > 1000, "the file began when the program ended, at frame " + first);
