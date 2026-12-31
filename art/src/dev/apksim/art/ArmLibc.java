@@ -503,6 +503,10 @@ final class ArmLibc {
     if (signal == 0) return 0;
     if (signal < 0 || signal >= actions.length) return fail(cpu, 22);
     if ((s.signalMask & 1L << signal - 1) != 0) return checked(cpu, -rt.signals.send(s.threadId, signal, null));
+    if (cpu.handler) {
+      rt.signals.raise(cpu, signal);
+      return 0;
+    }
     long handler;
     int flags;
     synchronized (actions) {
@@ -1269,7 +1273,7 @@ final class ArmLibc {
       };
       case "dlclose" -> (cpu, s) -> 0;
       case "dlerror" -> (cpu, s) -> { long error = s.dlerror; s.dlerror = 0; return error; };
-      case "dladdr" -> (cpu, s) -> rt.elf.describe(cpu.x[0], cpu.x[1], this);
+      case "dladdr" -> (cpu, s) -> rt.elf.describe(cpu.x[0], cpu.x[1], rt);
       case "dl_iterate_phdr" -> (cpu, s) -> rt.elf.iterate(cpu.x[0], cpu.x[1], rt, this);
       case "__apksim_tlsdesc" -> (cpu, s) -> m.read(cpu.x[0] + 8, 8);
       default -> null;

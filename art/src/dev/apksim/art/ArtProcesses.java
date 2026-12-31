@@ -520,6 +520,15 @@ final class ArtProcesses implements AutoCloseable {
     return settings;
   }
 
+  // java -jar applies the manifest's Add-Exports without listing them in the VM arguments.
+  // A child runs with -cp, so give the raw adapters the same exports explicitly.
+  static void addChildExports(List<String> cmd) {
+    for (String pkg : List.of("jdk.internal.misc", "jdk.internal.access", "sun.security.pkcs", "sun.security.x509", "sun.nio.ch")) {
+      String option = "--add-exports=java.base/" + pkg + "=ALL-UNNAMED";
+      if (!cmd.contains(option)) cmd.add(option);
+    }
+  }
+
   private void spawn(Other o) throws IOException {
     long t0 = System.nanoTime();
     Properties p = new Properties();
@@ -551,6 +560,7 @@ final class ArtProcesses implements AutoCloseable {
           || arg.startsWith("-Dapksim.process")) continue;
       cmd.add(arg);
     }
+    addChildExports(cmd);
     String cp = System.getProperty("java.class.path");
     cmd.add("-cp");
     cmd.add(cp);

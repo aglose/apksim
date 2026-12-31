@@ -295,6 +295,11 @@ final class ArmSignals {
     return pc;
   }
 
+  /** A handler already owns delivery, possibly on a helper. Keep its TLS and live stack, without entering guest mode again. */
+  void raise(ArmCpu cpu, int signal) {
+    run(cpu.state, cpu, cpu.x[30], signal, null, TKILL);
+  }
+
   /** A bad access by the guest's own code. Its handler for SIGSEGV may go on somewhere else, as Go's does with a nil pointer. */
   long fault(ArmCpu cpu, long pc, ArmMemory.Fault fault) {
     ArmRuntime.State state = cpu.state;
@@ -332,7 +337,9 @@ final class ArmSignals {
     if (handler == 0) throw new IllegalStateException("ARM64 signal " + signal + " to a thread without a handler for it");
     ArmMemory mem = rt.mem;
     long sp = at == null ? target.stackTop() : at.x[31];
-    long context = target.signalTop(sp, flags) - 4560 & -16, info = context - 128;
+    long top = target.signalTop(sp, flags);
+    long context = top - 4560 & -16, info = context - 128;
+    if (target.onSignalStack(top) && !target.onSignalStack(info)) throw new StackOverflowError("ARM64 signal stack");
     mem.fill(info, 128 + 464 + 528 + 16, 0);
     mem.write(info, 4, signal);
     if (fault != null) {
@@ -371,7 +378,7 @@ final class ArmSignals {
       mem.write(target.tls + 96, 4, error);
     }
     // A thread that waits is somewhere in a C function, whose registers no handler could change to any effect.
-    if (at == null || target.inbox.phase.get() == HANDLED) return pc;
+    if (at == null || (!at.handler && target.inbox.phase.get() == HANDLED)) return pc;
     for (int i = 0; i < 31; i++) at.x[i] = mem.read(context + 184 + 8L * i, 8);
     at.x[31] = mem.read(context + 432, 8);
     at.kind = ArmOps.RAW;

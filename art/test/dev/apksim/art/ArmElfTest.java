@@ -476,7 +476,23 @@ public final class ArmElfTest {
     System.out.println("ARM64 ELF mapping only: " + apk.getFileName() + " " + count + " libraries");
   }
 
+  private static void libraryNames() throws Exception {
+    Path apk = Path.of("testapks/arm64-fixture/arm64-fixture.apk");
+    Vm vm = new Vm(List.of(), "fixture");
+    try (var workers = vm.threads) {
+      vm.resources.configure(apk, "en-US");
+      vm.natives.enable(apk, GuestNatives.Mode.INTERPRET);
+      ArmRuntime rt = vm.natives.armRuntime();
+      long offset = rt.elf.load("offset"), info = rt.mem.allocate(32);
+      eq(1, rt.function(rt.resolve("dladdr"), rt.elf.symbol(offset, "adjust"), info));
+      String name = rt.mem.string(rt.mem.read(info, 8));
+      if (!name.equals(vm.storage.library("liboffset.so").path()) || !rt.elf.maps(vm.storage).contains(" " + name + "\n"))
+        throw new AssertionError("inconsistent dladdr path " + name);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    libraryNames();
     memory();
     mappings();
     growingViews();

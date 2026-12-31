@@ -114,12 +114,13 @@ class ArmElf {
   }
 
   /** dladdr: the library and the nearest exported symbol before an address. */
-  long describe(long address, long info, ArmLibc libc) {
+  long describe(long address, long info, ArmRuntime rt) {
+    ArmLibc libc = rt.libc;
     Image im = image(address);
     if (im == null) return 0;
     long symbol = im.nearest(address), at = symbol == 0 ? 0 : im.defined(symbol);
     String best = symbol == 0 ? null : im.text(mem.read(symbol, 4));
-    mem.write(info, 8, libc.literal(im.path()));
+    mem.write(info, 8, libc.literal(im.path(im.library(rt.vm.storage))));
     mem.write(info + 8, 8, im.base);
     mem.write(info + 16, 8, best == null ? 0 : libc.literal(best));
     mem.write(info + 24, 8, at);
@@ -133,7 +134,7 @@ class ArmElf {
     try {
       for (Image im : images) {
         mem.write(info, 8, im.base);
-        mem.write(info + 8, 8, libc.literal(im.path()));
+        mem.write(info + 8, 8, libc.literal(im.path(im.library(rt.vm.storage))));
         mem.write(info + 16, 8, im.headers);
         mem.write(info + 24, 8, im.headerCount);
         mem.write(info + 32, 8, serial);
@@ -151,7 +152,7 @@ class ArmElf {
   String maps(GuestFiles storage) {
     StringBuilder out = new StringBuilder();
     for (Image im : loaded) {
-      GuestFiles.Entry file = im.child == null ? storage.library(im.file) : null;
+      GuestFiles.Entry file = im.library(storage);
       for (var m : im.mapped.entrySet()) {
         long at = m.getKey(), start = at & -4096L;
         Segment segment = m.getValue();
@@ -160,7 +161,7 @@ class ArmElf {
         int access = mem.access(at);
         String perms = ((access & ArmMemory.READ) != 0 ? "r" : "-") + ((access & ArmMemory.WRITE) != 0 ? "w" : "-")
             + ((access & ArmMemory.EXEC) != 0 ? "x" : "-");
-        ArmApkLibraries.segment(out, start, end, perms, segment.offset & -4096L, backed, file, im.path());
+        ArmApkLibraries.segment(out, start, end, perms, segment.offset & -4096L, backed, file, im.path(file));
       }
     }
     return out.toString();
@@ -441,7 +442,12 @@ class ArmElf {
 
     void unmap() { mapped.forEach((at, segment) -> mem.unmap(at, segment.size)); }
 
-    String path() { return child != null ? child.path() : install == null ? file : install + "!/" + PREFIX + file; }
+    GuestFiles.Entry library(GuestFiles storage) { return child == null ? storage.library(file) : null; }
+
+    String path(GuestFiles.Entry entry) {
+      if (entry != null) return entry.path();
+      return child != null ? child.path() : install == null ? file : install + "!/" + PREFIX + file;
+    }
 
     List<Image> scope() {
       Set<Image> seen = new LinkedHashSet<>();

@@ -252,8 +252,50 @@ final class ArmSignalsTest {
     if (nested <= alt || nested >= alt + 16384 || (nested & 15) != 0)
       throw new AssertionError("nested delivery restarted at the top");
     check(alt + 16384, cpu.x[31]);
+
+    // A signal frame cannot spill into whatever allocation precedes this stack.
+    cpu.x[31] = alt + 4096;
+    rt.signals.enter(state);
+    try {
+      check(0, rt.signals.send(state.threadId, GO, null));
+      rt.signals.here(cpu, 0);
+      throw new AssertionError("nested frame exceeded the alternate stack");
+    } catch (StackOverflowError expected) {
+      check(alt + 4096, cpu.x[31]);
+    } finally { rt.signals.leave(state); }
     cpu.x[31] = state.stackTop();
-    check(mem.read(action + 8, 8), call("signal", GO, 0));
+
+    // A handler on the alternate stack raises a second signal, both on a helper and in the guest loop.
+    long outer = mem.allocate(8), go = mem.read(action + 8, 8);
+    put(0xa9be7bfd); // stp x29, x30, [sp, #-32]!
+    constant(9, outer);
+    put(0x910003ea, 0xf900012a); // mov x10, sp; str x10, [x9]
+    constant(0, GO);
+    library("raise");
+    put(0xa8c27bfd, 0xd65f03c0); // ldp x29, x30, [sp], #32; ret
+    mem.write(action + 8, 8, function());
+    int alarm = 14;
+    check(0, call("sigaction", alarm, action, 0));
+    for (boolean helper : new boolean[]{true, false}) {
+      mem.write(outer, 8, 0);
+      mem.fill(seen, 48, 0);
+      if (helper) check(0, rt.signals.send(state.threadId, alarm, null));
+      rt.signals.enter(state); // waits for the helper, or keeps this signal in the guest
+      try {
+        if (!helper) {
+          check(0, rt.signals.send(state.threadId, alarm, null));
+          rt.signals.here(cpu, 0);
+        }
+      } finally { rt.signals.leave(state); }
+      rt.vm.threads.checkFailure();
+      check(1, mem.read(seen + 32, 4)); // SS_ONSTACK in the nested handler
+      long before = mem.read(outer, 8), after = mem.read(seen, 8);
+      if (before > alt + 32768 || after <= alt || after >= before || (after & 15) != 0)
+        throw new AssertionError("raise from " + (helper ? "helper" : "guest") + " handler lost the alternate stack");
+    }
+    check(mem.read(action + 8, 8), call("signal", alarm, 0));
+    mem.free(outer);
+    check(go, call("signal", GO, 0));
     check(0, call("sigaltstack", 0, seen));
     check(0, mem.read(seen + 8, 4)); // off the alternate stack again
     check(0, call("sigaltstack", ss, 0));
