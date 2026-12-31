@@ -13,8 +13,11 @@ import org.junit.BeforeClass
 import org.junit.FixMethodOrder
 import org.junit.Ignore
 import org.junit.Test
+import org.junit.runner.Description
 import org.junit.runner.RunWith
+import org.junit.runner.notification.RunListener
 import org.junit.runners.MethodSorters
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -46,7 +49,7 @@ class LeftBehindTest {
   /** The main thread waits for the test's, which sleeps. Without a timeout of its own, for which JUnit would use another thread. */
   @Test
   fun aSleepEndsWhileTheMainThreadWaitsForIt() {
-    val slept = java.util.concurrent.CountDownLatch(1)
+    val slept = CountDownLatch(1)
     val main = android.os.Handler(android.os.Looper.getMainLooper())
     main.post { slept.await() }
     SystemClock.sleep(300)
@@ -107,22 +110,21 @@ class LeftBehindFixtureTest {
   }
 }
 
-/** With -e failsOnPurpose true: what the first leaves behind crashes the app at the second, and the third still runs. */
+/** With -e listener: the app crashes on its main thread as this hears of an ignored test, as from what an earlier test left behind. */
+class LeftBehindListener : RunListener() {
+  override fun testIgnored(description: Description) {
+    val crashed = CountDownLatch(1)
+    android.os.Handler(android.os.Looper.getMainLooper()).post { crashed.countDown(); error("left behind") }
+    crashed.await()
+  }
+}
+
+/** With the listener above: the crash comes at the second, fails none of them, and the third still runs. */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class LeftBehindIgnoredTest {
   @Test
-  fun aLeavesACrash() {
-    assumeTrue(InstrumentationRegistry.getArguments().getString("failsOnPurpose") == "true")
-    // As soon as the test is over: the app is gone, or the next to use it finds the crash.
-    val test = Thread.currentThread()
-    val main = android.os.Handler(android.os.Looper.getMainLooper())
-    main.postDelayed(object : Runnable {
-      override fun run() {
-        if (test.stackTrace.any { it.methodName == "aLeavesACrash" }) main.postDelayed(this, 1) else main.postDelayed({ error("left behind") }, 3)
-      }
-    }, 1)
-  }
+  fun aRunsFirst() = Unit
 
   @Ignore("hears of the crash")
   @Test
