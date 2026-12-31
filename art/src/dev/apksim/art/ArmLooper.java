@@ -173,6 +173,10 @@ final class ArmLooper {
     notifyAll();
   }
 
+  // A worker can call ALooper_pollOnce itself even when it has a Java queue.
+  // Network sockets and inotify have no transition hook for automatic Java dispatch.
+  private boolean pollOnly(int fd) { return net.sockets.containsKey(fd) || inotify.contains(fd); }
+
   private final class Listener implements Runnable {
     final long owner, callback, data;
     final int fd, ident, mask;
@@ -186,7 +190,7 @@ final class ArmLooper {
       mask = events;
       this.callback = callback;
       this.data = data;
-      queue = queues.get(owner);
+      queue = pollOnly(fd) ? null : queues.get(owner);
       task = queue == null || callback == 0 ? null : Loopers.task(this);
     }
 
@@ -754,8 +758,7 @@ final class ArmLooper {
         if (name.equals("ALooper_removeFd")) return unlisten(a, fd) ? 1 : 0;
         if (!known(fd) || x[4] == 0 && (int) c < 0) return -1;
         if (timers.containsKey(fd) && (x[3] & 1) == 0) return -1;
-        // Only descriptors whose transitions we see here can drive a Java queue.
-        if (queues.containsKey(a) && (x[4] == 0 || net.sockets.containsKey(fd) || inotify.contains(fd))) return -1;
+        if (a == main && (x[4] == 0 || pollOnly(fd))) return -1;
         listen(new Listener(a, fd, (int) c, (int) x[3], x[4], x[5]));
         return 1;
       }

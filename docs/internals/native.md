@@ -219,7 +219,8 @@ the application's global ELF group. Native libraries stay mapped for the VM's li
 `ALooper_prepare`. Pipe, socket-pair, eventfd and timerfd callbacks run on the owning Java
 queue or in `ALooper_pollOnce`. Each registration checks readiness again at dispatch and a
 zero return removes only that registration. Closing or replacing an fd cancels queued work.
-Guest network sockets and inotify still need an explicit native poll.
+Guest network sockets and inotify still need an explicit native poll. On a HandlerThread,
+`ALooper_pollOnce` can deliver them even though its Java queue cannot (`ArmLibcTest`).
 
 `ArmChoreographer` uses the same looper handle. Each frame takes the callbacks due on the
 guest's monotonic clock before calling out, so a callback can post for the next frame. Java
