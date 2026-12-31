@@ -1866,7 +1866,9 @@ partial large write, but a write of at most 4096 bytes needs room for all of it.
 The standalone checks also exercise the media descriptor range, replay and traffic profiles. To verify
 signed instrumentation through an isolated adb server run scripts/art-adb-install.py with the Android SDK.
 The ART app and activity probe starts fresh with --permissions grant to match the reference
-capture. Keep emulator differences separate from the direct engine comparison.
+capture. It clears `APKSIM_ART_FFMPEG` only for the probe subprocess because the stored
+codec answers describe a stock installation. The separate optional codec tests keep their configured
+executable. Keep emulator differences separate from the direct engine comparison.
 Run scripts/art-issues.py separately with --engine apksim
 and --engine art so a regression identifies its engine. scripts/art-check.py also runs ART's
 plugin checks on its own. BrowserProviderTest is portable. APKSIM_TEST_ART_WEBVIEW=1 adds

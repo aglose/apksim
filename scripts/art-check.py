@@ -538,7 +538,11 @@ def device_probe(cmd):
     dp = probe["dp"]
     # Probe the simulated Wi-Fi profile with host traffic disabled.
     # Match the permission state used to record app and activity on the reference device.
-    app = subprocess.run([*cmd, "--headless", "--no-network", "--fresh", "--permissions", "grant", "--timeout", "110", apk], capture_output=True, timeout=130)
+    # The reference differences describe the stock codec list. Exercise optional codecs separately in test_jar.
+    env = os.environ.copy()
+    env.pop("APKSIM_ART_FFMPEG", None)
+    app = subprocess.run([*cmd, "--headless", "--no-network", "--fresh", "--permissions", "grant", "--timeout", "110", apk],
+                         capture_output=True, timeout=130, env=env)
     got = dp.parse(app.stdout.decode("utf-8", "replace"))
     check(b"probe.done=" in app.stdout, ("device-probe did not end", app.returncode, app.stdout[-500:], app.stderr[-1500:]))
     want = {key: value for key, value in dp.read_table(dp.TABLE).items() if key[1] != "test"}

@@ -315,10 +315,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   supports touch regions and clips child surfaces. Arbitrary layer transactions and input
   transfer between processes are unsupported.
 - The [device probe](conformance.md) checks 4,105 answers from the app and activity against
-  an API 37 emulator. On the Mac, 3,731 matched exactly and 374 differed. Modem reporting,
-  Bluetooth capabilities and permission-aware Wi-Fi scans added 40 matches. Static wallpapers and
-  vibration added another 28. Blob storage, contact keys and SDK sandbox queries added 20 more.
-  Lights, voice interaction, web apps and Protected Audience added 22 matches. All expected
+  an API 37 emulator. On the Mac, 3,923 matched exactly and 182 differed. The standalone jar
+  without adjacent native adapters matched 3,905 with 200 differences on the same Mac. Both
+  checks used the built-in codec list with optional FFmpeg disabled. All expected
   getters answered. Another 36 child getters belonged to objects unavailable on the reference
   device and count toward neither matches nor differences. The reasons are in
   `testapks/composeapp/device-probe-art-known.tsv`. This is a separate comparison from
