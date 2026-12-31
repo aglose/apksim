@@ -668,6 +668,10 @@ microphone back; refused without `--mic`. ART's MediaRecorder: `AudioMediaParity
 which still records silence and gives no `mic recording`; an app's other processes (`android:process`), each of which has a
 microphone of its own that no feed reaches; a call for it in the JVM client.
 
+`AudioMediaParityTest` switches to a numbered WAV while a program feeds silence. The first sample after disconnect
+shows how far the WAV advanced underneath the feed. The check reads through the disconnect plus 100 ms. A fixed
+500 ms read missed the switch on a slow runner, reproduced on Linux by delaying the switch by 175 ms.
+
 Without `--mic` (issue 1013): `AudioRecordProbeTest` in the test app records the no-input baseline
 (`FEATURE_MICROPHONE` is false, `GET_DEVICES_INPUTS` is empty, `AudioRecord` falls through to Robolectric's
 `ShadowAudioRecord` where `DEFAULT_SOURCE` returns the requested length without writing the buffer, and unshadowed
