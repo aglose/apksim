@@ -657,6 +657,21 @@ public final class MediaCodecParityTest {
     }
   }
 
+  private static void watchInputs(Vm vm, Object decoder, List<Integer> slots) {
+    Object handler = vm.construct("Landroid/os/Handler;", "(Landroid/os/Looper;)V", vm.framework.loopers.mainLooper());
+    Vm.Obj cb = Guest.callback("Landroid/media/MediaCodec$Callback;", (name, a) -> {
+      if (name.startsWith("onError")) throw new AssertionError("unexpected error during Opus flush");
+      if (name.startsWith("onInputBufferAvailable")) {
+        slots.add((int) a[1]);
+        vm.call(decoder, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", a[1]);
+      } else if (name.startsWith("onOutputBufferAvailable")) {
+        throw new AssertionError("output survived Opus flush");
+      }
+      return null;
+    });
+    vm.call(decoder, "setCallback", "(Landroid/media/MediaCodec$Callback;Landroid/os/Handler;)V", cb, handler);
+  }
+
   private static void opusPipe(Vm vm) throws InterruptedException {
     boolean required = Boolean.getBoolean("apksim.test.requirePipeOpus");
     if (!MacCodecs.supported("audio/opus", false)) {
@@ -706,14 +721,18 @@ public final class MediaCodecParityTest {
 
     // Flush at the session limit must replace the old decoder without asking for a ninth slot.
     var decoders = new ArrayList<Object>();
+    var inputs = new ArrayList<Integer>();
+    var retained = new ArrayList<Integer>();
     try {
       for (int i = 0; i < 8; i++) {
         Object format = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/opus", 48000, 1);
         // Only a seek reads csd-2. A bad preroll buffer fails before the old decoder closes.
-        if (i == 7) vm.call(format, "setByteBuffer", "(Ljava/lang/String;Ljava/nio/ByteBuffer;)V",
+        if (i >= 6) vm.call(format, "setByteBuffer", "(Ljava/lang/String;Ljava/nio/ByteBuffer;)V",
             "csd-2", ByteBuffer.allocate((2 << 20) + 1));
         Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/opus");
         decoders.add(dec);
+        if (i == 1) watchInputs(vm, dec, inputs);
+        if (i == 6) watchInputs(vm, dec, retained);
         vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 0);
         vm.call(dec, "start", "()V");
       }
@@ -740,6 +759,35 @@ public final class MediaCodecParityTest {
       }
       vm.call(dec, "flush", "()V");
       expect(3, feedAndDrain(vm, dec, packets, false).size());
+      vm.call(dec, "flush", "()V"); // Hold the first slot throughout the async checks.
+      while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+      Object async = decoders.get(1);
+      int before = inputs.size();
+      check(before > 0, "no initial Opus input callbacks");
+      vm.call(async, "queueInputBuffer", "(IIIJI)V", inputs.get(0), 0, 0, 0L, 4);
+      try (var busy = occupyDrainedSlot()) {
+        fails(IllegalStateException.class, () -> vm.call(async, "flush", "()V"));
+        fails(IllegalStateException.class, () -> vm.call(async, "start", "()V"));
+        while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+        expect(before, inputs.size());
+      }
+      vm.call(async, "flush", "()V");
+      while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+      expect(before, inputs.size());
+      vm.call(async, "start", "()V");
+      while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+      expect(2 * before, inputs.size());
+
+      // A pre-close failure must preserve issued slots and resume the suspended pump.
+      Object active = decoders.get(6);
+      int issued = retained.size();
+      check(issued > 1, "expected two live input slots");
+      vm.call(active, "queueInputBuffer", "(IIIJI)V", retained.get(0), 0, 0, 0L, 0);
+      fails(IllegalArgumentException.class, () -> vm.call(active, "flush", "()V"));
+      vm.call(active, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", retained.get(1));
+      while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+      expect(issued + 1, retained.size());
+      expect(retained.get(0), retained.get(issued));
       Object usable = decoders.get(7);
       fails(IllegalArgumentException.class, () -> vm.call(usable, "flush", "()V"));
       expect(7, feedAndDrain(vm, usable, packets, false).size());

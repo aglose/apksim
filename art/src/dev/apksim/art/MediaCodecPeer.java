@@ -132,22 +132,26 @@ final class MediaCodecPeer {
         return (a[0] instanceof Vm.Obj o && o.data instanceof GuestSurface gs && gs.isPersistent() && gs.valid()) ? 1 : 0;
       Vm.Obj self = (Vm.Obj) a[0];
       MediaCodecPeer peer = (MediaCodecPeer) self.data;
-      switch (key.substring(0, key.indexOf('('))) {
+      String method = key.substring(0, key.indexOf('('));
+      MacCodecs current = peer == null ? null : peer.session;
+      if (current == null && !method.equals("open") && !method.equals("dispose") && !method.equals("hasSession"))
+        throw new IllegalStateException("Codec session unavailable");
+      switch (method) {
         case "open" -> {
           if (peer == null) peer = new MediaCodecPeer(vm, a[1]);
           peer.open((String) Interpreter.identity(a[2]), (int) a[3] != 0, (int) a[4], self.data != null);
           self.data = peer;
         }
         case "dispose" -> { if (peer != null) peer.close(); self.data = null; }
-        case "hasSession" -> { return peer != null && peer.session != null ? 1 : 0; }
-        case "room" -> { return peer.session.room() ? 1 : 0; }
-        case "submit" -> peer.session.queue((byte[]) a[1], (long) a[2], (int) a[4]);
-        case "parameters" -> peer.session.parameters((int) a[1] != 0, (int) a[2]);
-        case "config" -> { return peer.session.config((int) a[1]); }
-        case "sampleRate" -> { return peer.session.rate; }
-        case "channelCount" -> { return peer.session.channels; }
+        case "hasSession" -> { return current != null ? 1 : 0; }
+        case "room" -> { return current.room() ? 1 : 0; }
+        case "submit" -> current.queue((byte[]) a[1], (long) a[2], (int) a[4]);
+        case "parameters" -> current.parameters((int) a[1] != 0, (int) a[2]);
+        case "config" -> { return current.config((int) a[1]); }
+        case "sampleRate" -> { return current.rate; }
+        case "channelCount" -> { return current.channels; }
         case "receive" -> {
-          var packet = peer.session.poll((long) a[2]);
+          var packet = current.poll((long) a[2]);
           if (packet == null) return null;
           long[] info = (long[]) a[1];
           info[0] = packet.time();

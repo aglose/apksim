@@ -44,7 +44,10 @@ processes. One packet goes into each Ogg page. The decoder reads the correspondi
 SILK and CELT and flushing one of eight live decoders. A flush can release the old pipe and
 then lose its slot to another decoder. In that case the kit cancels callbacks, revokes buffers
 and rejects further buffer operations until a successful flush or reconfiguration. Validation
-errors before closing the old pipe leave the decoder usable. The regression covers both failures.
+errors before closing the old pipe leave the decoder usable. The callback pump and flush share a lock
+while reserving buffers or replacing the session. Guest callbacks run outside the lock, and an old
+callback cannot clear a newer generation's pending work. The regression covers both failure paths,
+including retry followed by asynchronous restart and preserving issued slots on validation failure.
 
 ART MediaPlayer presents local video to a Surface on a Handler, using the extractor's presentation
 index and batches of at most eight frames scaled to fit within 640 by 640. VideoView uses this player.

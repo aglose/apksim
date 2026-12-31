@@ -71,8 +71,10 @@ public final class MediaCodec {
   private final MediaCodecInfo info;
   private final String codecName, mimeType;
   private final boolean encoder, nativeCodec;
-  private int state, width, height, colorFormat, inputBufSize;
-  private boolean usesInputSurface, detachedSurface, asyncFlushed;
+  private volatile int state;
+  private int width, height, colorFormat, inputBufSize;
+  private boolean usesInputSurface, detachedSurface;
+  private volatile boolean asyncFlushed;
   private MediaFormat inputFormat, outputFormat;
   private Surface surface, inputSurf;
   private final ByteBuffer[] inputBuffers = new ByteBuffer[INPUT_COUNT];
@@ -98,7 +100,7 @@ public final class MediaCodec {
   private final ArrayDeque<OutputFrame> pending = new ArrayDeque<>();
   private final java.util.ArrayList<byte[]> queuedConfigs = new java.util.ArrayList<>();
   private OutputFrame end;
-  private int generation;
+  private volatile int generation;
   private final long[] timestamps = new long[512];
   private int samples;
   private ByteArrayOutputStream group;
@@ -380,12 +382,16 @@ public final class MediaCodec {
   }
 
   public void start() {
-    if (state == EXECUTING && asyncFlushed) {
-      asyncFlushed = false;
+    boolean restart;
+    synchronized (pumpLock) {
+      restart = state == EXECUTING && asyncFlushed;
+      if (restart) asyncFlushed = false;
+      else requireState(CONFIGURED);
+    }
+    if (restart) {
       schedulePump();
       return;
     }
-    requireState(CONFIGURED);
     state = EXECUTING;
     asyncFlushed = false;
     formatChanged = true;
@@ -401,42 +407,55 @@ public final class MediaCodec {
   }
 
   private void clearBuffers() {
-    generation++;
-    pending.clear();
-    for (int i = 0; i < INPUT_COUNT; i++) owned[i] = false;
-    for (int i = 0; i < OUTPUT_COUNT; i++) leased[i] = null;
-    eos = false;
     synchronized (pumpLock) {
+      generation++;
+      pending.clear();
+      for (int i = 0; i < INPUT_COUNT; i++) owned[i] = false;
+      for (int i = 0; i < OUTPUT_COUNT; i++) leased[i] = null;
+      eos = false;
       pumpScheduled = false;
       pumpAgain = false;
     }
   }
 
   public void flush() {
-    if (state != FLUSH_FAILED) requireState(EXECUTING);
-    if (nativeCodec) {
-      try {
-        open(inputFormat, mimeType, encoder, colorFormat);
-      } catch (RuntimeException failed) {
-        // Some backends must retire the old decoder before opening its replacement.
-        // Keep the configuration for another flush, but never lend buffers to a dead session.
-        if (!hasSession()) {
-          state = FLUSH_FAILED;
-          clearBuffers();
+    boolean resume = false;
+    try {
+      // Serialize replacement with the pump's nonblocking reads and buffer reservations.
+      // The pump releases this lock before calling the app, which can itself flush or restart.
+      synchronized (pumpLock) {
+        if (state != FLUSH_FAILED) requireState(EXECUTING);
+        boolean paused = asyncFlushed;
+        asyncFlushed = callback != null;
+        if (nativeCodec) {
+          try {
+            open(inputFormat, mimeType, encoder, colorFormat);
+          } catch (RuntimeException failed) {
+            if (hasSession()) {
+              // Validation failed before the old session closed. Keep its leases and callbacks.
+              asyncFlushed = paused;
+              resume = !paused;
+            } else {
+              // Keep the configuration for a retry, but never lend buffers to a dead session.
+              state = FLUSH_FAILED;
+              clearBuffers();
+            }
+            throw failed;
+          }
         }
-        throw failed;
+        state = EXECUTING;
+        clearBuffers();
+        if (nativeCodec) {
+          for (int i = 0; i < queuedConfigs.size(); i++) submit(queuedConfigs.get(i), 0L, BUFFER_FLAG_CODEC_CONFIG);
+        } else {
+          end = null;
+          groups.clear();
+          group = null;
+          samples = 0;
+        }
       }
-    }
-    state = EXECUTING;
-    asyncFlushed = callback != null; // Both backends wait for start() before returning input slots.
-    clearBuffers();
-    if (nativeCodec) {
-      for (int i = 0; i < queuedConfigs.size(); i++) submit(queuedConfigs.get(i), 0L, BUFFER_FLAG_CODEC_CONFIG);
-    } else {
-      end = null;
-      groups.clear();
-      group = null;
-      samples = 0;
+    } finally {
+      if (resume) schedulePump();
     }
   }
 
@@ -752,59 +771,76 @@ public final class MediaCodec {
     else task.run();
   }
 
+  private boolean pumping(int turn, Callback cb) {
+    // A reservation made just before a failed flush still belongs to this callback.
+    synchronized (pumpLock) {
+      return turn == generation && state == EXECUTING && !asyncFlushed && callback == cb;
+    }
+  }
+
   private void pump(int turn, Callback cb) {
     try {
-      if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
-      while (nativeCodec && pending.size() < OUTPUT_COUNT) {
-        int before = pending.size();
-        pullNative(0L);
-        if (pending.size() == before) break;
-      }
-      if (!nativeCodec && pending.isEmpty()) {
-        if (!groups.isEmpty()) {
-          Group first = groups.element();
-          first.read();
-          if (first.next == first.times.length) groups.remove();
+      MediaFormat changed = null;
+      synchronized (pumpLock) {
+        if (!pumping(turn, cb)) return;
+        while (nativeCodec && pending.size() < OUTPUT_COUNT) {
+          int before = pending.size();
+          pullNative(0L);
+          if (pending.size() == before) break;
         }
-        if (pending.isEmpty() && end != null) { pending.add(end); end = null; }
+        if (!nativeCodec && pending.isEmpty()) {
+          if (!groups.isEmpty()) {
+            Group first = groups.element();
+            first.read();
+            if (first.next == first.times.length) groups.remove();
+          }
+          if (pending.isEmpty() && end != null) { pending.add(end); end = null; }
+        }
+        if (formatChanged && formatReady()) {
+          syncOutputFormat();
+          formatChanged = false;
+          changed = getOutputFormat();
+        }
       }
-      if (formatChanged && formatReady()) {
-        syncOutputFormat();
-        formatChanged = false;
-        cb.onOutputFormatChanged(this, getOutputFormat());
-        if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
-      }
-      for (int i = 0; i < OUTPUT_COUNT && !pending.isEmpty(); i++) {
-        if (leased[i] != null) continue;
-        OutputFrame frame = leased[i] = pending.remove();
-        BufferInfo outInfo = new BufferInfo();
-        int outSize = frame.bytes != null ? frame.bytes.length : (frame.pixels != null ? 1 : 0);
-        outInfo.set(0, outSize, frame.ptsUs, frame.flags);
+      if (changed != null && pumping(turn, cb)) cb.onOutputFormatChanged(this, changed);
+      for (int i = 0; i < OUTPUT_COUNT; i++) {
+        BufferInfo outInfo;
+        synchronized (pumpLock) {
+          if (!pumping(turn, cb)) return;
+          if (pending.isEmpty()) break;
+          if (leased[i] != null) continue;
+          OutputFrame frame = leased[i] = pending.remove();
+          outInfo = new BufferInfo();
+          int outSize = frame.bytes != null ? frame.bytes.length : (frame.pixels != null ? 1 : 0);
+          outInfo.set(0, outSize, frame.ptsUs, frame.flags);
+        }
+        if (!pumping(turn, cb)) return;
         cb.onOutputBufferAvailable(this, i, outInfo);
-        if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
       }
-      for (int i = 0; i < INPUT_COUNT && hasInputRoom(); i++) {
-        if (owned[i]) continue;
-        owned[i] = true;
-        if (inputBuffers[i] != null) inputBuffers[i].clear();
+      for (int i = 0; i < INPUT_COUNT; i++) {
+        synchronized (pumpLock) {
+          if (!pumping(turn, cb) || !hasInputRoom()) return;
+          if (owned[i]) continue;
+          owned[i] = true;
+          if (inputBuffers[i] != null) inputBuffers[i].clear();
+        }
+        if (!pumping(turn, cb)) return;
         cb.onInputBufferAvailable(this, i);
-        if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
       }
     } catch (RuntimeException e) {
-      if (turn == generation && state == EXECUTING && callback == cb) {
+      if (pumping(turn, cb)) {
         cb.onError(this, e instanceof CodecException ? (CodecException) e : new CodecException(-1, 0, e.getMessage()));
       }
     } finally {
       boolean again = false;
       Handler h = null;
       synchronized (pumpLock) {
-        if (pumpAgain && turn == generation && state == EXECUTING && !asyncFlushed && callback == cb) {
+        // An old callback may return after a new start has already posted its own pump.
+        if (turn == generation) {
+          again = pumpAgain && pumping(turn, cb);
           pumpAgain = false;
-          again = true;
+          pumpScheduled = again;
           h = callbackHandler;
-        } else {
-          pumpAgain = false;
-          pumpScheduled = false;
         }
       }
       if (again) postPump(turn, cb, h);
