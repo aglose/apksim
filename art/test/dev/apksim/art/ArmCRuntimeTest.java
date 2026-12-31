@@ -356,8 +356,17 @@ final class ArmCRuntimeTest {
     check(0, call("popen", "echo " + "x".repeat(4096), "r"));
     check(7, mem.read(cpu.tls + 96, 4));
 
-    check(1, call("hcreate", 3));
+    check(1, call("hcreate", 1));
     long key = text("key"), entry = call("hsearch", key, out, 1);
+    long[] added = new long[128];
+    for (int i = 0; i < added.length; i++) {
+      added[i] = call("hsearch", "key" + i, i + 1, 1);
+      if (added[i] == 0) throw new AssertionError("hsearch stopped at " + (i + 1) + " entries");
+    }
+    for (int i = 0; i < added.length; i++) {
+      check(added[i], call("hsearch", "key" + i, 0, 0));
+      check(i + 1, mem.read(added[i] + 8, 8));
+    }
     check(entry, call("hsearch", "key", 0, 1));
     check(entry, call("hsearch", "key", 0, 0));
     check(key, mem.read(entry, 8));
@@ -365,8 +374,10 @@ final class ArmCRuntimeTest {
     check(0, call("hsearch", "missing", 0, 0));
     call("hdestroy");
     check("key", mem.string(key, 4));
-    check(1, call("hcreate", 3));
+    check(1, call("hcreate", 1));
     check(0, call("hsearch", key, 0, 0));
+    check(0, call("hsearch", "key127", 0, 0));
+    check(out, mem.read(call("hsearch", key, out, 1) + 8, 8));
     call("hdestroy");
     long group = call("getgrgid", 10000), members = mem.read(group + 24, 8);
     check("u0_a0", mem.string(mem.read(group, 8), 64));

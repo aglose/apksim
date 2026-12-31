@@ -587,6 +587,31 @@ final class ArmLibcTest {
     check(Double.doubleToRawLongBits(-0.0), cpu.v[0]);
   }
 
+  /** Moving a private, read-only file view keeps the offset, file identity and access in /proc. */
+  private void movedFileMapping() {
+    long path = text(rt.vm.storage.tempDir() + "/mapped");
+    long fd = call("open", path, 0x242, 0600);
+    check(0, call("ftruncate", fd, 12288));
+    long base = call("mmap", 0, 4096, 1, 2, fd, 4096);
+    check(1L << 32, base);
+    check(0, call("close", fd));
+    long next = call("mmap", base + 4096, 4096, 0, 0x22, -1, 0);
+    check(base + 4096, next);
+    String original = mapping(base);
+    if (!original.startsWith("r--p 00001000 ") || !original.endsWith("/mapped")) throw new AssertionError(original);
+    long moved = call("mremap", base, 4096, 8192, 1);
+    if (moved < 0 || moved == base || !mapping(moved).equals(original)) throw new AssertionError("remap at " + moved);
+    check(ArmMemory.READ, mem.access(moved + 4096));
+    check(0, call("munmap", moved, 8192));
+    check(0, call("munmap", next, 4096));
+  }
+
+  private String mapping(long base) {
+    String prefix = String.format(java.util.Locale.ROOT, "%012x-", base);
+    String line = ArtProc.maps(rt.vm, false).lines().filter(l -> l.startsWith(prefix)).findFirst().orElseThrow();
+    return line.substring(line.indexOf(' ') + 1);
+  }
+
   /** Every kind of descriptor gets the lowest free number, and dup2 works on all of them. */
   private void numbers() {
     long ends = mem.allocate(8), set = mem.allocate(16), path = text(rt.vm.storage.tempDir() + "/numbers");
@@ -938,6 +963,7 @@ final class ArmLibcTest {
     check(0, call("close", writer));
     check(0, call("close", poll));
 
+    movedFileMapping();
     // Dart reserves nearly 8 GiB to find a 4 GiB aligned region for compressed pointers.
     int idle = mem.used();
     long block = call("mmap", 0, 4096, 3, 0x22, -1, 0);
@@ -953,6 +979,14 @@ final class ArmLibcTest {
     long region = call("mmap", 0, 0x1fffff000L, 0, 0x4022, -1, 0);
     check(1L << 32, region);
     check(idle, mem.used());
+    // Reserving virtual address space must not turn it into resident pages in smaps.
+    String smaps = ArtProc.maps(rt.vm, true);
+    int row = smaps.indexOf("000100000000-0002fffff000 ---p ");
+    if (row < 0) throw new AssertionError("missing reservation: " + smaps);
+    String[] metrics = smaps.substring(row).split("\n", 6);
+    long[] expectedKb = {0x1fffff000L / 1024, 0, 0, 0};
+    for (int i = 0; i < expectedKb.length; i++)
+      check(expectedKb[i], Long.parseLong(metrics[i + 1].split("\\s+")[1]));
     check(0, call("munmap", region + (1L << 32), 0xfffff000L));
     check(region, call("mmap", region, 4096, 3, 0x32, -1, 0));
     check(idle + 4096, mem.used());

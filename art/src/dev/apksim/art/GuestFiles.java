@@ -177,6 +177,12 @@ final class GuestFiles {
   static final class Node {
     byte[] bytes;
     java.nio.channels.FileChannel spill; // replaces bytes for a large file
+    // Only GuestFiles adds a pin, under its storage lock. Unmapping must not take that
+    // lock while holding ArmMaps (a guest read of /proc/self/maps takes them in reverse).
+    private volatile int pins;
+    synchronized void pin() { pins++; }
+    synchronized void unpin() { pins--; }
+
     int size, handles, reserved; // fallocate(KEEP_SIZE) can reserve guest space beyond EOF
     int allocated() { return Math.max(size, reserved); }
     final List<GuestChannel.Lock> locks = new ArrayList<>();
@@ -203,6 +209,10 @@ final class GuestFiles {
     /** A failed temporary file is the host's problem, but the app sees it as its own full disk. */
     void grow(int capacity) throws IOException {
       if (spill != null) return;
+      if (pins != 0) {
+        if (capacity <= bytes.length) return;
+        throw new IOException("Cannot replace a mapped file's storage");
+      }
       if (capacity > SPILL) {
         java.nio.file.Path temp = java.nio.file.Files.createTempFile("apksim-art-", ".data");
         spill = java.nio.channels.FileChannel.open(temp, java.nio.file.StandardOpenOption.READ,
@@ -228,6 +238,7 @@ final class GuestFiles {
     }
 
     void truncate(int length) throws IOException {
+      if (length < size && pins != 0) throw new IOException("Cannot shrink a mapped file");
       if (spill != null) {
         if (length < size) spill.truncate(length);
       } else if (length == 0) bytes = EMPTY;
@@ -656,7 +667,7 @@ final class GuestFiles {
     Node n = node(path);
     if (n == null && (!create || !make(path, false, false))) return null;
     n = tree.get(path);
-    if (n.folder() || n.fixed) return null;
+    if (n.folder() || n.fixed || n.pins != 0) return null;
     if (n.host != null) return n.host;
     try {
       java.nio.file.Path host = vm.framework.database.file(vm.processes);
@@ -1380,20 +1391,34 @@ final class GuestFiles {
     return write ? cursor.output : cursor.input;
   }
 
-  // A shared mapping aliases a private guest file, never a host file descriptor. Only
-  // full-file, writable mappings are supported. A later resize can replace the backing.
+  // A translated mapping owns a pin even after close(fd). Reserve the usual doubling
+  // space for a small file's next extension before publishing any array to the guest.
+  synchronized Node pin(Obj file, int size) {
+    Node n = backing(file, size, true);
+    if (n != null) n.pin();
+    return n;
+  }
+
+  // The host bridge requires an array of exactly the requested length.
   synchronized byte[] sharedBytes(Obj file, int size) {
+    Node n = backing(file, size, false);
+    return n == null ? null : n.bytes;
+  }
+
+  private Node backing(Obj file, int size, boolean translated) {
     if (file == null || !(file.data instanceof Cursor c) || !c.write || c.node == null || c.remote != 0
         || size <= 0 || size != c.node.size || c.node.host != null) return null;
     Node n = c.node;
-    if (n.spill != null || n.bytes.length != size) {
-      byte[] all = new byte[size];
+    if (n.pins != 0) return translated ? n : null;
+    int capacity = translated && size < SPILL ? Math.min(SPILL, 2 * size) : size;
+    if (n.spill != null || n.bytes.length != capacity) {
+      byte[] all = new byte[capacity];
       try { n.read(0, all, 0, size); } catch (IOException e) { return null; }
       if (n.spill != null) try { n.spill.close(); } catch (IOException ignored) {} // now in memory
       n.spill = null;
       n.bytes = all;
     }
-    return n.bytes;
+    return n;
   }
 
   /** F_SETFL changes the status of the open file, including all its duplicates. */

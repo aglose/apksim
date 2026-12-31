@@ -249,10 +249,81 @@ final class ArmSignalsTest {
     check(0, state.signalMask);
   }
 
+  private void ignoredSignals() {
+    long set = mem.allocate(8), timeout = mem.allocate(16);
+    mem.fill(timeout, 16, 0);
+    mem.write(set, 8, 1L << 22); // SIGURG stays blocked until explicitly taken
+    check(0, call("pthread_sigmask", 0, set, 0));
+    check(0, call("signal", GO, 1)); // SIG_IGN
+    rt.signals.enter(state); // keep delivery on this thread
+    try {
+      check(0, call("pthread_sigqueue", state.threadId, 17, 0)); // SIGCHLD, ignored by default
+      check(0, call("pthread_sigqueue", state.threadId, GO, 0));
+      check(0, call("raise", 23));
+      mem.write(set, 8, 1L << 13); // wait for SIGALRM
+      check(-1, call("sigtimedwait", set, 0, timeout));
+      check(11, mem.read(call("__errno"), 4)); // EAGAIN, not EINTR
+      check(1L << 22, state.inbox.pending);
+      mem.write(set, 8, 1L << 22);
+      check(23, call("sigtimedwait", set, 0, timeout));
+      check(0, call("pthread_sigmask", 1, set, 0));
+
+      // With a handler the same signal interrupts the wait, then gets delivered on return to guest code.
+      put(0xd65f03c0); // ret
+      long handler = function();
+      check(1, call("signal", GO, handler));
+      check(0, call("pthread_sigqueue", state.threadId, GO, 0));
+      check(-1, call("sigtimedwait", set, 0, timeout));
+      check(4, mem.read(call("__errno"), 4));
+      check(1L << GO - 1, state.inbox.pending);
+      cpu.state = state;
+      cpu.x[31] = state.stackTop();
+      rt.signals.here(cpu, 0);
+      check(0, state.inbox.pending);
+      check(handler, call("signal", GO, 0));
+    } finally { rt.signals.leave(state); }
+  }
+
+  private void queueLimit() {
+    long thread = mem.allocate(8), gate = semaphore(), set = mem.allocate(8), info = mem.allocate(128);
+    mem.write(set, 8, 1L << 63);
+    check(0, call("pthread_sigmask", 0, set, 0));
+    put(0xa9bf7bfd);
+    library("sem_wait"); // x0 is the argument of the new pthread
+    put(0xa8c17bfd, 0xd65f03c0);
+    long wait = function();
+    // All threads share the quota. A second full queue must fit after the first thread exits.
+    for (int round = 0; round < 2; round++) {
+      check(0, call("pthread_create", thread, 0, wait, gate));
+      long child = mem.read(thread, 8);
+      try {
+        for (int n = 0; n < 8192; n++) check(0, call("pthread_sigqueue", child, 64, n));
+        check(11, call("pthread_sigqueue", state.threadId, 64, 0));
+      } finally {
+        check(0, call("sem_post", gate));
+        check(0, call("pthread_join", child, 0));
+      }
+    }
+    check(0, call("sem_destroy", gate));
+    long timeout = mem.allocate(16);
+    mem.fill(timeout, 16, 0);
+    mem.fill(info, 128, 0);
+    mem.write(info + 8, 4, -1); // SI_QUEUE
+    mem.write(info + 24, 8, 0x123456789abcdefL);
+    check(0, call("syscall", 240, call("getpid"), state.tid, 64, info)); // rt_tgsigqueueinfo
+    mem.fill(info, 128, 0);
+    check(64, call("syscall", 137, set, info, timeout, 8));
+    check(-1, (int) mem.read(info + 8, 4));
+    check(0x123456789abcdefL, mem.read(info + 24, 8));
+    check(0, call("pthread_sigmask", 1, set, 0));
+  }
+
   private void run() {
     alternateStack();
     if (rt.host == null) {
       blockedSignals();
+      ignoredSignals();
+      queueLimit();
       notifications();
     }
     faults();

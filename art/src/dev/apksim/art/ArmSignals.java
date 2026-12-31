@@ -185,7 +185,7 @@ final class ArmSignals {
             }
             return signal;
           }
-          if (ready(state, state.signalMask) != 0) return -4; // EINTR, delivered on return to guest code
+          if (interrupting(state, state.signalMask)) return -4; // EINTR, delivered on return to guest code
           long left = timeout == 0 ? Long.MAX_VALUE : deadline - System.nanoTime();
           if (left <= 0) return -11;
           pause(box, left);
@@ -195,6 +195,21 @@ final class ArmSignals {
   }
 
   private static long ready(ArmRuntime.State s, long mask) { return s.inbox.pending & ~mask; }
+
+  static boolean ignored(int signal, long handler) {
+    return handler == 1 || handler == 0 && (signal == 17 || signal == 18 || signal == 23 || signal == 28);
+  }
+
+  /** With the inbox locked, discard ignored signals outside the wait set that would otherwise interrupt the wait. */
+  private boolean interrupting(ArmRuntime.State state, long mask) {
+    for (long ready; (ready = ready(state, mask)) != 0; ) {
+      int signal = Long.numberOfTrailingZeros(ready) + 1;
+      long handler = ByteBuffer.wrap(rt.libc.registered(signal)).order(ByteOrder.LITTLE_ENDIAN).getLong(8);
+      if (!ignored(signal, handler)) return true;
+      take(state.inbox, signal);
+    }
+    return false;
+  }
 
   private void kick(ArmRuntime.State target) {
     Inbox box = target.inbox;
@@ -267,7 +282,7 @@ final class ArmSignals {
     ByteBuffer action = ByteBuffer.wrap(rt.libc.registered(signal)).order(ByteOrder.LITTLE_ENDIAN);
     int flags = action.getInt(0);
     long handler = action.getLong(8);
-    if (handler == 1 || handler == 0 && (signal == 17 || signal == 18 || signal == 23 || signal == 28)) return pc;
+    if (ignored(signal, handler)) return pc;
     if (handler == 0) throw new IllegalStateException("ARM64 signal " + signal + " to a thread without a handler for it");
     ArmMemory mem = rt.mem;
     boolean own = (flags & 0x08000000) != 0 && target.signalStack[0] != 0 && target.signalStack[1] != 2; // SA_ONSTACK
@@ -325,7 +340,7 @@ final class ArmSignals {
     Inbox box = state.inbox;
     synchronized (box) {
       box.waiting++;
-      try { while (ready(state, mask) == 0) pause(box); }
+      try { while (!interrupting(state, mask)) pause(box); }
       finally { box.waiting--; }
     }
     long before = state.signalMask;

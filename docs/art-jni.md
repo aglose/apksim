@@ -141,7 +141,9 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   simulator log. Raw calls to change user and group IDs only accept the guest's own identity
   or the leave-unchanged value where allowed.
   Guest `/proc/self/maps` includes anonymous and file mappings. A library can copy between its
-  own accessible guest buffers. These operations do not read any other process.
+  own accessible guest buffers. These operations do not read any other process. Fixed shared
+  writable file views need 64 KiB alignment and must be replaced or unmapped as a whole. While
+  such views are live, shrinking the file or growing it beyond its backing capacity fails.
   Read-only `popen` accepts the same limited guest commands as `Runtime.exec`. A command can
   take up to 4 KiB and its output up to 64 KiB. There is no host shell or child process.
   Native and Java workers share the [512-thread limit](art.md).

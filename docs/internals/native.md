@@ -41,19 +41,26 @@ needs separate work. Bionic's fortified `sendto` puts the buffer size before the
 `ArmSignals` starts Java threads with SIGQUIT, SIGUSR1 and SIGPIPE blocked. Pthreads inherit
 their creator's mask. The first standard signal keeps its siginfo. Thread-directed real-time
 signals queue per number. Synchronous waits consume the selected events without running their
-handlers. An exit releases undelivered entries from the guest's quota. No host signal mask changes.
+handlers. An ignored signal outside the wait set does not interrupt the wait. An exit releases
+undelivered entries from the guest's 8,192-event quota. No host signal mask changes.
 `ArmSignalsTest` checks inheritance, coalescing, timeouts and delivery order.
 
 `ArmStreams.popen` uses the same in-memory `GuestProgram` parser as the Java process API. Only
 `r` and `re` are accepted. The writer is closed before returning the read pipe. `pclose` returns
 the saved wait status. `ArmPosix` keeps the C search table and group record in guest memory.
+A half-full table adds a larger block so `hsearch` entry pointers remain valid until `hdestroy`.
 `ArmCRuntimeTest` covers the stream, close-on-exec, command refusal and table lifetime.
 
 `ArmSystemFiles` delegates maps and smaps to `ArtProc`, which combines the ELF ranges with
 `ArmMaps` reservations. Snapshots include guest protections, file offsets and inodes. Shared
 writable file views occupy whole 64 KiB table entries. A fixed replacement needs an aligned base
 and exclusive space through its final entry. Only a whole view can be replaced or unmapped.
-`ArmElfTest` exercises the unused tail and an adjacent reservation. The interpreter implements
+`GuestFiles` pins the backing array while any translated view is live. Below 1 MiB the first view
+reserves up to twice the current file size, capped at 1 MiB. Shrinking or outgrowing that backing
+fails until the last unmap. `ArmElfTest` checks growth from 32 to 64 KiB, file reads after writes
+through both views, the unused tail and an adjacent reservation. In smaps an inaccessible reservation
+has its virtual size and zero estimated resident pages.
+`ArmLibcTest` checks a large reservation and a moved read-only mapping. The interpreter implements
 `process_vm_readv` and `process_vm_writev` only between buffers in its own guest arrays. A fault
 after an accessible page returns the number of bytes copied. The host execution path has no new
 memory access. `ArmCRuntimeTest` covers inaccessible pages, directions and foreign IDs.

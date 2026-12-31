@@ -120,7 +120,11 @@ public final class ArmElfTest {
     int page = 4096;
     byte[] a = new byte[2 * page], b = new byte[2 * page];
     GuestFiles.Entry file = new GuestFiles.Entry(123, "/data/guest", a.length, 0, a.length);
-    long at = maps.share(0, page, 3, 1, file, page, a);
+    GuestFiles.Node left = new GuestFiles.Node(false), right = new GuestFiles.Node(false);
+    left.bytes = a;
+    right.bytes = b;
+    left.pin();
+    long at = maps.share(0, page, 3, 1, file, page, left);
     eq(ArmMemory.ANONYMOUS, at);
     mem.write(at, 1, 42);
     eq(42, a[page]);
@@ -129,7 +133,8 @@ public final class ArmElfTest {
         || maps.release(at + page, page)) throw new AssertionError();
     fault(() -> mem.read(at + page, 1));
     eq(-1, maps.map(at + page, page, 3, 18, null, 0));
-    eq(at, maps.share(at, page, 3, 17, file, 0, b));
+    right.pin();
+    eq(at, maps.share(at, page, 3, 17, file, 0, right));
     mem.write(at, 1, 7);
     eq(7, b[0]);
     eq(42, a[page]);
@@ -137,10 +142,62 @@ public final class ArmElfTest {
     eq(at, maps.map(at, page, 3, 18, null, 0));
     eq(at + page, maps.map(at + page, page, 3, 18, null, 0));
     mem.write(at + page, 1, 99);
-    eq(-1, maps.share(at, page, 3, 17, file, 0, a));
+    left.pin();
+    eq(-1, maps.share(at, page, 3, 17, file, 0, left));
+    left.unpin();
     eq(99, mem.read(at + page, 1));
     if (!maps.release(at, 2 * page) || !maps.snapshot().isEmpty()) throw new AssertionError();
     eq(0, mem.used());
+  }
+
+  /** A file grown and mapped in 32 KiB regions, as for a SQLite shared memory index. */
+  private static void growingViews() throws Exception {
+    Vm vm = new Vm(List.of(), "fixture");
+    try {
+      vm.natives.enable(Path.of("testapks/arm64-fixture/arm64-fixture.apk"), GuestNatives.Mode.INTERPRET);
+      ArmRuntime rt = vm.natives.armRuntime();
+      ArmMemory mem = rt.mem;
+      int size = 32768;
+      long buf = mem.allocate(128);
+      mem.put(buf, "/data/user/0/fixture/index-shm\0".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      long fd = rt.function(rt.resolve("open"), buf, 66, 0600);
+      if (fd < 0) throw new AssertionError();
+      long resize = rt.resolve("ftruncate"), map = rt.resolve("mmap"), unmap = rt.resolve("munmap");
+      eq(0, rt.function(resize, fd, size));
+      long first = rt.function(map, 0, size, 3, 1, fd, 0);
+      eq(0, rt.function(resize, fd, size * 2));
+      long second = rt.function(map, 0, size, 3, 1, fd, size);
+      mem.write(first, 1, 42);
+      mem.write(second, 1, 77);
+      eq(1, rt.function(rt.resolve("pread"), fd, buf, 1, 0));
+      eq(42, mem.read(buf, 1));
+      eq(1, rt.function(rt.resolve("pread"), fd, buf, 1, size));
+      eq(77, mem.read(buf, 1));
+      eq(1, rt.function(rt.resolve("pwrite"), fd, buf, 1, 0));
+      eq(77, mem.read(first, 1));
+      // Neither a failed map nor a fixed replacement may leak a reference to the backing.
+      eq(-1, rt.function(map, 0, size, 3, 1, fd, 2 * size));
+      eq(-1, rt.function(map, first + 4096, size, 3, 17, fd, 0));
+      eq(first, rt.function(map, first, size, 3, 17, fd, 0));
+      eq(-1, rt.function(resize, fd, 0));
+      eq(-1, rt.function(unmap, first, 4096));
+      eq(0, rt.function(unmap, first, size));
+      eq(0, rt.function(rt.resolve("close"), fd));
+      mem.put(buf, "/data/user/0/fixture/index-shm\0".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      eq(-1, rt.function(rt.resolve("open"), buf, 514, 0600)); // O_TRUNC would detach the live view
+      fd = rt.function(rt.resolve("open"), buf, 2, 0600);
+      eq(-1, rt.function(resize, fd, 2 << 20));
+      eq(77, mem.read(second, 1));
+      eq(0, rt.function(unmap, second, size));
+      eq(0, rt.function(resize, fd, 2 << 20));
+      eq(1, rt.function(rt.resolve("pread"), fd, buf, 1, 0));
+      eq(77, mem.read(buf, 1));
+      eq(0, rt.function(resize, fd, 0));
+      eq(0, rt.function(rt.resolve("close"), fd));
+      mem.free(buf);
+    } finally {
+      vm.threads.close();
+    }
   }
 
   private static void bss() {
@@ -422,6 +479,7 @@ public final class ArmElfTest {
   public static void main(String[] args) throws Exception {
     memory();
     mappings();
+    growingViews();
     bss();
     trim();
     constructor();

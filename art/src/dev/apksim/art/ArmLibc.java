@@ -454,10 +454,16 @@ final class ArmLibc {
       if ((flags & 3) == 1 && (prot & 2) != 0) {
         // Alias the guest file itself, including when the requested view starts part way in.
         if (mem.host == null && entry != null && entry.size() <= GuestFiles.LIMIT) {
-          byte[] data = rt.vm.storage.sharedBytes(file, (int) entry.size());
-          if (data == null) return fail(cpu, 22);
-          result = maps.share(a, b, prot, flags, entry, x[5], data);
-          return result < 0 ? fail(cpu, 22) : result;
+          if (b <= 0 || x[5] < 0 || (x[5] & 4095) != 0 || b > entry.size() - x[5]
+              || entry.size() > ArmMemory.LIMIT) return fail(cpu, 22);
+          GuestFiles.Node backing = rt.vm.storage.pin(file, (int) entry.size());
+          if (backing == null) return fail(cpu, 22);
+          try {
+            result = maps.share(a, b, prot, flags, entry, x[5], backing);
+            return result < 0 ? fail(cpu, 22) : result;
+          } finally {
+            if (result < 0) backing.unpin();
+          }
         }
         byte[] bytes = file != null && a == 0 && x[5] == 0 && b > 0 && b <= GuestFiles.LIMIT ? rt.vm.storage.sharedBytes(file, (int) b) : null;
         if (bytes != null) {
@@ -502,7 +508,7 @@ final class ArmLibc {
       flags = action.getInt(0);
       handler = action.getLong(8);
     }
-    if (handler == 1 || handler == 0 && (signal == 17 || signal == 18 || signal == 23 || signal == 28)) return 0;
+    if (ArmSignals.ignored(signal, handler)) return 0;
     if (handler == 0) throw abort(cpu, "signal " + signal);
     long info = mem.allocate(128 + 4560);
     try {

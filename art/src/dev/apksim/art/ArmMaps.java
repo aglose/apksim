@@ -16,24 +16,28 @@ final class ArmMaps {
 
   // A Java array occupies complete 64 KiB table entries. A guard keeps other mappings
   // out of the last entry's unused tail. Only a whole view may be replaced or released.
-  private final TreeMap<Long, Long> views = new TreeMap<>();
+  private record View(long end, GuestFiles.Node backing) {}
+  private final TreeMap<Long, View> views = new TreeMap<>();
   private static long aligned(long end) { return end + ArmMemory.PAGE - 1 & -ArmMemory.PAGE; }
 
   private boolean overlapsView(long base, long end) {
     var view = views.lowerEntry(end);
-    return view != null && aligned(view.getValue()) > base;
+    return view != null && aligned(view.getValue().end) > base;
   }
 
-  synchronized long share(long hint, long size, int prot, int flags, GuestFiles.Entry file, long offset, byte[] bytes) {
+  // Takes ownership of a pin on success. The caller releases it on failure.
+  synchronized long share(long hint, long size, int prot, int flags, GuestFiles.Entry file, long offset, GuestFiles.Node backing) {
+    byte[] bytes = backing.bytes;
     if (mem.host != null || !valid(prot) || size <= 0 || offset < 0 || (offset & 4095) != 0 ||
-        size > bytes.length - offset || !room(bytes.length)) return -1;
+        size > file.size() - offset || !room(bytes.length)) return -1;
     long length = pages(size);
     long base;
     if ((flags & 16) != 0) {
       if (hint < LOW || hint != aligned(hint) || hint > HIGH - length) return -1;
       long end = hint + length;
       // An exact replacement owns the tail guard. Any other live mapping there must survive.
-      if (views.getOrDefault(hint, 0L) != end && end < aligned(end) && !free(end, aligned(end))) return -1;
+      View old = views.get(hint);
+      if ((old == null || old.end != end) && end < aligned(end) && !free(end, aligned(end))) return -1;
       if (!release(hint, length)) return -1;
       base = hint;
     } else {
@@ -41,7 +45,7 @@ final class ArmMaps {
       if (base < 0) return -1;
     }
     long end = base + length;
-    views.put(base, end);
+    views.put(base, new View(end, backing));
     reserved.put(base, new Range(end, prot, flags, file, offset));
     if (end < aligned(end)) reserved.put(end, new Range(aligned(end), -1, 0, null, 0));
     mem.alias(base, bytes, (int) offset, (int) size, readable(prot), 7);
@@ -57,7 +61,7 @@ final class ArmMaps {
       out.append(String.format(java.util.Locale.ROOT, "%012x-%012x %s%s%s%s %08x 00:00 %d%s\n",
           base, r.end, (p & 1) != 0 ? "r" : "-", (p & 2) != 0 ? "w" : "-", (p & 4) != 0 ? "x" : "-",
           (r.flags & 1) != 0 ? "s" : "p", r.offset, r.file == null ? 0 : r.file.id(),
-          r.file == null ? "" : " " + r.file.path().replace("\n", "\\012")));
+          r.file == null || r.file.path() == null ? "" : " " + r.file.path().replace("\n", "\\012")));
     });
     return out.toString();
   }
@@ -186,9 +190,11 @@ final class ArmMaps {
     if (length <= 0 || (base & 4095) != 0 || base < LOW || base > HIGH || length > HIGH - base) return false;
     long end = base + pages(length);
     if (overlapsView(base, end)) {
-      if (views.getOrDefault(base, 0L) != end) return false;
+      View view = views.get(base);
+      if (view == null || view.end != end) return false;
       views.remove(base);
       mem.unalias(base, end);
+      view.backing.unpin();
       end = aligned(end);
     } else mem.discard(base, end, false);
     cut(base, end);

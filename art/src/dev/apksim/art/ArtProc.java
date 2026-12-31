@@ -426,6 +426,8 @@ final class ArtProc {
       long end = Long.parseUnsignedLong(line.substring(dash + 1, sp), 16);
       kb = Math.max(4, (end - start) / 1024L);
     }
-    out.append(String.format(Locale.ROOT, "Size:           %8d kB\nRss:            %8d kB\nPss:            %8d kB\nReferenced:     %8d kB\n", kb, kb, kb, kb));
+    // Keep virtual size for an inaccessible reservation, which need not have any pages behind it.
+    long resident = line.startsWith("---", sp + 1) ? 0 : kb;
+    out.append(String.format(Locale.ROOT, "Size:           %8d kB\nRss:            %8d kB\nPss:            %8d kB\nReferenced:     %8d kB\n", kb, resident, resident, resident));
   }
 }

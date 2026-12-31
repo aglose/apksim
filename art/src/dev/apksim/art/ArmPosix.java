@@ -24,8 +24,10 @@ final class ArmPosix {
   private final ArmLibc libc;
   private final ArmMemory mem;
   private final Map<Long, ArrayDeque<String>> folders = new HashMap<>();
-  private long passwords, group, entries;
-  private int slots;
+  private long passwords, group;
+  private record Table(long base, int slots, Table previous) {}
+  private Table table;
+  private int used; // entries in the newest table only
 
   ArmPosix(ArmRuntime rt, ArmLibc libc) { this.rt = rt; this.libc = libc; mem = rt.mem; }
 
@@ -298,39 +300,55 @@ final class ArmPosix {
     } finally { mem.free(list); }
   }
 
-  /** A single table of LP64 ENTRY pairs per guest. Keys and values stay owned by the caller. */
+  /** Bionic treats nel as a hint. Add a larger guest allocation at half occupancy, keeping
+   * previous ENTRY addresses valid. The guest heap bounds the total across all allocations. */
+  private boolean growTable(ArmCpu cpu) {
+    int slots = table == null ? 16 : table.slots * 2;
+    if (slots > ArmMemory.LIMIT / 32) { libc.errno(cpu, 12); return false; }
+    try { table = new Table(mem.allocate(16L * slots), slots, table); }
+    catch (IllegalArgumentException full) { libc.errno(cpu, 12); return false; }
+    used = 0;
+    return true;
+  }
+
+  /** One hash table per guest. Keys and data stay owned by the caller. */
   private synchronized long search(String name, ArmCpu cpu) {
     if (name.equals("hdestroy")) {
-      if (entries != 0) mem.free(entries);
-      entries = 0;
+      while (table != null) {
+        mem.free(table.base);
+        table = table.previous;
+      }
       return 0;
     }
     if (name.equals("hcreate")) {
-      if (entries != 0) { libc.errno(cpu, EINVAL); return 0; }
-      long count = cpu.x[0];
-      if (count < 0 || count > ArmMemory.LIMIT / 32) { libc.errno(cpu, 12); return 0; }
-      slots = Math.max(3, (int) (count + count / 3 + 1));
-      try { entries = mem.allocate(16L * slots); }
-      catch (IllegalArgumentException full) { libc.errno(cpu, 12); return 0; }
-      return 1;
+      if (table != null) { libc.errno(cpu, EINVAL); return 0; }
+      return growTable(cpu) ? 1 : 0;
     }
-    if (entries == 0) { libc.errno(cpu, EINVAL); return 0; }
+    if (table == null) { libc.errno(cpu, EINVAL); return 0; }
     // AArch64 passes ENTRY by value in x0 and x1. Compare the bytes, including non-UTF-8 keys.
     long key = cpu.x[0], length = mem.find(key, 0, 8 << 20);
     if (length == 8 << 20) { libc.errno(cpu, EINVAL); return 0; }
-    int index = Math.floorMod(java.util.Arrays.hashCode(mem.get(key, (int) length)), slots);
-    for (int i = 0; i < slots; i++, index = (index + 1) % slots) {
-      long entry = entries + 16L * index, old = mem.read(entry, 8);
-      if (old == 0) {
-        if ((int) cpu.x[2] == 0) { libc.errno(cpu, 3); return 0; } // FIND, ESRCH
-        mem.write(entry, 8, key);
-        mem.write(entry + 8, 8, cpu.x[1]);
-        return entry;
+    int hash = java.util.Arrays.hashCode(mem.get(key, (int) length));
+    long vacant = 0;
+    for (Table t = table; t != null; t = t.previous) {
+      for (int i = 0; i < t.slots; i++) {
+        long entry = t.base + 16L * ((hash + i) & (t.slots - 1)), old = mem.read(entry, 8);
+        if (old == 0) {
+          if (t == table) vacant = entry;
+          break;
+        }
+        if (mem.find(old, 0, length + 1) == length && mem.compare(old, key, length) == 0) return entry;
       }
-      if (mem.find(old, 0, length + 1) == length && mem.compare(old, key, length) == 0) return entry;
     }
-    libc.errno(cpu, (int) cpu.x[2] == 0 ? 3 : 12);
-    return 0;
+    if ((int) cpu.x[2] == 0) { libc.errno(cpu, 3); return 0; } // FIND, ESRCH
+    if (used >= table.slots / 2 || vacant == 0) {
+      if (!growTable(cpu)) return 0;
+      vacant = table.base + 16L * (hash & (table.slots - 1));
+    }
+    mem.write(vacant, 8, key);
+    mem.write(vacant + 8, 8, cpu.x[1]);
+    used++;
+    return vacant;
   }
 
   private static String account(int id) {
