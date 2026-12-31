@@ -895,8 +895,26 @@ final class ArmLibc {
       };
       case "sigprocmask", "sigprocmask64", "pthread_sigmask", "pthread_sigmask64" -> (cpu, s) -> mask(cpu, s, name);
       case "sigaltstack" -> (cpu, s) -> {
-        if (cpu.x[1] != 0) { m.write(cpu.x[1], 8, s.signalStack[0]); m.write(cpu.x[1] + 8, 4, s.signalStack[1]); m.write(cpu.x[1] + 16, 8, s.signalStack[2]); }
-        if (cpu.x[0] != 0) for (int i = 0; i < 3; i++) s.signalStack[i] = m.read(cpu.x[0] + 8L * i, i == 1 ? 4 : 8);
+        long set = cpu.x[0], old = cpu.x[1], sp = 0, size = 0;
+        if (set != 0) { // Read and validate before writing old, which can be the same stack_t.
+          int flags = (int) m.read(set + 8, 4);
+          if ((flags & ~3) != 0) return fail(cpu, 22); // SS_ONSTACK | SS_DISABLE
+          if ((flags & 2) == 0) {
+            size = m.read(set + 16, 8);
+            if (Long.compareUnsigned(size, 5120) < 0) return fail(cpu, 12); // Android ARM64 MINSIGSTKSZ
+            sp = m.read(set, 8);
+          }
+        }
+        if (old != 0) {
+          m.write(old, 8, s.signalStack[0]);
+          m.write(old + 8, 4, s.signalStack[1]);
+          m.write(old + 16, 8, s.signalStack[2]);
+        }
+        if (set != 0) {
+          s.signalStack[0] = sp;
+          s.signalStack[1] = sp == 0 ? 2 : 0;
+          s.signalStack[2] = sp == 0 ? 0 : size;
+        }
         return 0;
       };
       case "raise" -> (cpu, s) -> raise(cpu, (int) cpu.x[0]);

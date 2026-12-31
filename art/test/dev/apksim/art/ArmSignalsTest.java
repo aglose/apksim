@@ -175,7 +175,39 @@ final class ArmSignalsTest {
     check(0, call("sigaction", STOP, action, 0));
   }
 
+  private void alternateStack() {
+    long stack = mem.allocate(5120), ss = mem.allocate(24);
+    mem.write(ss, 8, stack);
+    mem.write(ss + 8, 4, 1); // SS_ONSTACK is accepted, but setting the stack does not enter it.
+    mem.write(ss + 16, 8, 5120);
+    check(0, call("sigaltstack", ss, ss)); // the same stack_t receives the previous setting
+    check(0, mem.read(ss, 8));
+    check(2, mem.read(ss + 8, 4));
+    check(0, mem.read(ss + 16, 8));
+
+    mem.write(ss + 8, 4, 4);
+    mem.write(ss + 16, 8, 5119);
+    check(-1, call("sigaltstack", ss, ss));
+    check(22, mem.read(call("__errno"), 4));
+    check(4, mem.read(ss + 8, 4));
+    mem.write(ss + 8, 4, 0);
+    check(-1, call("sigaltstack", ss, ss));
+    check(12, mem.read(call("__errno"), 4));
+    check(5119, mem.read(ss + 16, 8));
+
+    mem.write(ss + 8, 4, 2); // SS_DISABLE ignores size and returns the still-installed stack
+    check(0, call("sigaltstack", ss, ss));
+    check(stack, mem.read(ss, 8));
+    check(0, mem.read(ss + 8, 4));
+    check(5120, mem.read(ss + 16, 8));
+    check(0, call("sigaltstack", 0, ss));
+    check(0, mem.read(ss, 8));
+    check(2, mem.read(ss + 8, 4));
+    check(0, mem.read(ss + 16, 8));
+  }
+
   private void run() {
+    alternateStack();
     if (rt.host == null) notifications();
     faults();
     long stopped = semaphore(), resumed = semaphore(), gate = semaphore(), seen = mem.allocate(16), set = mem.allocate(8), flag = mem.allocate(4);

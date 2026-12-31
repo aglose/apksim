@@ -33,7 +33,9 @@ TLS and signal cleanup. Only a joinable pthread retains its result. The worker c
 C streams use the same descriptor lookup as raw writes. Android logging stays separate. `ArtProc` uses
 the open node for rename and deletion, and one pipe identity for both ends. The ID syscalls reuse the
 guest's Bionic checks. An invalid `ppoll` timespec fails before waiting, even if a descriptor is ready.
-Bionic's fortified `sendto` puts the buffer size before the flags. `ArmCRuntimeTest`, `ArmLibcTest`,
+`sigaltstack` validates flags and the ARM64 minimum of 5,120 bytes before writing the previous state,
+including when the caller reuses one structure. This covers registration. Nested signal delivery still
+needs separate work. Bionic's fortified `sendto` puts the buffer size before the flags. `ArmCRuntimeTest`, `ArmLibcTest`,
 `ArmElfTest` and the sample's `NativeLoaderTest` cover these paths.
 
 Translated `ASharedMemory` and Java's `SharedMemory` use the same `Descriptors.SharedRegion` array.
