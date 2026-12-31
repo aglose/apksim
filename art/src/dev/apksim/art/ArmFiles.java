@@ -16,6 +16,7 @@ final class ArmFiles {
   /** Something to read that is not in GuestFiles: the APK, a system file or a device. */
   interface Source {
     long length(); // -1 for a device
+    default int pollMask() { return DEFAULT_POLLMASK; }
     int read(long position, byte[] into, int offset, int count) throws java.io.IOException;
   }
   static final class Open {
@@ -42,7 +43,13 @@ final class ArmFiles {
     final String path;
     final String[] names;
     int index, fd = -1;
-    Directory(String path, String[] names) { this.path = path; this.names = names; }
+    Directory(String path, String[] children) {
+      this.path = path;
+      names = new String[children.length + 2];
+      names[0] = ".";
+      names[1] = "..";
+      System.arraycopy(children, 0, names, 2, children.length);
+    }
   }
 
   // How far getdents64 has read a directory. An entry is of an earlier use of the number if its String is not the same one.
@@ -63,14 +70,30 @@ final class ArmFiles {
       byte[] name = (at.names[at.index] + "\0").getBytes(StandardCharsets.UTF_8);
       int length = 19 + name.length + 7 & ~7;
       if (used + length > size) return used == 0 ? -22 : used;
-      mem.fill(into + used, length, 0);
-      mem.write(into + used, 8, Integer.toUnsignedLong((path + "/" + at.names[at.index]).hashCode()) | 1);
-      mem.write(into + used + 8, 8, at.index + 1);
-      mem.write(into + used + 16, 2, length); // and DT_UNKNOWN, which sends the reader to stat
-      mem.put(into + used + 19, name);
+      dirent(at, into + used, length, name);
       used += length;
     }
     return used;
+  }
+
+  // Linux dirent64 and bionic's dirent have the same header. The kernel packs records to
+  // eight-byte boundaries while readdir returns a fixed-size buffer.
+  private void dirent(Directory dir, long out, int length, byte[] name) {
+    String base = dir.path, child = dir.names[dir.index];
+    String path = switch (child) {
+      case "." -> base;
+      case ".." -> base.substring(0, Math.max(1, base.lastIndexOf('/')));
+      default -> base.equals("/") ? "/" + child : base + "/" + child;
+    };
+    GuestFiles.Info info = rt.vm.storage.directoryEntry(path);
+    long ino = info != null && info.id() != 0 ? info.id() : Integer.toUnsignedLong(path.hashCode());
+    int type = dir.index < 2 ? 4 : info == null ? 0 : info.kind() >> 12;
+    mem.fill(out, length, 0);
+    mem.write(out, 8, ino == 0 ? 1 : ino);
+    mem.write(out + 8, 8, dir.index + 1);
+    mem.write(out + 16, 2, length);
+    mem.write(out + 18, 1, type);
+    mem.put(out + 19, name);
   }
 
   /** A path given to one of the *at functions. */
@@ -92,12 +115,20 @@ final class ArmFiles {
 
   boolean close(int fd) {
     if (sources.remove(fd) == null && dirFds.remove(fd) == null) return Descriptors.close(rt.vm, fd);
+    reading.remove(fd);
     numbers.free(fd);
     return true;
   }
 
   boolean regular(int fd) { return opened(fd) != null || sharedBlock(fd) != null; }
   boolean directory(int fd) { return dirFds.containsKey(fd); }
+
+  static final int DEFAULT_POLLMASK = 1 | 4 | 64 | 256; // IN, OUT, RDNORM, WRNORM
+  int poll(int fd, int wanted) {
+    Open open = opened(fd);
+    if (open == null && sharedBlock(fd) == null && !directory(fd)) return 32; // POLLNVAL
+    return wanted & (open != null && open.source != null ? open.source.pollMask() : DEFAULT_POLLMASK);
+  }
 
   /** dup, dup2 to a number, and F_DUPFD from a number on, of a file. -1 if it is not one. */
   long duplicate(int fd, int to, int from) {
@@ -228,6 +259,81 @@ final class ArmFiles {
         return out;
       } catch (Vm.Thrown e) { return null; }
     }
+  }
+
+  // The twelve xattr calls differ in how they identify a node and where they put the buffer.
+  // GuestOs owns the namespace, permissions and create/replace checks for both Java and libc.
+  long attribute(String function, ArmCpu cpu) {
+    try { return attribute(function, cpu, cpu.x); }
+    catch (ArmMemory.Fault fault) { return error(cpu, 14); }
+  }
+
+  private long attribute(String function, ArmCpu cpu, long[] x) {
+    boolean byFd = function.startsWith("f");
+    boolean link = function.startsWith("l") && !function.equals("listxattr");
+    String op = byFd || link ? function.substring(1) : function;
+    String path = null, name = null;
+    GuestFiles.Cursor cursor = null;
+    if (byFd) {
+      Vm.Obj file = descriptor((int) x[0]);
+      if (file != null && file.data instanceof GuestFiles.Cursor c) cursor = c;
+      else if ((path = dirFds.get((int) x[0])) == null) return error(cpu, regular((int) x[0]) ? 95 : 9);
+    } else {
+      long length = mem.find(x[0], 0, 4096);
+      if (length == 4096) return error(cpu, 36);
+      path = walk.resolve(new String(mem.get(x[0], (int) length), StandardCharsets.UTF_8));
+    }
+    boolean list = op.equals("listxattr"), set = op.equals("setxattr");
+    if (!list) {
+      long length = mem.find(x[1], 0, 256);
+      if (length == 0 || length == 256) return error(cpu, 34);
+      name = new String(mem.get(x[1], (int) length), StandardCharsets.UTF_8);
+    }
+    long buffer = x[list ? 1 : 2], size = x[list ? 2 : 3];
+    byte[] value = null;
+    if (set) {
+      if (Long.compareUnsigned(size, 65536) > 0) return error(cpu, 7);
+      if (size != 0 && buffer == 0) return error(cpu, 14);
+      value = mem.get(buffer, (int) size);
+    }
+    Object[] out = new Object[1];
+    int result = GuestOs.attribute(rt.vm.storage, op, path, !link, cursor, name, value, set ? (int) x[4] : 0, out);
+    if (result < 0) return error(cpu, -result);
+    if (set || op.equals("removexattr")) return 0;
+    if (list) {
+      var names = new java.io.ByteArrayOutputStream();
+      for (String key : (String[]) out[0]) {
+        byte[] bytes = key.getBytes(StandardCharsets.UTF_8);
+        if (names.size() + bytes.length + 1 > 65536) return error(cpu, 7);
+        names.writeBytes(bytes);
+        names.write(0);
+      }
+      value = names.toByteArray();
+    } else value = (byte[]) out[0];
+    if (size == 0 || value.length == 0) return value.length;
+    if (Long.compareUnsigned(size, value.length) < 0) return error(cpu, 34);
+    if (buffer == 0) return error(cpu, 14);
+    mem.put(buffer, value);
+    return value.length;
+  }
+
+  // Return the error directly for posix_fallocate, without touching errno.
+  int allocate(int fd, long offset, long length, boolean keepSize) {
+    if (offset < 0 || length <= 0) return 22;
+    Open open = opened(fd);
+    if (open == null) {
+      synchronized (rt.libc.looper) {
+        ArmLooper.Pipe pipe = rt.libc.looper.pipe(fd);
+        if (pipe != null && pipe.mode == 1) return 29; // ESPIPE
+      }
+      return 9;
+    }
+    if ((open.flags & 3) == 0) return 9;
+    if (open.file == null || !(open.file.data instanceof GuestFiles.Cursor cursor)) return 19; // ENODEV
+    if (offset > Long.MAX_VALUE - length) return 27;
+    long end = offset + length;
+    if (end > GuestFiles.LIMIT) return 28;
+    return cursor.allocate(end, keepSize);
   }
 
   long addUnnamed(ArmCpu cpu, int flags) {
@@ -417,7 +523,7 @@ final class ArmFiles {
         } else {
           GuestFiles.Entry entry = rt.vm.storage.status(null, handle);
           if (entry == null) return error(cpu, 9);
-          walk.stat(b, entry.id() != 0 ? entry.id() : Integer.toUnsignedLong(~(int) a), 0100600, 1, entry.size(), entry.modified());
+          walk.stat(b, entry.id() != 0 ? entry.id() : Integer.toUnsignedLong(~(int) a), 0100600, 1, entry.size(), entry.modified(), entry.allocated());
         }
         return 0;
       }
@@ -481,6 +587,11 @@ final class ArmFiles {
       case "opendir": case "fdopendir": {
         String path = name.equals("opendir") ? at(-100, a) : dirFds.get((int) a);
         if (path == null) { mem.write(cpu.tls + 96, 4, 9); return 0; }
+        if (name.equals("opendir")) {
+          GuestFiles.Resolved r = rt.vm.storage.resolveAt(path, true);
+          if (r.errno() != 0) { error(cpu, r.errno()); return 0; }
+          path = r.path();
+        }
         String[] names = rt.vm.storage.walkChildren(path);
         if (names == null) { mem.write(cpu.tls + 96, 4, 2); return 0; }
         if (directories.size() >= 1024) { mem.write(cpu.tls + 96, 4, 24); return 0; }
@@ -494,10 +605,10 @@ final class ArmFiles {
         Directory it = directories.get(a);
         if (it == null) { mem.write(cpu.tls + 96, 4, 9); return 0; }
         if (it.index >= it.names.length) return 0;
-        byte[] text = (it.names[it.index++] + "\0").getBytes(StandardCharsets.UTF_8);
+        byte[] text = (it.names[it.index] + "\0").getBytes(StandardCharsets.UTF_8);
         if (text.length > 256) { mem.write(cpu.tls + 96, 4, 36); return 0; }
-        mem.write(a + 16, 2, 280);
-        mem.put(a + 19, text);
+        dirent(it, a, 280, text);
+        it.index++;
         return a;
       }
       case "rewinddir": {
@@ -509,7 +620,10 @@ final class ArmFiles {
       case "closedir":
         Directory closing = directories.remove(a);
         if (closing == null) { mem.write(cpu.tls + 96, 4, 9); return -1; }
-        if (closing.fd >= 0 && dirFds.remove(closing.fd) != null) numbers.free(closing.fd);
+        if (closing.fd >= 0 && dirFds.remove(closing.fd) != null) {
+          reading.remove(closing.fd);
+          numbers.free(closing.fd);
+        }
         mem.free(a);
         return 0;
       case "lseek": case "lseek64": {

@@ -86,7 +86,7 @@ final class GuestOs {
           yield files.info((String) a[0]) == null ? -NOENT : files.mode((String) a[0], (int) a[2]) ? 0 : -PERM;
         }
         case "attribute(" + S + S + S + "[BI[Ljava/lang/Object;)I" ->
-            attribute(files, (String) a[0], (String) a[1], (String) a[2], (byte[]) a[3], (int) a[4], (Object[]) a[5]);
+            attribute(files, (String) a[0], (String) a[1], true, null, (String) a[2], (byte[]) a[3], (int) a[4], (Object[]) a[5]);
         case "status(" + S + FD + "[JZ)I" -> status(vm, (String) a[0], a[1], (long[]) a[2], (int) a[3] != 0);
         case "doSymlink(" + S + S + ")I" -> files.symlink((String) a[0], (String) a[1]);
         case "doMkfifo(" + S + "I)I" -> files.mkfifo((String) a[0], (int) a[1] & ~of(vm).mask);
@@ -318,39 +318,50 @@ final class GuestOs {
   }
 
   /** The same per-node user attributes as the guest NIO view. The simulator reserves user.apksim.*. */
-  private static int attribute(GuestFiles files, String op, String path, String name, byte[] value, int flags, Object[] out) {
+  static int attribute(GuestFiles files, String op, String path, boolean follow, GuestFiles.Cursor cursor,
+                       String name, byte[] value, int flags, Object[] out) {
     synchronized (files) {
-      GuestFiles.Resolved resolved = files.resolvePath(path, true);
-      if (resolved.errno() != 0) return -resolved.errno();
-      if (resolved.node() == null) return -NOENT;
-      path = resolved.path();
+      GuestFiles.Node node;
+      if (cursor != null) {
+        // A descriptor still refers to the same node after rename, unlink or path reuse.
+        node = cursor.node();
+        if (node == null) return -BADF;
+        path = cursor.path;
+      } else {
+        GuestFiles.Resolved resolved = files.resolvePath(path, follow);
+        if (resolved.errno() != 0) return -resolved.errno();
+        node = resolved.node();
+        if (node == null) return -NOENT;
+        path = resolved.path();
+      }
+      if (!files.localAttributes(path)) return -OPNOTSUPP;
       if (op.equals("listxattr")) {
-        out[0] = files.listAttrs(path).stream().filter(n -> !n.startsWith("apksim."))
+        out[0] = files.listAttrs(node).stream().filter(n -> !n.startsWith("apksim."))
             .map(n -> "user." + n).toArray(String[]::new);
         return 0;
       }
       boolean get = op.equals("getxattr"), set = op.equals("setxattr");
       if (!get && !set && !op.equals("removexattr")) return -INVAL;
-      if (flags < 0 || flags > 2) return -INVAL;
-      if (name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 255) return -RANGE;
-      if (name.startsWith("user.apksim.") || name.startsWith("trusted.") || name.startsWith("security."))
-        return set ? -PERM : -NODATA;
+      if ((flags & ~3) != 0) return -INVAL;
+      if (name.isEmpty() || name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 255) return -RANGE;
+      if (name.startsWith("user.apksim.")) return set ? -PERM : -NODATA;
+      if (name.startsWith("trusted.") || name.startsWith("security.")) return get ? -NODATA : -PERM;
       if (!name.startsWith("user.")) return -OPNOTSUPP;
       String key = name.substring(5);
       if (key.isEmpty() || key.indexOf(0) >= 0) return -INVAL;
-      GuestFiles.Info info = files.info(path);
-      if (info == null) return -NOENT;
+      GuestFiles.Info info = files.describe(path, node);
+      if (!info.folder() && info.kind() != 0100000) return get ? -NODATA : -PERM;
       if (get) {
         if ((info.mode() & (info.own() ? 0400 : 0004)) == 0) return -ACCES;
-        out[0] = files.getAttr(path, key);
+        out[0] = files.getAttr(node, key);
         return out[0] == null ? -NODATA : 0;
       }
-      if (!info.own() || !files.mayWrite(path) || (info.mode() & 0200) == 0) return -ACCES;
-      boolean present = files.getAttr(path, key) != null;
-      if (!present && (!set || flags == 2)) return -NODATA;
-      if (present && flags == 1) return -EXIST;
+      if (!info.own() || path != null && !files.mayWrite(path) || (info.mode() & 0200) == 0) return -ACCES;
+      boolean present = files.getAttr(node, key) != null;
+      if (!present && (!set || (flags & 2) != 0)) return -NODATA;
+      if (present && (flags & 1) != 0) return -EXIST;
       if (set && value.length > 65536) return -BIG;
-      return files.setAttr(path, key, set ? value : null) ? 0 : -NOENT;
+      return files.setAttr(node, key, set ? value : null) ? 0 : -NOENT;
     }
   }
 

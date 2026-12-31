@@ -507,12 +507,15 @@ final class ArmCRuntimeTest {
     check(0, system(34, -100, dir, 0700)); // mkdirat
     check(0, system(57, system(56, -100, made, 0x41, 0600)));
     long folder = system(56, -100, dir, 0x4000, 0);
-    boolean fonts = false;
-    for (long n; (n = system(61, folder, out, 1024)) != 0; ) { // getdents64
-      if (n < 0) throw new AssertionError("getdents64 " + n);
-      for (long at = out; at < out + n; at += mem.read(at + 16, 2)) fonts |= mem.string(at + 19, 256).equals("fonts.xml");
+    check(-22, system(61, folder, out, 23)); // Too small for the first entry. Nothing consumed.
+    for (String name : List.of(".", "..", "fonts.xml")) {
+      long n = system(61, folder, out, 32); // getdents64, one record at a time
+      check(name.equals("fonts.xml") ? 32 : 24, n);
+      check(n, mem.read(out + 16, 2));
+      check(name.equals("fonts.xml") ? 8 : 4, mem.read(out + 18, 1));
+      check(name, mem.string(out + 19, 13));
     }
-    check(1, fonts ? 1 : 0);
+    check(0, system(61, folder, out, 32));
     check(0, system(57, folder));
     check(0, system(35, -100, made, 0));
     check(0, system(35, -100, dir, 0x200));
@@ -561,10 +564,52 @@ final class ArmCRuntimeTest {
     check(128, call("lseek", fd, 0, 2));
     check(0, call("fallocate", fd, 0, 0, 10));
     check(128, call("lseek", fd, 0, 2));
-    fails(95, call("fgetxattr", fd, "user.x", out, 8));
-    call("close", fd);
-    call("unlink", file);
+    long free = rt.vm.storage.freeBlocks();
+    check(0, system(47, fd, 1, 0, 8320)); // KEEP_SIZE changes the block count, not EOF
+    check(0, call("fstat", fd, out));
+    check(128, mem.read(out + 48, 8));
+    check(17, mem.read(out + 64, 8));
+    check(free - 2, rt.vm.storage.freeBlocks());
+    check(0, call("ftruncate", fd, 128));
+    check(free, rt.vm.storage.freeBlocks());
+    check(0, call("ftruncate", fd, 0));
+    check(512, call("lseek", fd, 512, 0));
+    check(0, call("posix_fallocate", fd, 0, 128));
+    check(512, call("lseek", fd, 0, 1)); // a reservation does not move the file offset
+    mem.write(cpu.tls + 96, 4, 77);
+    check(27, call("posix_fallocate", fd, 10, Long.MAX_VALUE));
+    check(77, mem.read(cpu.tls + 96, 4));
+
+    fails(61, call("fgetxattr", fd, "user.x", out, 8));
+    long key = text("user.x");
+    check(0, system(5, file, key, text("abc"), 3, 1));
+    check(3, system(10, fd, key, out, 8));
+    check(0x636261, mem.read(out, 4) & 0xffffff);
+    check(-34, system(10, fd, key, out, 2));
+    check(61, mem.read(cpu.tls + 96, 4));
+    String path = mem.string(file, 4096);
+    rt.vm.storage.setAttr(path, "apksim.pushed", new byte[]{1});
+    check(7, call("flistxattr", fd, out, 32));
+    check("user.x", mem.string(out, 32));
+    fails(61, call("fgetxattr", fd, "user.apksim.pushed", out, 8));
+    fails(1, call("fsetxattr", fd, "user.apksim.pushed", "x", 1, 0));
+    check(0, call("unlink", file));
+    long replacement = call("open", file, 66, 0600);
+    check(3, call("fgetxattr", fd, key, out, 8));
+    fails(61, call("getxattr", file, key, out, 8));
+    check(0, system(16, fd, key));
+    check(0, call("close", fd));
+    check(0, call("close", replacement));
+    check(0, call("unlink", file));
     check(0, call("rmdir", dir));
+
+    long random = call("open", "/dev/random", 0), copy = call("dup", random);
+    check(0, call("close", random));
+    mem.write(out, 4, copy);
+    mem.write(out + 4, 2, 64 | 256); // POLLRDNORM and POLLWRNORM
+    check(1, call("poll", out, 1, 0));
+    check(64, mem.read(out + 6, 2));
+    check(0, call("close", copy));
 
     long user = call("getpwuid", 10000);
     check("u0_a0", mem.string(mem.read(user, 8), 32));

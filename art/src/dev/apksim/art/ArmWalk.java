@@ -36,10 +36,10 @@ final class ArmWalk {
   void stat(long out, GuestFiles.Resolved r) {
     GuestFiles.Node n = r.node();
     int mode = n.symlink() ? 0120777 : (n.folder() ? 0040000 : n.fifo ? 0010000 : 0100000) | n.mode;
-    stat(out, inode(r), mode, n.folder() ? 2 : n.links, n.size, n.modified);
+    stat(out, inode(r), mode, n.folder() ? 2 : n.links, n.size, n.modified, n.allocated());
   }
 
-  void stat(long out, long ino, int mode, int links, long bytes, long mtime) {
+  void stat(long out, long ino, int mode, int links, long bytes, long mtime, long allocated) {
     m.fill(out, 128, 0);
     m.write(out + 8, 8, ino);
     m.write(out + 16, 4, mode);
@@ -48,7 +48,7 @@ final class ArmWalk {
     m.write(out + 28, 4, 10000);
     m.write(out + 48, 8, bytes);
     m.write(out + 56, 4, 4096);
-    m.write(out + 64, 8, (bytes + 511) / 512);
+    m.write(out + 64, 8, (allocated + 511) / 512);
     m.write(out + 88, 8, mtime / 1000);
     m.write(out + 96, 8, mtime % 1000 * 1_000_000);
   }

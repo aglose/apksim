@@ -27,6 +27,18 @@ mask at map time for `mprotect`, even after close. The array may begin before th
 the checked path with the array offset. No fixed placement or partial unmap for these views.
 Checked by `ArmLibcTest` (offset aliases and page protection) and `NativeLoaderTest`'s three shared memory tests.
 
+The interpreter's `getdents64` and `readdir` include both dot entries. They take inode and type
+from guest metadata without opening files or following links. Entries synthesized outside the tree
+can have `DT_UNKNOWN`. The four character devices supply Linux poll masks, with only read readiness
+on `/dev/random`. The twelve xattr calls (also system calls 5–16) share `GuestOs` checks and the
+guest NIO store. A regular file descriptor keeps the attributes of an unlinked file.
+`fallocate` (also system call 47) and `posix_fallocate` check and grow the file under the write lock.
+`KEEP_SIZE` charges guest quota through the requested end and increases the block count without
+changing EOF. No hole punching or range moves. Data slots do not save reservations or xattrs.
+A secondary process cannot set reservations or read or change xattrs through the file protocol.
+Checked with `ArmCRuntimeTest` and the sample's `extendedAttributesAreLinuxs`, `roomIsSetAsideForAFile`,
+`rawFileCallsAnswerAsTheKernel` and `characterDevicesPollAsOnLinux`.
+
 `ArmWalk` uses `GuestFiles` for `fts_*`, `ftw`, `nftw` and `glob`. The guest reads Android LP64 structures
 and supplies the comparator and callbacks. The walk keeps each parent entry through its second visit and updates
 all live entries when their shared path buffer moves. A walk that changes directory sets the base of relative

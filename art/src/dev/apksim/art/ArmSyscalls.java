@@ -11,9 +11,11 @@ final class ArmSyscalls {
   private static final Map<Integer, String> NAMES = new HashMap<>();
   static {
     for (String line : """
+        5 setxattr 6 lsetxattr 7 fsetxattr 8 getxattr 9 lgetxattr 10 fgetxattr
+        11 listxattr 12 llistxattr 13 flistxattr 14 removexattr 15 lremovexattr 16 fremovexattr
         17 getcwd 19 eventfd 20 epoll_create1 21 epoll_ctl 22 epoll_pwait 23 dup 24 dup3 25 fcntl 26 inotify_init1
         27 inotify_add_watch 28 inotify_rm_watch 29 ioctl 32 flock 34 mkdirat 35 unlinkat 36 symlinkat 38 renameat
-        43 statfs 44 fstatfs 45 truncate 46 ftruncate 48 faccessat 49 chdir 50 fchdir 52 fchmod 53 fchmodat 55 fchown
+        43 statfs 44 fstatfs 45 truncate 46 ftruncate 47 fallocate 48 faccessat 49 chdir 50 fchdir 52 fchmod 53 fchmodat 55 fchown
         56 openat 57 close 59 pipe2 62 lseek 63 read 64 write 65 readv 66 writev 67 pread64 68 pwrite64 71 sendfile
         73 ppoll 78 readlinkat 79 fstatat 80 fstat 82 fsync 83 fdatasync 85 timerfd_create 86 timerfd_settime
         87 timerfd_gettime 88 utimensat 101 nanosleep 113 clock_gettime 114 clock_getres 115 clock_nanosleep

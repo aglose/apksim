@@ -64,10 +64,10 @@ final class ArmPosix {
       case "fallocate" -> (cpu, s) -> {
         int mode = (int) cpu.x[1];
         if (mode != 0 && mode != 1) return fail(mem, cpu, ENOTSUP);
-        int error = mode == 1 ? checkExtend(cpu, s, cpu.x[0], cpu.x[2], cpu.x[3]) : extend(cpu, s, cpu.x[0], cpu.x[2], cpu.x[3]);
+        int error = libc.files.allocate((int) cpu.x[0], cpu.x[2], cpu.x[3], mode == 1);
         return error == 0 ? 0 : fail(mem, cpu, error);
       };
-      case "posix_fallocate" -> (cpu, s) -> extend(cpu, s, cpu.x[0], cpu.x[1], cpu.x[2]);
+      case "posix_fallocate" -> (cpu, s) -> libc.files.allocate((int) cpu.x[0], cpu.x[1], cpu.x[2], false);
       case "mkdtemp" -> (cpu, s) -> {
         long at = cpu.x[0];
         String template = mem.string(at, 4096);
@@ -79,9 +79,8 @@ final class ArmPosix {
           if (mem.read(cpu.tls + 96, 4) != 17) return 0;
         }
       };
-      // The host's file system need not have them, so there are none, as on a FAT card.
       case "getxattr", "lgetxattr", "fgetxattr", "setxattr", "lsetxattr", "fsetxattr", "listxattr", "llistxattr", "flistxattr",
-          "removexattr", "lremovexattr", "fremovexattr" -> (cpu, s) -> fail(mem, cpu, ENOTSUP);
+          "removexattr", "lremovexattr", "fremovexattr" -> (cpu, s) -> libc.files.attribute(name, cpu);
       case "inotify_init" -> (cpu, s) -> { synchronized (libc.looper) { return libc.looper.inotify.init(0, cpu.tls); } };
       case "inotify_init1" -> (cpu, s) -> { synchronized (libc.looper) { return libc.looper.inotify.init((int) cpu.x[0], cpu.tls); } };
       case "inotify_add_watch" -> (cpu, s) -> libc.looper.inotify.addWatch((int) cpu.x[0], mem.string(cpu.x[1], 4096), (int) cpu.x[2], cpu.tls);
@@ -238,25 +237,6 @@ final class ArmPosix {
       }
       return found;
     } finally { mem.free(list); }
-  }
-
-  private int checkExtend(ArmCpu cpu, ArmRuntime.State s, long fd, long offset, long length) {
-    if (offset < 0 || length <= 0) return EINVAL;
-    long stat = mem.allocate(128);
-    try {
-      if (library("fstat", cpu, s, fd, stat) != 0) return (int) mem.read(cpu.tls + 96, 4);
-      return 0;
-    } finally { mem.free(stat); }
-  }
-
-  private int extend(ArmCpu cpu, ArmRuntime.State s, long fd, long offset, long length) {
-    if (offset < 0 || length <= 0) return EINVAL;
-    long stat = mem.allocate(128);
-    try {
-      if (library("fstat", cpu, s, fd, stat) != 0 || mem.read(stat + 48, 8) < offset + length && library("ftruncate", cpu, s, fd, offset + length) != 0)
-        return (int) mem.read(cpu.tls + 96, 4);
-      return 0;
-    } finally { mem.free(stat); }
   }
 
   /** struct passwd. 0, an error number, or -1 for a user that a phone does not have. */

@@ -13,15 +13,20 @@ final class ArmSystemFiles {
 
   ArmSystemFiles(ArmRuntime rt) { this.rt = rt; }
 
-  private static ArmFiles.Source device(boolean zero, boolean random) {
+  private static ArmFiles.Source device(String path) {
+    boolean random = path.equals("/dev/random") || path.equals("/dev/urandom");
     return new ArmFiles.Source() {
       public long length() { return -1; }
+      public int pollMask() {
+        // Once the guest random generator is ready, /dev/random only signals IN and RDNORM.
+        return path.equals("/dev/random") ? 1 | 64 : ArmFiles.DEFAULT_POLLMASK;
+      }
       public int read(long position, byte[] into, int offset, int count) {
         if (random) {
           byte[] bytes = new byte[count];
           ArmLibc.RandomSource.source.nextBytes(bytes);
           System.arraycopy(bytes, 0, into, offset, count);
-        } else if (!zero) return 0;
+        } else if (path.equals("/dev/null")) return 0;
         else java.util.Arrays.fill(into, offset, offset + count, (byte) 0);
         return count;
       }
@@ -89,9 +94,7 @@ final class ArmSystemFiles {
     }
     if (path.startsWith("/proc/" + ProcessHandle.current().pid() + "/")) path = "/proc/self" + path.substring(path.indexOf('/', 6));
     return switch (path) {
-      case "/dev/null" -> device(false, false);
-      case "/dev/zero" -> device(true, false);
-      case "/dev/urandom", "/dev/random" -> device(false, true);
+      case "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random" -> device(path);
       case "/proc/meminfo" -> text(this::meminfo);
       case "/proc/self/maps" -> text(rt.elf::maps);
       case "/proc/self/cmdline" -> text(() -> rt.packageName() + "\0");

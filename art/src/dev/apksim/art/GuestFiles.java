@@ -176,7 +176,8 @@ final class GuestFiles {
   static final class Node {
     byte[] bytes;
     java.nio.channels.FileChannel spill; // replaces bytes for a large file
-    int size, handles;
+    int size, handles, reserved; // fallocate(KEEP_SIZE) can reserve guest space beyond EOF
+    int allocated() { return Math.max(size, reserved); }
     final List<GuestChannel.Lock> locks = new ArrayList<>();
     long modified = System.currentTimeMillis(), created = modified;
     long id;
@@ -694,13 +695,13 @@ final class GuestFiles {
         .filter(name -> !name.endsWith("-journal") && !name.endsWith("-shm") && !name.endsWith("-wal")).toArray(String[]::new);
   }
 
-  record Entry(long id, String path, long size, long modified) {}
+  record Entry(long id, String path, long size, long modified, long allocated) {}
 
   // Native fstat must follow an open cursor even after its pathname is removed or reused.
   synchronized Entry status(String path, Obj file) {
     Node n = file == null ? node(canonical(name(path).path)) :
         file.data instanceof Cursor c ? c.remote == 0 ? c.node : c.stat() : null;
-    return n == null ? null : new Entry(n.id, path, n.size, n.modified);
+    return n == null ? null : new Entry(n.id, path, n.size, n.modified, n.allocated());
   }
 
   synchronized List<Entry> sharedFiles() {
@@ -725,7 +726,7 @@ final class GuestFiles {
       }
       for (String dir = parent(path); dir != null; dir = parent(dir))
         if (tree.containsKey(dir + "/.nomedia")) return;
-      result.add(new Entry(node.id, path, node.size, node.modified));
+      result.add(new Entry(node.id, path, node.size, node.modified, node.allocated()));
     });
     return result;
   }
@@ -766,15 +767,24 @@ final class GuestFiles {
     return out;
   }
 
+  // The process file protocol carries stat data only. Its temporary nodes cannot retain changes.
+  synchronized boolean localAttributes(String path) { return path == null || away(path) == null; }
+
   synchronized byte[] getAttr(String path, String attr) {
-    Node n = node(canonical(name(path).path));
+    return getAttr(node(canonical(name(path).path)), attr);
+  }
+
+  synchronized byte[] getAttr(Node n, String attr) {
     if (n == null || n.xattrs == null) return null;
     byte[] v = n.xattrs.get(attr);
     return v == null ? null : v.clone();
   }
 
   synchronized boolean setAttr(String path, String attr, byte[] value) {
-    Node n = node(canonical(name(path).path));
+    return setAttr(node(canonical(name(path).path)), attr, value);
+  }
+
+  synchronized boolean setAttr(Node n, String attr, byte[] value) {
     if (n == null) return false;
     if (n.xattrs == null) n.xattrs = new HashMap<>();
     if (value == null) n.xattrs.remove(attr);
@@ -783,7 +793,10 @@ final class GuestFiles {
   }
 
   synchronized List<String> listAttrs(String path) {
-    Node n = node(canonical(name(path).path));
+    return listAttrs(node(canonical(name(path).path)));
+  }
+
+  synchronized List<String> listAttrs(Node n) {
     if (n == null || n.xattrs == null) return List.of();
     return new ArrayList<>(n.xattrs.keySet());
   }
@@ -982,6 +995,13 @@ final class GuestFiles {
   }
 
   String tempDir() { return pathOf(directory(data + "/cache")); }
+
+  // Reading a directory must not extract a library from the APK or follow a symbolic link.
+  // Entries synthesized outside the tree may have no metadata here (DT_UNKNOWN).
+  synchronized Info directoryEntry(String path) {
+    Node n = tree.get(path);
+    return n == null ? null : describe(path, n);
+  }
 
   synchronized String[] walkChildren(String path) {
     Resolved r = resolveAt(path, true);
@@ -1191,8 +1211,8 @@ final class GuestFiles {
 
   private int used(Node except) {
     int used = 0;
-    for (Node other : tree.values()) if (other != except && !other.fixed) used += other.size;
-    for (Node other : unlinked.keySet()) if (other != except) used += other.size;
+    for (Node other : tree.values()) if (other != except && !other.fixed) used += other.allocated();
+    for (Node other : unlinked.keySet()) if (other != except) used += other.allocated();
     return used;
   }
 
@@ -1230,7 +1250,7 @@ final class GuestFiles {
     return r.errno != 0 || r.node == null ? null : describe(r.path, r.node);
   }
 
-  private Info describe(String path, Node n) {
+  synchronized Info describe(String path, Node n) {
     boolean own = path == null || writable(path) || path.equals(data)
         || path.equals("/proc/self") || path.startsWith("/proc/self/")
         || path.equals("/proc/" + Processes.pid()) || path.startsWith("/proc/" + Processes.pid() + "/");
@@ -1238,7 +1258,8 @@ final class GuestFiles {
     int mode = shared ? n.folder() ? 0770 : 0660
         : own || ArtProc.EXECUTABLE.equals(path) ? n.mode
         : n.folder() || path.endsWith(".so") ? 0755 : 0644;
-    int kind = n.target != null ? 0120000 : n.fifo ? 0010000 : n.folder() ? 0040000 : 0100000;
+    int kind = n.target != null ? 0120000 : n.fifo ? 0010000 : n.folder() ? 0040000
+        : path != null && path.startsWith("/dev/") ? 0020000 : 0100000;
     int links = n.links == 0 ? 0 : n.folder() ? 2 : n.links;
     return new Info(n.folder(), n.size, n.modified, n.created, n.id, mode, own, kind, links);
   }
@@ -1544,6 +1565,28 @@ final class GuestFiles {
 
     int size() throws IOException { synchronized (GuestFiles.this) { return remote == 0 ? current().size : Objects.requireNonNullElse(stat(), current()).size; } }
 
+    // Check EOF and enlarge the file under the same lock as writes. A racing write past the
+    // requested end must survive. KEEP_SIZE charges guest quota without growing the backing file.
+    int allocate(long end, boolean keepSize) {
+      synchronized (GuestFiles.this) {
+        if (node == null || !write) return 9;
+        if (node.fifo) return 29;
+        if (keepSize && remote != 0) return 95;
+        try {
+          if (end <= size()) return 0;
+          if (keepSize) {
+            if (end > LIMIT - used(node)) return 28;
+            node.reserved = Math.max(node.reserved, (int) end);
+          } else {
+            int position = place[0];
+            resize(end);
+            place[0] = position;
+          }
+          return 0;
+        } catch (IOException e) { return 28; }
+      }
+    }
+
     void resize(long requested) throws IOException { resize(requested, true); }
 
     private void resize(long requested, boolean clampPosition) throws IOException {
@@ -1561,6 +1604,7 @@ final class GuestFiles {
         int size = (int) requested;
         if (size > n.size) n.grow(size);
         n.truncate(size);
+        if (size <= n.size || size >= n.reserved) n.reserved = 0;
         n.size = size;
         n.modified = System.currentTimeMillis();
         if (clampPosition) {

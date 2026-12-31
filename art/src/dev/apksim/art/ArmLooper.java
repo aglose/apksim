@@ -477,7 +477,7 @@ final class ArmLooper {
         long at = list + 8L * i;
         int fd = (int) rt.mem.read(at, 4), wanted = (int) rt.mem.read(at + 4, 2);
         int events = fd < 0 ? 0 : known(fd) ? ready(fd, wait) & (wanted | 24)
-            : rt.libc.files.regular(fd) ? 5 & wanted : 32; // POLLNVAL
+            : rt.libc.files.poll(fd, wanted);
         rt.mem.write(at + 6, 2, events);
         if (events != 0) n++;
       }
