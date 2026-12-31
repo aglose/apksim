@@ -13,13 +13,15 @@ import java.util.concurrent.atomic.AtomicInteger;
  * something the app can do without: an app that asked for a disk's size, or for a camera's facing, was gone. The default
  * engine goes on with an empty answer and counts the call, and so does this. The first call of each says so in the log, and
  * {@code gaps} lists them. A method that the SDK does not have still fails, and so does one whose silence would be a yes:
- * a permission check. In a test run every one fails with its name, as a test could pass for want of an answer.
+ * a permission check, or a signature's. In a test run every one fails with its name, as a test could pass for want of an answer.
  */
 final class ArtGaps {
   /** Only in an app that Main launches. */
   volatile boolean on;
   private final Vm vm;
   private final Map<String, AtomicInteger> counts = new ConcurrentHashMap<>();
+  /** Whether the SDK has a member: an app may use it every frame. */
+  private final Map<String, Boolean> known = new ConcurrentHashMap<>();
 
   ArtGaps(Vm vm) { this.vm = vm; }
 
@@ -30,8 +32,9 @@ final class ArtGaps {
     // An app's class that extends a hidden one (an AIDL stub, say) was loaded, so Android has its parent.
     if (!Hierarchy.known(owner)) return called.name.equals("<init>") && self != null && !self.type.equals(owner);
     // Every object has the last three, and the callers fall back to the plain ones.
-    if (called.name.startsWith("enforce") || called.name.startsWith("check") || List.of("toString", "hashCode", "equals").contains(called.name)) return false;
-    return declared(owner, called, new java.util.HashSet<>());
+    if (called.name.startsWith("enforce") || called.name.startsWith("check") || called.name.startsWith("verify")
+        || List.of("toString", "hashCode", "equals").contains(called.name)) return false;
+    return known.computeIfAbsent(owner + called.text(), k -> declared(owner, called, new java.util.HashSet<>()));
   }
 
   /** Whether the SDK has the method, in the class or in what it extends. */
@@ -45,7 +48,11 @@ final class ArtGaps {
 
   /** A field that the SDK has. */
   boolean covers(FieldRef f) {
-    if (on) for (String owner = f.owner(); owner != null; owner = Hierarchy.parent(owner))
+    return on && known.computeIfAbsent(f.owner() + f.name() + " " + f.type(), k -> declared(f));
+  }
+
+  private static boolean declared(FieldRef f) {
+    for (String owner = f.owner(); owner != null; owner = Hierarchy.parent(owner))
       for (Members.Member m : Members.of(owner)) if (m.name().equals(f.name()) && m.type().equals(f.type())) return true;
     return false;
   }

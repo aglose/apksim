@@ -66,6 +66,7 @@ public final class Main {
   private int port = -1, timeout, anrTimeout = 5, maxFps = 120;
   private final Vm[] running = new Vm[1];
   private boolean gles = true, moveSharedData;
+  private boolean gapsFail;
   private Gpu.Renderer renderer = Gpu.Renderer.AUTO;
   private boolean once, headless, quit, allowNative, translateArm, noNetwork, snapshot, realtimeClock, debug, traceSamples, launcher;
   private Path traceFile;
@@ -130,6 +131,7 @@ public final class Main {
       else if (arg.equals("--translate-arm64")) translateArm = true;
       // Nothing to move: translated code runs from guest memory, never from a page the Mac maps, so data may share its page.
       else if (arg.equals("--move-shared-data")) moveSharedData = true;
+      else if (arg.equals("--gaps-fail")) gapsFail = true; // a test run's to its processes
       else if (arg.equals("--allow-native")) allowNative = true;
       else if (arg.equals("--no-network")) noNetwork = true;
       else if (arg.equals("--network-inspect")) networkInspect = true;
@@ -779,7 +781,7 @@ public final class Main {
       TestBundles.Config bundleConfig = bundlesDir == null ? null
           : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), reproArgs);
       var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running, nativeWebView, moveSharedData,
-          declaredProcesses ? childBaseFlags() : null, movieDir == null ? null
+          declaredProcesses ? testChildFlags() : null, movieDir == null ? null
               : new TestMovies.Config(movieDir, movieMode.equals("all"), movieWidth, movieHeight, movieFps));
       int code = InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative,
           translateArm, plugins, environment, options);
@@ -866,7 +868,7 @@ public final class Main {
     // A thread's failure ends the app also while its main thread waits for something, perhaps for that thread.
     vm.threads.fatal = t -> die(vm, t);
     vm.resources.configure(apk, archive.index(), locale);
-    vm.framework.gaps.on = true;
+    vm.framework.gaps.on = !gapsFail;
     environment.initialize(vm, profile);
     if (port >= 0) control.audio = AudioFeed.of(vm);
     if (adbPort >= 0) AdbListeners.enable(vm);
@@ -1090,6 +1092,13 @@ public final class Main {
     if (line.startsWith("am start -n ")) return AdbShell.start(vm.framework, line.substring(12));
     if (line.startsWith("am start -d ")) return AdbShell.view(vm.framework, line.substring(12));
     return vm.framework.command(line);
+  }
+
+  /** A call without an implementation fails in the processes of an app under test too, not only in the test's own. */
+  private java.util.List<String> testChildFlags() {
+    java.util.List<String> flags = childBaseFlags();
+    flags.add("--gaps-fail");
+    return flags;
   }
 
   private java.util.List<String> childBaseFlags() {

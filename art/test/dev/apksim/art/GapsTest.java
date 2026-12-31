@@ -45,6 +45,8 @@ public final class GapsTest {
       expect(false, covers(gaps, media, "thereIsNoSuchMethod", "()I", null));
       expect(false, covers(gaps, "Landroid/content/Context;", "enforcePermission", "(" + S + "II" + S + ")V", null));
       expect(false, covers(gaps, "Landroid/content/Context;", "checkSelfPermission", "(" + S + ")I", null));
+      expect(false, covers(gaps, "Landroid/os/RecoverySystem;", "verifyPackage",
+          "(Ljava/io/File;Landroid/os/RecoverySystem$ProgressListener;Ljava/io/File;)V", null));
       // Declared by a parent.
       expect(true, covers(gaps, "Landroid/app/Activity;", "getExternalMediaDirs", "()[Ljava/io/File;", null));
       expect(false, covers(gaps, media, "toString", "()" + S, null));
