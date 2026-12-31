@@ -1976,7 +1976,7 @@ static NSString *methodOf(id load) {
   long long k = nextCall++;
   calls[@(k)] = [done copy];
   callOwner[@(k)] = @(ident);
-  NSString *at = frame.request.URL.absoluteString ?: web.URL.absoluteString ?: @"";
+  NSString *at = urlString(frame.request.URL ?: web.URL);
   emit(EV_DIALOG, ident, k, 0, 0, @[type, at, message ?: @"", text ?: @"", frame && !frame.isMainFrame ? @"frame" : @""]);
 }
 

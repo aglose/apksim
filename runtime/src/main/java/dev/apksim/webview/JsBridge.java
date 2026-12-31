@@ -2,6 +2,7 @@ package dev.apksim.webview;
 
 import android.webkit.JavascriptInterface;
 import dev.apksim.AnnotatedMethods;
+import dev.apksim.AppLoader;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
@@ -75,18 +76,28 @@ final class JsBridge {
     }
   }
 
+  /** {@code partial}: a class it names was not on the app's path, which was {@code path}. */
+  private record Listing(List<Offered> methods, boolean partial, Object path) {}
+
   /** By class: a listing that fails does so again each time, and a page may call often. */
-  private static final ClassValue<List<Offered>> METHODS = new ClassValue<>() {
-    @Override protected List<Offered> computeValue(Class<?> c) {
+  private static final ClassValue<Listing> METHODS = new ClassValue<>() {
+    @Override protected Listing computeValue(Class<?> c) {
       return methods(c);
     }
   };
 
   private static List<Offered> methods(Object o) {
-    return METHODS.get(o.getClass());
+    Listing known = METHODS.get(o.getClass());
+    if (known.partial && known.path != AppLoader.path()) {  // a dynamic feature has come, and may have the class
+      METHODS.remove(o.getClass());
+      known = METHODS.get(o.getClass());
+    }
+    return known.methods;
   }
 
-  private static List<Offered> methods(Class<?> c) {
+  private static Listing methods(Class<?> c) {
+    Object path = AppLoader.path();
+    boolean partial = false;
     List<Offered> out = new ArrayList<>();
     try {
       for (Method m : c.getMethods()) {
@@ -95,13 +106,14 @@ final class JsBridge {
         }
       }
     } catch (LinkageError e) {  // some public method, which need not be one of these, names a class the app lacks
+      partial = true;
       out.clear();
       for (AnnotatedMethods.Found f : AnnotatedMethods.of(c, "android/webkit/JavascriptInterface")) {
         MethodType type = f.handle().type().dropParameterTypes(0, 1);
         out.add(new Offered(f.name(), type.parameterArray(), type.returnType(), null, f.handle().asFixedArity()));
       }
     }
-    return out;
+    return new Listing(out, partial, path);
   }
 
   /** For a load: the script that defines the objects in its page, or null when there are none. */

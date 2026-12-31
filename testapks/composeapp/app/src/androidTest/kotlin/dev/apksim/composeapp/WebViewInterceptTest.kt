@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import dev.apksim.plugin.part.Late
 import dev.apksim.plugin.part.Pong
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -204,6 +205,43 @@ class WebViewInterceptTest {
     assertEquals(listOf("besideAPrivateOne", "fails", "fromAbove", "hello", "inherited", "keep", "version"), offered)
     assertEquals("the interface's", evaluate(web, "given.besideAPrivateOne()"))
     assertEquals("an error", evaluate(web, "(() => { try { return given.fails() } catch (e) { return 'an error' } })()"))
+  }
+
+  private class TakesALateClass {
+    @JavascriptInterface fun always() = "here"
+    @JavascriptInterface fun late(late: Late?) = "called with $late"
+  }
+
+  /** The file with the class comes onto the app's path once a page has had the object, as a dynamic feature does (SplitCompat). */
+  @Test fun aMethodWhoseClassComesLaterIsThereThen() {
+    fun field(of: Any, name: String) = generateSequence<Class<*>>(of.javaClass) { it.superclass }
+      .firstNotNullOf { c -> c.declaredFields.firstOrNull { it.name == name } }.apply { isAccessible = true }
+    val target = InstrumentationRegistry.getInstrumentation().targetContext
+    val apk = java.io.File(target.codeCacheDir, "late.apk").apply { delete() }
+    InstrumentationRegistry.getInstrumentation().context.assets.open("plugin.apk").use { from -> apk.outputStream().use { from.copyTo(it) } }
+    apk.setReadOnly()
+    val given = TakesALateClass()
+    fun offered(): String {
+      val web = web { text("<title>page</title>") }
+      onMain { web.addJavascriptInterface(given, "given") }
+      loads(web, "$HOST/")
+      return evaluate(web, "Object.keys(given).sort().join() + ' ' + (given.late ? given.late(null) : 'none')")
+    }
+    assertEquals("always none", offered())
+    val path = field(target.classLoader, "pathList").get(target.classLoader)!!
+    val feature = dalvik.system.DexClassLoader(apk.path, null, null, String::class.java.classLoader)
+    val theirs = field(feature, "pathList").get(feature)!!
+    val elements = field(path, "dexElements")
+    val before = elements.get(path) as Array<*>
+    val more = elements.get(theirs) as Array<*>
+    val both = java.lang.reflect.Array.newInstance(before.javaClass.componentType!!, before.size + more.size)
+    (before.toList() + more).forEachIndexed { i, e -> java.lang.reflect.Array.set(both, i, e) }
+    elements.set(path, both)
+    try {
+      assertEquals("always,late called with null", offered())
+    } finally {
+      elements.set(path, before)
+    }
   }
 
   @Test fun anAnswerWithNothingInItIsAnError() {

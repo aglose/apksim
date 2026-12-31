@@ -506,7 +506,7 @@ cancelled. `answerBridge` takes the answer back, as for a `@JavascriptInterface`
   in the document (`within`: an entry of the same one, or a `#place`, but not one over a text): WebKit runs `popstate` before it tells of the move, so that dialog is the app's, and the move waits for its answer.
 - The page WebKit keeps behind an error page asks nobody: its dialogs are cancelled (`gone`), as they would have the failed address.
 - A tree asked for while one is open comes after the answer, and nothing waits for it before (`looking`).
-- **The address** is the page's (a text's base address). For a frame it is the frame's on a Mac; WebKitGTK does not say which frame asked, so there it is the page's.
+- **The address** is the page's (a text's base address). On a Mac it is, but for a text, the one WebKit gives, which in `popstate` is already where the page has moved to; WebKitGTK gives where the view is going, but tells of the move first. For a frame it is the frame's on a Mac; WebKitGTK does not say which frame asked, so there it is the page's.
 - `WebViewDialogsTest` (11 tests, only with `-e webview true`). Not compared with a device. The interpreter (`--engine art`) asks the client too, and dismisses what it leaves alone.
 
 ## Back and forward
@@ -623,6 +623,7 @@ Each profile has one set of cookies: what it gives `CookieManager` is in its pag
 A client with a public method that names a class the app lacks counts as having one: the JVM resolves the types of all public methods to answer, and throws
 (`aClientMayNameAClassTheAppLacks`). An object given to `addJavascriptInterface` may be of such a class too: its methods are then read in the DEX file
 (`AnnotatedMethods`, `anObjectMayNameAClassTheAppLacks`). A method that a class (of the framework too) or a lower interface overrides in public without the annotation is not one of them. One that itself takes or gives the missing class is not offered to the page, and the log says so.
+Such a list is made again once the files on the app's path have changed: a dynamic feature may bring the class (`aMethodWhoseClassComesLaterIsThereThen`).
 - **Whose request it is:** all pages share the one proxy, so each view's rule list has one more rule, which puts the header `X-Apksim-View` with the view's random number on every request
   (`modify-headers`, whose patterns `_setActiveContentRuleListActionPatterns:` allows; private). Workers, `srcdoc` frames and synchronous requests have it as well. The proxy takes it out again.
   `PageRequests` checks that the marked view belongs to the connection's profile before calling its client.

@@ -1250,7 +1250,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       case Mac.EV_DIALOG -> {
         if (n[2] == 0) KnownGaps.used("webview-dialogs", s[0] + " in a page");
         else if (!arrives && (gone != null || loading && !started && !within)) page.answerBridge(n[2], null);  // of the page behind an error page, or of one the app's load is about to replace, and which holds it up
-        else dialog(arrives ? arriving : page, n[2], s[0], s[2], s[3], s.length > 4 && !s[4].isEmpty() ? s[1] : dialogAddress());
+        else dialog(arrives ? arriving : page, n[2], s[0], s[2], s[3], s.length > 4 && !s[4].isEmpty() ? s[1] : dialogAddress(s[1]));
       }
       case Mac.EV_CRASHED -> {
         System.err.println("[apksim] webview: " + (n[2] != 0 ? "no page can be shown: " + s[0] : "the page's process ended"));
@@ -1554,7 +1554,9 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   }
 
   /** The page's: of a text the app gave a base address, that one, and not the one it gave for the history. */
-  private String dialogAddress() {
+  private String dialogAddress(String said) {
+    // popstate runs before EV_PLACE on a Mac, where WebKit says the document's own. WebKitGTK says where the view is going, but tells of a move first.
+    if (dev.apksim.HostOs.MAC && pageDataUrl == null && fetched(scheme(said))) return said;
     if (pageUrl == null) return "about:blank";
     return pageDataUrl != null && pageAt != null && !scheme(pageAt).equals("data") ? pageAt : pageUrl;
   }

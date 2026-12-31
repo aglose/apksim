@@ -188,6 +188,7 @@ class WebViewDialogsTest {
     val waits = AtomicReference<JsResult>()
     screen(page, object : WebChromeClient() {
       override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        heard += "confirm $url"
         waits.set(result)
         return true
       }
@@ -195,6 +196,10 @@ class WebViewDialogsTest {
       load("$AT/page")
       js("window.said = 'nothing'; history.pushState(1, '', '/two'); addEventListener('popstate', () => { window.said = String(confirm('leave?')) }); 0")
       waitFor("the entry") { onMain { web.canGoBack() } }
+      js("setTimeout(() => { window.there = confirm('there?') }); 0")
+      waitFor("the confirm there") { waits.get() != null }
+      onMain { waits.getAndSet(null).confirm() }
+      waitFor("its answer") { js("window.there") == true }
       onMain { web.goBack() }
       waitFor("the confirm of goBack") { waits.get() != null }
       onMain { waits.getAndSet(null).confirm() }
@@ -206,6 +211,8 @@ class WebViewDialogsTest {
       onMain { waits.getAndSet(null).confirm() }
       said("true")
       assertEquals("/page#place", js("location.pathname + location.hash"))
+      // Each with the address the page has by then.
+      assertEquals(listOf("confirm $AT/two", "confirm $AT/page", "confirm $AT/page#place"), heard.filter { it.startsWith("confirm") })
       // One that is open already is still the app's to answer, and the move waits for it.
       js("setTimeout(() => { window.first = confirm('open') }); 0")
       waitFor("the open one") { waits.get() != null }
@@ -219,6 +226,12 @@ class WebViewDialogsTest {
       // From one load within the page to another away from it.
       load("$AT/next")
       assertEquals("/next", js("location.pathname"))
+      // Written as getUrl() writes it.
+      load("$AT/page?f={x}|y")
+      later("confirm('there?')")
+      waitFor("the confirm of the query") { waits.get() != null }
+      assertEquals("confirm ${onMain { web.url }}", heard.last())
+      onMain { waits.getAndSet(null).confirm() }
     }
   }
 

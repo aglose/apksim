@@ -180,6 +180,11 @@ public final class AppLoader {
     }
   }
 
+  /** Is another object once the app has put a file on its path, or taken one off: for what is kept of a class that could not be found. */
+  public static Object path() {
+    return added();
+  }
+
   private synchronized Added sort(Object[] now) throws IllegalAccessException {
     if (added != null && Arrays.equals(now, seen)) return added;
     List<Object> mine = Arrays.asList(own);
