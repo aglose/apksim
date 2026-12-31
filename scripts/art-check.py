@@ -55,6 +55,11 @@ def native_drivers(tmp):
         cmd = start.call_args.args[0]
         check("--no-native" in cmd and "--no-network" in cmd, cmd)
 
+    check(art_jdk.native_heap(arm, []), "Windows runner missed automatic ARM64")
+    check(not art_jdk.native_heap(arm, ["--no-native"]), "disabled ARM64 still selects native heap")
+    check(not art_jdk.native_heap(FOCUS, []), "Java-only fixture selected native heap")
+    for flag in ("--allow-native", "--translate-arm64"):
+        check(art_jdk.native_heap(FOCUS, [flag]), flag)
     if os.name == "nt":
         return  # No standby client.
     heavy = []

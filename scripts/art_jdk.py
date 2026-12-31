@@ -81,6 +81,19 @@ def stop_launcher(proc):
     proc.wait(15)
 
 
+def native_heap(apk, options):
+    """Choose JVM settings only. The guest decides which libraries can run."""
+    if "--no-native" in options:
+        return False
+    if "--allow-native" in options or "--translate-arm64" in options:
+        return True
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            return any(n.startswith("lib/arm64-v8a/") and n.endswith(".so") for n in archive.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False  # leave diagnostics to the launcher
+
+
 def windows_launcher(native=False, apk=None):
     # Own the JVM directly so a timeout cannot leave a PowerShell child running.
     options = ["art/jvm.options"] + (["art/jvm-native.options"] if native else [])

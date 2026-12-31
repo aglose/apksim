@@ -2336,7 +2336,7 @@ def run(stack):
         if a.bundles or a.record_dir or a.coverage or a.suite_report:
             p.error("--bundles, --record-dir, --coverage and --suites need Unix directory locks. Use --xml on Windows.")
         import art_jdk
-        LAUNCHER[:] = art_jdk.windows_launcher("--allow-native" in passthrough, a.app)
+        LAUNCHER[:] = art_jdk.windows_launcher(art_jdk.native_heap(a.app, passthrough), a.app)
     remembers = timings_given(a, p.error)
     size_run(a, p.error)  # (first: workers.check and prepares(a) read the numbers)
     check_options(p, a, argv, passthrough)

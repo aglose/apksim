@@ -29,6 +29,15 @@ for f in art/src/runtime-sources.args art/src/dev/apksim/art/Main.java art/res/d
   exists "$f"
   want "$f" "code startup loader package"
 done
+# Check each shared source separately. Other jobs (for example Flutter) vary by source.
+while IFS= read -r f; do
+  exists "$f"
+  selected="$(printf '%s\n' "$f" | GITHUB_OUTPUT=/dev/null scripts/ci-changes.sh --files)"
+  if ! grep -qx 'loader=true' <<<"$selected" || ! grep -qx 'package=true' <<<"$selected"; then
+    echo "FAIL $f: a shared ART source must select loader and package"
+    failed=1
+  fi
+done < art/src/runtime-sources.args
 want "scripts/art-os-check.py" "code loader"
 want "scripts/art-serve-check.py" "code loader"
 want "runtime/src/main/java/dev/apksim/FrameStream.java" "code startup loader package"
