@@ -2,11 +2,13 @@ package dev.apksim;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.StringTokenizer;
+import java.util.WeakHashMap;
 
 /**
  * The app's own {@code System.getenv}, {@code Runtime.exec} and {@code ProcessBuilder.environment} and {@code start}: the
@@ -35,7 +37,7 @@ public final class AppPrograms {
       int eq = entry.indexOf('=');
       if (eq > 0) map.put(entry.substring(0, eq), entry.substring(eq + 1));
     }
-    return java.util.Collections.unmodifiableMap(map);
+    return Collections.unmodifiableMap(map);
   }
 
   public static Process exec(Runtime runtime, String command) throws IOException {
@@ -63,11 +65,13 @@ public final class AppPrograms {
     return runtime.exec(command, command.length == 0 ? env : environment(command[0], env), dir);
   }
 
-  /** The builder's own map, which began as the host's: what the app has not changed there becomes its own. */
+  /** The builders whose environment the app has asked for: what it holds, and lacks, is the app's from then on. */
+  private static final Map<ProcessBuilder, Boolean> ASKED = Collections.synchronizedMap(new WeakHashMap<>());
+
+  /** The builder's own map, which starts as the app's environment is when it is first asked for. */
   public static Map<String, String> environment(ProcessBuilder builder) {
     Map<String, String> env = builder.environment();
-    if (Objects.equals(env.get("PATH"), System.getenv("PATH"))) put(env, "PATH", OsEnv.getenv("PATH"));
-    if (Objects.equals(env.get("TZ"), System.getenv("TZ"))) put(env, "TZ", OsEnv.getenv("TZ"));
+    if (ASKED.put(builder, true) == null) replace(env, getenv());
     return env;
   }
 
@@ -76,19 +80,20 @@ public final class AppPrograms {
     if (command.isEmpty()) return builder.start();
     // For this start only: a builder whose environment the app has not asked for gets the app's anew at each one.
     Map<String, String> env = builder.environment();
-    String path = env.get("PATH"), zone = env.get("TZ");
+    Map<String, String> before = new HashMap<>(env);
     try {
-      put(env, "PATH", path(command.get(0), environment(builder).get("PATH")));
+      if (!ASKED.containsKey(builder)) replace(env, getenv());
+      String path = path(command.get(0), env.get("PATH"));
+      if (path != null) env.put("PATH", path);
       return builder.start();
     } finally {
-      put(env, "PATH", path);
-      put(env, "TZ", zone);
+      replace(env, before);
     }
   }
 
-  private static void put(Map<String, String> env, String name, String value) {
-    if (value == null) env.remove(name);
-    else env.put(name, value);
+  private static void replace(Map<String, String> env, Map<String, String> with) {
+    env.clear();
+    env.putAll(with);
   }
 
   /** What a program is started with: the environment the app gives it, or else the app's own, as on a device. */

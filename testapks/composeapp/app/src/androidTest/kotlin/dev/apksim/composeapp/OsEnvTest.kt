@@ -92,7 +92,7 @@ class OsEnvTest {
     longer.environment()["PATH"] += ":/mine"
     assertEquals("", output(longer.start()))
     // One the app gives stays, and a shell still finds its commands.
-    assertEquals("PATH=/mine", output(runtime.exec(arrayOf("/usr/bin/env"), arrayOf("PATH=/mine"))))
+    assertEquals("PATH=/mine", output(runtime.exec(arrayOf("env"), arrayOf("PATH=/mine"))))
     assertEquals("x", output(runtime.exec(arrayOf("sh", "-c", "echo x | cat"))))
   }
 
@@ -126,6 +126,22 @@ class OsEnvTest {
     builder.environment()["PATH"] = longer
     assertEquals("x", output(builder.start()))
     assertEquals(longer, builder.environment()["PATH"])
+
+    // It starts as the app's environment, and what the app takes out stays out.
+    val key = track("APKSIM_OS_ENV_TEST_BUILDER")
+    val zone = Os.getenv("TZ")
+    try {
+      Os.setenv(key, "one", true)
+      Os.setenv("TZ", "Asia/Tokyo", true)
+      assertEquals("one", output(ProcessBuilder("printenv", key).start()))
+      val cleared = ProcessBuilder("printenv", "TZ")
+      assertEquals("one", cleared.environment()[key])
+      assertEquals("Asia/Tokyo", cleared.environment().remove("TZ"))
+      assertNull(cleared.environment()["TZ"])
+      assertEquals("", output(cleared.start()))
+    } finally {
+      if (zone == null) Os.unsetenv("TZ") else Os.setenv("TZ", zone, true)
+    }
   }
 
   /** As on a device, System.getenv sees what Os.setenv set. */
