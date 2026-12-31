@@ -36,7 +36,8 @@ up a carrier. To let another virtual pthread break a spin loop, the overflow CPU
 dispatch check after 65,536 instructions. It checks after each translated region, which can itself
 run about a million instructions. Platform CPUs keep the usual 1,000-region batch. The single-carrier
 test starts two more pthreads behind 600 parked ones and needs the second to stop the first.
-Pinned host calls and separately dispatched signal handlers can still monopolize a carrier.
+The yield is best effort. Multiple runnable loops on the same carrier can still delay other work.
+Guest Java loops, pinned host calls and separately dispatched signal handlers can monopolize a carrier.
 Overflow workers' per-thread CPU clocks read zero. New unshared EGL contexts use software. Binding an existing GPU context
 fails with `EGL_BAD_ACCESS` and sharing one fails with `EGL_BAD_ALLOC` because the native context
 belongs to one OS thread. `ArmDetachedTest` checks a busy group, 600 simultaneous pthreads, the combined cap of

@@ -146,8 +146,8 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   cross-process locking. On JDK 21 and later, detached interpreted pthreads beyond 256 or the available
   platform slots use virtual threads. These report zero per-thread CPU time and create new unshared
   EGL contexts in software. They cannot bind or share an existing GPU context.
-  Busy guest loops yield periodically to let other virtual threads run. A pinned host call or a
-  spinning signal handler can still delay them indefinitely.
+  Busy ARM64 loops periodically yield to other virtual threads. Scheduling is best effort.
+  Competing loops, Java code, pinned host calls and signal handlers can still delay them indefinitely.
   The guest allows up to 1,024 workers and timers combined, including at most 512 platform workers and timers.
   The `android_res_*` functions can resolve a single address question through a pollable guest
   descriptor. Network selection, resolver flags and general DNS packet forwarding are unavailable.
