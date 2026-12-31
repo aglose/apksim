@@ -28,7 +28,7 @@ class Inst extends Vm.Obj {
       return this == other || cls.vm.invokeKey(this, cls.equalsMethod(), Interpreter.boxed(other), true) != 0;
     }
     @Override public int hashCode() { return cls.vm.invokeKey(this, cls.hashMethod(), null, false); }
-    @Override public String toString() { return (String) cls.vm.call(this, "toString", "()Ljava/lang/String;"); }
+    @Override public String toString() { return cls.vm.text(this); }
     @Override public int compareTo(Object other) { return cls.vm.compare(this, other); }
   }
 }

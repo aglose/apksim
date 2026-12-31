@@ -395,7 +395,9 @@ final class InstrumentationRun {
   static int run(Path apk, Path testApk, Map<String, String> args, String locale, String device, String permissions,
       Connectivity.Profile profile, boolean allowNative, boolean translateArm, List<Path> plugins, Main.Environment environment,
       Options options) throws Exception {
-    Apk archive = Apk.read(apk), tests = Apk.read(testApk);
+    // A library's test APK tests itself: it is the app too.
+    boolean self = java.nio.file.Files.isSameFile(apk, testApk) || java.nio.file.Files.size(apk) == java.nio.file.Files.size(testApk) && java.nio.file.Files.mismatch(apk, testApk) == -1;
+    Apk archive = Apk.read(apk), tests = self ? archive : Apk.read(testApk);
     ArtManifest manifest = archive.manifest();
     if (Boolean.getBoolean("apksim.deps") && (options.coverage != null ||
         options.childFlags != null && manifest.hasSecondaryProcesses()))
@@ -409,7 +411,7 @@ final class InstrumentationRun {
     if (!manifest.packageName().equals(tests.manifest().instrumentationTarget()))
       throw new IllegalArgumentException(testApk.getFileName() + " targets " + tests.manifest().instrumentationTarget() + ", not " + manifest.packageName());
     var files = new ArrayList<>(archive.files());
-    files.addAll(tests.files());
+    if (!self) files.addAll(tests.files());
 
     PrintStream out = System.out;
     CallShapes.lasting = false; // a guest for each test: what one compiled goes with it

@@ -113,7 +113,7 @@ final class HostHooks {
   }
 
   static String text(Vm vm, Object value) {
-    return value instanceof Obj o && Bridge.value(o) == o ? (String) vm.call(o, "toString", "()Ljava/lang/String;") : String.valueOf(value instanceof Obj o ? Bridge.value(o) : value);
+    return value instanceof Obj o && Bridge.value(o) == o ? vm.text(o) : String.valueOf(value instanceof Obj o ? Bridge.value(o) : value);
   }
 
   // Guest reference arrays often share Object[] on the host. Java's generic array factories

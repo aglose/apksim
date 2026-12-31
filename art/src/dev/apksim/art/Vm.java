@@ -45,9 +45,12 @@ final class Vm {
       return this == other || (int) call(this, "equals", "(Ljava/lang/Object;)Z", Interpreter.boxed(other)) != 0;
     }
     @Override public int hashCode() { return (int) call(this, "hashCode", "()I"); }
-    @Override public String toString() { return (String) call(this, "toString", "()Ljava/lang/String;"); }
+    @Override public String toString() { return text(this); }
     @Override public int compareTo(Object other) { return compare(this, other); }
   }
+
+  /** The guest's toString. The text may be an object of its own, as from new String(). */
+  String text(Obj o) { return (String) Interpreter.identity(call(o, "toString", "()Ljava/lang/String;")); }
 
   Obj valueObject(String type) { return new Value(type); }
 

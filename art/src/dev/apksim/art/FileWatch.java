@@ -23,9 +23,16 @@ final class FileWatch {
   private final Vm vm;
   private final List<Obj> active = new CopyOnWriteArrayList<>();
   private final LinkedBlockingQueue<Event> queue = new LinkedBlockingQueue<>();
+  final List<GuestWatch> services = new CopyOnWriteArrayList<>(); // java.nio's
   private Event last;
   private boolean running;
   private FileWatch(Vm vm) { this.vm = vm; }
+
+  static FileWatch of(Vm vm) {
+    FileWatch all = vm.state(FileWatch.class, FileWatch::new);
+    vm.storage.watch = all;
+    return all;
+  }
 
   static Object invoke(Vm vm, Obj self, String method, Object[] a) {
     if (method.startsWith("<init>(")) {
@@ -35,7 +42,7 @@ final class FileWatch {
       self.data = w;
       return null;
     }
-    FileWatch all = vm.state(FileWatch.class, FileWatch::new);
+    FileWatch all = of(vm);
     switch (method) {
       case "startWatching()V" -> all.start(self);
       case "stopWatching()V", "finalize()V" -> all.active.removeIf(o -> o == self);
@@ -54,7 +61,6 @@ final class FileWatch {
     Watch w = (Watch) self.data;
     w.live = w.paths.stream().filter(vm.storage::present).toList();
     active.add(self);
-    vm.storage.watch = this;
     if (running) return;
     running = true;
     Obj t = vm.allocate("Ljava/lang/Thread;");
@@ -75,6 +81,8 @@ final class FileWatch {
 
   /** Called with the file system locked, so events keep the order of what happened. */
   void on(int kind, String path) {
+    for (GuestWatch service : services) service.on(kind, path);
+    if (active.isEmpty()) return;
     int slash = path.lastIndexOf('/');
     String folder = slash <= 0 ? "/" : path.substring(0, slash);
     for (Obj o : active) {

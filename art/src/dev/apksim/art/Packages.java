@@ -673,7 +673,7 @@ final class Packages {
         return launch;
       }
       case "getLaunchIntentSenderForPackage(" + S + ")Landroid/content/IntentSender;" -> { return Platform.MISSING; }
-      case "getComponentEnabledSetting(" + Component.TYPE + ")I" -> { return packages.enabled.getOrDefault(packages.known(a[0]), 0); }
+      case "getComponentEnabledSetting(" + Component.TYPE + ")I" -> { return packages.enabled.getOrDefault(packages.own(a[0]).name(), 0); } // 0 too for a class the manifest lacks
       case "setComponentEnabledSetting(" + Component.TYPE + "II)V" -> {
         String target = packages.known(a[0]);
         int state = (int) a[1];
@@ -770,11 +770,16 @@ final class Packages {
     return Platform.MISSING;
   }
 
-  private String known(Object peer) {
+  private Component own(Object peer) {
     Component target = Component.of(peer);
     if (!target.pkg().equals(pkg(vm))) throw new Vm.Thrown(new SecurityException("Attempt to change component state of another package"));
+    return target;
+  }
+
+  private String known(Object peer) {
+    Component target = own(peer);
     if (vm.framework.manifest != null) for (Kind kind : Kind.values())
       if (kind != Kind.APPLICATION && vm.framework.manifest.component(kind, target.name()) != null) return target.name();
-    throw new Vm.Thrown(new IllegalArgumentException("Unknown component: " + target.shortString()));
+    throw new Vm.Thrown(new IllegalArgumentException("Component class " + target.name() + " does not exist in " + target.pkg()));
   }
 }

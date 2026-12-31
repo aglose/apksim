@@ -51,7 +51,7 @@ final class GuestNio extends FileSystem {
     return p -> regex.matcher(p.toString()).matches();
   }
   @Override public UserPrincipalLookupService getUserPrincipalLookupService() { throw new UnsupportedOperationException("FileSystem.getUserPrincipalLookupService"); }
-  @Override public WatchService newWatchService() { throw new UnsupportedOperationException("FileSystem.newWatchService"); }
+  @Override public WatchService newWatchService() { return new GuestWatch(vm); }
 
   private static String glob(String g) {
     StringBuilder out = new StringBuilder();
@@ -170,7 +170,10 @@ final class GuestNio extends FileSystem {
       for (LinkOption opt : options) if (opt == LinkOption.NOFOLLOW_LINKS) return path(GuestFiles.real(text));
       return path(vm.storage.resolvePath(text));
     }
-    @Override public WatchKey register(WatchService w, WatchEvent.Kind<?>[] k, WatchEvent.Modifier... m) { throw new UnsupportedOperationException("Path.register"); }
+    @Override public WatchKey register(WatchService w, WatchEvent.Kind<?>[] k, WatchEvent.Modifier... m) throws IOException {
+      if (!(Objects.requireNonNull(w) instanceof GuestWatch service)) throw new ProviderMismatchException();
+      return service.register(this, GuestFiles.real(toAbsolutePath().toString()), k, m);
+    }
     @Override public int compareTo(Path other) { return text.compareTo(((GuestPath) other).text); }
     @Override public boolean equals(Object other) { return other instanceof GuestPath o && o.getFileSystem() == getFileSystem() && o.text.equals(text); }
     @Override public int hashCode() { return text.hashCode(); }

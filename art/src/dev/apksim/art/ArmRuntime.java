@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.util.*;
@@ -32,7 +33,9 @@ final class ArmRuntime {
   private final Set<String> rejected = new HashSet<>();
   private final Map<String, Long> traps = new HashMap<>();
   private final LongAdder instructions = new LongAdder(), calls = new LongAdder();
-  private final ThreadLocal<State> threads = new ThreadLocal<>();
+  // Weak: a test run's main thread outlives each test's app and would keep it by this state. The map has them.
+  private final ThreadLocal<WeakReference<State>> threads = new ThreadLocal<>();
+  private final Map<Thread, State> attached = Collections.synchronizedMap(new WeakHashMap<>());
   private final java.util.concurrent.atomic.AtomicLong threadIds = new java.util.concurrent.atomic.AtomicLong(0x100000000L);
 
   final class State {
@@ -119,11 +122,17 @@ final class ArmRuntime {
     Vm.Obj peer = vm.threads.current();
     if (peer != null) attachedPeers.put(state.threadId, peer);
     signals.started(state);
-    threads.set(state);
+    attached.put(Thread.currentThread(), state);
+    threads.set(new WeakReference<>(state));
+  }
+
+  private State known() {
+    WeakReference<State> known = threads.get();
+    return known == null ? null : known.get();
   }
 
   State state() {
-    State s = threads.get();
+    State s = known();
     if (s == null) attach(s = new State());
     return s;
   }
@@ -135,13 +144,14 @@ final class ArmRuntime {
   }
 
   private void detachActive() {
-    State s = threads.get();
+    State s = known();
     if (s != null) {
       if (!vm.threads.closed) libc.sync.finish(s);
       libc.looper.detach(s.tls);
       signals.finished(s);
       mem.free(s.tls);
       for (long frame : s.frames) mem.free(frame);
+      attached.remove(Thread.currentThread());
       threads.remove();
     }
   }
@@ -210,7 +220,7 @@ final class ArmRuntime {
    * Java's below it: its frame of local references stays until it ends, as an attached thread's does.
    */
   State upcall() {
-    State s = threads.get();
+    State s = known();
     if (s == null) {
       if (vm.threads.closed) throw new java.util.concurrent.CancellationException("guest VM has closed");
       s = new State();

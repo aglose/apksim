@@ -81,6 +81,12 @@ final class Core {
     return c;
   }
 
+  /** The engine's own gap, or for a class only a desktop Java has (java.lang.management) the error Android throws. */
+  private static RuntimeException gap(String owner, String what) {
+    return owner.startsWith("Ljava/") && !HostApi.onAndroid(owner) && HostApi.type(owner) == null
+        ? new Vm.Thrown(new NoClassDefFoundError(owner.substring(1, owner.length() - 1))) : new UnsupportedOperationException(what);
+  }
+
   // ---- fields ----
 
   private static final Map<String, Object> FIELDS = new ConcurrentHashMap<>();
@@ -107,7 +113,7 @@ final class Core {
     Object own = HostHooks.field(vm, f);
     if (own != null) return own;
     VarHandle h = HostApi.boot(f.owner()) ? handle(f.owner(), f.name(), f.type()) : null;
-    if (h == null || !h.coordinateTypes().isEmpty()) throw new UnsupportedOperationException("boot field " + f);
+    if (h == null || !h.coordinateTypes().isEmpty()) throw gap(f.owner(), "boot field " + f);
     return vm.bridge.toGuest(h.get(), f.type());
   }
 
@@ -207,7 +213,7 @@ final class Core {
       if (!type.equals(owner)) return resolveInherited(vm, type, name, desc, key, params, receiver);
       op = inherited(vm, type, name, desc, key, params, receiver);
     }
-    if (op == null) throw new UnsupportedOperationException(owner + "." + key);
+    if (op == null) throw gap(owner, owner + "." + key);
     known.put(key, op);
     return op;
   }
