@@ -255,7 +255,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   on this machine; the engine is told the proxy too and looks no name up (`NetEngine.Conn.proxy`). Checked: `check-page-proxy.sh` (live, proxied) and, by hand, a sign-in page on Linux x64 in a sandbox
   with no interface. Not done: `socksProxyHost`, a proxy with a password, a proxy that takes no CONNECT for port 80. The app's
   own requests are as before: an HTTP client that connects to a proxy on this machine (OkHttp) makes a loopback
-  connection, which rules, conditions and offline leave alone.
+  connection, which rules, conditions and offline leave alone; its HTTPS is still recorded
+  (`Tap.layered`), its plain http is not.
 - WifiManager as a connected API 31+ device's (`SimWifi`; issue 96's actual cause): getMaxSignalLevel() 4 and
   calculateSignalLevel(rssi) on RssiUtil's default thresholds (-88/-77/-66/-55), the static
   calculateSignalLevel(rssi, n) by the classic -100..-55 formula, getConnectionInfo at -50 dBm, 5180 MHz, 866 Mbps while
