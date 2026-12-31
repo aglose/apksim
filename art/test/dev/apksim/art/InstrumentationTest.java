@@ -356,7 +356,16 @@ public final class InstrumentationTest {
     }
     // A failure that others or skipped time may have caused is tried again. This one fails then too, and is told once.
     String twice = run(1, app, tests, Map.of("class", pkg + "LeftBehindTest", "failsOnPurpose", "true"));
-    if (!new HashSet<>(results(twice, -2, 2)).equals(Set.of("failsOnPurpose", "aCrashDuringASleepFailsTheTest")) || !twice.contains("Tests run: 7,  Failures: 2")) throw new AssertionError(twice);
+    if (!new HashSet<>(results(twice, -2, 3)).equals(Set.of("failsOnPurpose", "aCrashDuringASleepFailsTheTest", "aCrashDuringASleepIsNotTheTestsToCatch")) || !twice.contains("Tests run: 8,  Failures: 3")) throw new AssertionError(twice);
+
+    // Without a second run there is no skipped time that a worker may have needed.
+    results(run(1, app, tests, Map.of("class", pkg + "LeftBehindFixtureTest")), 0, 1);
+    // A crash that a test leaves behind ends no run, at an ignored test either.
+    for (int i = 0; i < 3; i++) {
+      String left = run(3, app, tests, Map.of("class", pkg + "LeftBehindIgnoredTest", "failsOnPurpose", "true", "listener", pkg + "ReplayListener"));
+      results(left, 0, 2);
+      results(left, -3, 1);
+    }
 
     // A listener that cannot be made fails the run, and no test.
     PrintStream err = System.err;

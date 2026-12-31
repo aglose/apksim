@@ -9,8 +9,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.FixMethodOrder
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -67,10 +71,59 @@ class LeftBehindTest {
     SystemClock.sleep(50)
   }
 
+  /** With -e failsOnPurpose true: the test catches what it sleeps through, which is still the app's crash. */
+  @Test
+  fun aCrashDuringASleepIsNotTheTestsToCatch() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("failsOnPurpose") == "true")
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ error("caught crash") }, 10)
+    runCatching { SystemClock.sleep(50) }
+  }
+
   /** With -e failsOnPurpose true: tried twice, told once. */
   @Test
   fun failsOnPurpose() {
     assumeTrue(InstrumentationRegistry.getArguments().getString("failsOnPurpose") == "true")
     fail("on purpose")
   }
+}
+
+/** The tests of a class with fixtures belong together and none runs again, so no time is skipped for them. */
+@RunWith(AndroidJUnit4::class)
+class LeftBehindFixtureTest {
+  @Test
+  fun aPollGetsTheTimeThatItsWorkerNeeds() {
+    val done = AtomicBoolean()
+    thread { Thread.sleep(600); done.set(true) }
+    for (i in 0 until 40) if (!done.get()) SystemClock.sleep(100)
+    assertTrue(done.get())
+  }
+
+  companion object {
+    @BeforeClass @JvmStatic fun once() = assumeTrue(Build.FINGERPRINT.startsWith("apksim/standalone/"))
+  }
+}
+
+/** With -e failsOnPurpose true: what the first leaves behind crashes the app at the second, and the third still runs. */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class LeftBehindIgnoredTest {
+  @Test
+  fun aLeavesACrash() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("failsOnPurpose") == "true")
+    // As soon as the test is over: the app is gone, or the next to use it finds the crash.
+    val test = Thread.currentThread()
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+    main.postDelayed(object : Runnable {
+      override fun run() {
+        if (test.stackTrace.any { it.methodName == "aLeavesACrash" }) main.postDelayed(this, 1) else main.postDelayed({ error("left behind") }, 3)
+      }
+    }, 1)
+  }
+
+  @Ignore("hears of the crash")
+  @Test
+  fun bIsIgnored() = fail("ignored")
+
+  @Test
+  fun cRunsAllTheSame() = Unit
 }

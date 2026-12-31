@@ -314,7 +314,7 @@ final class InstrumentationApi {
 
   /**
    * As main, but null when the main thread has not finished it within this time. What it has not begun by then does not run;
-   * what it is in the middle of goes on, and an exception from there is the app's failure. An interrupt is kept for afterwards.
+   * what it is in the middle of goes on. An exception from there is the app's failure, and the answer null. An interrupt is kept for afterwards.
    */
   static Object main(Vm vm, Supplier<Object> action, long nanos) {
     var stage = new java.util.concurrent.atomic.AtomicReference<>(Stage.WAITS);
@@ -325,8 +325,10 @@ final class InstrumentationApi {
         stage.compareAndSet(Stage.RUNS, Stage.OVER);
         return result;
       } catch (RuntimeException | Error e) {
-        if (!stage.compareAndSet(Stage.RUNS, Stage.OVER)) vm.threads.fail(e);
-        throw e;
+        // The app's failure on its own thread, which a test must not catch.
+        vm.threads.fail(e);
+        stage.compareAndSet(Stage.RUNS, Stage.OVER);
+        return null;
       }
     });
     vm.instrumentation.requests.add(task);

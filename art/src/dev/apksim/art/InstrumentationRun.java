@@ -515,6 +515,7 @@ final class InstrumentationRun {
   private static boolean leave(Vm guest) {
     try {
       if (!guest.framework.finished()) guest.framework.closeAll();
+      for (int i = 0; i < 64 && guest.framework.loopers.dispatch(guest.framework.now()); i++) {} // what closing posted is this test's
       guest.threads.checkFailure();
     } catch (RuntimeException | AssertionError e) {
       System.err.println("[apksim] closing the app after a test: " + trace(guest, e));
@@ -605,7 +606,16 @@ final class InstrumentationRun {
           if (listeners == null) unheard.add(method.described(suite));
           else {
             TestListeners told = listeners;
-            finishCallbacks(vm, told, () -> told.ignored(method.described(suite)));
+            try { finishCallbacks(vm, told, () -> told.ignored(method.described(suite))); }
+            catch (RuntimeException | AssertionError e) { // of what an earlier test left behind: no reason to end the run
+              System.err.println("[apksim] at an ignored test: " + trace(vm, e));
+              if (lasting) {
+                brokenListeners += retire(vm, told);
+                if (options.activeVm != null) options.activeVm[0] = null;
+                kept = vm = null;
+                keptListeners = listeners = null;
+              }
+            }
           }
           report.status(suite, method, (!list || listIgnored) && !runnable.contains(method) ? -3 : 0, null);
           continue;
@@ -621,8 +631,9 @@ final class InstrumentationRun {
         if (first) vm = new Vm(files, manifest.packageName());
         Vm guest = vm;
         if (options.activeVm != null) options.activeVm[0] = guest;
-        // Processes of one app share their uptime, which one of them cannot move.
-        guest.framework.skipsIdle = !retried && !environment.realtimeClock() && options.childFlags == null;
+        // Only where a test that needed the time can have it in a second run. Processes of one app also share their uptime,
+        // which one of them cannot move.
+        guest.framework.skipsIdle = rerun && !retried && !environment.realtimeClock();
         guest.bundles = bundles;
         guest.dependencies = deps;
         guest.coverage = coverage;
@@ -721,7 +732,7 @@ final class InstrumentationRun {
           }
         } finally {
           last |= lasting && code == -2; // what runs next starts afresh
-          boolean repeats = false, reports = listeners != null;
+          boolean repeats = false;
           if (deps != null && suite.shared() && last && ready) deps.defer(method.reported(suite), method.name);
           // Teardown can still fail or leave an unmatched request. Settle the outcome while the
           // guest can still deliver testFailure before testFinished and JUnit's final Result.
@@ -783,8 +794,8 @@ final class InstrumentationRun {
             }
           }
           guest.framework.windows.flushMovie();
-          // Listeners have heard how it went, unless there are none: then a failed teardown counts too.
-          again = repeats || !reports && rerun && !retried && code == -2 && (used || guest.framework.skipped());
+          // What failed only as the listeners were told is no reason either: they hear of the test twice.
+          again = repeats || rerun && !retried && code == -2 && (used || guest.framework.skipped());
           TestMovies movies = guest.movies;
           guest.movies = null;
           if (movies != null) movies.finish(code == -2 && !again);

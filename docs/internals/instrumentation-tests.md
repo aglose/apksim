@@ -1099,7 +1099,8 @@ further ahead), a frame that a test on the main thread waits for is due at once,
 due thing to the next, on any looper, until its time is over. A sleep on the main thread skips all of it; any other thread waits for
 the time to come. UiAutomator's own polls (`WaitMixin`, `UiObject`) sleep for real, since they wait for the app's workers
 (`UiaEngineTest#aWaitGivesAWorkerTheTimeItNeeds`). While the test's thread computes or sits in a latch, time is real: an
-animation does not run ahead of it. `SkippedTimeTest`, both engines; `BleTest`'s 40 s wait takes 5 s.
+animation does not run ahead of it. No time is skipped where a failed test has no second run (a class with class fixtures, a replay,
+dependency records, service plugins). A crash of the app during a skipped sleep fails the test even if the test catches everything. `SkippedTimeTest`, both engines; `BleTest`'s 40 s wait takes 5 s.
 With both, a large app's three suites went from 73, 243 and 437 s to 36, 44 and 187 s (the default engine: 9, 20 and 76 s; what
 is left is the engine's own work in a new process, not waiting).
 

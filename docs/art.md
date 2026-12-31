@@ -67,7 +67,7 @@ gets a process for itself. `-e apksimFreshApp true` gives every test its own.
 
 A test run's clock skips time in which the app has nothing to do, as on the default engine: `SystemClock.sleep(30_000)`
 takes no time, and the timers due meanwhile run in order. `System.nanoTime`, `Thread.sleep`, network and media stay real.
-`--realtime-clock` turns the skipping off.
+`--realtime-clock` turns the skipping off. So does anything above that rules out a second run.
 The main looper can be driven by Espresso. UiAutomator can inspect views and virtual
 nodes, rotate the display, set text and send keys and gestures. Espresso can inject Back while it drives
 the main looper. UiAutomation can capture the display and returns null if a secure window is visible.
