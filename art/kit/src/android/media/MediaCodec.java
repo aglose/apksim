@@ -105,7 +105,7 @@ public final class MediaCodec {
   private int samples;
   private ByteArrayOutputStream group;
   private boolean formatChanged, eos, pumpScheduled, pumpAgain;
-  private final Object pumpLock = new Object();
+  private final Object pumpLock = new Object(), teardownLock = new Object();
   private Callback callback;
   private Handler callbackHandler;
   private OnFrameRenderedListener renderedListener;
@@ -461,39 +461,44 @@ public final class MediaCodec {
 
   public void stop() { if (state != FLUSH_FAILED) requireState(EXECUTING); reset(); }
 
-  public void reset() {
-    synchronized (pumpLock) {
-      if (state == RELEASED || state == RESETTING) throw new IllegalStateException();
-      // Reject new pumps before detaching the surface and closing the session outside the lock.
-      state = RESETTING;
-      clearBuffers();
-    }
-    if (nativeCodec) dispose();
-    else {
-      end = null;
-      groups.clear();
-      group = null;
-      samples = 0;
-    }
-    for (int i = 0; i < INPUT_COUNT; i++) inputBuffers[i] = null;
-    queuedConfigs.clear();
-    inputFormat = outputFormat = null;
-    surface = inputSurf = null;
-    usesInputSurface = false;
-    detachedSurface = false;
-    asyncFlushed = false;
-    formatChanged = false;
-    state = UNINITIALIZED;
-  }
+  public void reset() { teardown(false); }
+  public void release() { teardown(true); }
 
-  public void release() {
-    if (state == RELEASED) return;
-    reset();
-    callback = null;
-    callbackHandler = null;
-    renderedListener = null;
-    renderedHandler = null;
-    state = RELEASED;
+  private void teardown(boolean releasing) {
+    // A release racing a reset waits for it. Keep pumpLock free while detaching the surface.
+    synchronized (teardownLock) {
+      synchronized (pumpLock) {
+        if (state == RELEASED && releasing) return;
+        if (state == RELEASED || state == RESETTING) throw new IllegalStateException();
+        state = RESETTING;
+        clearBuffers();
+      }
+      try {
+        if (nativeCodec) dispose();
+        else {
+          end = null;
+          groups.clear();
+          group = null;
+          samples = 0;
+        }
+      } finally {
+        for (int i = 0; i < INPUT_COUNT; i++) inputBuffers[i] = null;
+        queuedConfigs.clear();
+        inputFormat = outputFormat = null;
+        surface = inputSurf = null;
+        usesInputSurface = false;
+        detachedSurface = false;
+        asyncFlushed = false;
+        formatChanged = false;
+        if (releasing) {
+          callback = null;
+          callbackHandler = null;
+          renderedListener = null;
+          renderedHandler = null;
+        }
+        state = releasing ? RELEASED : UNINITIALIZED;
+      }
+    }
   }
 
   public MediaFormat getInputFormat() {

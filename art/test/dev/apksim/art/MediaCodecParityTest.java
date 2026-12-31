@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.FutureTask;
 
 /** Verifies MediaCodec discovery, real video/audio encode-decode round trips, HEVC/VP9/Opus decode, and error paths. */
 public final class MediaCodecParityTest {
@@ -616,6 +617,7 @@ public final class MediaCodecParityTest {
 
     if (MacCodecs.supported("audio/opus", false)) {
       restartInCallback(vm);
+      releaseDuringReset(vm);
       for (String file : List.of("opus.ogg", "opus.webm")) {
         Extracted opus = extract(vm, file);
         int ch = (int) vm.call(opus.format, "getInteger", "(Ljava/lang/String;)I", "channel-count");
@@ -682,6 +684,59 @@ public final class MediaCodecParityTest {
     } finally {
       vm.call(dec, "release", "()V");
     }
+  }
+
+  private static void awaitContention(Thread caller, Thread owner, Object lock) {
+    var threads = java.lang.management.ManagementFactory.getThreadMXBean();
+    long deadline = System.nanoTime() + 5_000_000_000L;
+    while (caller.isAlive()) {
+      var info = threads.getThreadInfo(caller.getId());
+      if (info != null && info.getLockOwnerId() == owner.getId()
+          && (lock == null || info.getLockInfo().getIdentityHashCode() == System.identityHashCode(lock))) return;
+      check(System.nanoTime() < deadline, caller.getName() + " never blocked on " + owner.getName());
+      Thread.yield();
+    }
+    // A caller that already returned or threw is checked through its FutureTask.
+  }
+
+  /** Stop reset inside the session's synchronized close, then release the same guest codec. */
+  private static void releaseDuringReset(Vm vm) throws Exception {
+    Vm.Obj dec = (Vm.Obj) vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/opus");
+    var slots = new ArrayList<Integer>();
+    watchInputs(vm, dec, slots);
+    Object format = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/opus", 48000, 1);
+    vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 0);
+    vm.call(dec, "start", "()V"); // The pending callback must not run after teardown.
+    var field = MediaCodecPeer.class.getDeclaredField("session");
+    field.setAccessible(true);
+    Object session = field.get(dec.data);
+    var reset = new FutureTask<>(() -> vm.call(dec, "reset", "()V"));
+    var release = new FutureTask<>(() -> vm.call(dec, "release", "()V"));
+    Thread first = new Thread(reset, "apksim-test-codec-reset");
+    Thread second = new Thread(release, "apksim-test-codec-release");
+    first.setDaemon(true);
+    second.setDaemon(true);
+    try {
+      synchronized (session) {
+        first.start();
+        awaitContention(first, Thread.currentThread(), session);
+        check(!reset.isDone(), "reset missed the session lock");
+        second.start();
+        awaitContention(second, first, null);
+      }
+    } finally {
+      first.join(5000);
+      second.join(5000);
+      check(!first.isAlive() && !second.isAlive(), "codec teardown stalled");
+    }
+    reset.get();
+    release.get();
+    fails(IllegalStateException.class, () -> vm.call(dec, "reset", "()V"));
+    vm.call(dec, "release", "()V");
+    while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+    check(slots.isEmpty(), "input callback after concurrent reset and release");
+    expect(0, vm.get(new FieldRef(CODEC, "Z", "pumpScheduled"), dec));
+    expect(null, dec.data);
   }
 
   private static MacCodecs occupyDrainedSlot() throws InterruptedException {
