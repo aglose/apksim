@@ -86,6 +86,7 @@ configuration and activity saved state carry over to the extent that Android and
 Verify the next action as well as the visible text. In OpenCalc, saving `7×` moved the caret to
 the start on both the source and its restores. When the intended insertion point is the end,
 send `{"tool":"key","arguments":{"instance":"a2","key":"MOVE_END"}}` before the next digit.
+Use the ID of whichever instance you are continuing, including `a1` for the source.
 See the [branch comparison](agent-priorities.md#p2-decision).
 Restore reuses the original launch policy for permissions, camera, system bars, keyboard,
 build properties and other launch settings absent from the recording. It leaves saved device

@@ -76,7 +76,8 @@ They do not establish a speed ranking or a regression threshold.
 ## P2 decision
 
 **Keep Android saved state for general branching.** Check the next action after restore.
-In the two public tasks below, a single editor key recovered every failed continuation.
+In OpenCalc, a single editor key recovered all six failed restored continuations.
+Markor needed no intervention.
 The small DEX experiment shows what it takes to save the caret exactly. It cannot run
 either APK or restore an Android process.
 
@@ -92,11 +93,15 @@ The initial before and after screenshots differed in 1,176 pixels, all in two ca
 A separate control waited two seconds with the app open, then continued with **6** and **=**.
 It reached 42 twice. Going Home for the same interval and resuming, without saving anything,
 reproduced the shift twice. The stop and resume that capture triggers are sufficient to
-explain the failure. Preserving the serialized bundle more precisely would still miss it.
+explain the failure. A snapshot taken before any lifecycle callbacks would likely
+preserve the caret. We did not test that on an APK. The observed failure has a
+task-specific remedy, so it does not yet justify building a whole-process snapshot.
 
 When the task specifically requires appending, send [MOVE_END](mcp.md#branch-from-the-same-screen)
-before continuing. Doing this for every editor could destroy an intentional selection. The
-runtime leaves that decision to the caller.
+before continuing on the source or a restore. Two additional source trials with the
+key, one per digit, matched the uninterrupted results and screenshots. Forcing this
+for every editor could destroy an intentional selection. The runtime leaves that
+decision to the caller.
 
 ### Repeat the comparison
 
@@ -131,9 +136,16 @@ process footprint after each continuation were as follows.
 | Markor, repeat prefix | 6/6 | 6/6 | 4,667 ms | 131 MiB |
 | Markor, restore | 6/6 | 6/6 | 3,015 ms | 127 MiB |
 
-Ready time includes launch and prefix actions or restore and the optional key.
+We collected the three rounds before adding the summary step to the runner. We applied
+the final summary code to those raw trials. One more round with the finished runner
+reproduced the pass and failure pattern. The two-second controls and the source key
+checks were separate runs outside this command.
+
+For a fresh run, ready time includes launch, prefix actions and a label check after
+each action. For a restore it includes the restore and the optional key.
 The checkpoint itself took a median 109 ms for OpenCalc and 729 ms for Markor.
-Footprint comes from `stats` after 3.2 seconds idle. The host was shared and busy. Mac memory pressure readings varied between 1 and 2.
+Footprint comes from `stats` after 3.2 seconds idle. The host was shared and busy.
+Separate readings of `sysctl -n kern.memorystatus_vm_pressure_level` varied between 1 and 2.
 These are descriptive samples. In particular, the extra key cannot be credited with
 a speedup. The restored OpenCalc failures also end on a different screen.
 
@@ -148,8 +160,10 @@ used by the fixture. Calls, including thread creation, native bridges, I/O and h
 clock access, are rejected before execution.
 
 Three rounds in both orders produced 42 and 56 with the expected editor values and
-9×5 test rasters. Resetting the cursor kept the starting raster unchanged and broke
-both continuations. Wrong answers and unsupported instructions were rejected.
+9×5 test rasters. The model deliberately omits the caret from its raster. In contrast,
+OpenCalc draws the caret. Resetting the model's cursor broke both continuations.
+The same verifier rejected a wrong answer with correct pixels and wrong pixels with
+a correct answer. The interpreter fixture also rejected unsupported instructions.
 To repeat the optional allocation measurement with a JDK and a built ART jar, run
 
 ```sh
@@ -158,8 +172,9 @@ java -Djava.awt.headless=true -cp work/art.jar:work/rollback-test dev.apksim.art
 ```
 
 The 20-byte payload took 32 allocated bytes to save and 40 to restore on JDK 24.
-Median copy times were 19.3 ns and 7.9 ns across nine batches of 32,768 copies after
-five warmups. These numbers exclude the VM, instruction execution, rendering and all
-Android state. They cannot predict the cost of restoring an APK. Revisit a larger
-interpreter experiment if more tasks lose state that callers cannot reconstruct.
+Two runs gave median save/restore times of 19.3/7.9 ns and 7.6/33.9 ns across nine
+batches of 32,768 copies after five warmups. These numbers exclude the VM,
+instruction execution, rendering and all Android state. There is no like-for-like P0 timing or memory comparison because the
+model cannot run the public tasks. Revisit a larger interpreter experiment if more
+tasks lose state that callers cannot reconstruct.
 Require the same public journeys and wrong-answer controls before using it for apps.

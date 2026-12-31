@@ -91,15 +91,26 @@ public final class RollbackTest {
     if (!ok) throw new AssertionError();
   }
 
+  private static void verify(int[] state, Snapshot answer, long frame) {
+    check(save(state).equals(answer));
+    check(pixels(state) == frame);
+  }
+
+  private static void expectMismatch(int[] state, Snapshot answer, long frame) {
+    try { verify(state, answer, frame); } catch (AssertionError expected) { return; }
+    throw new AssertionError("missed a wrong answer or frame");
+  }
+
   private static void branch(Vm vm, Snapshot saved, int digit, int expected, long frame) {
     int[] state = saved.restore();
     insert(vm, state, digit);
     check(save(state).equals(new Snapshot(7, TIMES, digit, 3, 3)));
     evaluate(vm, state);
     Snapshot answer = new Snapshot(expected / 10, expected % 10, SPACE, 2, 4);
-    check(save(state).equals(answer) && pixels(state) == frame);
+    verify(state, answer, frame);
     Snapshot wrong = new Snapshot(expected / 10, expected % 10 + 1, SPACE, 2, 4);
-    check(!save(state).equals(wrong) && pixels(state) != pixels(wrong.restore()));
+    expectMismatch(state, wrong, frame);
+    expectMismatch(state, answer, pixels(wrong.restore()));
   }
 
   private static void refuse(Runnable action) {
@@ -123,7 +134,7 @@ public final class RollbackTest {
     for (int digit : new int[]{6, 8}) {
       int[] lost = saved.restore();
       lost[CURSOR] = 0;
-      check(pixels(lost) == pixels(source) && !save(lost).equals(saved));
+      expectMismatch(lost, saved, pixels(source));
       insert(vm, lost, digit);
       check(save(lost).equals(new Snapshot(digit, 7, TIMES, 1, 3)));
       refuse(() -> evaluate(vm, lost));
