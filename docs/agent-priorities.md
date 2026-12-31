@@ -73,10 +73,93 @@ They do not establish a speed ranking or a regression threshold.
    prerequisites and time through the first successful action. Measure the local Windows ART
    route and the Docker route separately. Remove the largest measured obstacle first.
 
-## P2 · Decide whether exact rollback is worth building
+## P2 decision
 
-Only start an interpreter prototype if a real journey repeatedly loses state after P0 restore.
-Restrict the first experiment to managed code with controlled clocks, no native threads and
-no external writes. Repeat both branches and compare state, rendered output, time and memory
-with P0. Reject unsupported cases explicitly. Keep the existing Android framework path for
-general use unless the experiment also clears the same public tasks and negative controls.
+**Keep Android saved state for general branching.** Check the next action after restore.
+In the two public tasks below, a single editor key recovered every failed continuation.
+The small DEX experiment shows what it takes to save the caret exactly. It cannot run
+either APK or restore an Android process.
+
+### What changed at capture
+
+In OpenCalc, tap **7** and **×**, then checkpoint. The field still says `7×` on both the
+original and restored screens. The caret moved to the start. **6** now inserts `67×`
+and **8** inserts `87×`. Both fail at **=**. In all three trials, the source had already
+changed by the time the checkpoint returned. Both restores matched the source's
+*post-capture* PNG exactly. No checkpoint reported a serialization warning.
+
+The initial before and after screenshots differed in 1,176 pixels, all in two caret positions.
+A separate control waited two seconds with the app open, then continued with **6** and **=**.
+It reached 42 twice. Going Home for the same interval and resuming, without saving anything,
+reproduced the shift twice. The stop and resume that capture triggers are sufficient to
+explain the failure. Preserving the serialized bundle more precisely would still miss it.
+
+When the task specifically requires appending, send [MOVE_END](mcp.md#branch-from-the-same-screen)
+before continuing. Doing this for every editor could destroy an intentional selection. The
+runtime leaves that decision to the caller.
+
+### Repeat the comparison
+
+Use a built Mac checkout with the default engine. The runner fetches the two SHA-256
+pinned APKs if needed. Use a new output directory for each invocation.
+
+```sh
+python3 scripts/rollback-bench.py --runs 3 --out work/rollback
+```
+
+The benchmark tests both paths from each checkpoint and reverses the order on alternate
+rounds. Fresh launches repeat the inputs to reach the same point. OpenCalc must show the
+right expression, answer and trailing plus sign in the **editor**. Each check also rejects
+a wrong value, such as 43 for 42. Markor starts at **To-Do** and either advances through
+**QuickNote** to the storage prompt or swipes back to **Share -> Markor**. Each step checks
+the expected label and rejects the previous one.
+
+`results.json` separates `complete` from `matched`. A failed fresh control prevents a
+complete report. A completed comparison exits nonzero on a diverging continuation, as
+expected for OpenCalc here. Inspect the screenshots alongside the assertions. The PNG
+column counts entire sequences byte-identical to the corresponding fresh run, including
+the starting screen. A pixel change alone does not establish a task failure.
+
+On macOS arm64, 2026-12-31, the median time to reach the branch point and the median
+process footprint after each continuation were as follows.
+
+| App and route | Task passed | Same PNG sequence | Ready | Idle footprint |
+| --- | ---: | ---: | ---: | ---: |
+| OpenCalc, repeat prefix | 6/6 | 6/6 | 3,742 ms | 104.5 MiB |
+| OpenCalc, restore | 0/6 | 0/6 | 2,915 ms | 99 MiB |
+| OpenCalc, restore then MOVE_END | 6/6 | 6/6 | 2,770 ms | 105 MiB |
+| Markor, repeat prefix | 6/6 | 6/6 | 4,667 ms | 131 MiB |
+| Markor, restore | 6/6 | 6/6 | 3,015 ms | 127 MiB |
+
+Ready time includes launch and prefix actions or restore and the optional key.
+The checkpoint itself took a median 109 ms for OpenCalc and 729 ms for Markor.
+Footprint comes from `stats` after 3.2 seconds idle. The host was shared and busy. Mac memory pressure readings varied between 1 and 2.
+These are descriptive samples. In particular, the extra key cannot be credited with
+a speedup. The restored OpenCalc failures also end on a different screen.
+
+### How much state does the interpreter need?
+
+The [test-only DEX experiment](../art/test/dev/apksim/art/RollbackTest.java) runs a
+three-cell editor on the existing ART interpreter. Each branch owns five integers,
+one per glyph plus the insertion point and a logical clock that advances once per key.
+The snapshot is taken between calls. Guest code has no Android objects, running stacks
+or external writes. It accepts only the array, arithmetic and forward-branch operations
+used by the fixture. Calls, including thread creation, native bridges, I/O and host
+clock access, are rejected before execution.
+
+Three rounds in both orders produced 42 and 56 with the expected editor values and
+9×5 test rasters. Resetting the cursor kept the starting raster unchanged and broke
+both continuations. Wrong answers and unsupported instructions were rejected.
+To repeat the optional allocation measurement with a JDK and a built ART jar, run
+
+```sh
+javac --release 17 -encoding UTF-8 -cp work/art.jar -d work/rollback-test art/test/dev/apksim/art/RollbackTest.java
+java -Djava.awt.headless=true -cp work/art.jar:work/rollback-test dev.apksim.art.RollbackTest --measure
+```
+
+The 20-byte payload took 32 allocated bytes to save and 40 to restore on JDK 24.
+Median copy times were 19.3 ns and 7.9 ns across nine batches of 32,768 copies after
+five warmups. These numbers exclude the VM, instruction execution, rendering and all
+Android state. They cannot predict the cost of restoring an APK. Revisit a larger
+interpreter experiment if more tasks lose state that callers cannot reconstruct.
+Require the same public journeys and wrong-answer controls before using it for apps.

@@ -751,6 +751,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `interaction-bench.py` times reviewed journeys on either engine or both. It checks the JUnit
   step names and a known failing assertion before reporting a median (docs/corpus.md).
   `interaction-bench-check.py` exercises the driver offline in the quick checks.
+  `rollback-bench.py` compares both suffixes from a fresh prefix with a manual MCP checkpoint and
+  separate restores, including the OpenCalc MOVE_END control (docs/agent-priorities.md).
+  It records each PNG, exact positive and negative checks, ready time and idle footprint. A missing
+  control invalidates the comparison. `rollback-bench-check.py` exercises it offline. The corresponding
+  ART test, `RollbackTest` in `art-check.py`, restricts the guest to primitive DEX operations on
+  a private array. Its optional `--measure` times state copies only and stays out of CI.
   `corpus.py` + `corpus.json` + `link-check.java` (the app corpus, offline half, docs/corpus.md: 50 open-source APKs
   by URL and SHA-256, never run; each class translated, the translated output's every invoke resolved as HotSpot would
   at its first run (IncompatibleClassChangeError, NoSuchMethodError, IllegalAccessError, AbstractMethodError: the shape
