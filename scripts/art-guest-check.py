@@ -167,13 +167,16 @@ def webview_navigation(check):
                                  "aNavigationTheAppTakesLeavesThePageAsItWas backWithoutANetwork "
                                  "theAppLoadsFromWithinTheQuestion",
     }, flags=("--webview", "on", "-e", "webview", "true"))
-    check("WebView navigation (lifecycle and stopped loads)", {
+    check("WebView navigation (lifecycle and changed loads)", {
         "WebViewNavigationTest": "aViewThatGoesAnswersWhatIsOpen aViewThatIsForgottenAnswersWhatIsOpen "
                                  "aPageThatChangesItsMindSettles aPageThatIsRefusedAnAddressWhileItLoadsSettles "
-                                 "theAppGoesToAPlaceInThePage aStoppedLoadIsThereOrIsNot",
+                                 "theAppGoesToAPlaceInThePage",
     }, flags=("--webview", "on", "-e", "webview", "true"))
-    # A group's tests share one --timeout, which all of these together exceed: hence three groups, the two long
-    # loops of loads apart.
+    check("WebView navigation (80 stopped loads)", {
+        "WebViewNavigationTest": "aStoppedLoadIsThereOrIsNot",
+    }, flags=("--webview", "on", "-e", "webview", "true"))
+    # A group's tests share one --timeout, which all of these together exceed: hence the groups, the long
+    # loops of loads each apart.
     check("WebView navigation (load races)", {
         "WebViewNavigationTest": "aRefusedLoadEndsTheOneBefore aStoppedLoadLeavesNoPlaceBehind "
                                  "aLoadThatNeverStartsIsAnError theLastOfManyLoadsIsThere "
