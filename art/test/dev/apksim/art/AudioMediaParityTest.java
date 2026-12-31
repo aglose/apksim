@@ -783,25 +783,35 @@ public final class AudioMediaParityTest {
     }
     int[] blocks = {0};
     var held = new java.util.concurrent.CountDownLatch(1);
-    var first = new java.util.concurrent.atomic.AtomicLong();
-    var last = new java.util.concurrent.atomic.AtomicLong();
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var silent = new java.util.concurrent.atomic.AtomicInteger();
+    var audible = new java.util.concurrent.atomic.AtomicInteger();
+    // Counts blocks, not time: a busy machine wakes the mixer late, which changes when blocks arrive but not which
+    // of them hold the clip.
     AudioMixer.of(vm).tap = pcm -> {
-      for (short sample : pcm) if (sample != 0) { first.compareAndSet(0, System.nanoTime()); last.set(System.nanoTime()); break; }
+      boolean sound = false;
+      for (short sample : pcm) if (sample != 0) { sound = true; break; }
+      if (sound) audible.incrementAndGet();
+      else if (blocks[0] >= 10 && audible.get() == 0) silent.incrementAndGet();
       if (++blocks[0] == 10) {
         held.countDown();
-        java.util.concurrent.locks.LockSupport.parkNanos(700_000_000);
+        try { release.await(5, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
       }
     };
     try {
       vm.call(players[0], "start", "()V");
       check(held.await(5, java.util.concurrent.TimeUnit.SECONDS), "no silence was mixed");
-      Thread.sleep(500);
+      Thread.sleep(300);
       vm.call(players[1], "start", "()V");
-      Thread.sleep(1200);
-      long span = (last.get() - first.get()) / 1_000_000;
-      System.out.println("a 500 ms clip begun behind a late mixer sounded for " + span + " ms");
-      // About 300: the mixer woke 200 ms after the start and makes up for those.
-      check(span >= 200 && span < 900, "a 500 ms clip begun behind a late mixer sounded for " + span + " ms");
+      release.countDown();
+      long deadline = System.nanoTime() + 5_000_000_000L;
+      while (audible.get() < 50 && System.nanoTime() < deadline) Thread.sleep(10);
+      Thread.sleep(100);
+      System.out.println("a clip begun behind a late mixer: " + silent + " blocks before it, " + audible + " of it");
+      // The mixer makes up at least the 300 ms before the start without the clip, then mixes all 500 ms of it.
+      check(silent.get() >= 20 && audible.get() >= 49 && audible.get() <= 51,
+          "a clip begun behind a late mixer: " + silent + " blocks before it, " + audible + " of it");
     } finally {
       for (Object player : players) vm.call(player, "release", "()V");
       AudioMixer.of(vm).tap = null;
