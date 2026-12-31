@@ -615,6 +615,7 @@ public final class MediaCodecParityTest {
     }
 
     if (MacCodecs.supported("audio/opus", false)) {
+      restartInCallback(vm);
       for (String file : List.of("opus.ogg", "opus.webm")) {
         Extracted opus = extract(vm, file);
         int ch = (int) vm.call(opus.format, "getInteger", "(Ljava/lang/String;)I", "channel-count");
@@ -641,6 +642,45 @@ public final class MediaCodecParityTest {
         }
         vm.call(dec, "release", "()V");
       }
+    }
+  }
+
+  /** The first callback restarts the decoder while its original pump is still on the stack. */
+  private static void restartInCallback(Vm vm) {
+    Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/opus");
+    try {
+      Object lock = vm.get(new FieldRef(CODEC, "Ljava/lang/Object;", "pumpLock"), dec);
+      var scheduled = new FieldRef(CODEC, "Z", "pumpScheduled");
+      var slots = new ArrayList<Integer>();
+      Vm.Obj cb = Guest.callback("Landroid/media/MediaCodec$Callback;", (name, a) -> {
+        check(!vm.monitors.holds(lock), "codec held the pump lock across a callback");
+        if (name.startsWith("onError")) throw new AssertionError("error restarting from a callback");
+        if (name.startsWith("onInputBufferAvailable")) {
+          int index = (int) a[1];
+          vm.call(dec, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", index);
+          slots.add(index);
+          if (slots.size() == 1) {
+            vm.call(dec, "flush", "()V");
+            fails(IllegalStateException.class, () -> vm.call(dec, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", index));
+            vm.call(dec, "start", "()V");
+          }
+        }
+        return null;
+      });
+      Object handler = vm.construct("Landroid/os/Handler;", "(Landroid/os/Looper;)V", vm.framework.loopers.mainLooper());
+      vm.call(dec, "setCallback", "(Landroid/media/MediaCodec$Callback;Landroid/os/Handler;)V", cb, handler);
+      Object format = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/opus", 48000, 1);
+      vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 0);
+      vm.call(dec, "start", "()V");
+      while (slots.isEmpty()) check(vm.framework.loopers.dispatch(vm.framework.now()), "no initial callback");
+      // The original pump has returned through finally. Only the new pump may clear this flag.
+      expect(List.of(0), slots);
+      expect(1, vm.get(scheduled, dec));
+      while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+      expect(List.of(0, 0, 1, 2, 3), slots);
+      expect(0, vm.get(scheduled, dec));
+    } finally {
+      vm.call(dec, "release", "()V");
     }
   }
 

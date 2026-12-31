@@ -29,7 +29,7 @@ public final class MediaCodec {
       PARAMETER_KEY_SUSPEND_TIME = "drop-start-time-us", PARAMETER_KEY_TUNNEL_PEEK = "tunnel-peek",
       PARAMETER_KEY_VIDEO_BITRATE = "video-bitrate";
 
-  private static final int UNINITIALIZED = 0, CONFIGURED = 1, EXECUTING = 2, RELEASED = 3, FLUSH_FAILED = 4;
+  private static final int UNINITIALIZED = 0, CONFIGURED = 1, EXECUTING = 2, RELEASED = 3, FLUSH_FAILED = 4, RESETTING = 5;
   private static final int INPUT_COUNT = 4, OUTPUT_COUNT = 8;
 
   static native int backend(String mime, boolean encoder);
@@ -462,8 +462,12 @@ public final class MediaCodec {
   public void stop() { if (state != FLUSH_FAILED) requireState(EXECUTING); reset(); }
 
   public void reset() {
-    if (state == RELEASED) throw new IllegalStateException();
-    clearBuffers();
+    synchronized (pumpLock) {
+      if (state == RELEASED || state == RESETTING) throw new IllegalStateException();
+      // Reject new pumps before detaching the surface and closing the session outside the lock.
+      state = RESETTING;
+      clearBuffers();
+    }
     if (nativeCodec) dispose();
     else {
       end = null;
@@ -798,11 +802,17 @@ public final class MediaCodec {
         }
         if (formatChanged && formatReady()) {
           syncOutputFormat();
-          formatChanged = false;
           changed = getOutputFormat();
         }
       }
-      if (changed != null && pumping(turn, cb)) cb.onOutputFormatChanged(this, changed);
+      if (changed != null) {
+        synchronized (pumpLock) {
+          // A flush may have superseded this pump. Leave the event for the restarted decoder.
+          if (!pumping(turn, cb)) return;
+          formatChanged = false;
+        }
+        cb.onOutputFormatChanged(this, changed);
+      }
       for (int i = 0; i < OUTPUT_COUNT; i++) {
         BufferInfo outInfo;
         synchronized (pumpLock) {

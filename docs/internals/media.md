@@ -48,6 +48,8 @@ errors before closing the old pipe leave the decoder usable. The callback pump a
 while reserving buffers or replacing the session. Guest callbacks run outside the lock, and an old
 callback cannot clear a newer generation's pending work. The regression covers both failure paths,
 including retry followed by asynchronous restart and preserving issued slots on validation failure.
+A second check flushes and restarts inside an input callback. Reset blocks new pumps before disposal,
+and a superseded pump leaves an undelivered format change for its successor.
 
 ART MediaPlayer presents local video to a Surface on a Handler, using the extractor's presentation
 index and batches of at most eight frames scaled to fit within 640 by 640. VideoView uses this player.
