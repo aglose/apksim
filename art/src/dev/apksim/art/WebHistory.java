@@ -185,7 +185,7 @@ final class WebHistory {
       int h = path.indexOf('#');
       if (h >= 0) path = path.substring(0, h);
       int slash = path.lastIndexOf('/');
-      if (slash >= 0 && slash + 1 < path.length()) return path.substring(slash + 1);
+      if (slash >= 0 && slash + 1 < path.length()) return Web.decode(path.substring(slash + 1));  // the name, as Uri has it
     }
     return url.replaceFirst("^https?://", "");
   }

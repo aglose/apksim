@@ -179,7 +179,7 @@ def webview_navigation(check):
     # loops of loads each apart.
     check("WebView navigation (load races)", {
         "WebViewNavigationTest": "aRefusedLoadEndsTheOneBefore aStoppedLoadLeavesNoPlaceBehind "
-                                 "aLoadThatNeverStartsIsAnError theLastOfManyLoadsIsThere "
+                                 "aTextAtAScriptsAddressIsAPage theLastOfManyLoadsIsThere "
                                  "aPagesOwnReloadOfWhatTheAppLoadedIsAsked",
     }, flags=("--webview", "on", "-e", "webview", "true"))
     check("WebView navigation (a load as another ends)", {

@@ -73,6 +73,8 @@ final class WebRequests {
 
   static boolean local(String scheme) { return scheme.equals("file") || scheme.equals("content"); }
   static boolean ofTheApk(String path) { return path != null && (path.startsWith("/android_asset/") || path.startsWith("/android_res/")); }
+  /** What a device opens without a word to the app: it asks, and says onLoadResource, only where there is nothing. */
+  static boolean unasked(String scheme, String path) { return scheme.equals("content") || scheme.equals("file") && ofTheApk(path); }
   // ---- EV_TASK (file:// and content://) ----
 
   static void startFile(Web v, long key, String url, String range, boolean main) {
@@ -84,18 +86,18 @@ final class WebRequests {
           String scheme = str(v.vm.call(uri, "getScheme", "()Ljava/lang/String;"));
           String path = str(v.vm.call(uri, "getPath", "()Ljava/lang/String;"));
           boolean first = "file".equalsIgnoreCase(scheme) && !ofTheApk(path);
-          if (first && v.allowFileAccess() && answerInterceptedFile(v, key, url, range, main, true)) {
+          if (first && v.allowFileAccess() && answerInterceptedFile(v, key, url, range, main)) {
             failed = 0;
           } else {
             try {
               failed = answerFile(v, key, uri, scheme, path, range);
             } catch (FileNotFoundException | SecurityException e) {
-              if (first || !answerInterceptedFile(v, key, url, range, main, false)) throw e;
+              if (first || !answerMissingFile(v, key, url, range, main)) throw e;
               failed = 0;
             } catch (Vm.Thrown t) {
               Throwable cause = t.getCause();
               if (cause instanceof FileNotFoundException || cause instanceof SecurityException) {
-                if (first || !answerInterceptedFile(v, key, url, range, main, false)) throw (Exception) cause;
+                if (first || !answerMissingFile(v, key, url, range, main)) throw (Exception) cause;
                 failed = 0;
               } else throw t;
             }
@@ -115,9 +117,15 @@ final class WebRequests {
     });
   }
 
-  private static boolean answerInterceptedFile(Web v, long key, String url, String range, boolean main, boolean say) throws IOException {
+  /** There is nothing at `url`, which the app hears of only now, as on a device. */
+  private static boolean answerMissingFile(Web v, long key, String url, String range, boolean main) throws IOException {
+    if (!v.asks()) v.leaves(url);
+    return answerInterceptedFile(v, key, url, range, main);
+  }
+
+  private static boolean answerInterceptedFile(Web v, long key, String url, String range, boolean main) throws IOException {
     Map<String, String> headers = range.isEmpty() ? new LinkedHashMap<>() : new LinkedHashMap<>(Map.of("Range", range));
-    Obj r = v.intercept(url, "GET", headers, main, say);
+    Obj r = v.intercept(url, "GET", headers, main, true);
     if (r == null) return false;
     Answer a = answer(v.vm, r);
     try (InputStream in = a.body) {

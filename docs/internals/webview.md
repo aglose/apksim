@@ -118,6 +118,13 @@ the fallback dialog. An in-page move keeps it. The page behind an error cannot a
 `scripts/art-guest-check.py --webview` checks all eleven WebViewDialogsTest cases and the
 interception group, including a bridge whose class refers to a missing optional dependency.
 
+ART's `Web` says the same as the default runtime of a text's address in `doUpdateVisitedHistory` (its base), of the title of an untitled
+page and of a title after `reload()` (`untitled`), of a text with a `javascript:` base (`instead`), and of `onLoadResource` for the app's
+own assets, resources and `content:` (only where there is nothing, `WebRequests.unasked`). `WebViewTest` and
+`scripts/art-guest-check.py --webview-callbacks-only` check this. Its icons are `WebIcons`, with the same discovery and cache rules, but
+they are asked for over http only where the app overrides `onReceivedIcon`, where `PageIcons` asks for any app once pages have the web.
+Which of the two a phone does has not been compared.
+
 `BrowserProviderTest` checks frame ownership and bridge filtering without native code. `WebViewTest`
 runs with `APKSIM_TEST_ART_WEBVIEW=1` in scripts/art-check.py. On Mac the guest page, input, script
 settings and loopback refusal were checked headless. Relative image, fetch and navigation attempts from
@@ -425,8 +432,8 @@ WebKit never say that the first has ended, the held one runs once WebKit has no 
 - The app's, when a script of the page before goes elsewhere in the milliseconds between WebKit's decision and the start,
   even if that is refused. A page that does so every few milliseconds lost the app's load in most runs. WebKit lets go of the
   `WKNavigation` then, which `Dropped` tells of, and it is loaded again. After 100 times in a row in which
-  the page asked for nothing it is an error (`net::ERR_FAILED`): the base URL `javascript:` is dropped each time, which kept a core busy
-  for good. A page that never rests can cost a load as many tries on a busy Mac, and then more: that is no error. Once the app's load is on its way the old page's
+  the page asked for nothing it is an error (`net::ERR_FAILED`): a load that is dropped each time kept a core busy
+  for good (a text with a `javascript:` base URL was one, before it was given to WebKit as `about:blank`, below). A page that never rests can cost a load as many tries on a busy Mac, and then more: that is no error. Once the app's load is on its way the old page's
   own moves are refused without asking the app, unless the user touched it or it is a redirect.
 - The page's own, let go and then stopped by `window.stop()`, or followed by a move the app takes. WebKit keeps the
   `WKNavigation` of that one. So `expect:to:` looks after 0.25 s, asks the page's process for an answer, and after another
@@ -471,6 +478,7 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
   A view remembers up to 16 decoded icons of at most 256 KiB each, by address and user agent. Only a direct 200 with
   explicit `public, max-age=...` is reused, for at most five minutes, accounting for Date and Age. Vary, Set-Cookie,
   Pragma or extra cache directives rule it out. A hit delivers the icon again without another request to the app or site.
+  Only what a server answered is kept: an icon the app answers itself (`shouldInterceptRequest`) is asked for again by the next page.
   Changing the client, clearing the cache or destroying the view drops these entries. Checked in WebViewInterceptTest.
   At most 16 distinct addresses per page, last first. Read at most 4 MiB plus one byte to detect overflow and check the dimensions
   before decoding (at most 1,048,576 pixels). A test starts with the web closed even when the previous test started the proxy.
