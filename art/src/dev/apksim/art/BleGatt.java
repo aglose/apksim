@@ -32,6 +32,7 @@ final class BleGatt {
   private static final HexFormat HEX = HexFormat.of().withUpperCase();
   /** How long a request may go unanswered before the link is given up (the specification's ATT transaction timeout). */
   private static final long ATT_TIMEOUT_MS = 30_000;
+  private static final int INSUFFICIENT_AUTHENTICATION = 5, INSUFFICIENT_ENCRYPTION = 15;
   private final Vm vm;
   private final BleScanner scanner;
   private final Set<Client> clients = new LinkedHashSet<>();
@@ -365,7 +366,11 @@ final class BleGatt {
 
     /** The app's request [what]: [then] with its answer, and everybody hears of it. A scripted one's is [own], at once. A
      * program's own answers when it likes: the request is under way until then, on a link that has to last as long. */
-    void request(String what, byte[] own, BleFeed.Answer then) {
+    void request(String what, byte[] own, BleFeed.Answer then) { request(what, what, own, then, 0); }
+
+    /** [retries] so far: BluetoothGatt asks again twice after a refusal that pairing or encryption could lift, first
+     * for a link without MITM protection, then for one with it, and only then tells the app. [next] is what it asks then. */
+    void request(String what, String next, byte[] own, BleFeed.Answer then, int retries) {
       Preset asked = peer;
       if (asked.owner == null) {
         then.is(0, own);
@@ -379,8 +384,10 @@ final class BleGatt {
         synchronized (scanner) {
           vm.framework.loopers.remove(vm.framework.loopers.mainExecutor(), timeout[0]);
           if (closed || token != generation) return;
-          then.is(status, value);
+          boolean again = (status == INSUFFICIENT_AUTHENTICATION || status == INSUFFICIENT_ENCRYPTION) && retries < 2;
+          if (!again) then.is(status, value);
           asked.tell(what + (status != 0 ? " refused " + status : what.startsWith("read ") ? " " + BleFeed.hex(value) : ""));
+          if (again) request(next, next, own, then, retries + 1);
         }
       });
       timeout[0] = Tasks.of(() -> {
@@ -427,7 +434,9 @@ final class BleGatt {
       } else if ((a.properties & (type == 1 ? NO_RESPONSE : WRITE | SIGNED)) == 0) status = 3;
       else if (type == 1 && value.length > peer.mtu - 3) status = 13;
       else {
-        request(feed == null ? "" : (type == 1 ? "write-no-response " : "write ") + BlePeripheral.shortName(a.id) + " " + BleFeed.hex(value), null, (st, none) -> {
+        String rest = feed == null ? "" : BlePeripheral.shortName(a.id) + " " + BleFeed.hex(value);
+        // The framework writes again with the characteristic's own type, not the one this write was given.
+        request((type == 1 ? "write-no-response " : "write ") + rest, (a.writeType == 1 ? "write-no-response " : "write ") + rest, null, (st, none) -> {
           if (st == 0) {
             Characteristic ch = peer.script.characteristic(a.handle);
             ch.lastWritten = ch.value = value.clone();
@@ -435,7 +444,7 @@ final class BleGatt {
             ch.valueAt = vm.framework.now();
           }
           wrote(obj, value, st);
-        });
+        }, 0);
         return 0;
       }
       wrote(obj, value, status);

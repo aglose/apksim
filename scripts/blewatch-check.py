@@ -223,6 +223,27 @@ def own(d):
     a.say("answer 8 -")
     d.says("and ended", "subscribed 0")
     a.hears(f"ble {OWN} subscribe FFF1 off")
+    # The framework asks twice more after these two statuses. A refusal tells the app only at the third.
+    ask = 9
+    for button, what, status, told in (("Read", "read FFF1", 5, "read - 5"), ("Write", "write FFF1 0102", 15, "wrote 15")):
+        d.press(button)
+        for left in (2, 1, 0):
+            if left == 1:  # it writes again with the characteristic's own write type, whatever the app asked for
+                what = what.replace("write ", "write-no-response ")
+            a.hears(f"ask {ask} {OWN} {what}")
+            if left == 0:
+                d.quiet(f"{what}: the app is not told of the first two refusals with {status}")
+            a.say(f"refuse {ask} {status}")
+            a.hears(f"ble {OWN} {what} refused {status}")
+            ask += 1
+        d.says(f"{what}: it is told of the third", told)
+    d.press("Read")
+    a.hears(f"ask 15 {OWN} read FFF1")
+    a.say("refuse 15 5")
+    a.hears(f"ble {OWN} read FFF1 refused 5", f"ask 16 {OWN} read FFF1")
+    a.say("answer 16 BEEF")
+    a.hears(f"ble {OWN} read FFF1 BEEF")
+    d.says("an answer to the second question is the app's", "read BEEF 0")
     for wrong, why in (("answer 8 -", "nothing waits for 8"), ("answer 9", "it is `answer ID HEX`, with - for no bytes"), ("refuse 1 0", "a GATT status is 1 to 255, not 0"),
                        ("answer x 0G", "not a number or hex: x 0G"), ("answer 1 " + "00" * 513, "a value of at most 512 bytes, not 513"),
                        ("bond", "it takes `answer ID HEX`, `refuse ID STATUS` and the `ble` command's add, remove, rssi, notify, set, disconnect")):
@@ -242,7 +263,7 @@ def own(d):
     d.check("the other program heard the same, and was asked nothing", b.said == told, "" if b.said == told else b.said)
     b.feed.hang_up()
     d.press("Read")
-    a.hears(f"ask 9 {OWN} read FFF1")
+    a.hears(f"ask 17 {OWN} read FFF1")
     a.feed.hang_up()
     d.says("a program that goes takes its peripheral along", "disconnected 8")
     said = d("ble")

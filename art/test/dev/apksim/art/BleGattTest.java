@@ -320,7 +320,7 @@ final class BleGattTest {
       Obj made = new Obj(U);  // as an app's own `new UUID(...)` comes
       made.data = uuid(0xFFF0);
       Object ch = vm.call(vm.call(g, "getService", "(" + U + ")" + SERVICE, made), "getCharacteristic", "(" + U + ")" + CHAR, uuid(0xFFF1));
-      for (String[] answer : new String[][] {{"answer 1 CAFE", "0 cafe", " CAFE"}, {"refuse 2 5", "5 ", " refused 5"}}) {
+      for (String[] answer : new String[][] {{"answer 1 CAFE", "0 cafe", " CAFE"}, {"refuse 2 129", "129 ", " refused 129"}}) {
         expect(1, vm.call(g, "readCharacteristic", READ, ch));
         expect("ask " + answer[0].charAt(7) + " " + ADDRESS + " read FFF1", told.readLine());
         drain();
@@ -345,8 +345,20 @@ final class BleGattTest {
       say.println("nonsense");  // its answer: the line before is done
       expect(true, told.readLine().startsWith("error: blewatch: it takes"));
       drain("onCharacteristicChanged ");
+      // BluetoothGatt asks twice more after 5 and 15, a write with the characteristic's own type, and then tells the app.
+      vm.call(ch, "setWriteType", "(I)V", 1);
+      expect(0, vm.call(g, "writeCharacteristic", WRITE, ch, new byte[]{2}, 2));
+      vm.call(ch, "setWriteType", "(I)V", 2);
+      for (int id = 5; id <= 7; id++) {
+        String write = id == 5 ? " write FFF1 02" : " write-no-response FFF1 02";
+        expect("ask " + id + " " + ADDRESS + write, told.readLine());
+        drain();
+        say.println("refuse " + id + " " + (id == 6 ? 5 : 15));
+        expect("ble " + ADDRESS + write + " refused " + (id == 6 ? 5 : 15), told.readLine());
+      }
+      drain("onCharacteristicWrite 15");
       expect(1, vm.call(g, "readCharacteristic", READ, ch));
-      expect("ask 5 " + ADDRESS + " read FFF1", told.readLine());
+      expect("ask 8 " + ADDRESS + " read FFF1", told.readLine());
       now += 30_000;
       drain("onConnectionStateChange 8 0");
       expect("ble " + ADDRESS + " disconnected", told.readLine());
@@ -358,7 +370,7 @@ final class BleGattTest {
       drain("onServicesDiscovered 0");
       ch = characteristic(g, 0xFFF0, 0xFFF1);
       expect(1, vm.call(g, "readCharacteristic", READ, ch));
-      expect("ask 6 " + ADDRESS + " read FFF1", told.readLine());
+      expect("ask 9 " + ADDRESS + " read FFF1", told.readLine());
       now += 30_000;
       drain("onConnectionStateChange 8 0");
       now += 1000;

@@ -134,10 +134,14 @@ ask 2 C0:FF:EE:00:00:01 write 2A39 01       answer 2 -
 ask 3 C0:FF:EE:00:00:01 subscribe 2A37 notify    refuse 3 3
 ```
 
-Answer `subscribe` before sending `notify`: the app is notified of nothing until then. `refuse` takes a GATT status from 1 to 255. After 5 and 15 (not authenticated, not encrypted) the framework itself asks once more, as on a device, with the default
-engine. A question left open for 30 s of the app's time ends the connection with status 8, as the specification gives up the link then. A right line gets no answer, a wrong one
+Answer `subscribe` before sending `notify`: the app is notified of nothing until then. `refuse` takes a GATT status from 1 to 255. After 5 and 15 (not authenticated, not encrypted) the framework asks again, as on a
+device: twice, each time as a question with a number of its own, and the app is told of the third refusal. It repeats a write with the
+characteristic's own write type, so one with a response can come back as `write-no-response`. A question left open for 30 s of the app's time ends the connection with status 8, as the specification gives up the link then. A right line gets no answer, a wrong one
 `error: blewatch: ...`. When the connection ends, its peripherals are out of range. Other connections on `blewatch` hear of them too, and are asked nothing. Reads of descriptors, discovery, the
 MTU and bonding are answered from the JSON as for any other.
+
+A write lease (`claim`) that another client holds refuses `blewatch`. A connection that is already on it goes on when somebody claims
+later, `add` and `remove all` included, as `micwatch` does: a bridge has to notify, and to add its peripheral again when that is back in range, while another program drives the app.
 
 Nothing of it runs until a program asks for `blewatch`. Both engines have it; a test run has no control port, so there it is out of reach. Checked by `scripts/blewatch-check.py`, on each engine, with a stand-in for
 bleak in the bridge's part.
@@ -236,7 +240,8 @@ No thread is started and nothing is posted until the app scans or connects; with
   `ShadowBluetoothLeAdvertiser`); nothing connects to them.
 - Scripted reactions to writes (a write to a control point that notifies an answer): a test can do it with
   `ble notify` after the write shows in `ble`, and a program can over `blewatch`.
-- Errors a real link brings: authentication and encryption (status 5/15 and BluetoothGatt's retry), lost packets,
+- Errors a real link brings, for a peripheral made from JSON: it refuses nothing for want of authentication or encryption (status 5/15; a program's own
+  can, over `blewatch`, but no pairing starts from it). For any peripheral: lost packets,
   `onServiceChanged`, MTU exchange refused, slower connection intervals unless `latencyMs` asks for them.
 - Reliable writes are applied at once; `executeReliableWrite` only answers `onExecuteWrite`.
 - Location switched off mid-scan stops results (checked at each delivery) but is not covered by a test: a device test
