@@ -176,6 +176,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   player), each format's tone of its own pitch; the `do` extra of an intent does the same. `make-sounds.sh` makes the
   tones with FFmpeg, `build.sh` the APK; both are committed. `scripts/sound-check.py`.
 - `testapks/mic-fixture`: records three seconds, or a memo with MediaRecorder, and shows the pitch and peak of each. `scripts/mic-check.py`.
+- `testapks/camera-feed-fixture`: looks through Camera2, the old Camera or the camera app, and shows the mean colour it sees. `scripts/camera-check.py`.
 - `testapks/library-fixture`: an app that brings its own `com.google.common.base.Joiner`, with a `(String, int)`
   constructor the runtime's Guava lacks (the shape R8 left in a Media3 player), and its own small
   `org.bouncycastle.jce.provider.BouncyCastleProvider`, which it puts in the place of the platform's; built by its `build.sh` (D8, aapt2,

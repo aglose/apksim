@@ -2,6 +2,7 @@ runtime/src/main/java/dev/apksim/Answers.java
 runtime/src/main/java/dev/apksim/Axml.java
 runtime/src/main/java/dev/apksim/BeamSandbox.java
 runtime/src/main/java/dev/apksim/BinderLink.java
+runtime/src/main/java/dev/apksim/CameraFeed.java
 runtime/src/main/java/dev/apksim/CommandLog.java
 runtime/src/main/java/dev/apksim/CompatTable.java
 runtime/src/main/java/dev/apksim/DataSeeds.java

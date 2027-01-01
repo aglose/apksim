@@ -563,6 +563,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   a JPEG. Restart preview from the JPEG callback. Focus always succeeds and there is no hardware flash,
   zoom, raw capture or recording through `MediaRecorder.setCamera`. With the camera option off, the
   legacy API lists no cameras.
+  A program can send the cameras' pictures (`camerawatch`), as `scripts/webcam.py` does with a webcam's.
   Pass `--mic synthetic`, `--mic live` or `--mic FILE.wav` (and `mic` commands, or a program's sound over `micwatch`) for a simulated
   microphone (`PackageManager.FEATURE_MICROPHONE`, `AudioRecord`, `Visualizer`); `--audio on|mute|off`
   controls playback. On Apple Silicon Macs, windowed `--audio on` plays `AudioTrack`, `SoundPool` and

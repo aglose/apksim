@@ -30,7 +30,8 @@ import org.robolectric.shadows.ShadowCameraManager;
  * ({@code camera.ShadowSimCameraManager}), and its capture sessions deliver frames at 30 fps ({@code camera.FakeCamera}):
  * a moving test pattern, or the still image {@code fake=IMAGE} names. Off (the default) changes nothing. The `camera`
  * command (and Features > Camera) switches what the cameras see while the app runs: `pattern`, `image PATH`, or `off`
- * (black frames, as Android's camera privacy toggle gives an app whose camera is open).
+ * (black frames, as Android's camera privacy toggle gives an app whose camera is open). A program's own pictures come over
+ * `camerawatch` ({@link CameraFeed}). The host's camera is never opened.
  */
 public final class Cameras {
   private Cameras() {}
@@ -40,6 +41,8 @@ public final class Cameras {
   };
   private static final String CAPTURE_PACKAGE = "com.android.camera2";
   private static final String CAPTURE_ACTIVITY = "com.android.camera.CameraActivity";
+
+  private static final String NONE = "error: no camera (launch with --camera fake)";
 
   /** The launch's choice: true for {@code fake} and {@code fake=IMAGE}. */
   public static boolean fake() {
@@ -106,6 +109,7 @@ public final class Cameras {
     } else {
       dev.apksim.camera.FakeCamera.pattern();
     }
+    dev.apksim.camera.FakeCamera.Live.up();
     if (System.getProperty("apksim.instrument") == null) menuState();
   }
 
@@ -153,7 +157,7 @@ public final class Cameras {
 
   /** `camera [pattern|image PATH|off]`: what the camera sees, or (alone) its state. */
   static String command(String[] a) {
-    if (!fake()) return Answers.failed("error: no camera (launch with --camera fake)");
+    if (!fake()) return Answers.failed(NONE);
     String sub = a.length > 1 ? a[1] : "";
     String r;
     switch (sub) {
@@ -181,6 +185,16 @@ public final class Cameras {
     }
     menuState();
     return r;
+  }
+
+  /** `camerawatch`: this connection's pictures are what the cameras see until it ends. False when the device has none. */
+  static boolean serve(java.io.BufferedReader in, java.io.PrintWriter out) {
+    if (!fake()) {
+      out.println(NONE);
+      return false;
+    }
+    dev.apksim.camera.FakeCamera.Live.FEED.serve(in::readLine, out);
+    return true;
   }
 
   static void menuState() {

@@ -41,7 +41,7 @@ STATUS = {
     'nfc': ('missing', '', 'no NFC adapter'),
     'telephony-sms': ('missing', '', 'Robolectric TelephonyManager/SmsManager stubs: no radio, SMS or calls'),
     'usb': ('missing', '', 'no USB host or accessory'),
-    'camera': ('partial', '--camera fake, camera', 'Camera2 and CameraX see a test pattern or image, not a webcam; MediaRecorder records it, and an encoder\'s Surface takes it with --gles on; CameraX\'s VideoCapture does not work yet'),
+    'camera': ('partial', '--camera fake, camera, camerawatch', 'Camera2 and CameraX see a test pattern, an image or what a program sends, as scripts/webcam.py does with a webcam; MediaRecorder records it, and an encoder\'s Surface takes it with --gles on; CameraX\'s VideoCapture does not work yet'),
     'camera-legacy': ('partial', '--camera fake', 'Both engines support android.hardware.Camera preview and JPEG capture. Legacy recording is unavailable'),
     'microphone': ('partial', '--mic FILE.wav, mic, micwatch', 'AudioRecord and MediaRecorder (AAC) hear a WAV file, a test pattern or what a program sends; SpeechRecognizer has no service'),
     'location-manager': ('simulated', 'location, --permissions', 'LocationManager fed by `location LAT LNG|run|bike|drive|gpx`'),

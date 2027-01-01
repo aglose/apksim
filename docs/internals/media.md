@@ -796,8 +796,30 @@ view leaves its window; a callback removed before that or while hidden, and adde
 `replaced-class-check.sh` (SurfaceActivity; ReplacedClassesTest for the Surface in a test run). A TextureView's listener is told in `draw()`, as on a device.
 `camera pattern|image PATH|off` and Features > Camera (Image File... opens the file panel) switch the source; `camera`
 alone reports it. In test runs it is reachable through `executeShellCommand("apksim camera ...")` until the next setup.
-serve accepts `--camera off|fake` as an app option and `camera pattern|off` from a tab. Not done: the Mac's webcam, a
-looping video file, CameraX VideoCapture, reprocessing, the flight
+serve accepts `--camera off|fake` as an app option and `camera pattern|off` from a tab.
+
+`camerawatch` (`CameraFeed`, both engines) makes a control connection what the cameras see, for a program with pictures of its
+own: a webcam's, a page's or a test's. As with the microphone (`micwatch`), apksim never opens the computer's own camera, so asking the
+person is the program's part. It is told which cameras the app has open, `camera open back`, `camera open front`, `camera open back front` or
+`camera idle` (the state now first), so it can film only then, and sends `frame BASE64`: an upright JPEG or PNG of at most
+4096x4096 pixels and 16 MB, centre-cropped as `camera image`'s is. Each stays until the next one, `end`, or until the program hangs up; then the cameras see
+`--camera`'s own source again, which goes on under it. The program that sent last wins. `camera off` is black whatever a program sends, and it is told
+`camera idle` meanwhile, as the person asked for the camera to be off. A wrong line is answered with `error: camerawatch: ...`; right ones
+get no answer. Each connection decodes on a thread of its own (`apksim-camerawatch`), and a picture that comes before the last is decoded replaces
+one that waits, so a fast program is not seen later and later. Front previews are mirrored, as for any source. Nothing of this is loaded
+without `--camera`. A program may connect as soon as the control port is there: it is told the first state, and its picture is decoded, once the
+app's process is up. The connection outlives the `restart` command, but not an app that restarts itself.
+
+`scripts/webcam.py [PORT]` is such a program: it films with the computer's camera through FFmpeg (AVFoundation on a Mac, v4l2 on Linux; `--device`,
+`--list`), or plays a clip over and over (`--file`), only while the app has a camera open. It is a process of its own, because macOS gives
+the Camera permission to the terminal it runs in, and apksim's sandbox starts no FFmpeg.
+
+Checked: `scripts/camera-check.py` on each engine: testapks/camera-feed-fixture's Camera2 (both cameras), `android.hardware.Camera` and
+ACTION_IMAGE_CAPTURE see the colour that was sent; wrong lines and a picture that is too large; a second program; `end` and a lost connection; `camera off`; a
+restart; refused without `--camera`; webcam.py with a clip (where there is an `ffmpeg` command: not in the image, so not in CI). Not done: a tab's own camera in `apksim serve`, a program's pictures in an app's other
+processes, and a webcam's picture in the stand-in camera app (ACTION_IMAGE_CAPTURE), which opens no camera, so webcam.py does not film for it.
+
+Not done for the cameras in general: CameraX VideoCapture, reprocessing, the flight
 recorder (no frames recorded). `CameraTest` (`-e camera fake|off` with `--camera fake|off`; CI runs both) covers
 detection, the permission, Camera2 into an ImageReader (layout, changing frames, orientation, results), a recorder's and an encoder's Surface, and CameraX's
 Preview and ImageAnalysis on `apksim://camera`.

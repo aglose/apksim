@@ -449,11 +449,64 @@ public final class CameraTest {
     }
   }
 
+  /** A program's picture over `camerawatch`, without an app. scripts/camera-check.py has the rest. */
+  private static void testProgramsPictures() throws Exception {
+    var manifest = Apk.read(Path.of("testapks/legacy-camera-fixture/legacy-camera-fixture.apk")).manifest();
+    Vm vm = new Vm(List.of(), manifest.packageName());
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads;
+         var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+         var client = new java.net.Socket(server.getInetAddress(), server.getLocalPort());
+         var socket = server.accept()) {
+      client.setSoTimeout(5000);
+      vm.framework.manifest = manifest;
+      new DeviceIdentity(List.of(), List.of(), null, new Camera.Options("fake", "64x48")).initialize(vm);
+      vm.framework.context.permissions.installGrants();
+      Camera camera = Camera.of(vm);
+      Thread served = new Thread(() -> {
+        try {
+          camera.serve(socket, new java.io.InputStreamReader(socket.getInputStream()), new java.io.PrintWriter(socket.getOutputStream(), true));
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+      }, "apksim-test-camerawatch");
+      served.start();
+      var told = new java.io.BufferedReader(new java.io.InputStreamReader(client.getInputStream()));
+      var say = new java.io.PrintWriter(client.getOutputStream(), true);
+      check("ok camerawatch".equals(told.readLine()) && "camera idle".equals(told.readLine()), "greeting");
+      Obj front = (Obj) vm.callStatic(LEGACY, "open", "(I)" + LEGACY, 1);
+      check("camera open front".equals(told.readLine()), "told of the front camera");
+      BufferedImage green = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+      for (int i = 0; i < 64; i++) green.setRGB(i % 8, i / 8, 0x00ff00);
+      var png = new java.io.ByteArrayOutputStream();
+      ImageIO.write(green, "png", png);
+      say.println("frame " + Base64.getEncoder().encodeToString(png.toByteArray()));
+      until(() -> camera.command("").contains("camerawatch"), "the report names the program's picture");
+      check((int) vm.call(camera.still(), "getPixel", "(II)I", 4, 4) == 0xff00ff00, "the picture is seen");
+      camera.command("off");
+      check("camera idle".equals(told.readLine()), "told that the camera is off");
+      check((int) vm.call(camera.still(), "getPixel", "(II)I", 4, 4) == 0xff000000, "off is black");
+      camera.command("pattern");
+      check("camera open front".equals(told.readLine()), "told that it is on again");
+      say.println("end");
+      until(() -> !camera.command("").contains("camerawatch"), "the pattern is back after `end`");
+      vm.call(front, "release", "()V");
+      check("camera idle".equals(told.readLine()), "told of the release");
+      camera.close();
+      served.join(3000);
+      check(!served.isAlive(), "the app's end ends the connection");
+    }
+  }
+
+  private static void until(java.util.function.BooleanSupplier done, String what) throws InterruptedException {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!done.getAsBoolean() && System.nanoTime() < end) Thread.sleep(5);
+    check(done.getAsBoolean(), what);
+  }
+
   public static void main(String[] args) throws Exception {
     testOptionsValidation();
     testOffMode();
     testLegacyControls();
     testFakeCameraLifecycleAndFrames();
+    testProgramsPictures();
     System.out.println("camera checks passed");
   }
 }

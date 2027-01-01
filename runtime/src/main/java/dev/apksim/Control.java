@@ -177,6 +177,11 @@ final class Control {
           if (!Microphone.serve(in, out)) continue;  // refused: still a control connection
           return;
         }
+        if (args[0].equals("camerawatch")) {
+          // camerawatch: this connection is told which cameras the app opens and sends what they see, `frame BASE64` (CameraFeed).
+          if (!Cameras.serve(in, out)) continue;  // refused: still a control connection
+          return;
+        }
         if (args[0].equals("tabshell")) {
           // tabshell: an adb shell line from a browser tab (TabShell), run here: its commands wait for Host's loop.
           String reply = TabShell.run(args);

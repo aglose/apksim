@@ -749,6 +749,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `sound-check.py [LAUNCHER]` (MediaPlayer's tones in every format and SoundPool's, heard through `audiowatch`: pitch, length and level;
   media.md "Sound of MediaPlayer and SoundPool"; ci-smoke's app part), `mic-check.py [--engine apksim|art] [LAUNCHER]` (what a program sends over
   `micwatch` is what an app's AudioRecord and MediaRecorder hear, on both engines unless one is named; media.md "Microphone"; ci-smoke's app part, the default engine),
+  `camera-check.py [--engine apksim|art] [LAUNCHER]` (the same for pictures: what a program sends over `camerawatch` is what an
+  app's cameras see, and `webcam.py`'s where there is an `ffmpeg`, which the image lacks; media.md "Camera"; ci-smoke's app part, the default engine), `webcam.py [PORT]` (the computer's camera, or a clip, for an app's cameras),
   `serve-audio-check.py URL APP_ID [--opus required] [--decode-exec CMD]` (a tab's sound, docs/serve.md "Sound": `u`
   messages for a tab that did not ask for Opus, `o` messages for one that did, their TOC bytes and 20 ms steps, the
   packets decoded with libopus, here or in the image through `--decode-exec "docker exec -i NAME"`, into the test app's

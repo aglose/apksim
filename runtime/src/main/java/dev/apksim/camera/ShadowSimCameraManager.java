@@ -37,6 +37,13 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
     }
   }
 
+  /** Which cameras are open, in CameraFeed's words. */
+  static String open() {
+    synchronized (CALLBACKS) {
+      return dev.apksim.CameraFeed.open(OPEN.containsKey("0"), OPEN.containsKey("1"));
+    }
+  }
+
   /** What the app asked of CameraManager, shown by the `camera` command and logged on stderr (issue 402). */
   private static final java.util.concurrent.atomic.AtomicInteger ID_LISTS = new java.util.concurrent.atomic.AtomicInteger();
   private static final java.util.concurrent.atomic.AtomicInteger REGISTERED = new java.util.concurrent.atomic.AtomicInteger();
@@ -166,6 +173,7 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
       }
       to = new ArrayList<>(CALLBACKS.entrySet());
     }
+    FakeCamera.Live.FEED.changed();
     if (previous != null) {
       // Camera2 took the device. It is still busy, so there is no change to announce.
       if (previous instanceof ShadowSimLegacyCamera legacy) legacy.disconnected();

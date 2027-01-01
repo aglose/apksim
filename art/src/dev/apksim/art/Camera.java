@@ -1,10 +1,15 @@
 package dev.apksim.art;
 
+import dev.apksim.CameraFeed;
 import dev.apksim.art.Vm.Obj;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.Reader;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -17,7 +22,7 @@ import javax.imageio.ImageIO;
  * Simulated Camera2 and legacy Camera devices (`--camera fake|fake=IMAGE`). Declares back ("0", sensor 90°) and front ("1", sensor 270°)
  * cameras with 30 fps delivery into ImageReaders, SurfaceTextures, preview views, and encoder/recorder Surfaces.
  */
-final class Camera {
+final class Camera implements AutoCloseable {
   static final String P = "Landroid/hardware/camera2/";
   static final long PERIOD = 1_000_000_000L / 30;
   static final Set<String> FEATURES = Set.of(
@@ -83,6 +88,10 @@ final class Camera {
   final int width, height;
   private final String initialMode;
   private volatile CameraFrames frames = CameraFrames.PATTERN;
+  /** What a program sends over `camerawatch`: seen instead of [frames], unless those are OFF. */
+  private final CameraFeed<CameraFrames> feed = new CameraFeed<>(this::state, Camera::sent, sent -> {});
+  private final CopyOnWriteArrayList<Socket> programs = new CopyOnWriteArrayList<>();
+  private volatile boolean closed;
   private final Map<String, Obj> characteristics = new ConcurrentHashMap<>();
 
   // Availability callbacks and open camera devices (guarded by availability).
@@ -356,6 +365,7 @@ final class Camera {
       }
       listeners = new ArrayList<>(availability.entrySet());
     }
+    feed.changed();
     if (previous != null) {
       // Transfer ownership before disconnecting the old client. Its close cannot free the new owner.
       closeDevice(previous, true);
@@ -841,7 +851,7 @@ final class Camera {
       if (gen != generation || vm.threads.closed) return;
       long now = vm.framework.nowNanos();
       int rotation = vm.framework.rotation;
-      CameraFrames source = frames;
+      CameraFrames source = seen();
       for (Device d : activeDevices) {
         if (d.closed) {
           activeDevices.remove(d);
@@ -980,6 +990,7 @@ final class Camera {
       }
     }
     frames = CameraFrames.PATTERN;
+    feed.changed();
     idLists.set(0);
     registered.set(0);
     announced.set(0);
@@ -1004,12 +1015,67 @@ final class Camera {
     }
   }
 
+  /** `camerawatch`: the connection's pictures are what the cameras see until it ends, or the app does. */
+  void serve(Socket socket, Reader in, PrintWriter out) {
+    programs.add(socket);
+    try {
+      if (closed) out.println("error: camerawatch: the app is restarting");
+      else feed.serve(() -> line(in), out);
+    } finally {
+      programs.remove(socket);
+    }
+  }
+
+  /** A line that is too long comes cut off, as a wrong one, and not as the connection's end. */
+  private static String line(Reader in) throws IOException {
+    StringBuilder b = new StringBuilder();
+    for (int c; (c = in.read()) != -1; ) {
+      if (c == '\n') return b.toString();
+      if (b.length() <= CameraFeed.LINE_MAX) b.append((char) c);
+    }
+    return null;
+  }
+
+  @Override public void close() {
+    closed = true;
+    for (Socket program : programs) {
+      try { program.close(); } catch (IOException ignored) {}
+    }
+  }
+
+  private String state() {
+    synchronized (availability) {
+      return frames == OFF ? CameraFeed.IDLE : CameraFeed.open(open.containsKey("0"), open.containsKey("1"));
+    }
+  }
+
+  private static CameraFrames sent(byte[] bytes) throws IOException {
+    try (var in = new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+      var readers = ImageIO.getImageReaders(in);
+      if (!readers.hasNext()) return null;
+      var reader = readers.next();
+      try {
+        reader.setInput(in, true, true);
+        CameraFeed.checkSize(reader.getWidth(0), reader.getHeight(0));
+        return new CameraFrames("program", reader.read(0), null);
+      } finally {
+        reader.dispose();
+      }
+    }
+  }
+
+  private CameraFrames seen() {
+    CameraFrames own = frames, sent = own == OFF ? null : feed.see(picture -> picture);
+    return sent == null ? own : sent;
+  }
+
   String image(String path, InputStream in) {
     if (!enabled(vm)) return "error: no camera (launch with --camera fake)";
     try {
       BufferedImage img = ImageIO.read(in);
       if (img == null) return "error: cannot read an image from " + path;
       frames = new CameraFrames("image " + path, img, null);
+      feed.changed();
       return "camera: image " + path;
     } catch (IOException e) {
       return "error: cannot read an image from " + path;
@@ -1018,10 +1084,11 @@ final class Camera {
 
   /** One picture as a bitmap, as wide or high as the device is held. */
   Obj still() {
-    if (frames.image() != null) return Bitmaps.peer(vm, frames.render(frames.image().getWidth(), frames.image().getHeight(), 0, false, 0));
+    CameraFrames seen = seen();
+    if (seen.image() != null) return Bitmaps.peer(vm, seen.render(seen.image().getWidth(), seen.image().getHeight(), 0, false, 0));
     int[] size = sizes;
     boolean tall = vm.framework.height >= vm.framework.width;
-    return Bitmaps.peer(vm, frames.render(tall ? size[1] : size[0], tall ? size[0] : size[1], 0, false, frameCount.incrementAndGet()));
+    return Bitmaps.peer(vm, seen.render(tall ? size[1] : size[0], tall ? size[0] : size[1], 0, false, frameCount.incrementAndGet()));
   }
 
   String command(String arg) {
@@ -1030,10 +1097,12 @@ final class Camera {
     if (trimmed.isEmpty()) return "camera " + report();
     if (trimmed.equals("pattern")) {
       frames = CameraFrames.PATTERN;
+      feed.changed();
       return "camera: test pattern";
     }
     if (trimmed.equals("off")) {
       frames = OFF;
+      feed.changed();
       return "camera: off (black frames)";
     }
     if (trimmed.equals("image")) return "error: usage: camera image PATH";
@@ -1092,7 +1161,7 @@ final class Camera {
       if (sz.length() > 0) sz.append(' ');
       sz.append(sizes[i]).append('x').append(sizes[i + 1]);
     }
-    return "source " + frames.source() + ", 30 fps | sizes " + sz
+    return "source " + frames.source() + (seen() != frames ? ", but sees what a program sends (camerawatch)" : "") + ", 30 fps | sizes " + sz
         + " | devices " + openCount + " streaming " + streaming
         + " | frames " + frameCount.get() + " images " + imageCount.get()
         + " dropped " + droppedCount.get() + " previews " + previewCount.get()

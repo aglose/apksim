@@ -14,7 +14,7 @@ import java.util.Locale;
 
 /**
  * What the fake camera sees, drawn upright as a person holding the phone would see it: the test pattern (colour bars, a
- * white bar sweeping across, the frame number and time), a still image (centre-cropped), or black while the camera is
+ * white bar sweeping across, the frame number and time), a still image or a program's (centre-cropped), or black while the camera is
  * blocked (`camera off`). {@link #draw} puts it into a buffer turned and mirrored as the camera's buffer is. Used by the
  * camera thread only.
  */
@@ -58,19 +58,24 @@ final class Scene {
     c.restore();
   }
 
+  /** Centre-cropped to fill the frame, as a camera pointed at it would see it. */
+  private Boolean picture(Canvas c, int w, int h, Bitmap still) {
+    float scale = Math.max((float) w / still.getWidth(), (float) h / still.getHeight());
+    float dw = still.getWidth() * scale, dh = still.getHeight() * scale;
+    c.drawColor(Color.BLACK);
+    c.drawBitmap(still, null, new RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), image);
+    return true;
+  }
+
   private void upright(Canvas c, int w, int h, long frame, long wallMillis) {
     FakeCamera.Source source = FakeCamera.source;
     if (source.blocked()) {
       c.drawColor(Color.BLACK);
       return;
     }
-    Bitmap still = source.image();
-    if (still != null) {
-      // Centre-cropped to fill the frame, as a camera pointed at it would see it.
-      float scale = Math.max((float) w / still.getWidth(), (float) h / still.getHeight());
-      float dw = still.getWidth() * scale, dh = still.getHeight() * scale;
-      c.drawColor(Color.BLACK);
-      c.drawBitmap(still, null, new RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), image);
+    if (FakeCamera.live(sent -> picture(c, w, h, sent)) != null) return;
+    if (source.image() != null) {
+      picture(c, w, h, source.image());
       return;
     }
     // Colour bars, a white bar sweeping left to right once every two seconds, and a panel with the frame number and

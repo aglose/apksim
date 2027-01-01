@@ -352,6 +352,9 @@ and Camera2 can take over with a legacy error callback and no intervening availa
 `CameraTest` checks buffers, capture, permissions and takeover. `CameraLeftOpenTest` leaves a preview running
 and checks that the next test can open the same camera.
 
+`camerawatch` (`CameraFeed`): this connection is told `camera open back|front` and `camera idle` and sends what the cameras see, `frame BASE64` (a
+JPEG or PNG) and `end`. An error without `--camera fake`; ART has it too. `scripts/webcam.py` is one.
+
 `mic [synthetic|file PATH|off]` (`Microphone`, media.md "Microphone": what the simulated microphone hears; alone, its
 state). An error without `--mic`. In test runs too, until the next test's setup.
 `micwatch` (`MicFeed`): this connection is told `mic recording` and `mic idle` and sends what the microphone hears, `pcm RATE BASE64`

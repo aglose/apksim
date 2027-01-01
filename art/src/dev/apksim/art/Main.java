@@ -888,6 +888,7 @@ public final class Main {
     environment.initialize(vm, profile);
     if (control != null) {
       if (port >= 0 && !mic.equals("off")) control.microphone = Microphone.of(vm);
+      if (port >= 0 && Camera.enabled(vm)) control.cameras = vm;
       if (control.inspector != null) vm.net.inspector.adopt(control.inspector);
       control.inspector = vm.net.inspector;
     }

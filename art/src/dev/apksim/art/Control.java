@@ -58,10 +58,13 @@ final class Control implements AutoCloseable {
   /** The running app's: an app that starts again brings another. */
   volatile GuestInspector inspector;
   volatile Microphone microphone;  // null without --mic
+  volatile Vm cameras;  // null without --camera
+  private volatile Camera camera;  // once a program asked for it
   final ScreenStream stream = new ScreenStream(this);
 
   void restarted() {
     if (microphone != null) microphone.close();
+    if (camera != null) camera.close();
     for (Request request : pending) {
       String prefix = request.line.startsWith("checked ") ? "failed " : "";
       request.answer.complete(prefix + "error: app restarted");
@@ -217,6 +220,15 @@ final class Control implements AutoCloseable {
           mic.serve(s, in, out);
           return;
         }
+        if (line.equals("camerawatch")) {
+          Vm vm = cameras;
+          if (vm == null) {
+            out.println("error: no camera (launch with --camera fake)");
+            continue;
+          }
+          (camera = Camera.of(vm)).serve(s, in, out);
+          return;
+        }
         Request r = new Request(line, client);
         requests.put(r);
         try {
@@ -241,5 +253,6 @@ final class Control implements AutoCloseable {
   @Override public void close() throws IOException {
     if (server != null) server.close();
     if (microphone != null) microphone.close();
+    if (camera != null) camera.close();
   }
 }

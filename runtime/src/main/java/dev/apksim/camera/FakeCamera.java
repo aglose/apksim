@@ -17,6 +17,7 @@ import android.os.SystemClock;
 import android.view.Surface;
 import android.view.WindowManager;
 import dev.apksim.Answers;
+import dev.apksim.CameraFeed;
 import dev.apksim.video.ShadowSimSurfaceTexture;
 import dev.apksim.video.SurfaceTarget;
 import dev.apksim.video.VideoSurfaces;
@@ -141,36 +142,68 @@ public final class FakeCamera {
 
   static volatile Source source = new Source("pattern", null, null);
 
+  /** What a program sends over `camerawatch`. Apart, so that nothing loads it before an app opens a camera. */
+  public static final class Live {
+    private Live() {}
+
+    private static volatile boolean up;
+    public static final CameraFeed<Bitmap> FEED = new CameraFeed<>(
+        () -> !up ? null : source.blocked() ? CameraFeed.IDLE : ShadowSimCameraManager.open(), Live::decode, Bitmap::recycle);
+
+    /** The app's process is ready for pictures: the control port is there before it. */
+    public static void up() {
+      if (up) return;
+      up = true;
+      FEED.changed();
+    }
+
+    private static Bitmap decode(byte[] bytes) throws java.io.IOException {
+      BitmapFactory.Options size = new BitmapFactory.Options();
+      size.inJustDecodeBounds = true;
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.length, size);
+      CameraFeed.checkSize(size.outWidth, size.outHeight);
+      return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+    }
+  }
+
+  /** What [look] makes of a program's picture; null without one, and while the camera is blocked. */
+  static <R> R live(java.util.function.Function<Bitmap, R> look) {
+    return source.blocked() ? null : Live.FEED.see(look);
+  }
+
+  private static void see(Source next) {
+    boolean turned = source.blocked() != next.blocked();
+    source = next;
+    if (turned) Live.FEED.changed();
+  }
+
   /** The test pattern. */
   public static void pattern() {
-    source = new Source("pattern", null, null);
+    see(new Source("pattern", null, null));
   }
 
   /** Black frames, as Android's camera privacy toggle gives an app whose camera is open. */
   public static void block() {
-    source = new Source("off", null, null);
+    see(new Source("off", null, null));
   }
 
   /** A still image the camera points at; null if it cannot be decoded. */
   public static String image(String path) {
     Bitmap b = BitmapFactory.decodeFile(path);
     if (b == null) return Answers.failed("error: cannot read an image from " + path);
-    source = new Source("image", b, path);
+    see(new Source("image", b, path));
     return null;
   }
 
   /**
-   * Renders one upright frame for ACTION_IMAGE_CAPTURE stand-ins: a copy of the still image at its own size when a
-   * still image is configured, else the camera's largest configured size turned to the display.
+   * Renders one upright frame for ACTION_IMAGE_CAPTURE stand-ins: a copy of a program's picture or of the still image, at
+   * its own size, when there is one, else the camera's largest configured size turned to the display.
    */
   public static Bitmap captureFrame() {
-    Source s = source;
-    Bitmap still = s.image();
-    if (still != null) {
-      Bitmap copy = Bitmap.createBitmap(still.getWidth(), still.getHeight(), Bitmap.Config.ARGB_8888);
-      new Canvas(copy).drawBitmap(still, 0, 0, null);
-      return copy;
-    }
+    Bitmap sent = live(FakeCamera::copy);
+    if (sent != null) return sent;
+    Bitmap still = source.image();
+    if (still != null) return copy(still);
     int[] base = sizes()[0];
     boolean sideways = displayRotation() % 180 != 0;
     int width = sideways ? base[0] : base[1];
@@ -178,6 +211,12 @@ public final class FakeCamera {
     Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     new Scene().draw(new Canvas(bitmap), width, height, 0, false, frames.incrementAndGet(), System.currentTimeMillis());
     return bitmap;
+  }
+
+  private static Bitmap copy(Bitmap b) {
+    Bitmap copy = Bitmap.createBitmap(b.getWidth(), b.getHeight(), Bitmap.Config.ARGB_8888);
+    new Canvas(copy).drawBitmap(b, 0, 0, null);
+    return copy;
   }
 
   public static Source source() {
@@ -774,7 +813,8 @@ public final class FakeCamera {
       }
     }
     Source s = source;
-    return "source " + (s.kind().equals("image") ? "image " + s.path() : s.kind()) + ", " + FPS + " fps"
+    return "source " + (s.kind().equals("image") ? "image " + s.path() : s.kind())
+        + (live(sent -> true) != null ? ", but sees what a program sends (camerawatch)" : "") + ", " + FPS + " fps"
         + " | sizes " + sizeList() + " | devices " + open + " streaming " + streaming + " | frames " + frames.get() + " images " + images.get()
         + " dropped " + dropped.get() + " previews " + previews.get() + " | outputs " + new ArrayList<>(outputs.values())
         + " | " + ShadowSimCameraManager.report();
