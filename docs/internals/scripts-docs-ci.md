@@ -1392,6 +1392,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   true is the reviewer's to judge. It runs after `outside-review.yml`, after `art-edits.yml` (a changed description or
   label) and every half hour, and reads all open pull requests in one GraphQL request. Pull requests
   opened before 2 January 2027 pass. One that changes ART alone is not asked about the default engine.
+  The separate follow-ups job runs main's `scripts/art-followups.py` after label or description edits and on
+  scheduled or manual runs. It checks open and merged PRs labeled `art-later`. An explicit `ART follow-up: #123`
+  line reuses an issue in this repository. Otherwise it creates a labeled issue with a marker for the PR number.
+  Keep the label and marker on closed trackers so retries find them. Use `--dry-run` to preview a scan.
 
   `.github/workflows/agent-review.yml`: sets the `agent-review` commit status (`scripts/agent-review.py`, `--self-test` in
   the quick checks): an agent reviewed the pull request's current change and left nothing serious open, so whoever
