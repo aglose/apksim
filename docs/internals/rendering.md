@@ -558,8 +558,44 @@ Not done:
 - `PdfDocumentProxy`'s other natives (issue 1709): a page's text, search, selection, links, image descriptions, annotations, objects
   and form fields (API 35 and later), and `write`. They answer null or false, and `gaps` lists them; most of them end in
   a NullPointerException in the framework. `grep 'graphics.pdf' docs/stub-census.tsv | grep unshadowed` lists them.
-- `PdfDocument` (issue 1708; writing a PDF: `startPage` says "document is closed!") and `PdfEditor`, other natives altogether.
+- `PdfEditor` (issue 1709), other natives altogether.
 - Glyph edges differ from pdfium's, so a PDF page is no golden image to share with a device.
+
+### Writing a PDF
+`PdfDocument`'s natives keep a page as an SkPicture and write the file with Skia's PDF backend. Nothing covered them: the
+handle was 0, which the framework takes for a closed document, so `startPage` threw "document is closed!" (issue 1708).
+
+Robolectric's native runtime is built without that backend (no `SkPDF` string in the library), so `ShadowSimPdfWriter` writes
+the file in Java, with each page as one deflated RGB image, 2 pixels to a point (144 dpi), on white. The framework's own Java
+does the exceptions and the list of pages.
+- **The page's canvas** is a recording, as a device's: `Picture`'s native canvas, of the content rect's size. So its size, clip
+  and matrix are in points from the content's corner, and `setMatrix` too. `nativeStartPage` calls `Picture.nativeBeginRecording`
+  itself, because the canvas `Picture.beginRecording` makes and the framework's `PdfCanvas` would both free it.
+- **Writing** plays the recording into a bitmap of 512 rows at a time: a page can be as tall as a whole scrolled screen. `writeTo` can be called
+  again, also after more pages.
+- **What is drawn** is what the framework's canvas records: a shader, path or paint as it is at the draw, but a bitmap shares
+  its pixels with the app's until `writeTo`, in `Picture` too (`Bitmap::makeImage` in hwui does not copy them). So a scratch bitmap drawn, changed and drawn
+  again shows its last content in both places. That is the platform's own native code, but it was not compared with a device.
+- **A finished page's canvas** has native canvas 0 (`Page.finish`), and a draw on it ended the process with a SIGSEGV, as the same
+  Java must on a device.
+  `ShadowSimPage` points it at a canvas without a bitmap, so the draw is ignored.
+- An `IOException` of the app's stream comes out of `writeTo`, as it declares (not compared with a device).
+
+ART's `PdfDocument` (`art/kit`) writes the same form of file, but draws into the page's bitmap at once: a bitmap the app changes later stays as
+it was drawn. The bitmap's scale and the content's offset were part of the canvas's matrix, so `getMatrix` showed them and `setMatrix` lost them;
+`GuestCanvas.startHere` now makes them its base transform. (Recording a `Picture` first, as the other runtime does, was tried: ART's
+recordings refer to the app's bitmaps and shaders, so a changed shader was lost too, and they have no density.) The same test found
+a fault of every ART recording (`Picture`, `RenderNode`): a `scale` after a `setMatrix` also changed the matrix the recording had kept.
+A late draw goes into the finished page's bitmap, which is no longer read.
+
+Checked on Linux on both engines: `PdfDocumentTest`, which follows the file's own table to the pages, as no library there reads a PDF (with `-e pdf true`,
+in `mac-native`, `PdfRenderer` reads them; on ART `art-guest-check.py` runs it); poppler shows a page of text, emoji, a gradient, a layer, a shadow, a picture and a view
+from both alike. An A4 page and one of 1080 by 5000 points took 446 ms to write in the default runtime, one run.
+
+Not done:
+- Text is no text in the file: a reader cannot select or search it, and it gets coarse at high zoom. That needs a PDF backend: Skia built
+  with SkPDF in the native runtime, or on a Mac a page's operations drawn again through Core Graphics' PDF context.
+- A device's page has no paper, so one rendered over a colored bitmap shows the color; here it is white.
 
 ## GLES (offscreen)
 `dev.apksim.gl`: android.opengl.GLES20/GLES30/EGL14 on a real GLES 3 in test runs, with `--gles on`, or when

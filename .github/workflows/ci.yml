@@ -1077,7 +1077,7 @@ jobs:
         run: python3 scripts/jsengine-check.py --out work/native-check/jsengine
       # AudioToolbox's and VideoToolbox's halves of what the image's suite checks of libavcodec's and OpenH264's, and
       # libexpatparser over macOS's Expat, which the image's suite checks over Ubuntu's. PdfRenderer's pages (-e pdf) only the
-      # Mac draws.
+      # Mac draws, also those that PdfDocument wrote.
       - name: MediaCodec's encoders, indexed video frames, Opus, the SAX parser and PDF pages on the Mac's libraries
         if: ${{ !cancelled() }}
         env:
@@ -1086,7 +1086,7 @@ jobs:
           O=testapks/composeapp/app/build/outputs/apk
           python3 scripts/instrument.py $O/debug/app-debug.apk $O/androidTest/debug/app-debug-androidTest.apk \
             --xml work/native-check/codecs.xml \
-            -e class dev.apksim.composeapp.MediaCodecsTest,dev.apksim.composeapp.MediaFilesTest,dev.apksim.composeapp.XmlSaxTest,dev.apksim.composeapp.PdfRendererTest \
+            -e class dev.apksim.composeapp.MediaCodecsTest,dev.apksim.composeapp.MediaFilesTest,dev.apksim.composeapp.XmlSaxTest,dev.apksim.composeapp.PdfRendererTest,dev.apksim.composeapp.PdfDocumentTest \
             -e pdf true
       - uses: actions/upload-artifact@v4
         if: always()

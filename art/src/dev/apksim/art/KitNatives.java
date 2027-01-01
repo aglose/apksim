@@ -35,6 +35,10 @@ final class KitNatives {
     return switch (owner + "." + key) {
       case "Landroid/os/SystemProperties;.configured(Ljava/lang/String;)Ljava/lang/String;" ->
           ArtProps.of(vm).get(vm, (String) Interpreter.identity(a[0]));
+      case "Landroid/graphics/pdf/PdfDocument;.startHere(Landroid/graphics/Canvas;II)V" -> {
+        ((GuestCanvas) ((Vm.Obj) a[0]).data).startHere((int) a[1], (int) a[2]);
+        yield null;
+      }
       case Web.GLUE + ".browser()Z" -> Packages.hasWebView(vm) ? 1 : 0;
       case "Landroid/os/ServiceManager;.getService(Ljava/lang/String;)Landroid/os/IBinder;" -> {
         ServicePlugins plugins = vm.framework.plugins;

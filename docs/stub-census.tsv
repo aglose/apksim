@@ -1313,11 +1313,11 @@ android.graphics.fonts.FontFamily$Builder	nInitBuilder	()J	native-runtime	intern
 android.graphics.fonts.FontFileUtil	nGetFontPostScriptName	(Ljava/nio/ByteBuffer;I)Ljava/lang/String;	native-runtime	internal
 android.graphics.fonts.FontFileUtil	nGetFontRevision	(Ljava/nio/ByteBuffer;I)J	native-runtime	internal
 android.graphics.fonts.FontFileUtil	nIsPostScriptType1Font	(Ljava/nio/ByteBuffer;I)I	native-runtime	internal
-android.graphics.pdf.PdfDocument	nativeClose	(J)V	unshadowed	internal
-android.graphics.pdf.PdfDocument	nativeCreateDocument	()J	unshadowed	internal
-android.graphics.pdf.PdfDocument	nativeFinishPage	(J)V	unshadowed	internal
-android.graphics.pdf.PdfDocument	nativeStartPage	(JIIIIII)J	unshadowed	internal
-android.graphics.pdf.PdfDocument	nativeWriteTo	(JLjava/io/OutputStream;[B)V	unshadowed	internal
+android.graphics.pdf.PdfDocument	nativeClose	(J)V	shadowed-by dev.apksim.ShadowSimPdfWriter	internal
+android.graphics.pdf.PdfDocument	nativeCreateDocument	()J	shadowed-by dev.apksim.ShadowSimPdfWriter	internal
+android.graphics.pdf.PdfDocument	nativeFinishPage	(J)V	shadowed-by dev.apksim.ShadowSimPdfWriter	internal
+android.graphics.pdf.PdfDocument	nativeStartPage	(JIIIIII)J	shadowed-by dev.apksim.ShadowSimPdfWriter	internal
+android.graphics.pdf.PdfDocument	nativeWriteTo	(JLjava/io/OutputStream;[B)V	shadowed-by dev.apksim.ShadowSimPdfWriter	internal
 android.graphics.pdf.PdfDocumentProxy	addPageAnnotation	(ILandroid/graphics/pdf/component/PdfAnnotation;)I	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	addPageObject	(ILandroid/graphics/pdf/component/PdfPageObject;)I	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	clickOnPage	(III)Ljava/util/List;	unshadowed	public

@@ -15,8 +15,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * The documents behind PdfRenderer and PdfRendererPreV (both go through PdfProcessor to PdfDocumentProxy), read and drawn
  * by macOS's PDFKit (native/pdf.m), where a device has libpdfclient over pdfium. Uncovered, createFromFd answered null and
  * PdfRenderer's constructor ended in a NullPointerException (issue 1695). Registered on a Mac only: Linux has no PDF
- * library here, and keeps that failure. What a page's text, links, annotations and form fields are, and writing a
- * document, are not covered (docs/internals/rendering.md "PDF pages").
+ * library here, and keeps that failure. What a page's text, links, annotations and form fields are is not covered
+ * (docs/internals/rendering.md "PDF pages"). Writing a document is {@link ShadowSimPdfWriter}'s.
  */
 @Implements(value = PdfDocumentProxy.class, isInAndroidSdk = false)
 public class ShadowSimPdfDocument {

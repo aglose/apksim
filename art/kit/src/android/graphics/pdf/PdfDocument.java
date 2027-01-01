@@ -46,13 +46,20 @@ public class PdfDocument {
     }
   }
 
-  /** Tells the page's size in points, while the bitmap below has more pixels. */
+  /** Draws into the bitmap at once: a bitmap or shader that the app changes later stays on the page as it was. */
   private static final class Sheet extends Canvas {
-    private final PageInfo info;
-    Sheet(Bitmap on, PageInfo info) { super(on); this.info = info; }
-    @Override public int getWidth() { return info.content.width(); }
-    @Override public int getHeight() { return info.content.height(); }
+    Sheet(Bitmap on, PageInfo info) {
+      super(on);
+      scale(SCALE, SCALE);
+      clipRect(info.content);
+      translate(info.content.left, info.content.top);
+      startHere(this, info.content.width(), info.content.height());
+    }
+    @Override public void setBitmap(Bitmap bitmap) { throw new UnsupportedOperationException(); }
   }
+
+  /** Makes what the canvas's matrix is now its identity, and gives it a size in those units. */
+  private static native void startHere(Canvas canvas, int width, int height);
 
   public static final class Page {
     private final PageInfo info;
@@ -63,9 +70,6 @@ public class PdfDocument {
       picture = Bitmap.createBitmap(info.width * SCALE, info.height * SCALE, Bitmap.Config.ARGB_8888);
       picture.eraseColor(Color.WHITE);
       canvas = new Sheet(picture, info);
-      canvas.scale(SCALE, SCALE);
-      canvas.clipRect(info.content);
-      canvas.translate(info.content.left, info.content.top);
     }
     public Canvas getCanvas() { return canvas; }
     public PageInfo getInfo() { return info; }

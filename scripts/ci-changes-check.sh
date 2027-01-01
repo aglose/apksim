@@ -102,7 +102,7 @@ PYTHON
 )"
 while read -r f; do
   case "${f##*/}" in
-    CaFolderTest.kt|DescriptorOwnershipTest.kt|DexLoadingTest.kt|GlesTest.kt|HomeScreenTest.kt|InotifyTest.kt|InstrumentationInputTest.kt|MediaCodecsTest.kt|MediaFilesTest.kt|NativeBitmapTest.kt|NativeEglTest.kt|NativeLoaderTest.kt|NativeLogTest.kt|NetworkReplayTest.kt|NoSimTelephonyTest.kt|OsDescriptorsTest.kt|OsEnvTest.kt|OsFilesTest.kt|OsMemoryTest.kt|PermissionGuardsTest.kt|ProcFilesTest.kt|SensorsTest.kt)
+    CaFolderTest.kt|DescriptorOwnershipTest.kt|DexLoadingTest.kt|GlesTest.kt|HomeScreenTest.kt|InotifyTest.kt|InstrumentationInputTest.kt|MediaCodecsTest.kt|MediaFilesTest.kt|NativeBitmapTest.kt|NativeEglTest.kt|NativeLoaderTest.kt|NativeLogTest.kt|NetworkReplayTest.kt|NoSimTelephonyTest.kt|OsDescriptorsTest.kt|OsEnvTest.kt|OsFilesTest.kt|OsMemoryTest.kt|PdfDocumentTest.kt|PermissionGuardsTest.kt|ProcFilesTest.kt|SensorsTest.kt)
       want "$f" "code loader affected package" ;;
     *) want "$f" "code affected package" ;;
   esac
@@ -117,6 +117,7 @@ want "runtime/src/main/java/dev/apksim/ParcelBuffer.java" "code startup loader"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/OsEnvTest.kt" "code loader affected package"
 want "runtime/src/main/java/dev/apksim/SysProps.java" "code startup loader"
 want "runtime/src/main/java/dev/apksim/ShadowSimPdfDocument.java" "code startup loader"
+want "runtime/src/main/java/dev/apksim/ShadowSimPdfWriter.java" "code startup loader"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/PdfRendererTest.kt" "code loader affected"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/LogTagTest.kt" "code loader affected"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"

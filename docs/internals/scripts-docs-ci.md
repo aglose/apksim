@@ -1337,12 +1337,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Without a match within a minute the job uses GitHub. `scripts/check-fork-routing.py` runs each lookup with a
   stand-in for GitHub, including a late reservation and fallback. The guest hook checks the approval before checkout. The persistent hook still refuses all forks.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; its later checks run after one that fails too; on pull requests only when `native/`,
-  the Java of the loader, `/proc`, file descriptors, `android.system.Os`, `JsSandbox` or GLES (`gl/Gl`; `loader_re` and `jsengine_re` in scripts/ci-changes.sh list the classes), service plugins, the fixture libraries or their tests, MediaCodec's encoders, indexed video retrieval, `XmlSaxTest`, `PdfRendererTest`
+  the Java of the loader, `/proc`, file descriptors, `android.system.Os`, `JsSandbox` or GLES (`gl/Gl`; `loader_re` and `jsengine_re` in scripts/ci-changes.sh list the classes), service plugins, the fixture libraries or their tests, MediaCodec's encoders, indexed video retrieval, `XmlSaxTest`, `PdfRendererTest`, `PdfDocumentTest`
   or the standalone engine and its tests (see “Cross-engine checks”) change, always on `main`; not required): `setup.sh --no-train`
   with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` (with `NativeEglTest` and
   `GlesTest`'s multisample case on the runner's emulator's ANGLE, whose build it prints), `nativeactivity-check.py`,
   `jsengine-check.py` (webview.md "androidx.javascriptengine"), `MediaCodecsTest` (media.md "Encoders"), `MediaFilesTest` (VideoToolbox batches, which Linux decodes one picture at a time)
-  `XmlSaxTest` (macOS's Expat) and `PdfRendererTest` with `-e pdf true` (rendering.md "PDF pages"). Its first runs here found
+  `XmlSaxTest` (macOS's Expat), `PdfRendererTest` and `PdfDocumentTest` with `-e pdf true` (rendering.md "PDF pages"). Its first runs here found
   the timerfd race native.md describes.
 
   `.github/workflows/issue-claims.yml` runs [issue claims](../../CONTRIBUTING.md#claim-an-issue)

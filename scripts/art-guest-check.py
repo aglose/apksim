@@ -222,6 +222,13 @@ def suite(args, check):
                                     "sendStringSyncTypesIntoTheFocusedEditText backKeyGoesToTheFocusedFrameworkDialog "
                                     "sendCharacterSyncAndKeyDownUpEditTheFocusedEditText",
     })
+    check("PDF files", {
+        "PdfDocumentTest": "pagesOfSeveralSizesAreWritten textAndBitmapsAreWritten aContentRectMovesAndClipsTheDrawing "
+                           "aMatrixIsInPointsOfTheContent aHairlinePointIsOnePixelOfTheFile aPictureOnAPageKeepsItsMatrices "
+                           "aBitmapChangedAfterADrawStaysAsItWasDrawn aMovedShaderAndARecycledBitmapStayAsTheyWereDrawn "
+                           "theCanvasHasTheScreensDensity aDrawOnAFinishedPageIsIgnored "
+                           "aDocumentIsWrittenAgainWithMorePages aPrintJobsPageHasItsMargins callsInTheWrongOrderThrow",
+    })
     check("Real-time clock and swipe", {
         "RealTimeClockTest": (
             "aBannerThatClosesItselfAfter5sIsShownUntilThen elapsedRealtimeMovesWhileTheMainThreadPollsIt "

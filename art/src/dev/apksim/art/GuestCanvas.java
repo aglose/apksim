@@ -448,6 +448,15 @@ final class GuestCanvas implements AutoCloseable {
     origin = origin.parent;
   }
 
+  /** What the matrix is now becomes the canvas's base transform, which getMatrix and setMatrix do not show. */
+  void startHere(int width, int height) {
+    live();
+    base = total();
+    state.matrix = new Mat();
+    this.width = width;
+    this.height = height;
+  }
+
   void play(List<Consumer<GuestCanvas>> ops) {
     Origin before = origin;
     int count = saved.size();
@@ -1652,7 +1661,7 @@ final class GuestCanvas implements AutoCloseable {
   private void points(float[] p, int from, int count, Ink ink) {
     Ink k = new Ink(ink);
     k.style = 0;
-    float w = ink.width > 0 ? ink.width : (float) (1 / Math.max(1e-6, Math.sqrt(Math.abs(state.matrix.getDeterminant()))));
+    float w = ink.width > 0 ? ink.width : (float) (1 / Math.max(1e-6, Math.sqrt(Math.abs(total().getDeterminant()))));
     for (int i = from; i + 1 < from + count; i += 2) {
       double x = p[i] - w / 2d, y = p[i + 1] - w / 2d;
       draw(ink.cap == BasicStroke.CAP_ROUND ? new Ellipse2D.Double(x, y, w, w) : new Rectangle2D.Double(x, y, w, w), k);

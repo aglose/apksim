@@ -713,6 +713,11 @@ public class SimRunner extends RobolectricTestRunner {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",
           "dev.apksim.webview.WebViewShadows$ShadowStandInWebViewFactory", false);
     }
+    // PdfDocument's pages, written as images.
+    org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.graphics.pdf.PdfDocument",
+        "dev.apksim.ShadowSimPdfWriter", false);
+    org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.graphics.pdf.PdfDocument$Page",
+        "dev.apksim.ShadowSimPdfWriter$ShadowSimPage", false);
     // PdfRenderer's documents are drawn by macOS's PDFKit (native/pdf.m). The Linux image has no PDF library.
     if (HostOs.MAC) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.graphics.pdf.PdfDocumentProxy",
