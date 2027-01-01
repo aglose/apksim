@@ -8,6 +8,7 @@ import android.app.job.JobWorkItem
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.PersistableBundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -62,21 +63,32 @@ private const val LEFT = 73
 private const val CANCELLED = 74
 private const val REPLACED = 75
 
-private fun interruptedJob(c: Context, id: Int) = JobInfo.Builder(id, ComponentName(c, InterruptedJobService::class.java)).setOverrideDeadline(0).build()
+/** Due at the same time, in this order: as the first starts, it schedules another job in place of the second. */
+private const val REPLACES = 76
+private const val NOT_YET_RUN = 77
+
+private fun interruptedJob(c: Context, id: Int, name: String = "") = JobInfo.Builder(id, ComponentName(c, InterruptedJobService::class.java)).setOverrideDeadline(0)
+  .setExtras(PersistableBundle().apply { putString("name", name) }).build()
 
 private fun Context.interrupt() {
   val jobs = getSystemService(JobScheduler::class.java)
   for ((id, name) in listOf(LEFT to "f", LEFT to "never", CANCELLED to "g", REPLACED to "i")) jobs.enqueue(interruptedJob(this, id), JobWorkItem(Intent(name)))
+  jobs.schedule(interruptedJob(this, REPLACES))
+  jobs.enqueue(interruptedJob(this, NOT_YET_RUN, "-old"), JobWorkItem(Intent("l")))
 }
 
 /** What a device does with the work of a job that ends before all of it is completed: apksim://jobs, "Interrupt". */
 class InterruptedJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     val jobs = getSystemService(JobScheduler::class.java)
+    if (params.jobId == REPLACES) {
+      jobs.schedule(interruptedJob(this, NOT_YET_RUN, "-new"))  // which gets the work, and is the one that runs
+      return false
+    }
     Thread {
       while (true) {
         val work = params.dequeueWork() ?: break
-        interrupted += "${work.intent.action}#${work.deliveryCount}"
+        interrupted += "${work.intent.action}${params.extras.getString("name")}#${work.deliveryCount}"
         when {
           work.intent.action == "f" -> {  // its work goes with it, and what comes right after is another job's
             jobFinished(params, false)

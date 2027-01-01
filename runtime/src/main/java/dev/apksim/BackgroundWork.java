@@ -223,7 +223,7 @@ final class BackgroundWork {
       JobInfo j = pj.job();
       JobKey key = new JobKey(pj.pkg(), pj.namespace(), j.getId());
       // Over, or replaced, since the list was made.
-      if (AppProcesses.on && ShadowSimJobScheduler.getPendingJob(key.pkg(), key.namespace(), key.id()) != j) continue;
+      if (ShadowSimJobScheduler.getPendingJob(key.pkg(), key.namespace(), key.id()) != j) continue;
       if (runningJobs.containsKey(key) || runningAway.contains(key)) continue;
       Failures failed = failures.get(key);
       if (failed != null && failed.job() != j) {
@@ -237,15 +237,15 @@ final class BackgroundWork {
       boolean waits = j.isRequireCharging() || j.isRequireDeviceIdle();
       boolean forced = forceId >= 0 && j.getId() == forceId && (forcePkg == null || forcePkg.equals(pj.pkg()));
       if (!forced && (!due || waits)) continue;
-      String ran = runJob(key, j);
+      var work = ShadowSimJobScheduler.workOf(pj);
+      if (work == null) continue;  // replaced by another thread just now
+      String ran = runJob(key, j, work);
       if (forceId < 0 || forced) result = ran;  // not another job's that was due as well
     }
     return result;
   }
 
-  private String runJob(JobKey key, JobInfo j) {
-    var scope = new ShadowSimJobScheduler.JobScope(key.pkg(), key.namespace());
-    var work = ShadowSimJobScheduler.workOf(scope, key.id());
+  private String runJob(JobKey key, JobInfo j, ShadowSimJobScheduler.Work work) {
     if (AppProcesses.on && AppProcesses.runJob(j, key.namespace(), work, done -> endedAway(key, j, work, done))) {
       lastRun.put(key, SystemClock.uptimeMillis());
       runningAway.add(key);
@@ -323,11 +323,13 @@ final class BackgroundWork {
 
   private void endedAway(JobKey key, JobInfo j, ShadowSimJobScheduler.Work work, boolean finished) {
     runningAway.remove(key);
-    if (work.gone) {  // cancelled meanwhile, or another job by now, which has yet to run
+    // Work that came after the run's end took its place (settle): a periodic job then goes on, and is not due again at once.
+    boolean goesOn = j.isPeriodic() && ShadowSimJobScheduler.getPendingJob(key.pkg(), key.namespace(), key.id()) == j;
+    if (work.gone && !goesOn) {  // cancelled meanwhile, or another job by now, which has yet to run
       firstSeen.remove(key);
       lastRun.remove(key);
       failures.remove(key);
-    } else if (finished) {
+    } else if (finished || work.gone || work.drained) {  // (over, even if its process then died before it said so)
       failures.remove(key);
       finished(key, work);
     } else {

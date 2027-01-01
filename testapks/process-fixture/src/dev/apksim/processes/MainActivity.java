@@ -298,6 +298,17 @@ public class MainActivity extends Activity {
       job("instead");
       becomes("the one scheduled in its place meanwhile runs after it", pkg + ":remote instead 3", () -> remote.ask("job"));
       becomes("once", "[]", () -> jobs.getAllPendingJobs().toString());
+      if (!getIntent().getBooleanExtra("activities_here", false)) {  // (the ART engine runs a job again for the work it left)
+        afterItsEnd(jobs, remote, job("takes one", new android.app.job.JobInfo.Builder(9, new ComponentName(this, RemoteJob.class)).setMinimumLatency(1)));
+        becomes("work enqueued as a job ends there is the next job's", " one after", () -> remote.ask("deliveries"));
+        remote.ask("finish");
+        becomes("which ends too", "[]", () -> jobs.getAllPendingJobs().toString());
+        afterItsEnd(jobs, remote, job("takes one", new android.app.job.JobInfo.Builder(10, new ComponentName(this, RemoteJob.class)).setPeriodic(24 * 3_600_000)));
+        Thread.sleep(1500);
+        same("a daily job does not run again at once for it", " one after one", () -> remote.ask("deliveries"));
+        same("and is still there", true, () -> jobs.getPendingJob(10) != null);
+        jobs.cancel(10);
+      }
       same("stopService", true, () -> stopService(new Intent(this, RemoteService.class)));
       startService(new Intent(this, RemoteService.class).putExtra("text", "short"));
       same("stopService right after startService", true, () -> stopService(new Intent(this, RemoteService.class)));
@@ -473,16 +484,42 @@ public class MainActivity extends Activity {
     p.recycle();
   }
 
+  /**
+   * Enqueues work for a job that takes one item and leaves another, and more once its process has said that it is over and
+   * before the main thread here, where the scheduler would hear it, gets to that.
+   */
+  private void afterItsEnd(android.app.job.JobScheduler jobs, IRemote remote, android.app.job.JobInfo job) throws Exception {
+    String before = remote.ask("deliveries");
+    for (String action : List.of("one", "left")) jobs.enqueue(job, new android.app.job.JobWorkItem(new Intent(action)));
+    becomes("a job there takes work", before + " one", () -> remote.ask("deliveries"));
+    var done = new java.util.concurrent.CountDownLatch(1);
+    runOnUiThread(() -> {
+      try {
+        remote.ask("finish");
+        Thread.sleep(1000);
+        jobs.enqueue(job, new android.app.job.JobWorkItem(new Intent("after")));
+      } catch (Exception e) {
+        Log.i(TAG, "FAIL enqueue", e);
+      }
+      done.countDown();
+    });
+    done.await();
+  }
+
   /** Job 5, of another process's service, now. */
   private void job(String text) {
     job(5, text);
   }
 
   private void job(int id, String text) {
+    getSystemService(android.app.job.JobScheduler.class).schedule(job(text, new android.app.job.JobInfo.Builder(id, new ComponentName(this, RemoteJob.class))
+        .setMinimumLatency(1).setBackoffCriteria(10_000, android.app.job.JobInfo.BACKOFF_POLICY_LINEAR)));
+  }
+
+  private static android.app.job.JobInfo job(String text, android.app.job.JobInfo.Builder b) {
     var extras = new android.os.PersistableBundle();
     extras.putString("text", text);
-    getSystemService(android.app.job.JobScheduler.class).schedule(new android.app.job.JobInfo.Builder(id, new ComponentName(this, RemoteJob.class))
-        .setExtras(extras).setMinimumLatency(1).setBackoffCriteria(10_000, android.app.job.JobInfo.BACKOFF_POLICY_LINEAR).build());
+    return b.setExtras(extras).build();
   }
 
   private List<String> names() {

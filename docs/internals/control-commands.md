@@ -254,10 +254,10 @@ A job's service is called as a device's scheduler calls it (`JobRun`): a `JobSer
 its `onBind` (androidx's `JobIntentService` is a plain `Service` with a `JobServiceEngine`; it failed with a ClassCastException).
 Its `JobParameters` have a callback, so `dequeueWork` and `completeWork` work: `ShadowSimJobScheduler` keeps what
 `JobScheduler.enqueue` was given, which Robolectric drops, by package, namespace and job id. A job that asks for more when nothing is left or out ends there.
-Each enqueue copies its item. A periodic job carries unfinished work into its next period.
-A one-off job the app declares finished goes with its work, completed or not, and so does a cancelled one; the same id scheduled again
+Each enqueue copies its item.
+A job the app declares finished goes with its work, completed or not, a periodic one's too (it stays, without it), and so does a cancelled one; the same id scheduled again
 gets the work of the job it replaces, what a run holds first and with a higher delivery count (AOSP's `JobStatus`). Checked by `apksim://jobs` in `ci-smoke.sh`. Not
-done: a stop for a change of constraints, a reschedule asked for in `jobFinished` (the job ends), the BIND_JOB_SERVICE permission check.
+done: `onStopJob` for a job that is cancelled or replaced while it runs (the new one waits until the old one ends), a stop for a change of constraints, a reschedule asked for in `jobFinished` (the job ends), the BIND_JOB_SERVICE permission check.
 Bound services (`BoundServices`, from `TestActivities.ShadowSimInstrumentation`'s bindService/unbindService, so in
 test runs and running instances alike): Robolectric never runs a service on bind and calls onServiceConnected with a
 registered binder, else with (null, null). For a service in the app's own manifest apksim binds as a device does: a

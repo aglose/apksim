@@ -891,6 +891,7 @@ final class AppProcesses {
         if (JOB_RUNS.remove(number) == null) return;
         if (process != null) process.unlinkToDeath(this, 0);
       }
+      if (finished) ShadowSimJobScheduler.over(work);  // before the service's process has its answer, and DONE its turn
       new Handler(Looper.getMainLooper()).post(() -> done.accept(finished));
     }
 

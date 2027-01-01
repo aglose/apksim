@@ -107,7 +107,8 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   public int enqueue(JobInfo job, JobWorkItem work) {
     synchronized (JOBS) {  // with ended(): the work joins the job, or finds it gone and starts it anew
       settle(job.getId());
-      int result = job.equals(getPendingJob(job.getId())) ? add(job) : schedule(job);
+      // An equal job stays the one it is, and its JobInfo too: another one in the list means that it was replaced (workOf).
+      int result = job.equals(getPendingJob(job.getId())) ? super.schedule(job) : schedule(job);
       if (result == JobScheduler.RESULT_SUCCESS) {
         Parcel data = Parcel.obtain();
         try {
@@ -131,7 +132,7 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   static final class Work {
     private final Deque<JobWorkItem> waiting = new ArrayDeque<>();
     private final Map<Integer, JobWorkItem> taken = new LinkedHashMap<>();
-    volatile boolean drained;
+    volatile boolean drained;  // its run is over: it found no more, or said so in another process (over)
     volatile boolean gone;  // its job is over, was cancelled or replaced
     volatile JobRun run;  // the last that started with it
 
@@ -142,10 +143,18 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
     }
   }
 
-  /** The work of that job as it is now. */
-  static Work workOf(JobScope scope, int id) {
+  /** The work of a job that is about to run; null when it was cancelled or replaced since it was listed, as what is there now is another job's. */
+  static Work workOf(PendingJob pj) {
     synchronized (JOBS) {
-      return work(scope, id);
+      int id = pj.job().getId();
+      return getPendingJob(pj.pkg(), pj.namespace(), id) == pj.job() ? work(new JobScope(pj.pkg(), pj.namespace()), id) : null;
+    }
+  }
+
+  /** The run of a job in another process said that it has finished. BackgroundWork hears it later, and work that comes before is not this run's (settle). */
+  static void over(Work work) {
+    synchronized (JOBS) {
+      work.drained = true;
     }
   }
 
@@ -162,10 +171,7 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
 
   /** A new job in place of the one with its id gets that one's work, what a run holds first (JobStatus.stopTrackingJobLocked). */
   private void replaceWork(int id) {
-    replaceWork(scope(), id);
-  }
-
-  private static void replaceWork(JobScope scope, int id) {
+    JobScope scope = scope();
     Map<Integer, Work> mine = WORK.get(scope);
     Work old = mine == null ? null : mine.remove(id);
     if (old == null) return;
@@ -213,21 +219,15 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   }
 
   /**
-   * The end of the run of a job, which goes with its work, completed or not. A periodic job stays, and so does one
-   * scheduled anew during the run or since.
+   * The end of the run of a job, which goes with its work, completed or not (JobSchedulerService.onJobCompletedLocked). A
+   * periodic job stays, without that work, and so does one scheduled anew during the run or since.
    */
   static void ended(JobScope scope, int id, Work work) {
     synchronized (JOBS) {
       if (work.gone) return;
       JobInfo j = getPendingJob(scope.pkg(), scope.namespace(), id);
-      if (j != null && !j.isPeriodic()) {
-        cancel(scope.pkg(), scope.namespace(), id);
-      } else if (j != null) {
-        replaceWork(scope, id);
-      } else {
-        WORK.get(scope).remove(id);
-        work.end();
-      }
+      if (j != null && !j.isPeriodic()) cancel(scope.pkg(), scope.namespace(), id);
+      else dropWork(scope, id);
     }
   }
 

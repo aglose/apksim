@@ -55,7 +55,8 @@ Processes then call each other directly.
 - Jobs: the process that schedules one keeps it, and when it is due it runs in the process its service declares, started for it
   (`BackgroundWork.run`, `AppProcesses.runJob`), which is told the job's namespace too, as a JobInfo does not carry it. The service asks the scheduler for each
   enqueued item and reports completion through the same binder as the end of the run (run number, then work id for
-  completion). If its process dies, outstanding items go back before those still waiting. One whose process ends first, or that throws as it starts there, runs again after its backoff. `jobs`, `services` and
+  completion). The run is over for the queue when that end arrives, before the service's process has its answer, so what is enqueued from then on
+  is the next job's (`ShadowSimJobScheduler.over`). Not done: `jobFinished` there does not wait for that, so work enqueued here in the moment between them goes with the job. If its process dies, outstanding items go back before those still waiting. One whose process ends first, or that throws as it starts there, runs again after its backoff. `jobs`, `services` and
   `alarms` answer for every running process, each other one's after its name (`[:remote] 77: ...`), and `jobs run ID` finds the job.
 - A PendingIntent in a Parcel takes its intents, kind, code and flags along, and the process that reads it makes it again
   (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's. A mark comes first, so
