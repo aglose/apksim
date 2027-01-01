@@ -29,6 +29,10 @@ public final class SysFiles {
   /** Called by translated app code in place of a path String: the backing file's path, else the path unchanged. */
   public static String map(String path) {
     if (path == null) return null;
+    if ("/data/local/tmp/webview-command-line".equals(path) && !Boolean.getBoolean("apksim.beamSandbox")) {
+      String cmd = System.getProperty("apksim.experimental.androidWebView.command");
+      if (cmd != null) return cmd;
+    }
     if (path.startsWith("/proc/")) return DevicePaths.servesProc() ? path : cmdline(path);
     if (!any || !path.startsWith("/sys/")) return path;
     Path p = FILES.get(path);

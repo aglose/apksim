@@ -102,6 +102,7 @@ CHECKS = [
     ("ctl.py erases only the selected package", [sys.executable, "scripts/ctl-erase-check.py"]),
     ("AndroidKeyStore entry API check", ["scripts/check-simkeystore.sh"]),
     ("Binder DescriptorTransport check", ["scripts/check-descriptor-transport.sh"]),
+    ("Experimental Android WebView portable checks", ["scripts/check-experimental-webview.sh"]),
     ("virtual audio output check", ["scripts/check-virtual-out.sh"]),
     ("Opus packet check", ["scripts/check-opus-tap.sh"]),
     ("crash report check", ["scripts/check-crash.sh"]),

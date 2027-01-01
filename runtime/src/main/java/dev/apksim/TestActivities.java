@@ -1401,6 +1401,38 @@ public final class TestActivities {
       return dir;
     }
 
+    private static volatile java.lang.invoke.MethodHandle experimentalIsolatedBind;
+
+    private static boolean delegateExperimentalIsolatedBind(Intent i, int flags, String instance,
+        java.util.concurrent.Executor executor, android.content.ServiceConnection conn) {
+      try {
+        java.lang.invoke.MethodHandle mh = experimentalIsolatedBind;
+        if (mh == null) {
+          Class<?> bridge = Class.forName("dev.apksim.Bridge", true, ShadowSimContextImpl.class.getClassLoader());
+          mh = java.lang.invoke.MethodHandles.publicLookup().findStatic(bridge, "bindIsolatedService",
+              java.lang.invoke.MethodType.methodType(boolean.class, Intent.class, int.class, String.class,
+                  java.util.concurrent.Executor.class, android.content.ServiceConnection.class));
+          experimentalIsolatedBind = mh;
+        }
+        return (boolean) mh.invokeExact(i, flags, instance, executor, conn);
+      } catch (Throwable t) {
+        if (t instanceof RuntimeException re) throw re;
+        if (t instanceof Error err) throw err;
+        throw new IllegalStateException("experimental bindIsolatedService failed", t);
+      }
+    }
+
+    @Implementation
+    protected boolean bindIsolatedService(Intent i, int flags, String instance, java.util.concurrent.Executor executor,
+        android.content.ServiceConnection conn) {
+      if (!Boolean.getBoolean("apksim.beamSandbox")
+          && System.getProperty("apksim.experimental.androidWebView.path") != null) {
+        return delegateExperimentalIsolatedBind(i, flags, instance, executor, conn);
+      }
+      return org.robolectric.util.reflector.Reflector.reflector(ContextImplReflector.class, self)
+          .bindIsolatedService(i, flags, instance, executor, conn);
+    }
+
     /** Recorded as Robolectric does; a running instance then runs it (BackgroundWork), a test run does not. */
     @Implementation
     @Override
@@ -1689,6 +1721,10 @@ public final class TestActivities {
 
       @org.robolectric.util.reflector.Direct
       int checkSelfPermission(String permission);
+
+      @org.robolectric.util.reflector.Direct
+      boolean bindIsolatedService(Intent service, int flags, String instanceName,
+          java.util.concurrent.Executor executor, android.content.ServiceConnection conn);
     }
   }
 
@@ -2153,6 +2189,13 @@ public final class TestActivities {
     // (BoundServices), anything else as Robolectric does.
     @Override
     protected boolean bindService(Intent intent, android.content.ServiceConnection connection, int flags) {
+      if (!Boolean.getBoolean("apksim.beamSandbox")
+          && System.getProperty("apksim.experimental.androidWebView.path") != null
+          && intent != null && intent.getComponent() != null
+          && "com.android.webview".equals(intent.getComponent().getPackageName())) {
+        refused.add(connection);
+        return false;
+      }
       int here = bindHere(intent, flags, null, connection);
       if (here != ExternalBinders.NOT_HANDLED) return here == ExternalBinders.BOUND;
       if (!setUpByTest(intent) && !resolves(intent, connection)) return false;
@@ -2162,6 +2205,13 @@ public final class TestActivities {
 
     @Override
     protected boolean bindService(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
+      if (!Boolean.getBoolean("apksim.beamSandbox")
+          && System.getProperty("apksim.experimental.androidWebView.path") != null
+          && intent != null && intent.getComponent() != null
+          && "com.android.webview".equals(intent.getComponent().getPackageName())) {
+        refused.add(connection);
+        return false;
+      }
       int here = bindHere(intent, flags, executor, connection);
       if (here != ExternalBinders.NOT_HANDLED) return here == ExternalBinders.BOUND;
       if (!setUpByTest(intent) && !resolves(intent, connection)) return false;

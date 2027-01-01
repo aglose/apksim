@@ -454,6 +454,12 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
   native_fallthrough = on;
 }
 
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetWebViewProvider(JNIEnv *env, jclass c, jboolean on) {
+  (void)env;
+  (void)c;
+  native_webview_provider = on ? 1 : 0;
+}
+
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetSyslibDir(JNIEnv *env, jclass c, jstring jdir) {
   (void)c;
   const char *dir = jdir ? (*env)->GetStringUTFChars(env, jdir, NULL) : NULL;

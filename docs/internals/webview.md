@@ -900,3 +900,28 @@ separately with `--peer`. It delays the library's first write, reads the three-m
 a caller's pipe before writing its script in two parts. It repeats with both ends copied by number,
 replaces each end using `Os.dup2`, then reads a four-byte header before submitting a four-byte script
 while the writer stays open. `crossapp-check.py` also sends a pipe to the peer.
+
+## Experimental Chromium Android WebView provider (#1403)
+`experimental/android-webview/` holds an opt-in, Apple Silicon macOS-first experiment for the default engine that loads
+a locally supplied arm64 `com.android.webview` APK for Chromium compatibility without touching the default `WKWebView` /
+`WebKitGTK` backends or `work/apksim.jar`. It activates only when `./apksim` is passed
+`--no-network --jvm -Dapksim.experimental.androidWebView.path=...` outside `beam` on macOS on the default engine with
+the sandbox active (the launcher clears `EXP_WEBVIEW`, `NO_NET`, and `NO_SANDBOX` from the environment and refuses the
+option without `--no-network`, with `--no-sandbox` / `APKSIM_NOCACHE` / `APKSIM_SANDBOXED`, with
+`--engine art|droidsim`, or on non-macOS hosts where the launcher has no network sandbox),
+running cold with `work/experimental/android-webview/classes` appended to the classpath and its own
+`work/experimental/android-webview/android-all-flat.jar` (built by `experimental/android-webview/build.sh` and
+`framework.sh`). Core provides a small bidirectional `DescriptorTransport` interface used by `RemoteBinders` /
+`RemoteFds` / `BinderLink` (checked by `scripts/check-descriptor-transport.sh`) so the plugin's `Rights` (`SCM_RIGHTS`)
+plugs in for both requests and replies without forking any core class; minimal gated hooks also live in `apksim`,
+`ElfLoader` / `native/elfloader.c` / `native/externaltex.c`, `InstallState`, `SimRunner`, `SysFiles`, and
+`TestActivities` (`bindIsolatedService` delegation via `MethodHandle`, zero classloading when disabled).
+- **Portable checks:** `scripts/check-experimental-webview.sh` (in `run-quick-checks.py`) compiles `rights.c` and the
+  plugin classes/tests, runs `BridgeCheck` and `RemoteBindersCheck` (using `ShadowSimParcel` + core `RemoteBinders`),
+  and verifies the launcher's `EXP_WEBVIEW` env-var and `--no-network` guards.
+- **Offline demo only:** `experimental/android-webview/check.py` verifies package lookup, isolated renderer binding over
+  `SCM_RIGHTS` (`Rights` + core `RemoteBinders`/`RemoteFds`), `@JavascriptInterface`, `CookieManager`, rendered pixels,
+  tap, text input, scroll, and teardown against a SHA-256-verified provider APK.
+- **Not done:** Network isolation for Chromium's own network stack is follow-up work before wider or online use, no public
+  CLI flag is exposed, ART engine support is separate, and the renderer JVM shares the host user without Android UID
+  isolation.

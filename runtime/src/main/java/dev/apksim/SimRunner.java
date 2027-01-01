@@ -701,7 +701,20 @@ public class SimRunner extends RobolectricTestRunner {
     // Robolectric's stand-in, which says so at the first page.
     boolean hasWebView = HostOs.MAC
         || System.getProperty("apksim.runtime") != null && java.nio.file.Files.isRegularFile(HostOs.runtimeLib("libwebview"));
-    if (hasWebView && !Boolean.getBoolean("apksim.beamSandbox") && !"false".equals(System.getProperty("apksim.webview"))) {
+    if (!Boolean.getBoolean("apksim.beamSandbox")
+        && System.getProperty("apksim.experimental.androidWebView.path") != null) {
+      if (System.getProperty("apksim.experimental.androidWebView.pipe") == null) {
+        org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
+            "dev.apksim.ProviderWebView", false);
+        org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.CookieManager",
+            "dev.apksim.ProviderCookies", false);
+        org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.widget.ZoomButtonsController",
+            "dev.apksim.ProviderZoom", false);
+      } else {
+        org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
+            "dev.apksim.ShadowKnownGaps$ShadowAnnouncedWebView", false);
+      }
+    } else if (hasWebView && !Boolean.getBoolean("apksim.beamSandbox") && !"false".equals(System.getProperty("apksim.webview"))) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
           "dev.apksim.webview.WebViewShadows$ShadowSimWebView", false);
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",

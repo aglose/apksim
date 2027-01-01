@@ -326,6 +326,23 @@ public final class InstallState {
         org.robolectric.Shadows.shadowOf(pm).addPackage(pi);
         pi = pm.getPackageInfo(WEBVIEW, 0);
       }
+      String archive = Boolean.getBoolean("apksim.beamSandbox")
+          ? null : System.getProperty("apksim.experimental.androidWebView.path");
+      if (archive != null) {
+        android.content.pm.PackageInfo archiveInfo = pm.getPackageArchiveInfo(archive,
+            android.content.pm.PackageManager.GET_META_DATA | android.content.pm.PackageManager.GET_SERVICES);
+        if (archiveInfo != null && archiveInfo.applicationInfo != null) {
+          archiveInfo.applicationInfo.nativeLibraryDir = System.getProperty("apksim.experimental.androidWebView.lib");
+          archiveInfo.applicationInfo.sourceDir = archiveInfo.applicationInfo.publicSourceDir = archive;
+          archiveInfo.applicationInfo.primaryCpuAbi = HostOs.apkAbi();
+          org.robolectric.shadows.ShadowPackageManager pmShadow = org.robolectric.Shadows.shadowOf(pm);
+          pmShadow.addPackage(archiveInfo);
+          if (archiveInfo.services != null) {
+            for (android.content.pm.ServiceInfo service : archiveInfo.services) pmShadow.addOrUpdateService(service);
+          }
+          pi = archiveInfo;
+        }
+      }
       org.robolectric.shadows.ShadowWebView.setCurrentWebViewPackage(pi);
       org.robolectric.shadows.ShadowServiceManager.addBinderService("webviewupdate",
           android.webkit.IWebViewUpdateService.class, new WebViewUpdateService(pi));
