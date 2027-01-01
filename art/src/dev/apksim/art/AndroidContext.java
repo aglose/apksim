@@ -384,6 +384,7 @@ final class AndroidContext {
       if (GuestFiles.contextMethod(method)) return vm.storage.context(method, a);
       switch (method) {
         case "getClassLoader()Ljava/lang/ClassLoader;" -> {
+          if (vm.framework.guestPlugins != null && self.fields != null && self.fields.get(Contexts.LOADER) instanceof Obj loader) return loader;
           return vm.loaders.app();
         }
         case "getMainExecutor()Ljava/util/concurrent/Executor;" -> { return vm.framework.loopers.mainExecutor(); }
@@ -393,8 +394,13 @@ final class AndroidContext {
         case "isRestricted()Z", "isDeviceProtectedStorage()Z" -> { return 0; }
         case "getWindowManager()" + Configs.WINDOW -> { return instance(Configs.WINDOW); }
         case "createPackageContext(Ljava/lang/String;I)Landroid/content/Context;" -> {
-          if (!pkg.equals(a[0])) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));
-          return Contexts.derived(vm, self);
+          if (pkg.equals(a[0])) return Contexts.derived(vm, self);
+          // Of a plugin's package only its classes are to be had: the context has the app's name, files and resources.
+          Obj loader = vm.framework.guestPlugins == null ? null : vm.framework.guestPlugins.loader((String) a[0]);
+          if (loader == null) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));
+          Obj other = Contexts.derived(vm, self);
+          Beans.set(other, Contexts.LOADER, loader);
+          return other;
         }
         case "getContentResolver()Landroid/content/ContentResolver;" -> { return instance("Landroid/content/ContentResolver;"); }
         case "shouldShowRequestPermissionRationale(Ljava/lang/String;)Z" -> {

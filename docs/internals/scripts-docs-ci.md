@@ -1825,7 +1825,8 @@ and a temporary-directory cleanup error can hide the failed assertion.
 The `mac-native` job builds ART and runs `python3 scripts/art-check.py` against the checkout and the
 same sample APKs as the Linux suite. On pull requests, `art_re` in scripts/ci-changes.sh selects this job
 and release.yml's package check for changes to the engine, its shared Java sources, options and resources
-(including text files). Run `art/kit/build.sh` after editing the platform classes in `art/kit/src`.
+(including text files). Run `art/kit/build.sh` after editing the platform classes in `art/kit/src`,
+the guest half of plugins in `art/kit/plugin` or the plugin API, and `testapks/guest-plugin/build.sh` after editing those fixtures.
 It rebuilds the committed DEX and records a checksum of the sources and DEX in `art/kit/kit.sha256`.
 The Mac job checks that checksum without an Android SDK. `art_tests_re` selects the Mac job alone for changes to the standalone tests.
 

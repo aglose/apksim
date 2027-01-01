@@ -912,13 +912,17 @@ public final class Main {
     DisplayControls.device(app, device, environment.deviceKind());
     if (launcher && !child) app.launcher.enable();
     ArtSkin.of(vm).launch(app, environment.skin(), environment.explicitDevice(), environment.deviceKind());
+    java.util.List<Path> hostPlugins = new java.util.ArrayList<>(plugins);
+    GuestPlugins guestPlugins = plugins.isEmpty() ? null : GuestPlugins.take(hostPlugins);
     try (Database databases = app.database;
          AutoCloseable data = restarts.enter(vm, child ? null : slots, fresh,
              !noRelaunch && !once && !allowNative && !translateArm && !nativeWebView && plugins.isEmpty()
                  && vm.processes == null && adbPort < 0 && recording == null);
          GuestThreads threads = vm.threads;
-         ServicePlugins installed = plugins.isEmpty() ? null : ServicePlugins.open(vm, plugins);
+         ServicePlugins installed = hostPlugins.isEmpty() ? null : ServicePlugins.open(vm, hostPlugins);
+         AutoCloseable guests = guestPlugins == null ? null : () -> app.guestPlugins.close();
          ArtProcesses others = vm.processes) { // they end before the data slot is saved
+      if (guestPlugins != null) guestPlugins.attach(vm);
       // Share the control wait with guest loopers. A full queue already guarantees a wakeup.
       Control.Request wake = new Control.Request(null);
       vm.wakeup = () -> { if (!control.requests.contains(wake)) control.requests.offer(wake); };

@@ -26,7 +26,7 @@ import zipfile
 from unittest import mock
 
 import art_jdk
-from art_plugin_check import check_plugins
+from art_plugin_check import check_guest_plugins, check_plugins
 
 ROOT = Path(__file__).resolve().parents[1]
 JAR = ROOT / "work/art.jar"
@@ -804,6 +804,7 @@ def main():
         sqlite = test_jar(tmp)
         cmd = [*launcher, "--engine", "art"]
         check_plugins(tmp, [cmd], os.pathsep.join(map(str, [JAR, tmp])))
+        check_guest_plugins(tmp, [cmd])
         arm = ROOT / "testapks/arm64-fixture/arm64-fixture.apk"
         automatic = platform.system() == "Darwin" or (
             platform.system() in ("Linux", "Windows") and platform.machine().lower() in ("amd64", "x86_64"))

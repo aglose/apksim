@@ -71,7 +71,7 @@ A bundled `org.json:json` gets Android's `JSONObject`, which has no `toMap()`, f
 that library to keep its own. The loader does not add plugin classes to
 the APK class path.
 
-Only use trusted local JARs. They execute inside the simulator process with its access
+Only use trusted local JARs. Except for [those inside the app on ART](#run-inside-the-app-on-art), they execute inside the simulator process with its access
 to the app and host resources. Separate class loaders do not sandbox code. On a Mac they run in the launcher's
 sandbox, which with `--engine art` denies your home folder, and the network under `--no-network`. Keep the
 files unchanged for the duration of a run. A plugin launch starts cold. Omit the flag
@@ -106,9 +106,39 @@ jar cf work/greeting.jar -C "$classes" .
 Omit `--engine art` to use that JAR with the default runtime after building it. Keep
 `work/art-plugin.jar` beside `work/art.jar` when deploying ART. It supplies the host adapter
 only on launches with plugins. Do not bundle either API or adapter classes in the plugin.
-Plugins are trusted host code. Android-specific plugins may need APIs outside the adapter's
+These plugins are trusted host code. Android-specific plugins may need APIs outside the adapter's
 package, intent and Binder subset, and `addActivity` and `addCommand` are refused there. `addSystemService` works for whoever asks `ServiceManager`, but no manager does there. Run `python3 scripts/art_plugin_check.py` with both
 runtimes built to check binding, transactions, teardown, reconnection and failed installs.
+
+## Run inside the app on ART
+
+A host plugin sees the app through Binder, so it cannot give the app a view or a class. One that has to, as Google's Maps
+and Cast clients ask of Play services, can run in the guest: as the app's own code does, with Android's classes as the app
+has them. Write an ordinary `ApksimPlugin` with `PluginContext`, add its classes as DEX to the same JAR, and say so in the
+descriptor. With the classes in `work/greeting`:
+
+```sh
+mkdir -p work/greeting/META-INF
+d8 --release --min-api 36 --lib "$ANDROID_HOME/platforms/android-36/android.jar" --classpath work/plugin-api.jar \
+  --output work/greeting $(find work/greeting -name '*.class')
+printf '%s\n' 'api=1' 'id=greeting' 'class=example.Greeting' 'art=dex' > work/greeting/META-INF/apksim-plugin.properties
+jar cf work/greeting.jar -C work/greeting .
+```
+
+The default engine runs the `.class` files and ignores the other two. Without `art=dex` a plugin runs on the host, as before.
+[The fixture](../../testapks/guest-plugin) is a pair of such plugins.
+
+- Each plugin has a class loader below the app's. The app does not see its classes, nor do other plugins. A client gets them
+  from `createPackageContext(PACKAGE, CONTEXT_INCLUDE_CODE)` for a package the plugin added. The app's own name, files and
+  resources stay those of that context. If the app has a class of the same name, both use the app's.
+- `addPackage`, `addBoundService`, `addActivity`, `addActivityResultHandler`, `addCommand`, `addControlCommand` and
+  `addSystemService` work, the last for whoever asks `ServiceManager`. Renderers and a `PortablePlugin` are refused. The package's `activities` are found
+  by component and its `providers` by authority, without a provider behind them.
+- Each test has a new guest (each class, where a class fixture makes its tests share one), so `lasting` has no meaning there.
+- It reaches what the app reaches: no host classes, files or network beyond the app's. It also shares the app's
+  main thread, heap and uid. Java resources of the JAR are not found.
+- Host plugins are asked first when both kinds are loaded: of a package, service or system service that both have, the app sees
+  the host's. An `id` is unique among both.
 
 ## Offline pilots
 

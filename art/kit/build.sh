@@ -10,12 +10,15 @@ cd "$HERE"
 # The home screen for widgets is one source for both engines.
 SHARED="../../runtime/src/main/java/dev/apksim/WidgetScreen.java ../../runtime/src/main/java/dev/apksim/JsonOut.java"
 DEX=../res/dev/apksim/art/kit.dex
+# The guest half of plugins with art=dex, with the API they implement. Only a launch with such a plugin loads it.
+PLUGIN_SRC="plugin ../../runtime/src/main/java/dev/apksim/plugin"
+PLUGIN_DEX=../res/dev/apksim/art/plugin.dex
 fingerprint() {
-  find src $SHARED "$DEX" -type f \( -name '*.java' -o -name kit.dex \) -print0 |
+  find src $SHARED "$DEX" $PLUGIN_SRC "$PLUGIN_DEX" -type f \( -name '*.java' -o -name '*.dex' \) -print0 |
     xargs -0 shasum -a 256 | LC_ALL=C sort | shasum -a 256
 }
 if [[ "${1:-}" == --check ]]; then
-  [[ "$(fingerprint)" == "$(<kit.sha256)" ]] || { echo "Rebuild kit.dex with art/kit/build.sh" >&2; exit 1; }
+  [[ "$(fingerprint)" == "$(<kit.sha256)" ]] || { echo "Rebuild kit.dex and plugin.dex with art/kit/build.sh" >&2; exit 1; }
   exit 0
 fi
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -30,4 +33,11 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "
 # D8's own helper classes, which records bring, would hide an app's copies: R8 merges the app's methods into them.
 if LC_ALL=C grep -q "Lcom/android/tools/r8/" "$OUT/classes.dex"; then echo "kit classes must not use records" >&2; exit 1; fi
 cp "$OUT/classes.dex" "$DEX"
+# Level 36 keeps records as they are, without D8's helper classes.
+"${APKSIM_JDK:+$APKSIM_JDK/bin/}javac" --release 17 -g:source,lines -nowarn -encoding UTF-8 -cp "$ANDROID_JAR" -d "$OUT/plugin" $(find $PLUGIN_SRC -name '*.java')
+mkdir "$OUT/plugin-dex"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 36 --lib "$ANDROID_JAR" \
+  --output "$OUT/plugin-dex" $(find "$OUT/plugin" -name '*.class')
+if LC_ALL=C grep -q "Lcom/android/tools/r8/" "$OUT/plugin-dex/classes.dex"; then echo "plugin classes need no D8 helpers" >&2; exit 1; fi
+cp "$OUT/plugin-dex/classes.dex" "$PLUGIN_DEX"
 fingerprint > kit.sha256

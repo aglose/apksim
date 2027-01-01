@@ -432,12 +432,15 @@ final class InstrumentationRun {
       args = merged;
     }
 
+    List<Path> hostPlugins = new ArrayList<>(plugins);
+    GuestPlugins guests = plugins.isEmpty() ? null : GuestPlugins.take(hostPlugins);
+
     if (options.testWorker) {
       TestCoverage coverage = options.coverage == null ? null
           : new TestCoverage(options.coverage, manifest.packageName(), apk, testApk, archive.files(), tests.files());
       TestBundles bundles = options.bundles == null ? null : new TestBundles(options.bundles);
       int totalFailures = 0, brokenListeners = 0;
-      try (ServicePlugins manager = plugins.isEmpty() ? null : ServicePlugins.open(null, plugins)) {
+      try (ServicePlugins manager = hostPlugins.isEmpty() ? null : ServicePlugins.open(null, hostPlugins)) {
         long fromCpu = cpuMillis();
         WorkerUnit unit;
         while ((unit = readUnit(protocolIn)) != null) {
@@ -445,7 +448,7 @@ final class InstrumentationRun {
           unitArgs.putAll(unit.args);
           boolean list = Boolean.parseBoolean(unitArgs.get("log"));
           Outcome result = runOnce(apk, testApk, archive, tests, manifest, runner, files, unitArgs, locale, device,
-              permissions, profile, nativeMode, manager, environment, options,
+              permissions, profile, nativeMode, manager, guests, environment, options,
               list ? null : bundles, list ? null : coverage, out, false);
           totalFailures += result.failures;
           brokenListeners += result.brokenListeners;
@@ -469,9 +472,9 @@ final class InstrumentationRun {
         : new TestCoverage(options.coverage, manifest.packageName(), apk, testApk, archive.files(), tests.files());
     TestBundles bundles = options.bundles == null || list ? null : new TestBundles(options.bundles);
     Outcome result;
-    try (ServicePlugins manager = plugins.isEmpty() || list ? null : ServicePlugins.open(null, plugins)) {
+    try (ServicePlugins manager = hostPlugins.isEmpty() || list ? null : ServicePlugins.open(null, hostPlugins)) {
       result = runOnce(apk, testApk, archive, tests, manifest, runner, files, args, locale, device, permissions,
-          profile, nativeMode, manager, environment, options, bundles, coverage, out, true);
+          profile, nativeMode, manager, list ? null : guests, environment, options, bundles, coverage, out, true);
     } finally {
       if (coverage != null) coverage.write();
     }
@@ -545,7 +548,7 @@ final class InstrumentationRun {
 
   private static Outcome runOnce(Path apk, Path testApk, Apk archive, Apk tests, ArtManifest manifest, String runner,
       List<DexFile> files, Map<String, String> args, String locale, String device, String permissions,
-      Connectivity.Profile profile, GuestNatives.Mode nativeMode, ServicePlugins manager,
+      Connectivity.Profile profile, GuestNatives.Mode nativeMode, ServicePlugins manager, GuestPlugins guests,
       Main.Environment environment, Options options, TestBundles bundles, TestCoverage coverage,
       PrintStream out, boolean emitFooter) throws Exception {
     long start = System.nanoTime();
@@ -579,7 +582,7 @@ final class InstrumentationRun {
     // behind fails no test, and neither does time that was skipped while a worker needed it: one that fails after others or after
     // a skip runs once more, in an app of its own and in real time, and only that counts. Records of what one test alone did
     // need a guest for each.
-    boolean keep = !Boolean.parseBoolean(args.get("apksimFreshApp")) && deps == null && manager == null
+    boolean keep = !Boolean.parseBoolean(args.get("apksimFreshApp")) && deps == null && manager == null && guests == null
         && environment.replay() == null && options.childFlags == null;
     Vm kept = null;
     TestListeners keptListeners = null;
@@ -593,7 +596,7 @@ final class InstrumentationRun {
       }
       boolean lasting = keep && !suite.shared();
       // Not for a class with fixtures, whose tests belong together, nor for what records or replays a run.
-      boolean rerun = !suite.shared() && deps == null && manager == null && environment.replay() == null && options.childFlags == null;
+      boolean rerun = !suite.shared() && deps == null && manager == null && guests == null && environment.replay() == null && options.childFlags == null;
       List<Method> runnable = suite.methods.stream().filter(m -> !suite.ignores(m)).toList();
       Vm vm = kept;
       TestListeners listeners = keptListeners;
@@ -675,6 +678,7 @@ final class InstrumentationRun {
             app.prompts.policy(permissions);
             environment.apply(vm);
             if (manager != null) manager.attach(vm);
+            if (guests != null) guests.attach(vm);
             vm.natives.moveSharedData = options.moveSharedData;
             vm.natives.enable(apk, nativeMode);
             vm.instrumentation.start(vm, runner, manifest.application());
@@ -743,7 +747,8 @@ final class InstrumentationRun {
           // guest can still deliver testFailure before testFinished and JUnit's final Result.
           try (Database databases = last ? guest.framework.database : null;
                GuestThreads threads = last ? guest.threads : null;
-               java.io.Closeable processes = last && guest.processes != null ? guest.processes::finishGuest : null) {
+               java.io.Closeable processes = last && guest.processes != null ? guest.processes::finishGuest : null;
+               java.io.Closeable own = last && guest.framework.guestPlugins != null ? guest.framework.guestPlugins::close : null) { // the first to go: they run in the guest
             if (last) {
               try {
                 if (classStarted) InstrumentationApi.test(guest, () -> suite.finishClass(guest));

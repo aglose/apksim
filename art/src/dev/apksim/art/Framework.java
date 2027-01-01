@@ -87,6 +87,7 @@ final class Framework {
   final AndroidContext context;
   ArtManifest manifest;
   ServicePlugins plugins;
+  GuestPlugins.Installed guestPlugins;
   Object app;
   final List<Object> componentCallbacks = new java.util.concurrent.CopyOnWriteArrayList<>();
   final List<Object> applicationCallbacks = new ArrayList<>();
@@ -157,6 +158,7 @@ final class Framework {
     }
     vm.call(app, "attachBaseContext", "(Landroid/content/Context;)V", base);
     if (plugins != null) plugins.install();
+    if (guestPlugins != null) guestPlugins.install();
     Providers.start(vm);
     if (vm.processes != null) vm.processes.ready();
     if (vm.instrumentation != null) vm.instrumentation.application(vm, app, "PRE_ON_CREATE");

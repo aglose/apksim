@@ -65,6 +65,10 @@ final class AdbShell {
         }
         return Bluetooth.ble(app.vm, arg);
       }
+      if (line.startsWith("plugin ") && app.guestPlugins != null) {
+        String said = (String) InstrumentationApi.main(app.vm, () -> app.guestPlugins.command("plugin", line.substring(7)));
+        return said == null ? "error: no plugin command: " + line.substring(7) : said;
+      }
       if (line.equals("timezone") || line.startsWith("timezone ")) return Commands.timezone(app.vm, line.substring(8).trim());
       if (line.equals("thermal") || line.startsWith("thermal ")) return Commands.device(app.vm, "thermal", line.substring(7).trim());
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
@@ -523,6 +527,10 @@ final class AdbShell {
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat", "clipboard", "memory", "windows", "tasks", "a11y", "alarms", "clear-text", "paste" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }
+          case "plugin" -> { // one that runs in the guest (--plugin with art=dex)
+            if (app.guestPlugins == null) throw new IOException("unsupported adb control command");
+            return command(String.join(" ", a.subList(1, n))) + "\n";
+          }
           case "pick" -> { // of the device's files only: `pick` itself also lends the app one of the Mac's
             return command(("pick-device " + String.join(" ", a.subList(2, n))).strip()) + "\n";
           }

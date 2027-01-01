@@ -741,6 +741,7 @@ final class Commands {
       }
       default -> {
         String result = fw.plugins == null ? null : fw.plugins.command(verb, arg);
+        if (result == null && fw.guestPlugins != null) result = fw.guestPlugins.command(verb, arg);
         return result == null ? "error: not supported by the art engine: " + verb : result;
       }
     }

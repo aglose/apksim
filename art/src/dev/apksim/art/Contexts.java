@@ -13,6 +13,9 @@ final class Contexts {
 
   private static final String KEY = "@resources", RES = "Landroid/content/res/Resources;";
 
+  /** The class loader of a context for a plugin's package. */
+  static final String LOADER = "@loader";
+
   private Contexts() {}
 
   // A display context knows its display but, unlike a window or activity, is not a UI context.
@@ -37,6 +40,10 @@ final class Contexts {
   }
 
   static Obj activityBase(Vm vm) { return make(vm, Visual.UI); }
+  private static void inherit(Obj self, Obj made) {
+    if (self.fields != null && self.fields.get(LOADER) != null) Beans.set(made, LOADER, self.fields.get(LOADER));
+  }
+
   static Obj derived(Vm vm, Obj base) { return make(vm, visual(base)); }
 
   /** The resources of a context: its own for another configuration, or those of what it wraps. Null is the app's. */
@@ -230,6 +237,7 @@ final class Contexts {
       case "getResources()" + RES -> { return resources(vm, self); }
       case "createConfigurationContext(" + Configs.CONFIG + ")" + TYPE -> {
         Obj made = derived(vm, self);
+        inherit(self, made);
         configure(vm, made, self, (Obj) java.util.Objects.requireNonNull(a[0]));
         Themes.set(made, vm.framework.manifest == null || vm.framework.manifest.appInfo() == null ? 0 : vm.framework.manifest.appInfo().theme());
         return made;
@@ -251,6 +259,7 @@ final class Contexts {
           }
           default -> derived(vm, self);
         };
+        inherit(self, made);
         if (name.equals("createWindowContext")) Beans.set(made, "@windowType", a[a.length - 2]);
         Themes.set(made, vm.framework.manifest == null || vm.framework.manifest.appInfo() == null ? 0 : vm.framework.manifest.appInfo().theme());
         return made;

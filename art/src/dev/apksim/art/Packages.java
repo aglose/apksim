@@ -323,6 +323,7 @@ final class Packages {
   private static ArrayList<Object> resolved(Vm vm, Object intent, Kind kind, int flags) {
     ArrayList<Object> out = new ArrayList<>();
     if (kind == Kind.SERVICE && vm.framework.plugins != null) vm.framework.plugins.query((Obj) intent, out);
+    if (vm.framework.guestPlugins != null) vm.framework.guestPlugins.resolve((Obj) intent, kind, out);
     for (Found found : resolve(vm, (Obj) intent, kind, flags)) out.add(resolved(vm, found, flags));
     if (kind == Kind.SERVICE && out.isEmpty() && ArtWearTiles.isSystemUpdaterIntent((Obj) intent)) {
       Obj svc = Beans.make(vm, P + "ServiceInfo;", "packageName", "com.google.android.wearable.app",
@@ -395,8 +396,15 @@ final class Packages {
   private List<byte[]> signers(Object name) {
     if (pkg(vm).equals(name) || Integer.valueOf(UID).equals(name)) return certificates();
     ServicePlugins plugins = vm.framework.plugins;
-    if (plugins == null) return null;
-    return name instanceof String pkg ? plugins.packageCertificates(pkg) : plugins.uidCertificates((int) name);
+    List<byte[]> found = plugins == null ? null : name instanceof String pkg ? plugins.packageCertificates(pkg) : plugins.uidCertificates((int) name);
+    if (found != null || vm.framework.guestPlugins == null) return found;
+    String[] own = name instanceof String pkg ? new String[]{pkg} : vm.framework.guestPlugins.packagesForUid((int) name);
+    return own == null || vm.framework.guestPlugins.uid(own[0]) == null ? null : vm.framework.guestPlugins.certificates(own[0]);
+  }
+
+  private String[] pluginPackages(int uid) {
+    String[] names = vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid(uid);
+    return names != null || vm.framework.guestPlugins == null ? names : vm.framework.guestPlugins.packagesForUid(uid);
   }
 
   private Object signatures() {
@@ -744,6 +752,15 @@ final class Packages {
           Obj service = vm.framework.plugins.serviceInfo(Component.of(a[0]));
           if (service != null) return service;
         }
+        if (vm.framework.guestPlugins != null && a[0] != null) {
+          Obj own = switch (name) {
+            case "getServiceInfo" -> vm.framework.guestPlugins.serviceInfo((Obj) a[0]);
+            case "getActivityInfo" -> vm.framework.guestPlugins.activityInfo((Obj) a[0]);
+            case "getProviderInfo" -> vm.framework.guestPlugins.providerInfo((Obj) a[0]);
+            default -> null;
+          };
+          if (own != null) return own;
+        }
         Component wanted = name.equals("getActivityInfo") ? Component.of(a[0]) : null;
         if (wanted != null && wanted.equals(SystemApps.PICKER)) return SystemApps.activityInfo(vm, wanted);
         return info(vm, component(vm, a[0], kind.get(), flags), flags);
@@ -772,6 +789,10 @@ final class Packages {
       }
       case "resolveContentProvider" -> {
         Info info = provider(vm, (String) a[0]);
+        if (info == null && vm.framework.guestPlugins != null) {
+          Obj own = vm.framework.guestPlugins.providerInfo((String) a[0]);
+          if (own != null) return own;
+        }
         if (info == null) return SystemApps.providerInfo(vm, (String) a[0]);
         return !packages.enabled(info) && (flags & DISABLED) == 0 ? null : info(vm, info, flags);
       }
@@ -787,6 +808,7 @@ final class Packages {
         Obj app = SystemApps.application(vm, (String) a[0]);
         if (app == null && vm.framework.peers != null) app = vm.framework.peers.describe((String) a[0], true);
         if (app == null && vm.framework.plugins != null) app = vm.framework.plugins.packageInfo((String) a[0], true, flags);
+        if (app == null && vm.framework.guestPlugins != null) app = vm.framework.guestPlugins.applicationInfo((String) a[0]);
         if (app == null) throw missing(vm, a[0]);
         return app;
       }
@@ -797,6 +819,7 @@ final class Packages {
         Obj info = SystemApps.pkg(vm, wanted);
         if (info == null && vm.framework.peers != null) info = vm.framework.peers.describe(wanted, false);
         if (info == null && vm.framework.plugins != null) info = vm.framework.plugins.packageInfo(wanted, false, flags);
+        if (info == null && vm.framework.guestPlugins != null) info = vm.framework.guestPlugins.packageInfo(wanted, flags);
         if (info == null) throw missing(vm, wanted);
         return info;
       }
@@ -808,6 +831,7 @@ final class Packages {
         SystemApps.installed(vm, result, app);
         if (vm.framework.peers != null) vm.framework.peers.installed(result, app);
         if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app, flags);
+        if (vm.framework.guestPlugins != null) vm.framework.guestPlugins.installed(result, app, flags);
         return result;
       }
       case "getPackageGids" -> {
@@ -828,6 +852,7 @@ final class Packages {
         if (WEBVIEW.equals(a[0])) return WEBVIEW_UID;
         if (SystemApps.uid((String) a[0]) != null) return SystemApps.uid((String) a[0]);
         Integer pluginUid = vm.framework.plugins == null ? null : vm.framework.plugins.packageUid((String) a[0]);
+        if (pluginUid == null && vm.framework.guestPlugins != null) pluginUid = vm.framework.guestPlugins.uid((String) a[0]);
         if (pluginUid != null) return pluginUid;
         throw missing(vm, a[0]);
       }
@@ -892,7 +917,8 @@ final class Packages {
       }
       case "getDefaultActivityIcon()" + DRAWABLE -> { return Drawables.load(vm, 0x01080093); } // sym_def_app_icon
       case "getActivityIcon(" + Component.TYPE + ")" + DRAWABLE -> {
-        return vm.call(info(vm, component(vm, a[0], Kind.ACTIVITY, 0), 0), "loadIcon", "(" + PM + ")" + DRAWABLE, vm.allocate(PM));
+        Object activity = vm.framework.guestPlugins == null ? null : vm.framework.guestPlugins.activityInfo((Obj) a[0]);
+        return vm.call(activity != null ? activity : info(vm, component(vm, a[0], Kind.ACTIVITY, 0), 0), "loadIcon", "(" + PM + ")" + DRAWABLE, vm.allocate(PM));
       }
       case "getText(" + S + "I" + P + "ApplicationInfo;)Ljava/lang/CharSequence;" -> { return read(vm, a, () -> vm.resources.text((int) a[1])); }
       case "getDrawable(" + S + "I" + P + "ApplicationInfo;)" + DRAWABLE -> { return read(vm, a, () -> Drawables.load(vm, (int) a[1])); }
@@ -914,13 +940,13 @@ final class Packages {
         if ((int) a[0] == UID) return new String[]{pkg(vm)};
         if ((int) a[0] == WEBVIEW_UID) return new String[]{WEBVIEW};
         if (SystemApps.owner((int) a[0]) != null) return new String[]{SystemApps.owner((int) a[0])};
-        return vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
+        return packages.pluginPackages((int) a[0]);
       }
       case "getNameForUid(I)" + S -> {
         if ((int) a[0] == UID) return pkg(vm);
         if ((int) a[0] == WEBVIEW_UID) return WEBVIEW;
         if (SystemApps.owner((int) a[0]) != null) return SystemApps.owner((int) a[0]);
-        String[] names = vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
+        String[] names = packages.pluginPackages((int) a[0]);
         return names != null && names.length > 0 ? names[0] : null;
       }
       case "checkPermission(" + S + S + ")I" -> { return pkg(vm).equals(a[1]) ? vm.framework.context.permission((String) a[0]) : -1; }

@@ -234,6 +234,17 @@ final class Services {
         return true;
       }
     }
+    Object[] own = vm.framework.guestPlugins == null ? null : vm.framework.guestPlugins.bind(peer);
+    if (own != null) {
+      if (own[1] == null) return refused(connection);
+      Client client;
+      synchronized (this) { client = clients.computeIfAbsent(connection, k -> new Client()); }
+      Tasks.execute(vm, executor, () -> {
+        synchronized (this) { if (clients.get(connection) != client) return; }
+        vm.call(connection, "onServiceConnected", "(" + Component.TYPE + BINDER + ")V", own[0], own[1]);
+      });
+      return true;
+    }
     Component component = Intents.of(peer).component;
     if (JsSandbox.COMPONENT.equals(component)) {
       var engine = JsSandbox.engine();

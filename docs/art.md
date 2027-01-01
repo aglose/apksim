@@ -180,6 +180,8 @@ plugins. On ART, Java plugins can register a single-line control command with
 with `addActivityResultHandler`. Return an `ActivityReply` with a result code and optional Intent,
 or null to let the next handler try. Built-in commands, system screens and the app's own activities
 take precedence. These hooks are local to the default process.
+A plugin with `art=dex` in its descriptor runs in the guest instead, with the same JAR for
+[both engines](../examples/service-plugin/README.md#run-inside-the-app-on-art).
 
 On a watch, use `--launcher --no-activity` to start on the face. Pass `--watchface-apk FACE.apk`
 to select a Watch Face Format APK at startup. Use `watchface set 0 battery` for a face with slot 0,
@@ -201,11 +203,11 @@ If no renderer accepts a face, ART looks for a plugin's bound WallpaperService w
 runtime category. For a separate AndroidX runtime, also pass `--watchface-apk RUNTIME.apk` and
 make that file read-only. The plugin supplies its path to PathClassLoader. This supports the
 fixture's synchronous CanvasRenderer2 factories and ambient drawing. It does not implement a
-general DEX class loader for plugins or suspended factories.
+general DEX class loader for host plugins or suspended factories.
 Source builds include portable pilots for fused location, the unpaired Wearable Data Layer,
 offline Firebase messaging and watch Measure capabilities. Select each pilot with `--plugin`.
 The ART shortcuts `--experimental-gms-location` and `--experimental-gms-wearable` load the
-corresponding portable JARs next to the engine in `work/experimental/`. A plugin runs as host
+corresponding portable JARs next to the engine in `work/experimental/`. A plugin without `art=dex` runs as host
 code. On a Mac [the sandbox](#the-mac-sandbox) limits it as it does the engine, so it is offline when the launch is.
 Elsewhere it can access host files and the network even when the guest runs offline.
 

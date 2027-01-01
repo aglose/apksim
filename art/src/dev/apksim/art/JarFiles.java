@@ -34,6 +34,9 @@ final class JarFiles {
     return platform != null ? platform : (platform = read("platform.txt"));
   }
 
+  /** The guest half of plugins that run there, which only a launch with one reads. */
+  static ByteBuffer plugin() { return read("plugin.dex"); }
+
   private static boolean mapped;
 
   /** All with one reading of the jar's directory, which is half a megabyte. */

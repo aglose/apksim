@@ -44,6 +44,9 @@ final class Launches {
         return;
       }
     }
+    if (found.isEmpty() && vm.framework.guestPlugins != null
+        && !vm.framework.context.pkg.equals(i.component == null ? i.packageName : i.component.pkg())
+        && vm.framework.guestPlugins.activity(from, intent, request)) return;
     if (found.isEmpty() && shared(vm, i)) { // a chooser tells nobody what became of it
       if (from != null && request >= 0) vm.framework.postAnswer(from, new Framework.Result(request, 0, null));
       return;

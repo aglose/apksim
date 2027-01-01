@@ -1,0 +1,211 @@
+package dev.apksim.art;
+
+import dev.apksim.art.Vm.Obj;
+import dev.apksim.ArtManifest.Kind;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
+import java.util.jar.JarFile;
+
+/**
+ * Plugins with {@code art=dex}: they run as the app's code does, in the guest, each in a class loader below the app's. ServicePlugins
+ * has the others, which run on the host's JVM. This half only asks the guest's, dev.apksim.artguest.Plugins in plugin.dex.
+ * A plugin reaches what the app reaches and no more: no host class, file or connection.
+ */
+final class GuestPlugins {
+  private record Spec(String id, String entry, List<byte[]> code) {}
+  private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
+  private static final String S = "Ljava/lang/String;", INTENT = Intents.TYPE, INFO = "Landroid/content/pm/PackageInfo;",
+      IN_MEMORY = "Ldalvik/system/InMemoryDexClassLoader;", LOADER = "Ljava/lang/ClassLoader;";
+
+  private final List<Spec> specs;
+
+  private GuestPlugins(List<Spec> specs) { this.specs = specs; }
+
+  /** Takes the plugins that run in the guest out of PATHS. Null if there are none. */
+  static GuestPlugins take(List<Path> paths) throws IOException {
+    List<Spec> specs = new ArrayList<>();
+    java.util.Set<String> ids = new java.util.HashSet<>(); // of both kinds
+    for (Path path : List.copyOf(paths)) {
+      if (!java.nio.file.Files.isReadable(path)) continue; // ServicePlugins says so, and what else is wrong with a host plugin
+      Spec spec;
+      try (JarFile jar = new JarFile(path.toFile())) {
+        var descriptor = jar.getJarEntry(DESCRIPTOR);
+        if (descriptor == null) continue;
+        Properties p = new Properties();
+        try (var in = jar.getInputStream(descriptor)) { p.load(in); }
+        String how = p.getProperty("art", "host");
+        String id = p.getProperty("id", "");
+        if (how.equals("host")) {
+          ids.add(id);
+          continue;
+        }
+        if (!how.equals("dex")) throw new IOException("art is host or dex");
+        var manifest = jar.getManifest();
+        if (manifest != null && manifest.getMainAttributes().getValue("Class-Path") != null)
+          throw new IOException("bundle dependencies in the JAR, manifest Class-Path is unsupported");
+        String entry = p.getProperty("class", "");
+        if (!"1".equals(p.getProperty("api"))) throw new IOException("expected api=1");
+        if (!id.matches("[a-z][a-z0-9.-]*")) throw new IOException("invalid plugin id: " + id);
+        if (entry.isEmpty()) throw new IOException("missing plugin class");
+        List<byte[]> code = new ArrayList<>();
+        for (int n = 1; ; n++) {
+          var dex = jar.getJarEntry(n == 1 ? "classes.dex" : "classes" + n + ".dex");
+          if (dex == null) break;
+          try (var in = jar.getInputStream(dex)) { code.add(in.readAllBytes()); }
+        }
+        if (code.isEmpty()) throw new IOException("art=dex needs classes.dex in the JAR (D8 makes it)");
+        spec = new Spec(id, entry, code);
+      } catch (java.util.zip.ZipException e) {
+        continue;
+      } catch (IOException | IllegalArgumentException e) {
+        throw new IOException("--plugin " + path + ": " + e.getMessage(), e);
+      }
+      specs.add(spec);
+      paths.remove(path);
+    }
+    for (Spec spec : specs) if (!ids.add(spec.id)) throw new IOException("duplicate plugin id: " + spec.id);
+    return specs.isEmpty() ? null : new GuestPlugins(List.copyOf(specs));
+  }
+
+  /** The plugins of one guest. */
+  void attach(Vm vm) { vm.framework.guestPlugins = new Installed(vm); }
+
+  final class Installed {
+    private final Vm vm;
+    private String plugins; // the type of the guest's half, once it is loaded
+
+    private Installed(Vm vm) { this.vm = vm; }
+
+    private Object ask(String name, String descriptor, Object... args) {
+      return plugins == null ? null : vm.callStatic(plugins, name, descriptor, args);
+    }
+
+    void install() {
+      Obj loader = vm.construct(IN_MEMORY, "(Ljava/nio/ByteBuffer;" + LOADER + ")V", JarFiles.plugin(), vm.loaders.app());
+      plugins = ((Vm.Type) vm.call(loader, "loadClass", "(" + S + ")Ljava/lang/Class;", "dev.apksim.artguest.Plugins")).descriptor();
+      for (Spec spec : specs) {
+        try {
+          Object code = Interpreter.newArray(vm, "[Ljava/nio/ByteBuffer;", spec.code.size());
+          for (int i = 0; i < spec.code.size(); i++) Interpreter.arrayPut(vm, code, i, ByteBuffer.wrap(spec.code.get(i)));
+          ask("install", "(Landroid/app/Application;" + S + S + "[Ljava/nio/ByteBuffer;)V", vm.framework.app, spec.id, spec.entry, code);
+        } catch (RuntimeException e) {
+          close();
+          throw new IllegalStateException("cannot install service plugin " + spec.id, e);
+        }
+      }
+    }
+
+    void close() {
+      try {
+        ask("close", "()V");
+      } finally {
+        plugins = null;
+      }
+    }
+
+    // ---- PackageManager ----
+
+    Obj packageInfo(String name, int flags) {
+      Obj info = (Obj) ask("find", "(" + S + "J)" + INFO, name, (long) flags);
+      if (info != null && (flags & 0x08000000) != 0) { // GET_SIGNING_CERTIFICATES
+        List<byte[]> certificates = certificates(name);
+        if (!certificates.isEmpty()) {
+          Obj signing = vm.allocate("Landroid/content/pm/SigningInfo;");
+          signing.data = certificates;
+          Beans.set(info, "signingInfo", signing);
+        }
+      }
+      return info;
+    }
+
+    Obj applicationInfo(String name) {
+      Obj info = packageInfo(name, 0);
+      return info == null ? null : (Obj) Beans.value(info, "applicationInfo", "Landroid/content/pm/ApplicationInfo;");
+    }
+
+    String[] names() {
+      Object[] names = (Object[]) ask("names", "()[" + S);
+      return names == null ? new String[0] : java.util.Arrays.copyOf(names, names.length, String[].class);
+    }
+
+    void installed(List<Object> result, boolean app, int flags) {
+      ServicePlugins host = vm.framework.plugins;
+      for (String name : names()) if (host == null || host.packageCertificates(name) == null) result.add(app ? applicationInfo(name) : packageInfo(name, flags));
+    }
+
+    /** Null for a package that no plugin has. */
+    Integer uid(String name) {
+      Obj app = applicationInfo(name);
+      return app == null ? null : (Integer) Beans.value(app, "uid", "I");
+    }
+
+    String[] packagesForUid(int uid) {
+      if (uid == 0) return null;
+      List<String> found = new ArrayList<>();
+      for (String name : names()) if (uid(name) == uid) found.add(name);
+      return found.isEmpty() ? null : found.toArray(String[]::new);
+    }
+
+    List<byte[]> certificates(String name) {
+      Object[] all = (Object[]) ask("certificates", "(" + S + ")[Ljava/lang/Object;", name);
+      List<byte[]> found = new ArrayList<>();
+      if (all != null) for (Object one : all) found.add((byte[]) one);
+      return found;
+    }
+
+    Obj serviceInfo(Obj component) {
+      return (Obj) ask("service", "(" + Component.TYPE + ")Landroid/content/pm/ServiceInfo;", component);
+    }
+
+    Obj activityInfo(Obj component) {
+      return (Obj) ask("activity", "(" + Component.TYPE + ")Landroid/content/pm/ActivityInfo;", component);
+    }
+
+    Obj providerInfo(Obj component) {
+      return (Obj) ask("provider", "(" + Component.TYPE + ")Landroid/content/pm/ProviderInfo;", component);
+    }
+
+    Obj providerInfo(String authority) {
+      return (Obj) ask("provider", "(" + S + ")Landroid/content/pm/ProviderInfo;", authority);
+    }
+
+    void resolve(Obj intent, Kind kind, List<Object> out) {
+      if (kind != Kind.SERVICE && kind != Kind.ACTIVITY) return;
+      Object[] found = (Object[]) ask("resolve", "(" + INTENT + "Z)[Landroid/content/pm/ResolveInfo;", intent, kind == Kind.SERVICE ? 1 : 0);
+      if (found == null) return;
+      for (Object one : found) {
+        if (kind == Kind.SERVICE && vm.framework.plugins != null) { // a service of both kinds of plugin is the host's
+          Obj service = (Obj) Beans.value((Obj) one, "serviceInfo", "Landroid/content/pm/ServiceInfo;");
+          if (vm.framework.plugins.serviceInfo(new Component((String) Beans.value(service, "packageName", S), (String) Beans.value(service, "name", S))) != null) continue;
+        }
+        out.add(one);
+      }
+    }
+
+    Obj loader(String name) { return (Obj) ask("loader", "(" + S + ")" + LOADER, name); }
+
+    // ---- The rest ----
+
+    /** Null when no plugin's service takes the intent. The binder is null for a refused bind. */
+    Object[] bind(Obj intent) { return (Object[]) ask("bind", "(" + INTENT + ")[Ljava/lang/Object;", intent); }
+
+    Obj systemService(String name) { return name == null ? null : (Obj) ask("system", "(" + S + ")Landroid/os/IBinder;", name); }
+
+    /** Whether a plugin answers this start of an activity that is not the app's. */
+    boolean activity(Screen from, Obj intent, int request) {
+      java.util.function.Consumer<Object[]> answer = a -> {
+        if (from != null && request >= 0)
+          vm.framework.postAnswer(from, new Framework.Result(request, ((Number) a[0]).intValue(), (Obj) a[1]));
+      };
+      Object taken = ask("start", "(Landroid/app/Activity;" + INTENT + "ZLjava/util/function/Consumer;)Z",
+          from == null ? null : from.activity, intent, from != null && request >= 0 ? 1 : 0, answer);
+      return taken instanceof Integer yes && yes != 0;
+    }
+
+    String command(String verb, String arg) { return (String) ask("command", "(" + S + S + ")" + S, verb, arg); }
+  }
+}
