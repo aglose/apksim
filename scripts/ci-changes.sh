@@ -76,6 +76,8 @@ art_guest_re='^testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/compose
 package_re='^(\.github/workflows/release\.yml|scripts/(build-native|build-client|client-check|package-release|shipped-scripts-check|notarize-release|release-local|setup|train|jdk|use|gles)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|throughput|affected|accounting|suites|suitetimes|workers|coverage|snapshot|smoke|layout|crawl|appmap|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|sign-macos-check|store-jars|store-jars-check|promote-release)\.py|scripts/notices\.py|scripts/layout\.html|scripts/appmap(\.html|\.woff2|-font-OFL\.txt))$|^(packaging|licenses|client/src|scripts/client-check)/'
 if [[ -n "$files" ]]; then
   has() { grep -qE "$1" <<<"$files"; }
+  # A line of its own: two changes to one of the long lines above conflict.
+  art_re+='|^runtime/src/main/java/dev/apksim/webview/PageTexts\.java$'
   # (licenses/*.txt too are compared with what ships, by the quick checks and the packages.)
   # Text resources in art/res are runtime inputs, and expected.txt files are assertions.
   grep -qvE "$docs" <<<"$files" || has '^licenses/|^art/res/|^testapks/(view|platform|manifest)-fixture/expected\.txt$' || code=false
