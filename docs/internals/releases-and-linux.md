@@ -73,9 +73,15 @@ and `so-imports.py`. The packagers run `so-imports.py --loader-tables mac|linux`
 binds (the shims' names and the census's `host-same` ones, per ABI) and the system library names, from the C sources and
 `scripts/native-census.tsv`, in `scripts/compat-loader.json`. A source checkout reads them directly.
 `.github/workflows/release.yml` builds a release candidate on every push to `main` that changes more than the docs, and
-a `v*` tag makes the *draft* release out of it ("Releases from candidates" below); `packaging/homebrew/apksim.rb`
-(filled in) goes to the `aglose/homebrew-apksim` tap as `Casks/apksim.rb` once the draft is published, by
-`scripts/release-local.sh tap` ("Signing on the owner's Mac" below) or, without `RELEASE_SIGNING=local`, by the `tap` job (it pushes with the `TAP_DEPLOY_KEY` secret: a deploy key with write access to the tap only); users run
+a `v*` tag makes the *draft* release out of it ("Releases from candidates" below). Container images in `release.yml`,
+`release-images.yml`, `linux-tarballs.yml`, `ci.yml`, `corpus.yml`, and `throughput.yml` pin their GHCR namespace to
+`ghcr.io/aglose/apksim` (overrideable via `vars.IMAGE_REPO`; forks still use `github.repository`) so existing pulls of
+`ghcr.io/aglose/apksim` survive a repository rename. `packaging/homebrew/apksim.rb` is rendered by
+`scripts/render-cask.py` (exposing `apksim`, `appsim`, and `ipasim` with `conflicts_with cask:` for the other two
+casks) and pushed once the draft is published, by `scripts/release-local.sh tap` ("Signing on the owner's Mac" below)
+or, without `RELEASE_SIGNING=local`, by the `tap` job (`TAP_DEPLOY_KEY` for `aglose/homebrew-apksim`, plus optional
+`APPSIM_TAP_DEPLOY_KEY` / `IPASIM_TAP_DEPLOY_KEY` for `aglose/homebrew-appsim` and `aglose/homebrew-ipasim`); the
+launcher and `scripts/use.sh` recognize `Caskroom/apksim`, `Caskroom/appsim`, and `Caskroom/ipasim`. Users run
 `brew install aglose/apksim/apksim`. The full name adds the tap and trusts that one cask (Homebrew's `trust_fully_qualified_items!`):
 in a terminal it asks y/n once (from 7.0.21), reading single keys, so commands to paste after it go on the same line with `&&`. Checked with Homebrew
 7.0.22 in a fresh prefix and home folder; afterwards `brew upgrade apksim` works by the short name. The bare `brew install apksim` first

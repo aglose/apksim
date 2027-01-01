@@ -44,7 +44,7 @@ def render_cask(template: str, cask: str, version: str, sha256: str) -> str:
         raise ValueError(f"invalid sha256 {sha256!r}")
 
     meta = CASKS[cask]
-    out = template.replace("@VERSION@", version).replace("@SHA256@", sha256)
+    out = template.replace("@VERSION@", version).replace("@SHA256@", sha256).replace("@CASK@", cask)
     out = re.sub(r'^cask "apksim" do$', f'cask "{cask}" do', out, count=1, flags=re.M)
     out = re.sub(r'^  name "apksim"$', f'  name "{meta["name"]}"', out, count=1, flags=re.M)
     out = re.sub(r'^  desc ".*"$', f'  desc "{meta["desc"]}"', out, count=1, flags=re.M)
@@ -57,7 +57,7 @@ def render_cask(template: str, cask: str, version: str, sha256: str) -> str:
         count=1,
         flags=re.M,
     )
-    if "@VERSION@" in out or "@SHA256@" in out:
+    if "@VERSION@" in out or "@SHA256@" in out or "@CASK@" in out:
         raise ValueError("unreplaced placeholders remain in rendered cask")
     return out
 

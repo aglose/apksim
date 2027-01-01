@@ -27,7 +27,7 @@ def main() -> int:
             assert f'cask "{cask}" do' in body, f"{cask}: missing cask header"
             assert f'version "{VERSION}"' in body, f"{cask}: missing version"
             assert f'sha256 "{SHA}"' in body, f"{cask}: missing sha256"
-            assert "@VERSION@" not in body and "@SHA256@" not in body, f"{cask}: unreplaced placeholder"
+            assert "@VERSION@" not in body and "@SHA256@" not in body and "@CASK@" not in body, f"{cask}: unreplaced placeholder"
             assert 'binary "apksim-#{version}-macos-arm64/apksim"' in body, f"{cask}: missing apksim binary"
             assert 'binary "apksim-#{version}-macos-arm64/apksim", target: "appsim"' in body, f"{cask}: missing appsim target"
             assert 'binary "apksim-#{version}-macos-arm64/apksim", target: "ipasim"' in body, f"{cask}: missing ipasim target"

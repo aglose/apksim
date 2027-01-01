@@ -31,7 +31,7 @@ and no running session is ended. See [Beam](beam.md).
 curl -fsSL https://raw.githubusercontent.com/aglose/apksim/main/install.sh | bash
 ```
 
-This installs the release into `~/.local/share/apksim` and links `~/.local/bin/apksim`.
+This installs the release into `~/.local/share/apksim` and links `~/.local/bin/apksim` (along with `appsim` and `ipasim` when those names are not already taken).
 
 ## Upgrading from 0.98.0 or earlier
 

@@ -21,11 +21,11 @@
 # - The repository variable RELEASE_SIGNING=local leaves signing, the draft and the tap to scripts/release-local.sh on the
 #   owner's Mac, and the image tags to release-images.yml, which it starts: the tag's `mac-native` still needs a hosted Mac.
 # - Publishing the draft (by hand, after reading its notes) moves :latest to it (`image-latest`) and runs `tap`, which
-#   writes packaging/homebrew/apksim.rb with the release's version and checksum into the aglose/homebrew-apksim tap, so
-#   `brew install aglose/apksim/apksim` gets it. It pushes with the
-#   TAP_DEPLOY_KEY secret, the private half of a deploy key with write access to that repository only, and is skipped
-#   without one. The image package must be public once (its settings on GitHub) for other repositories' CI to pull it
-#   without a token.
+#   renders packaging/homebrew/apksim.rb via scripts/render-cask.py with the release's version and checksum and pushes
+#   Casks/<cask>.rb to aglose/homebrew-apksim (TAP_DEPLOY_KEY) and, when configured, aglose/homebrew-appsim
+#   (APPSIM_TAP_DEPLOY_KEY) and aglose/homebrew-ipasim (IPASIM_TAP_DEPLOY_KEY). Container images pin their GHCR
+#   namespace to ghcr.io/aglose/apksim (overrideable via vars.IMAGE_REPO; forks keep github.repository). The image
+#   package must be public once (its settings on GitHub) for other repositories' CI to pull it without a token.
 # - Pull requests check what they can break without releasing (scripts/ci-changes.sh `package` and `image` decide): the Mac
 #   package when they change what it is built from or ships, the images and their legs only when they change how the images
 #   are built (ci.yml already builds and checks the amd64 image, and the arm64 one for changes that can differ there, on

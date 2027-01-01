@@ -181,12 +181,17 @@ tap() {
   # The noreply address: the account's own email never goes into public history.
   local who mail=7216340+aglose@users.noreply.github.com
   who=$(git config user.name)
-  local cask tap_repo tap_dir
+  local cask tap_repo tap_dir probe_err
   for cask in apksim appsim ipasim; do
     tap_repo="aglose/homebrew-$cask"
-    if [[ "$cask" != apksim ]] && ! gh repo view "$tap_repo" --json name >/dev/null 2>&1; then
-      say "skipping $tap_repo (repository does not exist yet)"
-      continue
+    if [[ "$cask" != apksim ]]; then
+      if ! probe_err="$(gh api "repos/$tap_repo" --jq .name 2>&1)"; then
+        if [[ "$probe_err" == *"404"* || "$probe_err" == *"Not Found"* ]]; then
+          say "skipping $tap_repo (repository does not exist yet)"
+          continue
+        fi
+        die "could not check $tap_repo: $probe_err"
+      fi
     fi
     tap_dir="$dir/tap-$cask"
     gh repo clone "$tap_repo" "$tap_dir" -- -q

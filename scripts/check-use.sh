@@ -124,6 +124,7 @@ for cask in apksim appsim ipasim; do
   check "Caskroom/$cask APKSIM_NO_PIN stays" "$(APKSIM_NO_PIN=1 fixture "$CINST/apksim" --version 2>&1)" "1.0.0"
   fixture "$CINST/apksim" use default >/dev/null
 done
+rm -rf "$HOME/.apksim-versions/8.0.0"
 
 # install.sh links apksim, appsim, and ipasim, and preserves unrelated existing files.
 if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then

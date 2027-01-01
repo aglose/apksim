@@ -1,7 +1,6 @@
-# Homebrew cask for the aglose/homebrew-apksim tap: brew install aglose/apksim/apksim (the full name adds the tap and
-# trusts this one cask).
-# .github/workflows/release.yml fills in the version and checksum of each published release and pushes the result to
-# the tap as Casks/apksim.rb; this copy is the template.
+# Homebrew cask template rendered by scripts/render-cask.py for aglose/homebrew-apksim,
+# aglose/homebrew-appsim, and aglose/homebrew-ipasim: brew install aglose/@CASK@/@CASK@
+# (the full name adds the tap and trusts that cask).
 # A cask rather than a formula: it needs Robolectric's prebuilt native libraries (libandroid_runtime.dylib, built
 # inside an AOSP checkout), which homebrew/core does not take, and opens a native window.
 cask "apksim" do
