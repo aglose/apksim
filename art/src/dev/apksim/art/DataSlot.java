@@ -203,6 +203,8 @@ final class DataSlot implements AutoCloseable {
     for (var file : external) size += file.bytes().length;
     if (size > SdcardSeeds.TOTAL_MAX) throw new IOException("file seeds exceed 72 KB in all");
     String base = "/data/user/0/" + vm.framework.context.pkg + "/";
+    for (var file : internal) inside(vm, "--data-file", base, file.path());
+    for (var file : external) inside(vm, "--sdcard-file", "/storage/emulated/0/", file.path());
     for (var file : internal) {
       for (String stale : DataSeeds.stale(file.path())) vm.storage.remove(base + stale);
       write(vm, base + file.path(), file.bytes());
@@ -212,6 +214,15 @@ final class DataSlot implements AutoCloseable {
       String target = "/storage/emulated/0/" + file.path();
       write(vm, target, file.bytes());
       vm.storage.setAttr(target, "apksim.pushed", new byte[]{1});
+    }
+  }
+
+  /** Never through a link that the app left in its slot, as on the default engine. */
+  private static void inside(Vm vm, String option, String base, String path) throws IOException {
+    for (int end = 0; end >= 0;) {
+      end = path.indexOf('/', end + 1);
+      if (vm.storage.readlink(base + (end < 0 ? path : path.substring(0, end))) != null)
+        throw new IOException(option + " " + path + ": leads through a symbolic link");
     }
   }
 

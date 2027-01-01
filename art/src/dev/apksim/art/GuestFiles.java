@@ -566,7 +566,11 @@ final class GuestFiles {
     } catch (IOException | ArithmeticException e) { throw new Vm.Thrown(new IOException("installed APK", e)); }
   }
 
-  /** Save only app-writable nodes. A guest path remains a map key even in a saved slot.
+  // What a saved image has in place of a file's size. A build that does not know one refuses the image.
+  private static final int SAVED_FOLDER = -1, SAVED_LINK = -2, SAVED_FIFO = -3;
+
+  /** Save only app-writable nodes. A guest path remains a map key even in a saved slot, and a link the text the
+   * app gave it: it can lead anywhere in the guest, or nowhere, and is only followed when the app uses it.
    * Stream spilled files and SQL databases in chunks so a snapshot need not fit on the heap. */
   synchronized void save(DataOutput out) throws IOException {
     byte[] buffer = new byte[64 * 1024];
@@ -574,15 +578,16 @@ final class GuestFiles {
     for (var entry : tree.entrySet()) {
       String path = entry.getKey();
       Node n = entry.getValue();
-      if (!writable(path) || n.fixed || n.target != null || n.fifo) continue;
+      if (!writable(path) || n.fixed) continue;
       if (n.host != null) Database.recoverForSave(n.host);
-      long length = n.folder() ? -1 : n.host == null ? n.size : n.spill.size();
+      long length = n.folder() ? SAVED_FOLDER : n.symlink() ? SAVED_LINK : n.fifo ? SAVED_FIFO : n.host == null ? n.size : n.spill.size();
       if (length > LIMIT || (total += Math.max(0, length)) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
       out.writeUTF(path);
       out.writeInt(n.mode);
       out.writeLong(n.created);
       out.writeLong(n.modified);
       out.writeInt((int) length);
+      if (n.symlink()) out.writeUTF(n.target);
       for (int at = 0; at < length;) {
         int count = Math.min(buffer.length, (int) length - at);
         n.read(at, buffer, 0, count);
@@ -619,6 +624,12 @@ final class GuestFiles {
     }
   }
 
+  /** Whether PATH is a folder itself, where isDir would follow a link to one. */
+  private boolean stored(String path) {
+    Node n = tree.get(path);
+    return n != null && n.folder();
+  }
+
   synchronized void restore(DataInput in) throws IOException {
     byte[] buffer = new byte[64 * 1024];
     long total = 0;
@@ -629,21 +640,29 @@ final class GuestFiles {
       // A TreeMap emits each directory before its children. The initial shared-storage
       // directories already exist, so restoring their metadata replaces these empty nodes.
       if (path.length() > MAX_DIRECTORY_KEY || path.indexOf(0) >= 0 || !path.equals(canonical(path)) || path.contains("//")
-          || path.endsWith("/") || !writable(path) || path.compareTo(previous) <= 0 || !isDir(parent(path))
+          || path.endsWith("/") || !writable(path) || path.compareTo(previous) <= 0 || !stored(parent(path))
           || tree.size() >= MAX_ENTRIES) throw new IOException("invalid path or entry count in ART data slot");
       previous = path;
       int mode = in.readInt();
       long created = in.readLong(), modified = in.readLong();
       int size = in.readInt();
-      if (size < -1 || size >= 0 && path.length() > MAX_PATH || (total += Math.max(0, size)) > LIMIT || (mode & ~07777) != 0)
+      if (size < SAVED_FIFO || size >= 0 && path.length() > MAX_PATH || (total += Math.max(0, size)) > LIMIT || (mode & ~07777) != 0)
         throw new IOException("invalid file in ART data slot");
-      Node n = new Node(size == -1);
+      Node n = new Node(size == SAVED_FOLDER);
       n.mode = mode;
       n.id = ++nextId;
       n.created = created;
       n.modified = modified;
       tree.put(path, n);
-      if (n.folder()) continue;
+      if (size == SAVED_FOLDER) continue;
+      tree.subMap(path + "/", path + "0").clear(); // initial shared-storage folders that the app had replaced
+      if (size == SAVED_FIFO) { n.fifo = true; continue; }
+      if (size == SAVED_LINK) {
+        n.target = in.readUTF();
+        n.size = n.target.getBytes(StandardCharsets.UTF_8).length;
+        if (n.size >= MAX_PATH) throw new IOException("invalid link in ART data slot");
+        continue;
+      }
       n.grow(size);
       for (int at = 0; at < size;) {
         int count = Math.min(buffer.length, size - at);
@@ -913,6 +932,7 @@ final class GuestFiles {
 
   synchronized int symlink(String target, String linkPath) {
     if (target == null || linkPath == null || linkPath.isEmpty()) return -2;
+    if (target.getBytes(StandardCharsets.UTF_8).length >= MAX_PATH) return -36; // ENAMETOOLONG
     Resolved r = resolvePath(linkPath, false);
     if (r.errno == 0 && r.node != null) return -17; // EEXIST
     if (r.errno != 0 && r.errno != 2) return -r.errno;

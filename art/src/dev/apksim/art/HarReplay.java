@@ -175,7 +175,7 @@ final class HarReplay {
     Reply result = null;
     try {
       long wallStart = System.currentTimeMillis();
-      GuestHttp.LiveResult res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false, MAX_FETCH_BODY);
+      GuestHttp.LiveResult res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false, MAX_FETCH_BODY, null);
       String site = siteOf(url);
       Boolean hadSecret = site == null ? null : redactedSites.get(site);
       boolean lostCred = hadSecret != null && (res.status() == 401 || (!hadSecret && res.status() == 403));
@@ -330,7 +330,9 @@ final class HarReplay {
   private static final class Exchange {
     final Vm vm;
     final URL url;
+    final GuestRequest request = new GuestRequest();
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    boolean output; // the app asked for OUT
     List<Header> reqHeaders = List.of();
     Reply reply;
     Traffic traffic;
@@ -356,7 +358,7 @@ final class HarReplay {
       check();
     }
 
-    OutputStream upload() { return traffic == null ? out : traffic.output(out); }
+    OutputStream upload() { output = true; return traffic == null ? out : traffic.output(out); }
 
     synchronized Reply answer(HttpURLConnection connection, SSLSocketFactory sf) throws IOException {
       check();
@@ -364,9 +366,11 @@ final class HarReplay {
         connection.connect();
         if (traffic != null) traffic.reply(connection.getReadTimeout());
         check();
+        reqHeaders = request.first(connection, reqHeaders, output ? out.toByteArray() : null);
         reply = vm.replay.request(vm, connection.getRequestMethod(), url.toExternalForm(), reqHeaders, out.toByteArray(), sf);
         in = new ByteArrayInputStream(reply.body());
         if (traffic != null) in = traffic.input(in, connection.getReadTimeout());
+        request.answer(reply.headers());
       }
       return reply;
     }

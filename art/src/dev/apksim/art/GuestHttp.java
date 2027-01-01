@@ -14,11 +14,13 @@ import javax.net.ssl.*;
 /**
  * In-process HTTP/1.1 & HTTPS URLConnection backed by GuestSocket, honoring --network-host,
  * --network-trust, recording, inspector rules (mock, latency, forward/rebase, JSON patch),
- * traffic shaping, and offline gating.
+ * and offline gating. Headers, cookies and redirects are as in the JDK's own connection, which an app has
+ * when nothing listens. Traffic shaping is the caller's: GuestNet's for a URL connection, GuestSocket's
+ * for a socket and HarReplay's for a request it fetches.
  */
 final class GuestHttp {
   private static final int DEFAULT_TIMEOUT = 30_000;
-  private static final int MAX_REDIRECTS = 5;
+  private static final int MAX_REQUESTS = 20; // redirects included
   private static final int MAX_TEE_BYTES = 8 * 1024 * 1024;
 
   /** Marker for connections already recorded by GuestHttp / GuestNetwork. */
@@ -37,17 +39,10 @@ final class GuestHttp {
 
   static LiveResult executeLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
                                 SSLSocketFactory customFactory, HostnameVerifier customVerifier,
-                                int connectTimeout, int readTimeout, boolean followRedirects) throws IOException {
-    return executeLive(vm, method, urlString, reqHeaders, reqBody, customFactory, customVerifier,
-        connectTimeout, readTimeout, followRedirects, -1L);
-  }
-
-  static LiveResult executeLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
-                                SSLSocketFactory customFactory, HostnameVerifier customVerifier,
                                 int connectTimeout, int readTimeout, boolean followRedirects,
-                                long maxBodyBytes) throws IOException {
+                                long maxBodyBytes, GuestRequest request) throws IOException {
     Opened opened = openLive(vm, method, urlString, reqHeaders, reqBody, customFactory, customVerifier,
-        connectTimeout, readTimeout, followRedirects);
+        connectTimeout, readTimeout, followRedirects, request);
     try {
       boolean chunked = opened.chunked;
       byte[] rawBody;
@@ -95,14 +90,15 @@ final class GuestHttp {
 
   private static Opened openLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
                                  SSLSocketFactory customFactory, HostnameVerifier customVerifier,
-                                 int connectTimeout, int readTimeout, boolean followRedirects) throws IOException {
+                                 int connectTimeout, int readTimeout, boolean followRedirects,
+                                 GuestRequest request) throws IOException {
     String currentUrl = urlString;
     String currentMethod = method;
     byte[] currentBody = reqBody;
     List<Header> currentHeaders = reqHeaders == null ? List.of() : reqHeaders;
     long t0 = System.nanoTime();
     HostnameVerifier defaultVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
-    for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    for (int hop = 0; hop < MAX_REQUESTS; hop++) {
       URL u = new URL(currentUrl);
       boolean secure = "https".equalsIgnoreCase(u.getProtocol());
       if (!secure && !"http".equalsIgnoreCase(u.getProtocol())) throw new IOException("unsupported protocol: " + u.getProtocol());
@@ -116,12 +112,10 @@ final class GuestHttp {
       boolean handedOff = false;
       try {
         if (!Connectivity.track(vm, raw)) throw new UnknownHostException("Unable to resolve host \"" + host + "\"");
-        Traffic traffic = Connectivity.profile(vm) == dev.apksim.net.TrafficProfile.ONLINE ? null : new Traffic(vm);
         int cTimeout = connectTimeout > 0 ? connectTimeout : DEFAULT_TIMEOUT;
-        int left = traffic == null ? cTimeout : traffic.connect(cTimeout);
         long c0 = System.nanoTime();
         try {
-          raw.connect(new InetSocketAddress(connectHost, connectPort), left);
+          raw.connect(new InetSocketAddress(connectHost, connectPort), cTimeout);
         } catch (IOException e) {
           vm.net.recordConnectFailure(host, port, e, System.currentTimeMillis(), (System.nanoTime() - c0) / 1_000_000L);
           throw e;
@@ -148,34 +142,31 @@ final class GuestHttp {
           wire = ssl;
         }
         OutputStream out = wire.getOutputStream();
-        if (traffic != null) out = traffic.output(out);
         String path = u.getFile();
         if (path == null || path.isEmpty()) path = "/";
         StringBuilder head = new StringBuilder(currentMethod).append(' ').append(path).append(" HTTP/1.1\r\nHost: ").append(host);
         if (port != u.getDefaultPort()) head.append(':').append(port);
         head.append("\r\nConnection: close\r\n");
-        boolean hasUa = false, hasCl = false;
+        boolean hasUa = false, hasBody = currentBody != null && currentBody.length > 0;
         for (Header h : currentHeaders) {
           String k = h.name().toLowerCase(Locale.ROOT);
-          if (k.equals("host") || k.equals("connection") || k.equals("transfer-encoding")) continue;
+          if (k.equals("host") || k.equals("connection")) continue;
           if (k.equals("user-agent")) hasUa = true;
-          if (k.equals("content-length")) hasCl = true;
+          if (k.equals("content-length") || k.equals("transfer-encoding")) { hasBody = true; continue; } // its length is below
           head.append(h.name()).append(": ").append(h.value()).append("\r\n");
         }
         if (!hasUa) {
           String ua = vm.system.property("http.agent");
           if (ua != null && !ua.isEmpty()) head.append("User-Agent: ").append(ua).append("\r\n");
         }
-        if (!hasCl && (currentBody != null && currentBody.length > 0 || "POST".equalsIgnoreCase(currentMethod) || "PUT".equalsIgnoreCase(currentMethod))) {
+        if (hasBody) {
           head.append("Content-Length: ").append(currentBody == null ? 0 : currentBody.length).append("\r\n");
         }
         out.write(head.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1));
         if (currentBody != null && currentBody.length > 0) out.write(currentBody);
         out.flush();
 
-        InputStream in = wire.getInputStream();
-        if (traffic != null) in = traffic.input(in, rTimeout);
-        BufferedInputStream bin = new BufferedInputStream(in);
+        BufferedInputStream bin = new BufferedInputStream(wire.getInputStream());
         int status;
         String reason;
         List<Header> respHeaders = new ArrayList<>();
@@ -196,16 +187,19 @@ final class GuestHttp {
           }
         } while (status >= 100 && status < 200);
 
-        // Android's HttpURLConnection follows same-protocol redirects only (never HTTP <-> HTTPS).
-        if (followRedirects && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)) {
+        // Same-protocol redirects only (never HTTP <-> HTTPS), as Android's and the JDK's. The JDK hands a 308 to the app.
+        if (followRedirects && (status >= 300 && status <= 303 || status == 307)) {
           String loc = headerValue(respHeaders, "Location");
           if (loc != null && !loc.isEmpty()) {
             URL next = new URL(u, loc);
             if (u.getProtocol().equalsIgnoreCase(next.getProtocol())) {
               wire.close();
-              if (status == 303 || ((status == 301 || status == 302) && "POST".equalsIgnoreCase(currentMethod))) {
+              if (request != null) request.answer(respHeaders);
+              if (status < 307 && "POST".equalsIgnoreCase(currentMethod)) {
+                // The JDK starts the new request without the app's headers, which were about the body among others.
                 currentMethod = "GET";
-                currentBody = new byte[0];
+                currentBody = null;
+                currentHeaders = List.of();
               }
               if (!u.getHost().equalsIgnoreCase(next.getHost())
                   || port != (next.getPort() > 0 ? next.getPort() : next.getDefaultPort())) {
@@ -215,7 +209,9 @@ final class GuestHttp {
                   if (!k.equals("authorization") && !k.equals("cookie")) safe.add(h);
                 }
                 currentHeaders = safe;
+                if (request != null) request.forget();
               }
+              if (request != null) currentHeaders = request.next(next, currentHeaders);
               currentUrl = next.toExternalForm();
               continue;
             }
@@ -254,13 +250,13 @@ final class GuestHttp {
                             int connectTimeout, int readTimeout, boolean followRedirects,
                             Certificate[][] outCerts) throws IOException {
     return dispatchLive(vm, method, url, reqHeaders, reqBody, customFactory, customVerifier,
-        connectTimeout, readTimeout, followRedirects, outCerts, null);
+        connectTimeout, readTimeout, followRedirects, outCerts, null, null);
   }
 
   static Reply dispatchLive(Vm vm, String method, String url, List<Header> reqHeaders, byte[] reqBody,
                             SSLSocketFactory customFactory, HostnameVerifier customVerifier,
                             int connectTimeout, int readTimeout, boolean followRedirects,
-                            Certificate[][] outCerts, String[] outCipher) throws IOException {
+                            Certificate[][] outCerts, String[] outCipher, GuestRequest request) throws IOException {
     long wallStart = System.currentTimeMillis();
     GuestInspector.Rule rule = vm.net.inspector.match(method, url);
     long addedMs = 0;
@@ -280,7 +276,7 @@ final class GuestHttp {
     }
     if (rule != null && rule.forward != null) return forward(vm, rule, method, url, reqHeaders, reqBody, wallStart, addedMs);
     LiveResult res = executeLive(vm, method, url, reqHeaders, reqBody, customFactory, customVerifier,
-        connectTimeout, readTimeout, followRedirects);
+        connectTimeout, readTimeout, followRedirects, -1L, request);
     if (outCerts != null && outCerts.length > 0) outCerts[0] = res.certs;
     if (outCipher != null && outCipher.length > 0) outCipher[0] = res.cipherSuite;
     List<Header> outHeaders = new ArrayList<>(res.headers);
@@ -620,7 +616,9 @@ final class GuestHttp {
   private static final class Exchange {
     final Vm vm;
     final URL url;
+    final GuestRequest request = new GuestRequest();
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    boolean output; // the app asked for OUT
     List<Header> reqHeaders = List.of();
     int status = -1;
     String reason = "";
@@ -652,21 +650,23 @@ final class GuestHttp {
       c.connect();
       String method = c.getRequestMethod();
       String urlStr = url.toExternalForm();
-      byte[] reqBody = out.toByteArray();
+      byte[] reqBody = output ? out.toByteArray() : null;
       boolean follow = c.getInstanceFollowRedirects() && HttpURLConnection.getFollowRedirects();
       GuestInspector.Rule rule = vm.net.inspector.match(method, urlStr);
+      reqHeaders = request.first(c, reqHeaders, reqBody);
       // Buffer only when an inspector rule answers or patches the body; stream everything else live.
       if (rule != null && (rule.answers() || rule.patching)) {
         Certificate[][] certHolder = new Certificate[1][];
         String[] cipherHolder = new String[1];
         Reply reply = dispatchLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
-            c.getConnectTimeout(), c.getReadTimeout(), follow, certHolder, cipherHolder);
+            c.getConnectTimeout(), c.getReadTimeout(), follow, certHolder, cipherHolder, request);
         status = reply.status();
         reason = reply.reason();
         respHeaders = reply.headers();
         certs = certHolder[0];
         cipherSuite = cipherHolder[0];
         in = new ByteArrayInputStream(reply.body());
+        request.answer(respHeaders);
         return;
       }
       long wallStart = System.currentTimeMillis();
@@ -676,7 +676,7 @@ final class GuestHttp {
         addedMs = rule.latencyMs;
       }
       Opened opened = openLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
-          c.getConnectTimeout(), c.getReadTimeout(), follow);
+          c.getConnectTimeout(), c.getReadTimeout(), follow, request);
       status = opened.status;
       reason = opened.reason;
       respHeaders = opened.headers;
@@ -698,6 +698,7 @@ final class GuestHttp {
             status, reason, respHeaders, opened.gzip, certs);
         in = tee;
       }
+      request.answer(respHeaders);
     }
 
     void close() {
@@ -753,6 +754,7 @@ final class GuestHttp {
       if (!getDoOutput() || x.status >= 0) throw new ProtocolException("request does not accept output");
       if (method.equals("GET")) method = "POST";
       connect();
+      x.output = true;
       return x.out;
     }
     @Override public int getResponseCode() throws IOException { x.answer(this, null, null); return x.status; }
@@ -785,6 +787,7 @@ final class GuestHttp {
       if (!getDoOutput() || x.status >= 0) throw new ProtocolException("request does not accept output");
       if (method.equals("GET")) method = "POST";
       connect();
+      x.output = true;
       return x.out;
     }
     @Override public int getResponseCode() throws IOException { x.answer(this, customFactory, customVerifier); return x.status; }

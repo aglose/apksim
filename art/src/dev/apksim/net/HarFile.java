@@ -24,6 +24,8 @@ public final class HarFile {
   public static final Set<String> DEFAULT_REDACT = Set.of("authorization", "proxy-authorization", "cookie", "set-cookie");
   private static final Set<String> HOP_MATCH = Set.of("connection", "keep-alive", "proxy-connection", "transfer-encoding",
       "te", "trailer", "upgrade", "content-length", "host", "expect");
+  /** What a JDK's connection asks for when the app does not say, before JDK 19 and since. */
+  public static final String OLD_ACCEPT = "text/html, image/gif, image/jpeg, */*; q=0.2", ACCEPT = "*/*";
   private static final Set<String> HOP_REPLY = Set.of("connection", "transfer-encoding", "x-apksim-replay", "keep-alive", "trailer");
 
   public record Header(String name, String value) {}
@@ -198,6 +200,7 @@ public final class HarFile {
         if (HOP_MATCH.contains(n) || config.ignoreHeaders.contains(n)
             || config.redact.contains(n) || recordedRedactions.contains(n)) continue;
         String v = h.value.trim();
+        if (n.equals("accept") && (v.equals(ACCEPT) || v.equals(OLD_ACCEPT))) continue; // as good as none, and a connection's own to add
         hs.add(n.length() + ":" + n + v.length() + ":" + v);
       }
       Collections.sort(hs);

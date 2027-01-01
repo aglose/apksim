@@ -470,13 +470,24 @@ and the engine streams the files to a temporary image with a checksum. It replac
 one atomically before removing temporary SQLite files. A corrupt image fails startup.
 `--fresh` clears only the acquired slot. An abrupt stop loses changes since the last image.
 
+Symbolic links and FIFOs are in the image too, and in the one an app restart carries (issue 1748: both were
+left out, so a link was gone at the next launch and its target stayed). `GuestFiles.save` writes -2 and the link's
+text, or -3, where a file has its size and a folder -1. Images without them read and write as before; an older build
+refuses one that has them (`--fresh` clears it). The text is kept as the app wrote it. It can point out of the app's
+files, at nothing or at itself: only the guest's resolver follows it, when the app uses it, so it never
+names a file of the host's. An image with an entry below a link is refused. `symlink` has
+Linux's limit of 4095 bytes for a target. `--data-file` and `--sdcard-file` refuse a path that leads through a
+link kept in the slot, as the default engine does. Not kept: extended attributes, and links in a flight
+recording's checkpoint, which `SlotPack` leaves out on both engines.
+
 Without a slot the VM still starts empty. Both modes accept `--data-file` and `--sdcard-file`
 before application attach, with the shared seed validators and limits. Slots and preference
 seeds enable `PreferenceFiles`, which reads and writes Android XML in guest `shared_prefs`
 (up to 16 MiB per file). Instrumentation uses its own isolated guests. Install times, device
 settings and the default runtime's data directories remain separate. `DataSlotTest` covers
 real SQLite, seeded and edited preferences, a spilled file, mode bits, shared storage,
-concurrent slots, fresh, corrupt images and refusal of linked images and locks.
+concurrent slots, fresh, corrupt images, links and FIFOs the app made, images from before those, and refusal of
+linked images and locks.
 
 ## System state an app reads
 Values every device has and Robolectric leaves at zero, null or an exception, found by the device-difference probe (docs/conformance.md).
