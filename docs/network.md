@@ -164,7 +164,8 @@ network unmatched [clear]    unmatched replay requests since the test started (o
 network failures [clear]     the app's failed requests since launch, with or without a --network option: "N failed: LAST |
                              LAST" (connects refused, unreachable or timed out, lookups that failed, replay misses, and
                              while the tap reads: exchanges with no answer (not a stream the app reset) or a 5xx; not a lookup the JDK answers from its
-                             10 s cache of failed ones); crawl.py's unstable screens read it (NetFailures). A request whose
+                             10 s cache of failed ones; and TLS handshakes refused because the app does not trust the
+                             authority that signed the server's certificate, with its name); crawl.py's unstable screens read it (NetFailures). A request whose
                              connect failed on one address and worked on the host's next one (IPv6 first on a machine
                              without IPv6 routing) is not counted, and one that failed on every address is counted once
 network save                 write the recording (or fetch:OUT) now (it is also written 300 ms after each exchange and on exit)
@@ -547,6 +548,8 @@ while `rec off net` has the capture paused.
 - `scripts/check-har-save.sh` (`HarSaveCheck`; CI's quick checks): a save, which copies from the last file what it
   already encoded, writes byte for byte what encoding everything gives, over random runs of exchanges, WebSocket messages
   and saves, with the file cut short, written over, replaced or deleted by somebody else and with saves that fail.
+- `scripts/check-net-trust.sh` (`TrustCheck`; CI's quick checks): a server whose certificate authority the app does not
+  trust is one failure a request and one line in the log, and none with `--network-trust` or a trust store that has it.
 - `scripts/check-net-fetch.sh` (`FetchCheck`; CI's quick checks): `--network-unmatched fetch:OUT` against servers on the
   same machine: a request IN has answered from IN (the server never asked); ones it lacks fetched over plain HTTP and TLS
   (a POST body, gzip, chunked, a 404, a host looked up by its real name) and kept in OUT with Authorization and Set-Cookie

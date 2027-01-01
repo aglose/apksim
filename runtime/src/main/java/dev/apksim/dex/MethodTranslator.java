@@ -3313,8 +3313,8 @@ final class MethodTranslator implements Opcodes {
 
   /**
    * JDK network calls in app code that go through dev.apksim.net.Net (docs/network.md "Where it hooks"): sockets and
-   * TLS layered on them, URL connections, and the app setting an HTTPS connection's socket factory. JDK names, which R8 never renames, so minified OkHttp is covered too.
-   * Each maps owner.name+descriptor to Net's static method, which takes the receiver as its first argument.
+   * TLS layered on them, URL connections, the TLS contexts an app sets up, and it setting an HTTPS connection's socket factory. JDK names, which R8 never renames, so minified OkHttp is covered too.
+   * Each maps owner.name+descriptor to Net's static method, which takes the receiver, if there is one, as its first argument.
    */
   private static final Map<String, String[]> NET_HOOKS = Map.ofEntries(
       Map.entry("java/net/Socket.connect(Ljava/net/SocketAddress;)V",
@@ -3347,7 +3347,20 @@ final class MethodTranslator implements Opcodes {
       Map.entry("java/net/URL.openStream()Ljava/io/InputStream;",
           new String[] {"openStream", "(Ljava/net/URL;)Ljava/io/InputStream;"}),
       Map.entry("javax/net/ssl/HttpsURLConnection.setSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V",
-          new String[] {"setSSLSocketFactory", "(Ljavax/net/ssl/HttpsURLConnection;Ljavax/net/ssl/SSLSocketFactory;)V"}));
+          new String[] {"setSSLSocketFactory", "(Ljavax/net/ssl/HttpsURLConnection;Ljavax/net/ssl/SSLSocketFactory;)V"}),
+      // The TLS an app sets up, so that a handshake it refuses for an unknown authority is told (dev.apksim.net.TlsTrust).
+      Map.entry("javax/net/ssl/SSLContext.init([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V",
+          new String[] {"initTls", "(Ljavax/net/ssl/SSLContext;[Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V"}),
+      Map.entry("javax/net/ssl/SSLContext.getDefault()Ljavax/net/ssl/SSLContext;",
+          new String[] {"defaultTls", "()Ljavax/net/ssl/SSLContext;"}),
+      Map.entry("javax/net/ssl/SSLContext.setDefault(Ljavax/net/ssl/SSLContext;)V",
+          new String[] {"setDefaultTls", "(Ljavax/net/ssl/SSLContext;)V"}),
+      Map.entry("javax/net/ssl/SSLSocketFactory.getDefault()Ljavax/net/SocketFactory;",
+          new String[] {"defaultTlsFactory", "()Ljavax/net/SocketFactory;"}),
+      Map.entry("javax/net/ssl/HttpsURLConnection.getDefaultSSLSocketFactory()Ljavax/net/ssl/SSLSocketFactory;",
+          new String[] {"defaultHttpsFactory", "()Ljavax/net/ssl/SSLSocketFactory;"}),
+      Map.entry("javax/net/ssl/HttpsURLConnection.setDefaultSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V",
+          new String[] {"setDefaultHttpsFactory", "(Ljavax/net/ssl/SSLSocketFactory;)V"}));
 
   /**
    * App calls to javax.xml that Android's own XML classes answer (dev.apksim.AndroidXml): the factories of the parsers,
@@ -3594,7 +3607,7 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/rec/Db", m.name(), "(L" + ownerName + ";" + m.descriptor().substring(1), false);
       return;
     }
-    if (opcode == INVOKEVIRTUAL && (ownerName.startsWith("java/net/") || ownerName.startsWith("javax/net/"))) {
+    if ((opcode == INVOKEVIRTUAL || opcode == INVOKESTATIC) && (ownerName.startsWith("java/net/") || ownerName.startsWith("javax/net/"))) {
       String[] hook = NET_HOOKS.get(ownerName + "." + m.name() + m.descriptor());
       if (hook == null && "javax/net/ssl/SSLSocket".equals(ownerName)
           && ("connect".equals(m.name()) || "getInputStream".equals(m.name()) || "getOutputStream".equals(m.name()))) {

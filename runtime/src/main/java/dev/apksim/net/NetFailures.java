@@ -11,7 +11,8 @@ import java.util.Set;
 
 /**
  * The app's requests that failed, counted whether or not any --network option is on: a connect that failed (refused,
- * unreachable, timed out, offline), a host name that did not resolve, a request a replay had no answer for, and, while
+ * unreachable, timed out, offline), a host name that did not resolve, a TLS handshake refused because nobody the app
+ * trusts signed the server's certificate ({@link TlsTrust}), a request a replay had no answer for, and, while
  * the tap reads the app's connections (a recording, `--rec net`), an exchange that ended without an answer or with a
  * 5xx (not a stream the app reset itself, as a cancelled request is). `network failures` answers the count and the last
  * few; crawl.py reads it around a screen's reach (a screen reached while requests failed may show an error state that a

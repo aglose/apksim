@@ -909,6 +909,7 @@ final class GuestHttp {
           check();
           sent = upload != null; // its head, by output()
           begun = null;
+          vm.net.refused.remove();
           long start = System.currentTimeMillis();
           try {
             if (sent) stream.close();
@@ -920,7 +921,7 @@ final class GuestHttp {
                   request.url.toExternalForm(), headers, body, begun == null ? 0 : begun.status, begun == null ? "" : begun.reason,
                   begun == null ? List.of() : begun.headers, new byte[0], false);
               failed.error = closed ? CLOSED_BY_APP : e.toString();
-              vm.net.record(failed, certs, 0, 0, false, null, !closed);
+              vm.net.record(failed, certs, 0, 0, false, null, !closed && !vm.net.refused.get());
             }
             throw e;
           }
@@ -1207,7 +1208,7 @@ final class GuestHttp {
     private final Exchange x;
     private SSLSocketFactory customFactory;
     private HostnameVerifier customVerifier;
-    Secure(Exchange x) { super(x.url); this.x = x; }
+    Secure(Exchange x) { super(x.url); this.x = x; setSSLSocketFactory(x.vm.net.defaultHttpsFactory()); }
     // A null value is ignored, as on a phone.
     @Override public void setRequestProperty(String name, String value) { if (value != null) super.setRequestProperty(name, value); }
     @Override public void addRequestProperty(String name, String value) { if (value != null) super.addRequestProperty(name, value); }

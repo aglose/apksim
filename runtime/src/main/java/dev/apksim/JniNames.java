@@ -93,7 +93,8 @@ public final class JniNames {
    * The method app code's {@code m.invoke(receiver, args)} runs: the one {@link ArtAccess} answers, or for a class
    * loader's {@code loadClass} with a JNI name the method here, which gets {@link #arguments}. The call itself stays
    * the app's, so what is thrown comes in an InvocationTargetException as ever. For javax.xml's parser factories it is
-   * {@link AndroidXml}'s, as for a call; so is {@code Class.getClassLoader}, {@link AppLoader#of}'s.
+   * {@link AndroidXml}'s, as for a call; so is {@code Class.getClassLoader}, {@link AppLoader#of}'s, and the default TLS,
+   * {@link dev.apksim.net.Net#reflected}'s.
    */
   public static Method method(Method m, Object receiver, Object[] args, Class<?> caller) {
     Method open = ArtAccess.method(m, receiver, caller);
@@ -101,6 +102,7 @@ public final class JniNames {
     if (open != null && open.getName().startsWith("new") && java.lang.reflect.Modifier.isStatic(open.getModifiers())) {
       return AndroidXml.reflected(open);
     }
+    if (open != null && open.getDeclaringClass().getName().startsWith("javax.net.ssl.")) return dev.apksim.net.Net.reflected(open);
     if (receiver instanceof Class && Reflected.GET_CLASS_LOADER.equals(open) && (args == null || args.length == 0)
         && !keepsJvmLoaders(caller)) {
       return Reflected.LOADER_OF;

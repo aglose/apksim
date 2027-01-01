@@ -228,7 +228,8 @@ final class GuestSecurity {
     t.on("Ljavax/net/ssl/KeyManagerFactory;", "getDefaultAlgorithm()" + STRING, (vm, self, a) -> "PKIX");
 
     // Per-VM --network-trust hooks: apply custom CA trust to TrustManagerFactory, SSLContext, SSLSocketFactory,
-    // and HttpsURLConnection without mutating process-wide JVM defaults.
+    // and HttpsURLConnection without mutating process-wide JVM defaults. With or without it, an authority that is
+    // missing is told (TlsTrust).
     t.on("Ljavax/net/ssl/TrustManagerFactory;", "init(Ljava/security/KeyStore;)V", (vm, self, a) -> {
       TrustManagerFactory tmf = (TrustManagerFactory) vm.bridge.toHost(self, TrustManagerFactory.class);
       KeyStore store = (KeyStore) vm.bridge.toHost(a[0], KeyStore.class);
@@ -237,20 +238,27 @@ final class GuestSecurity {
       return null;
     });
     t.on("Ljavax/net/ssl/SSLContext;", "getDefault()Ljavax/net/ssl/SSLContext;", (vm, self, a) ->
-        vm.net.hasTrust() ? vm.net.defaultSslContext() : SSLContext.getDefault());
+        vm.net.defaultSslContext());
+    t.on("Ljavax/net/ssl/SSLContext;", "setDefault(Ljavax/net/ssl/SSLContext;)V", (vm, self, a) -> {
+      vm.net.setDefaultSslContext((SSLContext) vm.bridge.toHost(a[0], SSLContext.class));
+      return null;
+    });
     t.on("Ljavax/net/ssl/SSLContext;", "init([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V", (vm, self, a) -> {
       SSLContext ctx = (SSLContext) vm.bridge.toHost(self, SSLContext.class);
       KeyManager[] kms = (KeyManager[]) vm.bridge.toHost(a[0], KeyManager[].class);
       TrustManager[] tms = (TrustManager[]) vm.bridge.toHost(a[1], TrustManager[].class);
       SecureRandom sr = (SecureRandom) vm.bridge.toHost(a[2], SecureRandom.class);
-      if (vm.net.hasTrust()) tms = vm.net.wrapTrustManagers(tms);
-      ctx.init(kms, tms, sr);
+      vm.net.initTls(ctx, kms, tms, sr);
       return null;
     });
     t.on("Ljavax/net/ssl/SSLSocketFactory;", "getDefault()Ljavax/net/SocketFactory;", (vm, self, a) ->
-        vm.net.hasTrust() ? vm.net.defaultSslSocketFactory() : SSLSocketFactory.getDefault());
+        vm.net.defaultSslSocketFactory());
     t.on("Ljavax/net/ssl/HttpsURLConnection;", "getDefaultSSLSocketFactory()Ljavax/net/ssl/SSLSocketFactory;", (vm, self, a) ->
-        vm.net.hasTrust() ? vm.net.defaultSslSocketFactory() : HttpsURLConnection.getDefaultSSLSocketFactory());
+        vm.net.defaultHttpsFactory());
+    t.on("Ljavax/net/ssl/HttpsURLConnection;", "setDefaultSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V", (vm, self, a) -> {
+      vm.net.setDefaultHttpsFactory((SSLSocketFactory) vm.bridge.toHost(a[0], SSLSocketFactory.class));
+      return null;
+    });
   }
 
   private GuestSecurity() {}

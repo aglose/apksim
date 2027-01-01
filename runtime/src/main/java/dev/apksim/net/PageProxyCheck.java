@@ -280,10 +280,15 @@ final class PageProxyCheck {
     trusted.set(0);
     int strange = tls(stranger, "strange.localhost", null, PageProxyCheck::http1), other = tls(servers, "other.localhost", null, PageProxyCheck::http1);
     long since = System.nanoTime();
+    Net.command(new String[] {"network", "failures", "clear"});
     failing(page, "https://strange.localhost:" + strange, PageProxy.Reason.BAD_CERTIFICATE, since, "a server this machine cannot verify");
+    String untrusted = Net.command(new String[] {"network", "failures", "clear"});
+    check(untrusted.startsWith("1 failed: strange.localhost TLS handshake failed: the certificate's authority is not trusted: "
+        + stranger.certificate().getSubjectX500Principal().getName()), "its authority is in `network failures`: " + untrusted);
     for (String h : new String[] {"wrong", "password-reset", "disclosed"}) {
       failing(page, "https://" + h + ".localhost:" + other, PageProxy.Reason.BAD_CERTIFICATE, since, "a certificate for another name");
     }
+    same("0 failed", () -> Net.command(new String[] {"network", "failures"}), "which is no missing authority");
     same("HTTP/1.1 502 Bad Gateway UNKNOWN_HOST", () -> refused(NO_LOOKUP + ".test", 443), "an unknown host");
     int silent = serve((s, in, out) -> Thread.sleep(20_000)), rude = serve((s, in, out) -> {
       in.read();

@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.*;
 import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -62,14 +64,18 @@ public final class GuestNetworkParityTest {
     if (code != 0) throw new IOException(String.join(" ", cmd) + " exited " + code + ": " + out);
   }
 
-  private static SSLServerSocket startTlsServer(Path p12, String responseBody) throws Exception {
+  private static SSLContext serving(Path p12) throws Exception {
     KeyStore ks = KeyStore.getInstance("PKCS12");
     try (InputStream in = Files.newInputStream(p12)) { ks.load(in, "changeit".toCharArray()); }
     KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
     kmf.init(ks, "changeit".toCharArray());
     SSLContext ctx = SSLContext.getInstance("TLS");
     ctx.init(kmf.getKeyManagers(), null, null);
-    SSLServerSocket server = (SSLServerSocket) ctx.getServerSocketFactory().createServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+    return ctx;
+  }
+
+  private static SSLServerSocket startTlsServer(Path p12, String responseBody) throws Exception {
+    SSLServerSocket server = (SSLServerSocket) serving(p12).getServerSocketFactory().createServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
     Thread t = new Thread(() -> {
       while (!server.isClosed()) {
         try (SSLSocket client = (SSLSocket) server.accept()) {
@@ -88,6 +94,7 @@ public final class GuestNetworkParityTest {
           os.write(resp.getBytes(StandardCharsets.ISO_8859_1));
           os.write(body);
           os.flush();
+          client.setSoTimeout(100); // close() waits that long for the client's end, and the next one waits for this thread
         } catch (IOException ignored) {}
       }
     }, "test-tls-server");
@@ -221,6 +228,240 @@ public final class GuestNetworkParityTest {
     } finally {
       http.stop(0);
       tls.close();
+    }
+  }
+
+  /** A server whose authority the app does not trust: one of `network failures` with that reason, and the authority once in the log. */
+  private static void checkMissingAuthority(Path dir) throws Exception {
+    Path certs = Files.createDirectory(dir.resolve("authority"));
+    TestCert cert = generateSelfSignedCert(certs, "api.untrusted.test");
+    SSLServerSocket tls = startTlsServer(cert.p12, "tls-ok");
+    ByteArrayOutputStream log = new ByteArrayOutputStream();
+    PrintStream err = System.err;
+    System.setErr(new PrintStream(log, true, StandardCharsets.UTF_8));
+    try {
+      String site = "https://api.untrusted.test/secure", failed = "1 failed: api.untrusted.test TLS handshake failed: the certificate's authority is not trusted: CN=api.untrusted.test";
+      for (String on : List.of("nothing", "inspector", "recording", "fetching")) {
+        Vm vm = new Vm(List.of(), "dev.apksim.test");
+        Connectivity.Profile.ONLINE.initialize(vm);
+        vm.net.map("api.untrusted.test=127.0.0.1:" + tls.getLocalPort());
+        if (on.equals("inspector")) vm.net.inspector.configure(true, 16);
+        if (on.equals("recording")) vm.net.startRecord(certs.resolve("out.har"), MatchConfig.DEFAULT);
+        if (on.equals("fetching")) {
+          Path in = certs.resolve("in.har");
+          Files.writeString(in, "{\"log\":{\"version\":\"1.2\",\"entries\":[]}}");
+          HarReplay.install(vm, HarReplay.load(in, MatchConfig.DEFAULT, HarReplay.UnmatchedPolicy.FETCH, certs.resolve("fetched.har")));
+        }
+        log.reset();
+        for (int i = 0; i < 2; i++) {
+          Connectivity.command(vm, "failures clear");
+          Object code = code((HttpURLConnection) GuestNet.url(vm, null, site).openConnection());
+          String said = Connectivity.command(vm, "failures");
+          if (on.equals("fetching")) check(code.equals(599) && said.startsWith("1 failed: replay unmatched: GET " + site), on + ": " + code + ", " + said);
+          else check(!(code instanceof Integer) && said.equals(failed), on + ": " + code + ", " + said);
+        }
+        // A proxy the app gives, here none, leaves the request to the JDK, and on 24 one with the app's own Host to apksim.
+        if (on.equals("nothing")) for (boolean host : new boolean[]{false, true}) {
+          Connectivity.command(vm, "failures clear");
+          HttpURLConnection c = (HttpURLConnection) GuestNet.url(vm, null, "https://localhost:" + tls.getLocalPort() + "/secure").openConnection(Proxy.NO_PROXY);
+          if (host) c.setRequestProperty("Host", "app.test");
+          Object code = code(c);
+          check(!(code instanceof Integer), "the JDK, a Host " + host + ": " + code);
+          expect(failed.replace("api.untrusted.test TLS", "localhost TLS"), Connectivity.command(vm, "failures"));
+        }
+        String said = log.toString(StandardCharsets.UTF_8);
+        check(said.split("does not trust the authority", -1).length == 2 && said.contains("--network-trust FILE"), on + ": the log names the authority once, and the option: " + said);
+
+        Connectivity.command(vm, "failures clear");
+        try {
+          vm.webTransport.sendHttp(vm, 0, new URL(site), "api.untrusted.test", 443, "GET", Map.of(), null, null, c -> {}, s -> {});
+          check(false, on + ": a page took a server nobody vouched for");
+        } catch (IOException expected) {
+          expect(failed, Connectivity.command(vm, "failures"));
+        }
+        vm.net.trust(cert.pem.toString());
+        Connectivity.command(vm, "failures clear");
+        expect(200, code((HttpURLConnection) GuestNet.url(vm, null, site).openConnection()));
+        expect("0 failed", Connectivity.command(vm, "failures"));
+      }
+    } finally {
+      System.setErr(err);
+      tls.close();
+    }
+  }
+
+  /** A refused handshake is one failure however the request gets to it: connect(), a redirect, or the JDK's second try of a GET that got no answer, which has an entry too. */
+  private static void checkRefusedOnce(Path dir) throws Exception {
+    Path certs = Files.createDirectory(dir.resolve("once"));
+    TestCert known = generateSelfSignedCert(certs, "localhost"), strange = generateSelfSignedCert(Files.createDirectory(certs.resolve("strange")), "strange.test");
+    SSLSocketFactory trusted = serving(known.p12).getSocketFactory(), untrusted = serving(strange.p12).getSocketFactory();
+    for (String on : List.of("nothing", "inspector", "recording")) for (boolean auth : new boolean[]{false, true}) for (String first : List.of("", "302 Found", "no answer")) {
+      if (first.equals("no answer") && !auth) continue; // apksim itself tries no second time
+      String when = on + (auth ? ", an Authenticator" : "") + (first.isEmpty() ? "" : ", after a " + first);
+      Vm vm = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(vm);
+      vm.net.trust(known.pem.toString());
+      if (on.equals("inspector")) vm.net.inspector.configure(true, 16);
+      if (on.equals("recording")) vm.net.startRecord(certs.resolve("out.har"), MatchConfig.DEFAULT);
+      vm.callStatic("Ljava/net/Authenticator;", "setDefault", "(Ljava/net/Authenticator;)V", auth ? new Authenticator() {} : null);
+      try (ServerSocket server = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))) {
+        String site = "https://localhost:" + server.getLocalPort();
+        Thread t = new Thread(() -> {
+          for (boolean answers = !first.isEmpty(); ; answers = false) {
+            try (Socket raw = server.accept(); SSLSocket s = (SSLSocket) (answers ? trusted : untrusted).createSocket(raw, null, true)) {
+              s.setSoTimeout(5000);
+              BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+              for (String line; (line = r.readLine()) != null && !line.isEmpty(); ) { /* the request */ }
+              if (first.startsWith("302")) s.getOutputStream().write(("HTTP/1.1 " + first + "\r\nLocation: /next\r\nContent-Length: 2\r\n\r\nok").getBytes(StandardCharsets.ISO_8859_1));
+            } catch (IOException e) { if (server.isClosed()) return; }
+          }
+        }, "test-two-certificates");
+        t.setDaemon(true);
+        t.start();
+        HttpURLConnection c = connection(vm, "GET", site + "/a");
+        String refused = start(c, false);
+        check((refused != null) == (first.isEmpty() && !auth), when + ": connect() " + refused); // with an Authenticator the JDK connects later
+        Object code = code(c);
+        check(!(code instanceof Integer), when + ": " + code);
+        expect("1 failed: localhost TLS handshake failed: the certificate's authority is not trusted: CN=strange.test", Connectivity.command(vm, "failures"));
+      }
+    }
+  }
+
+  /** An HTTPS answer without a body has its status and the server's certificate with an Authenticator too, when the JDK has let its connection go by then. */
+  private static void checkAnswersWithoutABody(Path dir) throws Exception {
+    Path certs = Files.createDirectory(dir.resolve("bodiless"));
+    TestCert known = generateSelfSignedCert(certs, "localhost");
+    SSLContext tls = serving(known.p12);
+    for (String on : List.of("nothing", "inspector", "recording")) for (boolean auth : new boolean[]{false, true})
+      for (String answer : List.of("200 OK\r\nContent-Length: 0", "204 No Content", "304 Not Modified", "404 Not Found\r\nContent-Length: 0", "302 Found\r\nLocation: /next\r\nContent-Length: 0")) {
+        String when = on + (auth ? ", an Authenticator" : "") + ", " + answer.substring(0, 3);
+        Vm vm = new Vm(List.of(), "dev.apksim.test");
+        Connectivity.Profile.ONLINE.initialize(vm);
+        vm.net.trust(known.pem.toString());
+        if (on.equals("inspector")) vm.net.inspector.configure(true, 16);
+        if (on.equals("recording")) vm.net.startRecord(certs.resolve("out.har"), MatchConfig.DEFAULT);
+        vm.callStatic("Ljava/net/Authenticator;", "setDefault", "(Ljava/net/Authenticator;)V", auth ? new Authenticator() {} : null);
+        try (ServerSocket server = tls.getServerSocketFactory().createServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))) {
+          Thread t = new Thread(() -> {
+            while (!server.isClosed()) try (Socket s = server.accept()) {
+              s.setSoTimeout(5000);
+              BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+              for (String line, first = null; (line = r.readLine()) != null; ) {
+                if (first == null) first = line;
+                if (!line.isEmpty()) continue;
+                s.getOutputStream().write(("HTTP/1.1 " + (first.contains("/next") ? "200 OK\r\nContent-Length: 0" : answer) + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                first = null;
+              }
+            } catch (IOException e) { /* the client has gone */ }
+          }, "test-bodiless");
+          t.setDaemon(true);
+          t.start();
+          HttpsURLConnection c = (HttpsURLConnection) connection(vm, "GET", "https://localhost:" + server.getLocalPort() + "/a");
+          Object code = code(c);
+          check(code.equals(answer.startsWith("302") ? 200 : Integer.parseInt(answer.substring(0, 3))), when + ": " + code);
+          check(c.getServerCertificates().length == 1 && c.getCipherSuite() != null, when + ": the server's certificate");
+        }
+      }
+  }
+
+  /** The TLS the app sets as its default makes its requests, by each way one is made, whatever else is trusted; one on a plain trust manager, which is not told the server, still checks its name. */
+  private static void checkDefaultsOfTheApp(Path dir) throws Exception {
+    Path certs = Files.createDirectory(dir.resolve("defaults"));
+    TestCert known = generateSelfSignedCert(certs, "localhost"), other = generateSelfSignedCert(Files.createDirectory(certs.resolve("other")), "other.test");
+    KeyStore keys = KeyStore.getInstance("PKCS12"), store = KeyStore.getInstance("PKCS12");
+    try (InputStream in = Files.newInputStream(known.p12)) { keys.load(in, "changeit".toCharArray()); }
+    store.load(null, null);
+    store.setCertificateEntry("known", keys.getCertificate("srv"));
+    TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+    trust.init(store);
+    SSLContext own = SSLContext.getInstance("TLS"), before = SSLContext.getDefault();
+    own.init(null, trust.getTrustManagers(), null);
+    SSLSocketFactory httpsBefore = HttpsURLConnection.getDefaultSSLSocketFactory();
+    SSLServerSocket tls = startTlsServer(known.p12, "tls-ok"), misnamed = startTlsServer(other.p12, "tls-ok");
+    X509TrustManager any = new X509TrustManager() {
+      @Override public void checkClientTrusted(X509Certificate[] chain, String type) {}
+      @Override public void checkServerTrusted(X509Certificate[] chain, String type) {}
+      @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+    };
+    try {
+      for (boolean file : new boolean[]{false, true}) for (boolean context : new boolean[]{false, true}) for (boolean plain : new boolean[]{false, true})
+        for (String by : List.of("the JDK", "the JDK, the app's own Host", "apksim", "a replay's fetch")) {
+          String when = by + (file ? ", --network-trust" : "") + (context ? ", SSLContext" : ", HttpsURLConnection") + (plain ? ", a plain trust manager" : "");
+          Vm vm = new Vm(List.of(), "dev.apksim.test");
+          Connectivity.Profile.ONLINE.initialize(vm);
+          if (file) vm.net.trust(other.pem.toString());
+          if (by.equals("apksim")) vm.net.inspector.configure(true, 16);
+          if (by.startsWith("a replay")) {
+            Path in = certs.resolve("in.har");
+            Files.writeString(in, "{\"log\":{\"version\":\"1.2\",\"entries\":[]}}");
+            HarReplay.install(vm, HarReplay.load(in, MatchConfig.DEFAULT, HarReplay.UnmatchedPolicy.FETCH, certs.resolve("fetched.har")));
+          }
+          SSLContext set = plain ? SSLContext.getInstance("TLS") : own;
+          if (plain) vm.net.initTls(set, null, new TrustManager[]{any}, null);
+          SSLSocketFactory factory = set.getSocketFactory();
+          if (context) vm.callStatic("Ljavax/net/ssl/SSLContext;", "setDefault", "(Ljavax/net/ssl/SSLContext;)V", set);
+          else vm.callStatic("Ljavax/net/ssl/HttpsURLConnection;", "setDefaultSSLSocketFactory", "(Ljavax/net/ssl/SSLSocketFactory;)V", factory);
+          if (context) check(set == vm.callStatic("Ljavax/net/ssl/SSLContext;", "getDefault", "()Ljavax/net/ssl/SSLContext;"), when + ": another default context");
+          else check(factory == vm.callStatic("Ljavax/net/ssl/HttpsURLConnection;", "getDefaultSSLSocketFactory", "()Ljavax/net/ssl/SSLSocketFactory;"), when + ": another default factory");
+          for (SSLServerSocket server : plain ? List.of(tls, misnamed) : List.of(tls)) {
+            URL url = GuestNet.url(vm, null, "https://localhost:" + server.getLocalPort() + "/secure");
+            HttpURLConnection c = (HttpURLConnection) (by.startsWith("the JDK") ? url.openConnection(Proxy.NO_PROXY) : url.openConnection());
+            if (by.endsWith("Host")) c.setRequestProperty("Host", "app.test");
+            Object code = code(c);
+            check(code.equals(200) == (server == tls), when + (server == tls ? ": " : ", a certificate for another name: ") + code);
+            if (server == tls) expect("0 failed", Connectivity.command(vm, "failures"));
+          }
+        }
+    } finally {
+      SSLContext.setDefault(before);
+      HttpsURLConnection.setDefaultSSLSocketFactory(httpsBefore);
+      tls.close();
+      misnamed.close();
+    }
+  }
+
+  /** --network-trust adds to the authorities the JVM has, for a page too, and a trust manager that does not tell its own is no store of the app's. */
+  private static void checkTrustAdds(Path dir) throws Exception {
+    Path certs = Files.createDirectory(dir.resolve("adds"));
+    TestCert known = generateSelfSignedCert(certs, "localhost"), other = generateSelfSignedCert(Files.createDirectory(certs.resolve("other")), "other.test");
+    SSLServerSocket tls = startTlsServer(known.p12, "tls-ok"), strange = startTlsServer(other.p12, "tls-ok");
+    KeyStore store = KeyStore.getInstance("PKCS12"), keys = KeyStore.getInstance("PKCS12");
+    try (InputStream in = Files.newInputStream(known.p12)) { keys.load(in, "changeit".toCharArray()); }
+    store.load(null, null);
+    store.setCertificateEntry("known", keys.getCertificate("srv"));
+    Path jvms = certs.resolve("jvm.p12");
+    try (OutputStream out = Files.newOutputStream(jvms)) { store.store(out, "changeit".toCharArray()); }
+    try {
+      Vm vm = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(vm);
+      System.setProperty("javax.net.ssl.trustStore", jvms.toString());
+      System.setProperty("javax.net.ssl.trustStorePassword", "changeit");
+      vm.net.trust(generateSelfSignedCert(Files.createDirectory(certs.resolve("file")), "file.test").pem.toString());
+      vm.webTransport.sendHttp(vm, 0, new URL("https://localhost:" + tls.getLocalPort() + "/"), "localhost", tls.getLocalPort(), "GET", Map.of(), null, null, c -> {}, s -> {});
+      expect("0 failed", Connectivity.command(vm, "failures"));
+
+      TrustManagerFactory platform = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+      platform.init((KeyStore) null);
+      X509TrustManager asked = (X509TrustManager) platform.getTrustManagers()[0];
+      SSLContext c = SSLContext.getInstance("TLS");
+      vm.net.initTls(c, null, new TrustManager[]{new X509TrustManager() {
+        @Override public void checkClientTrusted(X509Certificate[] chain, String type) throws CertificateException { asked.checkClientTrusted(chain, type); }
+        @Override public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException { asked.checkServerTrusted(chain, type); }
+        @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+      }}, null);
+      try (SSLSocket s = (SSLSocket) c.getSocketFactory().createSocket("localhost", strange.getLocalPort())) {
+        s.startHandshake();
+        check(false, "took a server nobody vouched for");
+      } catch (SSLException expected) {
+        String said = Connectivity.command(vm, "failures");
+        check(said.startsWith("1 failed: ") && said.endsWith("is not trusted: CN=other.test"), said);
+      }
+    } finally {
+      System.clearProperty("javax.net.ssl.trustStore");
+      System.clearProperty("javax.net.ssl.trustStorePassword");
+      tls.close();
+      strange.close();
     }
   }
 
@@ -1738,6 +1979,11 @@ public final class GuestNetworkParityTest {
       checkPortsEndWithTheGuest();
       checkPostOnce();
       checkHostMapAndTrust(dir);
+      checkMissingAuthority(dir);
+      checkRefusedOnce(dir);
+      checkAnswersWithoutABody(dir);
+      checkDefaultsOfTheApp(dir);
+      checkTrustAdds(dir);
       checkHeadersNetrcAndDownload(dir);
       checkRecordRedactReplayAndFetch(dir);
       checkControlCommandsAndInspector(dir);

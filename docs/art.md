@@ -517,6 +517,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   fixed-length or chunked upload mode. Proxies and JDK authentication can still replace that header.
 - `--network record FILE.har`, `--network replay FILE.har`, `--network-inspect`, `--network-host` and
   `--network-trust` work across `HttpURLConnection`, OkHttp, raw sockets, native sockets and `--webview on`.
+  `--network-trust FILE` is also how to add a certificate authority the JDK lacks, such as a company proxy's: the log
+  names one that is missing, and `network failures` counts the handshakes it fails (`--jvm -Djavax.net.ssl.trustStore` is refused here).
   For `HttpURLConnection`, each redirect is a separate HAR entry. Replay follows the recorded
   responses and passes their headers to the app's cookie handler. Redacted cookie values stay
   redacted. A 302 after a streamed POST leads to a GET without the upload body.

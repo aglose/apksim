@@ -243,7 +243,7 @@ final class JdkHttp {
 
   private static final class Secure extends HttpsURLConnection {
     private final Chain x;
-    Secure(Chain x) { super(x.request.url); this.x = x; }
+    Secure(Chain x) { super(x.request.url); this.x = x; setSSLSocketFactory(x.vm.net.defaultHttpsFactory()); }
     private HttpURLConnection answer() throws IOException { connected = true; return x.answer(this); }
     private HttpURLConnection fields() { connected = true; return x.fields(this); }
     @Override public URL getURL() { return x.request.url; }

@@ -133,6 +133,7 @@ final class NetEngine {
   private void serve(Socket client) {
     Conn c = new Conn(client);
     open.add(c);
+    Net.heldRefusal.set(c.untrusted);
     try {
       c.run();
     } catch (IOException e) {
@@ -199,14 +200,9 @@ final class NetEngine {
   /** TLS to a real server, verified with the JDK's roots and --network-trust's certificates. */
   static synchronized SSLSocketFactory upstreamTls() throws Exception {
     if (upstreamTls != null) return upstreamTls;
-    SSLContext ctx;
-    try {
-      ctx = SSLContext.getInstance("TLS", "SunJSSE");
-    } catch (Exception e) {
-      ctx = SSLContext.getInstance("TLS");
-    }
+    javax.net.ssl.X509TrustManager trust;
     if (!Net.hasTrust()) {
-      ctx.init(null, null, null);
+      trust = TlsTrust.ofJvm();
     } else {
       KeyStore ks = KeyStore.getInstance(java.nio.file.Path.of(System.getProperty("java.home"), "lib", "security", "cacerts").toFile(), (char[]) null);
       int n = 0;
@@ -215,9 +211,9 @@ final class NetEngine {
       }
       TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
       tmf.init(ks);
-      ctx.init(null, tmf.getTrustManagers(), null);
+      trust = (javax.net.ssl.X509TrustManager) tmf.getTrustManagers()[0];
     }
-    upstreamTls = ctx.getSocketFactory();
+    upstreamTls = TlsTrust.context(trust, Net::handshakeRefused).getSocketFactory();
     return upstreamTls;
   }
 
@@ -442,6 +438,7 @@ final class NetEngine {
           String[] p = l.split(" ");
           if (p.length > 1 && !p[1].isEmpty()) tlsHost = p[1];
           appTls = Net.takeTls(p.length > 2 && !p[2].equals("-") ? p[2] : null);
+          forDevice = p.length > 2 && p[2].equals("device");
           appProtocols = p.length > 3 && !p[3].isEmpty() && !p[3].equals("-") ? p[3].split(",") : null;
           appSuites = p.length > 4 && !p[4].isEmpty() && !p[4].equals("-") ? p[4].split(",") : null;
           appAlpn = p.length > 5 && p[5].startsWith("h2=") ? p[5].substring(3).split(",") : null;
@@ -750,6 +747,7 @@ final class NetEngine {
         return "OK p=" + negotiated[0] + " c=" + negotiated[1] + (alpn.isEmpty() ? "" : " a=" + alpn) + " " + String.join(",", chain) + "\r\n";
       } catch (Exception e) {
         Net.log("network record: TLS to " + tlsHost + ":" + port + " failed: " + e.getMessage());
+        if (untrusted[0] != null && !forDevice) Net.countRefused(untrusted[0]);
         return Net.errorReply(e);
       }
     }
@@ -782,6 +780,11 @@ final class NetEngine {
       if (out.length == 0) throw new javax.net.ssl.SSLHandshakeException("No appropriate " + what + " (the app enabled " + String.join(",", app) + ")");
       return out;
     }
+
+    /** Why the server was refused in the last handshake with one, if its authority is not trusted (Net.heldRefusal). */
+    final TlsTrust.Refusal[] untrusted = new TlsTrust.Refusal[1];
+    /** DeviceProxy asks, for an app on a device, which may trust what this machine does not: its own TLS decides then. */
+    boolean forDevice;
     /** The app's TLS refused the server, and --network-trust vouched for it: the engine's TLS from then on. */
     boolean trustOverride;
 
@@ -792,6 +795,7 @@ final class NetEngine {
      * is for (a fixture server with a throwaway certificate), and it is logged.
      */
     List<String> upgradeUpstream() throws Exception {
+      untrusted[0] = null;
       if (appTls == null || trustOverride) return upgradeUpstream(upstreamTls());
       try {
         return upgradeUpstream(appTls);
@@ -806,6 +810,7 @@ final class NetEngine {
           throw refused;
         }
         trustOverride = true;
+        untrusted[0] = null;
         Net.log("network record: " + tlsHost + " refused by the app's TLS (" + refused.getMessage() + "), accepted for --network-trust");
         return chain;
       }
@@ -1145,6 +1150,7 @@ final class NetEngine {
         throw gone;
       } catch (Exception failure) {
         Net.log("network record: " + req.method + " " + req.url + " failed: " + failure);
+        if (untrusted[0] != null) Net.countRefused(untrusted[0]);  // on a connection made again for this request
         return false;
       } finally {
         watching = true;
@@ -1571,9 +1577,11 @@ final class NetEngine {
         // The app may have the answer before FILE is written: saving on the way out waits for it, as for record().
         inFlight.incrementAndGet();
         try {
+          untrusted[0] = null;
           try {
             live = fetchFromServer(req, startWall);
           } catch (IOException | RuntimeException x) {
+            if (untrusted[0] != null) Net.logAuthority(untrusted[0]);  // counted with the request
             String why = x.getMessage() == null ? x.getClass().getSimpleName() : x.getClass().getSimpleName() + ": " + x.getMessage();
             Recording.Closest closest = Net.recording.closest(req.method, req.url, req.headers, req.bodySha);
             return unmatched(req, startWall, "network replay: no recorded response for " + req.method + " " + req.url
@@ -1780,6 +1788,7 @@ final class NetEngine {
             again.close();
             throw x;
           }
+          untrusted[0] = null;
           Net.log("network fetch: " + h + " refused by the app's TLS (" + refused.getMessage() + "), accepted for --network-trust");
         }
         adopt(s);

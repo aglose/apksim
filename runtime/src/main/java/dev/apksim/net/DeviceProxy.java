@@ -454,7 +454,7 @@ public final class DeviceProxy implements java.io.Closeable {
       List<String> offered = new ArrayList<>();
       for (String a : h.alpn) if (a.equals("h2") || a.equals("http/1.1")) offered.add(a);
       OutputStream eo = e.getOutputStream();
-      eo.write(("APKSIM-TLS " + name + " - - -" + (offered.contains("h2") ? " h2=" + String.join(",", offered) + " id=HTTPS" : "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+      eo.write(("APKSIM-TLS " + name + " device - -" + (offered.contains("h2") ? " h2=" + String.join(",", offered) + " id=HTTPS" : "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
       eo.flush();
       String answer = line(e.getInputStream(), 256 * 1024);
       if (answer == null || !answer.startsWith("OK")) {

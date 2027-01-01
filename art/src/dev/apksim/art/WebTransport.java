@@ -1,13 +1,12 @@
 package dev.apksim.art;
 
+import dev.apksim.net.TlsTrust;
 import dev.apksim.webview.Mac;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
 import java.security.*;
 import java.security.cert.CertificateException;
-import java.security.cert.CertificateFactory;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -49,23 +48,9 @@ final class WebTransport {
     return (name.startsWith("[") && name.endsWith("]") ? name.substring(1, name.length() - 1) : name).toLowerCase(Locale.ROOT);
   }
 
-  // A trust file is local to the browser and never changes the process defaults.
-  void trust(String spec) throws IOException, GeneralSecurityException {
-    byte[] pem = spec.startsWith("inline:")
-        ? Base64.getDecoder().decode(spec.substring(7))
-        : Files.readAllBytes(Path.of(spec));
-    KeyStore keys = KeyStore.getInstance(KeyStore.getDefaultType());
-    keys.load(null, null);
-    try (InputStream in = new ByteArrayInputStream(pem)) {
-      for (var cert : CertificateFactory.getInstance("X.509").generateCertificates(in))
-        keys.setCertificateEntry("web-" + keys.size(), cert);
-    }
-    if (keys.size() == 0) throw new IOException("empty --network-trust file");
-    TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-    trust.init(keys);
-    SSLContext context = SSLContext.getInstance("TLS");
-    context.init(null, trust.getTrustManagers(), null);
-    tls = context.getSocketFactory();
+  // --network-trust: the JDK's authorities and the file's, for this browser alone.
+  void trust(X509TrustManager trust, Consumer<TlsTrust.Refusal> told) throws GeneralSecurityException {
+    tls = TlsTrust.context(trust, told).getSocketFactory();
   }
 
   void forgetFailures() { failures.clear(); }
@@ -208,8 +193,8 @@ final class WebTransport {
     return h.equals(r);
   }
 
-  private Socket wrapTls(Socket socket, String sniHost, int port) throws IOException {
-    SSLSocketFactory factory = tls == null ? (SSLSocketFactory) SSLSocketFactory.getDefault() : tls;
+  private Socket wrapTls(Vm vm, Socket socket, String sniHost, int port) throws IOException {
+    SSLSocketFactory factory = tls == null ? vm.net.defaultSslSocketFactory() : tls;
     SSLSocket layer = (SSLSocket) factory.createSocket(socket, sniHost, port, true);
     SSLParameters parameters = layer.getSSLParameters();
     parameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -331,14 +316,14 @@ final class WebTransport {
       socket.setSoTimeout(TIMEOUT);
       if (proxyRule != null) {
         if (proxyRule.proxyScheme().equals("https")) {
-          socket = wrapTls(socket, proxyRule.host(), proxyRule.port());
+          socket = wrapTls(vm, socket, proxyRule.host(), proxyRule.port());
           track.accept(socket);
         }
         tunnelConnect(socket, url.getHost(), port);
       }
       socket.setSoTimeout(0);
       if (secure) {
-        SSLSocketFactory factory = tls == null ? (SSLSocketFactory) SSLSocketFactory.getDefault() : tls;
+        SSLSocketFactory factory = tls == null ? vm.net.defaultSslSocketFactory() : tls;
         SSLSocket layer = (SSLSocket) factory.createSocket(socket, host, port, true);
         SSLParameters parameters = layer.getSSLParameters();
         parameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -464,14 +449,14 @@ final class WebTransport {
       socket.connect(new InetSocketAddress(route.host, route.port < 0 ? port : route.port), timeout);
       socket.setSoTimeout(TIMEOUT);
       if (proxyRule != null && proxyRule.proxyScheme().equals("https")) {
-        socket = wrapTls(socket, proxyRule.host(), proxyRule.port());
+        socket = wrapTls(vm, socket, proxyRule.host(), proxyRule.port());
         track.accept(socket);
       }
       if (proxyRule != null && secure) {
         tunnelConnect(socket, url.getHost(), port);
       }
       if (secure) {
-        socket = wrapTls(socket, host, port);
+        socket = wrapTls(vm, socket, host, port);
         track.accept(socket);
       }
       OutputStream out = traffic.output(socket.getOutputStream());
