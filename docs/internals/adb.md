@@ -513,6 +513,21 @@ exported activity or alias before resuming the task and checks that it remains e
 Before the first activity, ART answers `dumpsys window` and `dumpsys activity` with null focus and
 resumed activity. This lets an instrumentation fixture inspect focus during teardown (`Target28Test`).
 ART also accepts a leading `/system/bin/`, `touch`, `ls -a` and `ls -A` within the simulated file system.
+
+**What automation tools ask for** (issue 1846; `AdbTools`): `test` and `[`, `stat -c`, `head`, `grep [-cqivFE] PATTERN FILE`,
+`mv`, `pidof`, `ps [-A] [-p PID] [-o pid=,name=]`, `pm query-activities` and `resolve-activity`, and
+`dumpsys display|meminfo|gfxinfo`, in the forms and layouts of the default engine's (`ShellTools`, `Dumpsys`). Files are
+the guest's two adb stores, and `ps` lists the app's own processes only, never the host's.
+- `AdbTools.Exit` carries an exit status: 1 with no output for a false `test`, no match or no process, 2 for a wrong
+  call. `AdbServer` puts what such a command printed on standard output and the status in the exit packet.
+  UiAutomation's shell has no status to give, so a test reads only the output there.
+- `rotate 0|90|180|270` sets the display's rotation. `settings put system user_rotation 0-3` does the same over adb once
+  `accelerometer_rotation` is 0, as on a device. UiAutomation's shell only writes the row.
+- `dumpsys gfxinfo` counts the frames since `frames` was last read (up to 8192) by the main thread's work. It leaves them
+  for `frames`; `gfxinfo PKG reset` clears them for both.
+- Not done: shell operators (`;`, `|`, `&`, redirects), `screenrecord`, `am force-stop`, `printf` and `kill`. An
+  instrumentation with a package of its own, such as an automation tool's helper, is refused: `AdbTests` runs only tests
+  that target the app and share its signers.
 `am broadcast` waits up to ten seconds for the local ordered result, including asynchronous completion.
 `dumpsys alarm` shows the guest's alarm tags, windows and flags. The simulated shell has its own serial.
 Java log filtering uses tag and default log properties. Native property reads report UTF-8 byte lengths

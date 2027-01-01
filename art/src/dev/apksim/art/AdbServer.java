@@ -279,6 +279,7 @@ final class AdbServer implements AutoCloseable {
             boolean v2 = service.startsWith("shell,v2");
             byte[] answer;
             int status = 0;
+            boolean said = true; // on standard output, else on standard error
             OutputStream stdout = v2 ? new OutputStream() {
               @Override public void write(int b) throws IOException { write(new byte[]{(byte) b}); }
               @Override public void write(byte[] data, int start, int count) throws IOException {
@@ -317,12 +318,17 @@ final class AdbServer implements AutoCloseable {
               }
             };
             try { answer = shell.run(service.substring(service.indexOf(':') + 1), streamIn, stdout); }
-            catch (IOException | IllegalArgumentException e) {
+            catch (AdbTools.Exit e) {
+              status = e.status;
+              said = e.out != null;
+              answer = (said ? e.out : "error: " + e.getMessage() + "\n").getBytes(UTF_8);
+            } catch (IOException | IllegalArgumentException e) {
               status = 1;
+              said = false;
               answer = ("error: " + e.getMessage() + "\n").getBytes(UTF_8);
             }
             if (v2 && answer.length > 0)
-              write(ByteBuffer.allocate(5).order(LITTLE_ENDIAN).put((byte) (1 + status)).putInt(answer.length).array());
+              write(ByteBuffer.allocate(5).order(LITTLE_ENDIAN).put((byte) (said ? 1 : 2)).putInt(answer.length).array());
             write(answer);
             if (v2) write(new byte[]{3, 1, 0, 0, 0, (byte) status});
           }

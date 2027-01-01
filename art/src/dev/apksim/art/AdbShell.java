@@ -199,11 +199,21 @@ final class AdbShell {
     if (cmd.equals("settings")) {
       if (control == null) return DeviceSettings.shell(app.vm, a).getBytes(UTF_8);
       String result = command("settings " + line.stripLeading().substring("settings".length()).stripLeading());
+      if (n >= 4 && a.get(2).equals("system") && a.get(3).matches("user_rotation|accelerometer_rotation") && !a.get(1).equals("get")) turn();
       return (a.size() > 1 && a.get(1).equals("get") ? result + "\n" : result).getBytes(UTF_8);
     }
     if (cmd.equals("perfetto")) return perfetto(a.subList(1, n), stdin);
     if (cmd.equals("atrace")) return atrace(a.subList(1, n));
-    return text(a).getBytes(UTF_8);
+    byte[] tool = new AdbTools(this, app).run(a);
+    return tool != null ? tool : text(a).getBytes(UTF_8);
+  }
+
+  // With auto-rotate off, user_rotation is how the display stands. With it on the sensor says, and nothing turns here.
+  // A test's own shell only writes the row: UiAutomation's setRotation is how a test turns the display.
+  private void turn() throws IOException {
+    if (!command("settings get system accelerometer_rotation").equals("0")) return;
+    String to = command("settings get system user_rotation");
+    if (to.matches("[0-3]")) command("rotate " + Integer.parseInt(to) * 90);
   }
 
   // Same 16-byte header as the default engine. Decode only the PNG rendered by this VM.
@@ -550,6 +560,7 @@ final class AdbShell {
         if (verb.equals("grantbind")) return "";
       }
       case "pm" -> {
+        if (verb.equals("query-activities") || verb.equals("resolve-activity")) return new AdbTools(this, app).activities(a);
         if (verb.equals("set-app-links") && AppLinks.set(app.vm, a)) return "";
         if (verb.equals("list") && n >= 3 && a.get(2).equals("instrumentation"))
           return AdbTests.of(app.vm).list(a.subList(3, n));
@@ -653,6 +664,16 @@ final class AdbShell {
         if (verb.equals("jobscheduler") && n == 2) return Jobs.of(app.vm).dumpsys();
         if (verb.equals("alarm") && n == 2) return GuestAlarms.of(app.vm).dumpsys();
         if (verb.equals("bluetooth_manager") && n == 2) return command("bluetooth") + "\n";
+        if (verb.equals("display") && n == 2) return new AdbTools(this, app).display();
+        if (verb.equals("meminfo") || verb.equals("gfxinfo")) {
+          List<String> options = new ArrayList<>(a.subList(2, n));
+          boolean frames = verb.equals("gfxinfo"), reset = options.remove("reset") && frames;
+          options.remove("framestats");
+          options.removeIf(option -> option.startsWith("-"));
+          for (String name : options) if (!name.equals(pkg) && !name.equals(Integer.toString(Processes.pid()))) return "No process found for: " + name + "\n";
+          if (!frames) return new AdbTools(this, app).memory();
+          return control == null ? AdbTools.graphics(app, reset) : command(reset ? "gfxinfo reset" : "gfxinfo") + "\n";
+        }
         boolean window = verb.equals("window") && (n == 2 || args.equals("windows"));
         if (window || verb.equals("activity") && (n == 2 || args.equals("activities") || args.equals("top"))) {
           // Instrumentation can inspect the window manager before launching its first activity.

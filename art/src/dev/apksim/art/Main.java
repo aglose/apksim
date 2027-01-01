@@ -1119,6 +1119,7 @@ public final class Main {
     if (line.equals("uiautomator dump --compressed")) return AdbShell.dump(vm.framework, true);
     if (line.equals("uiautomator dump")) return AdbShell.dump(vm.framework);
     if (line.startsWith("settings ")) return DeviceSettings.shell(vm, AdbShell.words(line)).stripTrailing();
+    if (line.equals("gfxinfo") || line.equals("gfxinfo reset")) return AdbTools.graphics(vm.framework, line.endsWith("reset"));
     if (line.equals("screencap -p")) return AdbShell.capture(vm.framework);
     if (line.startsWith("am start -n ")) return AdbShell.start(vm.framework, line.substring(12));
     if (line.startsWith("am start -d ")) return AdbShell.view(vm.framework, line.substring(12));

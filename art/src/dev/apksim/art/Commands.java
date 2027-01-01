@@ -441,7 +441,10 @@ final class Commands {
         byte[] out;
         int exit = 0;
         try { out = new AdbShell(vm, null).run(shell); }
-        catch (IOException e) {
+        catch (AdbTools.Exit e) {
+          exit = e.status;
+          out = (e.out != null ? e.out : e.getMessage() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException e) {
           exit = 1;
           out = (e.getMessage() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
         }

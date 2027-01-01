@@ -404,7 +404,12 @@ final class UiAutomation implements Dynamic.Target {
               && (cmd.contains("apksim network") || cmd.contains("svc wifi") || cmd.contains("svc data")
                   || cmd.contains("cmd wifi") || cmd.contains("cmd phone") || cmd.contains("apksim settle"));
           if (sync) InstrumentationApi.idle(vm);
-          byte[] data = new AdbShell(vm, null).run(cmd);
+          byte[] data;
+          try { data = new AdbShell(vm, null).run(cmd); }
+          catch (AdbTools.Exit e) { // a caller has no exit status to read, only what was printed
+            if (e.out == null) throw e;
+            data = e.out.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+          }
           if (sync) InstrumentationApi.idle(vm);
           return Descriptors.output(vm, data);
         } catch (IOException e) { throw new Vm.Thrown(e); }

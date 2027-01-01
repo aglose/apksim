@@ -25,7 +25,7 @@ final class Stats {
   }
 
   // Query the OS only on an explicit stats request.
-  private static long footprintMb(long pid) {
+  static long footprintMb(long pid) {
     String os = System.getProperty("os.name");
     try {
       if (os.equals("Linux")) {

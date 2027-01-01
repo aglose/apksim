@@ -219,6 +219,9 @@ Try `adb shell input tap 100 200`, `adb exec-out screencap -p`, `adb shell uiaut
 This also works offline. It cannot reach a host port. Filesystem sockets and reverse forwarding are unavailable.
 Use `adb push` and `adb pull` with `/sdcard` for files the app can see or `/data/local/tmp` for temporary
 files that stay inside this adb server. The app's private data folder is unavailable through adb.
+Scripts can use `test`, `stat -c`, `head`, `grep`, `mv`, `pidof`, `ps`, `cmd package query-activities` and
+`dumpsys display|meminfo|gfxinfo` there, and `settings put system user_rotation 1` turns the display once
+`accelerometer_rotation` is 0. Each adb command is a single one: pipes, `;` and `&` are refused.
 
 With Android SDK Build Tools under `ANDROID_HOME` or `ANDROID_SDK_ROOT`, `adb install -t TEST.apk`
 can install one instrumentation package up to 128 MiB. The SDK's `lib/apksigner.jar` must verify both
@@ -746,7 +749,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `--translate-arm64` adds the Java interpreter for guest ARM64 libraries and excludes host JNI. There is no translation cache or dependency on the normal runtime's jars.
   `--gles off` gives the app a device without an EGL display, as described above. `--move-shared-data` lets a Mac run
   [a library made for 4 KB pages](art-jni.md#arm64-android-libraries-on-an-apple-silicon-mac) natively. Interpreted libraries do not need it.
-- Control listens on IPv4 loopback. Try `ping`, `ui tree`, `ui find text=Save`, `settle`, `config`, `display`, `device tablet`, `rotate`, `appearance dark`, `fontscale 1.3`, `network offline`, `frames`, `fps`, `activity`, `stack`, `nodes`, `viewtree`, `insets`, `tap X Y`, `tap-text LABEL`,
+- Control listens on IPv4 loopback. Try `ping`, `ui tree`, `ui find text=Save`, `settle`, `config`, `display`, `device tablet`, `rotate [left|right|0|90|180|270]`, `appearance dark`, `fontscale 1.3`, `network offline`, `frames`, `fps`, `activity`, `stack`, `nodes`, `viewtree`, `insets`, `tap X Y`, `tap-text LABEL`,
   `drag X Y X2 Y2`, `hover X Y` (the mouse with no button down), `pinch CX CY FROM TO`, `key NAME [COUNT] [ctrl|shift|alt|meta]`, `type TEXT`, `keyboard status`, `back`, `backgesture start X Y left|right`, `backgesture progress X Y P`, `backgesture cancel|commit`, `recreate`, `home`, `resume`, `process-death`, `lock`, `unlock`, `timezone ZONE`, `clock TIME`, `animscale N`, `jobs [run ID]`, `services`, `logcat on|off`, `shot FILE`, `redraw`, `stats` and `quit`.
   `clipboard set TEXT` sets the app's clipboard. `clipboard` reads it and `paste` types it into the focused field.
   A copied content URI supplies just the text its provider shares. The Mac's clipboard stays separate.

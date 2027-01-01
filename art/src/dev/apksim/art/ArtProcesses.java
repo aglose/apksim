@@ -754,6 +754,8 @@ final class ArtProcesses implements AutoCloseable {
     for (Bound b : waiting) if (present.contains(b.to.process)) b.bindIfWaiting();
   }
 
+  Map<Integer, String> pids() { return knownPids; }
+
   ArrayList<Object> runningProcesses() {
     String pkg = vm.framework.context.pkg;
     ArrayList<Object> out = new ArrayList<>();

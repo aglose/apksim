@@ -31,6 +31,20 @@ final class FramePace {
 
   private static double at(long[] sorted, int percent) { return sorted[Math.min(sorted.length - 1, sorted.length * percent / 100)] / 1e6; }
 
+  void reset() { count = 0; }
+
+  /** The same frames for {@code dumpsys gfxinfo}. It leaves them for the next {@link #read}. */
+  String summary(long period) {
+    long[] did = Arrays.copyOf(work, count);
+    Arrays.sort(did);
+    long janky = Arrays.stream(did).filter(v -> v > period).count();
+    StringBuilder out = new StringBuilder("Total frames rendered: " + count + "\n");
+    out.append(String.format(Locale.ROOT, "Janky frames: %d (%.2f%%)\n", janky, count == 0 ? 0 : 100.0 * janky / count));
+    for (int percent : new int[]{50, 90, 95, 99})
+      out.append(percent).append("th percentile: ").append(count == 0 ? 0 : Math.round(at(did, percent))).append("ms\n");
+    return out.toString();
+  }
+
   /** Percentiles since the last call, against the period of one frame. */
   String read(long period) {
     if (count == 0) return "no frames in a row";

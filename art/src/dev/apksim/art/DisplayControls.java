@@ -74,13 +74,17 @@ final class DisplayControls {
             case "left" -> 3;
             case "portrait" -> app.width > app.height ? 1 : 0;
             case "landscape" -> app.width < app.height ? 1 : 0;
-            default -> throw new IllegalArgumentException("rotate left|right|portrait|landscape");
+            // The display's own rotation, as Surface.ROTATION_* counts it.
+            case "0", "90", "180", "270" -> (Integer.parseInt(arg) / 90 - app.rotation) & 3;
+            default -> throw new IllegalArgumentException("rotate left|right|portrait|landscape|0|90|180|270");
           };
           if (turn == 0) return "ok";
           app.rotation = (app.rotation + turn) % 4;
-          int width = app.width;
-          app.width = app.height;
-          app.height = width;
+          if (turn != 2) {
+            int width = app.width;
+            app.width = app.height;
+            app.height = width;
+          }
           ArtFold.of(app.vm).notifyExtensions(app.vm);
         }
         case "locale" -> {
