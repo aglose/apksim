@@ -81,15 +81,22 @@ public class FileMap {
     return true;
   }
 
-  static Map<String, Long> guessDataOffsets(File file, int fileLength, int numberOfEntries) {
+  // Keep Robolectric's original signature, but ignore its truncated int file length for large archives.
+  static Map<String, Long> guessDataOffsets(File file, int ignoredFileLength, int numberOfEntries) {
+    return guessDataOffsets(file, numberOfEntries);
+  }
+
+  static Map<String, Long> guessDataOffsets(File file, int numberOfEntries) {
     Map<String, Long> offsets = new HashMap<>(Math.max(16, numberOfEntries));
     try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-      int readAmount = Math.min(MAXIMUM_ZIP_EOCD_SIZE, fileLength);
+      long fileLength = raf.length();
+      int readAmount = (int) Math.min(MAXIMUM_ZIP_EOCD_SIZE, fileLength);
       byte[] eocdBuf = new byte[readAmount];
       raf.seek(fileLength - readAmount);
       raf.readFully(eocdBuf);
-      int cenOff = findCentralDir(eocdBuf);
-      int cenSize = fileLength - cenOff;
+      long cenOff = findCentralDir(eocdBuf);
+      if (cenOff < 0 || cenOff > fileLength) throw new IOException("Invalid central directory offset");
+      int cenSize = Math.toIntExact(fileLength - cenOff);
       byte[] cen = new byte[cenSize];
       raf.seek(cenOff);
       raf.readFully(cen);
@@ -134,20 +141,20 @@ public class FileMap {
     return (flags & (1 << 11)) != 0 ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
   }
 
-  private static int findCentralDir(byte[] buf) throws IOException {
+  private static long findCentralDir(byte[] buf) throws IOException {
     for (int p = buf.length - EOCD_SIZE; p >= 0; p--) {
-      if (readInt(buf, p) == ENDSIG) {
-        int off = readInt(buf, p + 16);
-        if (off != -1) return off;
+      if (readInt(buf, p) == ENDSIG && (readShort(buf, p + 20) & 0xffff) == buf.length - p - EOCD_SIZE) {
+        long off = Integer.toUnsignedLong(readInt(buf, p + 16));
+        if (off != 0xffffffffL) return off;
         return findCentralDir64(buf);
       }
     }
     throw new IOException("EOCD not found");
   }
 
-  private static int findCentralDir64(byte[] buf) throws IOException {
+  private static long findCentralDir64(byte[] buf) throws IOException {
     for (int p = buf.length - ZIP64_EOCD_SIZE; p >= 0; p--) {
-      if (readInt(buf, p) == ENDSIG64) return Math.toIntExact(readLong(buf, p + 48));
+      if (readInt(buf, p) == ENDSIG64) return readLong(buf, p + 48);
     }
     throw new IOException("ZIP64 EOCD not found");
   }

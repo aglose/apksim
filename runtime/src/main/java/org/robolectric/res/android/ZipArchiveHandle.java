@@ -131,7 +131,7 @@ public class ZipArchiveHandle {
       if (fast != null) return fast;
     }
     ZipFile zf = new ZipFile(file);
-    return new ZipArchiveHandle(zf, file, FileMap.guessDataOffsets(file, (int) file.length(), zf.size()));
+    return new ZipArchiveHandle(zf, file, FileMap.guessDataOffsets(file, zf.size()));
   }
 
   private static ZipArchiveHandle tryOpenMapped(File file) throws IOException {
