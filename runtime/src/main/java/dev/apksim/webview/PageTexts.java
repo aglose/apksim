@@ -56,15 +56,23 @@ public final class PageTexts {
     return all.append(text, at, text.length()).toString().getBytes(StandardCharsets.ISO_8859_1);
   }
 
-  /** Past the '>' of the tag, which is none in quotes. */
+  /** Past the '>' of the tag whose name starts at [at], which is none in a quoted value. A quote anywhere else is a letter like others. */
   private static int end(String text, int at) {
-    for (char quote = 0; at < text.length(); at++) {
-      char c = text.charAt(at);
-      if (quote != 0) quote = c == quote ? 0 : quote;
-      else if (c == '>') return at + 1;
-      else if (c == '"' || c == '\'') quote = c;
+    int all = text.length();
+    while (at < all && !space(text.charAt(at)) && text.charAt(at) != '/' && text.charAt(at) != '>') at++;
+    while (true) {
+      while (at < all && (space(text.charAt(at)) || text.charAt(at) == '/')) at++;
+      if (at >= all) return all;
+      if (text.charAt(at) == '>') return at + 1;
+      at++;  // a '=' here is of the name
+      while (at < all && !space(text.charAt(at)) && "/>=".indexOf(text.charAt(at)) < 0) at++;
+      while (at < all && space(text.charAt(at))) at++;
+      if (at >= all || text.charAt(at) != '=') continue;
+      at++;
+      while (at < all && space(text.charAt(at))) at++;
+      if (at < all && (text.charAt(at) == '"' || text.charAt(at) == '\'')) at = past(text, text.substring(at, at + 1), at + 1);
+      else while (at < all && !space(text.charAt(at)) && text.charAt(at) != '>') at++;
     }
-    return at;
   }
 
   private static int past(String text, String what, int from) {

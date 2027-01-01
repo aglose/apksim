@@ -277,6 +277,9 @@ class WebViewFilesTest {
     assertEquals("\"<img src='file:///t'>|<a href='file:///u'>|url(file:///v) src='file:///w'\"", evaluate(web, "[t.value, document.title, v.value].join('|')").replace("\\u003C", "<"))
     text(web, base, "<p " + "long ".repeat(100_000) + "><img id=s src=$ASSETS/sub/dot.png>")
     waitFor("the picture after a long tag") { evaluate(web, "s.naturalWidth") == "3" }
+    text(web, base, "<p title=it's class = x=\"y><style>#s { color: red }</style><img id=s src=$ASSETS/sub/dot.png alt = 'a > b'>")
+    waitFor("the picture after quotes that quote nothing") { evaluate(web, "s.naturalWidth") == "3" }
+    assertEquals("\"it's|x=\\\"y|a > b\"", evaluate(web, "[document.querySelector('p').title, document.querySelector('p').className, s.alt].join('|')"))
     loads(web, base) { it.loadDataWithBaseURL(base, "<a href=\"file:///x\">", "text/plain", "utf-8", null) }
     assertEquals("plain text", "\"<a href=\\\"file:///x\\\">\"", evaluate(web, "document.body.textContent").replace("\\u003C", "<"))
   }
