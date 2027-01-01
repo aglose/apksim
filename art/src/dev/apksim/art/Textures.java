@@ -36,6 +36,8 @@ final class Textures {
       if (self != null && self.data == null) {
         if (method.equals("isValid()Z")) return 0;
         if (method.equals("release()V")) return null;
+        if (method.startsWith("lock") || method.startsWith("unlockCanvasAndPost(") || method.startsWith("setFrameRate(") || method.startsWith("clearFrameRate("))
+          throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
       }
       return Platform.MISSING;
     }
@@ -144,7 +146,7 @@ final class Textures {
     return null;
   }
 
-  /** Each read makes its own producer for the same queue. The parcel can outlive the sender. */
+  /** Each read makes its own producer for the same queue, or shares one that is no texture's. The parcel can outlive the sender. */
   static Obj readSurface(Vm vm, Obj into, Parcels parcel) {
     Object saved = parcel.readObject(vm);
     if (into.data instanceof GuestSurface old) old.release(into);
@@ -173,14 +175,12 @@ final class Textures {
 
   /** The Surface an image reader hands to producers. Its planes are in Android byte order. */
   static Obj reader(Vm vm, Object reader, int width, int height) {
-    Obj peer = vm.allocate(GuestSurface.SURFACE);
     int format = (int) vm.call(reader, "getImageFormat", "()I");
     GuestSurface surface = new GuestSurface(vm, width, height, GuestSurface.ConsumerType.IMAGE_READER,
         (frame, time) -> vm.call(reader, "posted", "([BIIJ)V", bytes(frame, format), frame.getWidth(), frame.getHeight(), time));
     surface.reader = reader;
     surface.readerFormat = format;
-    peer.data = surface;
-    return peer;
+    return surface.surface;
   }
 
   static byte[] bytes(BufferedImage frame, int format) {

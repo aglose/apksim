@@ -229,7 +229,7 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     if (ours(handle)) {
       java.lang.ref.WeakReference<SurfaceTexture> t = TEXTURES.get(handle);
       SurfaceTexture texture = t == null ? null : t.get();
-      return texture == null ? null : new SurfaceTarget(null, texture);
+      if (texture != null) return new SurfaceTarget(null, texture);
     }
     ImageReader reader = dev.apksim.camera.ShadowSimImageReader.readerOf(handle);
     return reader == null ? null : new SurfaceTarget(reader, null);
@@ -274,11 +274,11 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     Software drawn = SOFTWARE.remove(handle);
     // One that is locked is still drawn into, though no longer posted: the collector takes it.
     if (LOCKED.remove(handle) == null && drawn != null) drawn.bitmap.recycle();
+    dev.apksim.camera.ShadowSimImageReader.forget(handle);
     if (ours(handle)) {
       TEXTURES.remove(handle);
       return;
     }
-    dev.apksim.camera.ShadowSimImageReader.forget(handle);
     try {
       ShadowNativeSurface.nativeRelease(handle);
     } catch (UnsatisfiedLinkError e) {
@@ -342,41 +342,46 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     return !ours(handle) && or(() -> ShadowNativeSurface.nativeIsConsumerRunningBehind(handle), false);
   }
 
-  /** Before one of our textures in a parcel, where the native code would write the Surface's buffer queue. */
+  /** Before one of our textures or an app's ImageReader in a parcel, where the native code would write the Surface's buffer queue. */
   private static final int OURS = 0x53_49_4d_53;
-  /** Beside it: a parcel read in another process of the app or in another app, whose textures are others, gives an invalid Surface. */
+  /** Beside it: a parcel read in another process of the app or in another app, whose consumers are others, gives an invalid Surface. */
   private static final long PROCESS = new java.security.SecureRandom().nextLong();
-  /** The textures whose Surfaces were written to a parcel: a Surface may be released before its copy is read. */
-  private static final java.util.Map<SurfaceTexture, Long> SENT = new java.util.WeakHashMap<>();
+  /** The textures and readers whose Surfaces were written to a parcel: a Surface may be released before its copy is read. */
+  private static final java.util.Map<Object, Long> SENT = new java.util.WeakHashMap<>();
   private static long lastSent;
 
-  /** The texture's number in a parcel, or 0 for none. */
-  private static long sent(SurfaceTexture texture) {
-    if (texture == null) return 0;
+  /** The number of a texture or a reader in a parcel, or 0 for none. */
+  private static long sent(Object consumer) {
+    if (consumer == null) return 0;
     synchronized (SENT) {
-      return SENT.computeIfAbsent(texture, t -> ++lastSent);
+      return SENT.computeIfAbsent(consumer, c -> ++lastSent);
     }
   }
 
-  private static SurfaceTexture sent(long number) {
+  private static Object sent(long number) {
     synchronized (SENT) {
-      for (java.util.Map.Entry<SurfaceTexture, Long> e : SENT.entrySet()) if (e.getValue() == number) return e.getKey();
+      for (java.util.Map.Entry<Object, Long> e : SENT.entrySet()) if (e.getValue() == number) return e.getKey();
     }
     return null;
   }
 
   /**
    * One of ours stays what it was, as a Surface sent to a service on a device does: a handle of the copy's own, for the same
-   * texture. The Surface read into lets go of what it had ({@code handle}): Surface.readFromParcel leaves that to this method.
+   * texture or reader. The Surface read into lets go of what it had ({@code handle}): Surface.readFromParcel leaves that to this method.
    */
   @Implementation
   protected static long nativeReadFromParcel(long handle, Parcel parcel) {
     int at = parcel.dataPosition();
     if (parcel.dataAvail() >= 20 && parcel.readInt() == OURS) {
       long process = parcel.readLong(), number = parcel.readLong();
-      SurfaceTexture texture = process == PROCESS ? sent(number) : null;
+      Object consumer = process == PROCESS ? sent(number) : null;
       nativeRelease(handle);
-      return texture == null ? 0 : nativeCreateFromSurfaceTexture(texture);
+      if (consumer instanceof ImageReader reader) {
+        long copy = -NEXT.incrementAndGet();
+        dev.apksim.camera.ShadowSimImageReader.share(copy, reader);
+        return copy;
+      }
+      return consumer == null ? 0 : nativeCreateFromSurfaceTexture((SurfaceTexture) consumer);
     }
     parcel.setDataPosition(at);
     if (ours(handle)) {
@@ -388,14 +393,14 @@ public class ShadowSimSurface extends ShadowNativeSurface {
 
   @Implementation
   protected static void nativeWriteToParcel(long handle, Parcel parcel) {
-    if (!ours(handle)) {
+    SurfaceTarget target = targetOf(handle);
+    if (target == null && !ours(handle)) {
       ShadowNativeSurface.nativeWriteToParcel(handle, parcel);
       return;
     }
     parcel.writeInt(OURS);
     parcel.writeLong(PROCESS);
-    java.lang.ref.WeakReference<SurfaceTexture> t = TEXTURES.get(handle);
-    parcel.writeLong(sent(t == null ? null : t.get()));
+    parcel.writeLong(sent(target == null ? null : target.reader() != null ? target.reader() : target.texture()));
   }
 
   @Implementation

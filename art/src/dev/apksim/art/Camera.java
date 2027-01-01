@@ -564,6 +564,8 @@ final class Camera {
     final Device device;
     final Obj peer;
     final Set<Obj> outputs;
+    /** What each output draws into: the app may release its Surface, or return it through a Parcel, while the session runs. */
+    private final Map<Obj, GuestSurface> producers = Collections.synchronizedMap(new java.util.IdentityHashMap<>());
     final Object callback;
     final Dispatcher dispatcher;
     volatile boolean closed;
@@ -574,6 +576,14 @@ final class Camera {
       this.outputs = outputs == null ? null : Collections.synchronizedSet(new LinkedHashSet<>(outputs));
       this.callback = callback;
       this.dispatcher = dispatcher;
+      if (outputs != null) for (Obj o : outputs) producer(o);
+    }
+
+    void add(Obj output) { outputs.add(output); producer(output); }
+
+    /** Null for a Surface released before the session had it. */
+    GuestSurface producer(Obj output) {
+      return producers.computeIfAbsent(output, o -> o.data instanceof GuestSurface s ? s : null);
     }
   }
 
@@ -611,7 +621,7 @@ final class Camera {
         if (s.outputs != null && a[0] != null) {
           for (Object oc : vm.bridge.elements(a[0], Object.class)) {
             for (Object sf : vm.bridge.elements(vm.call(oc, "getSurfaces", "()Ljava/util/List;"), Object.class)) {
-              if (sf instanceof Obj o) s.outputs.add(o);
+              if (sf instanceof Obj o) s.add(o);
             }
           }
         }
@@ -620,7 +630,7 @@ final class Camera {
       case "updateOutputConfiguration" -> {
         if (s.outputs != null && a[0] != null) {
           for (Object sf : vm.bridge.elements(vm.call(a[0], "getSurfaces", "()Ljava/util/List;"), Object.class)) {
-            if (sf instanceof Obj o) s.outputs.add(o);
+            if (sf instanceof Obj o) s.add(o);
           }
         }
         return null;
@@ -665,6 +675,7 @@ final class Camera {
         if (!(r.data instanceof CameraMetadata meta))
           throw new Vm.Thrown(new IllegalArgumentException("Invalid CaptureRequest"));
         meta.validate(s.device.id, s.outputs);
+        for (Obj target : meta.targets) s.producer(target); // the outputs of a deferred configuration
       }
       Sequence seq = new Sequence(s, requests, callback, dispatcher, sequences.incrementAndGet(), repeating);
       Device d = s.device;
@@ -893,7 +904,8 @@ final class Camera {
     boolean front = d.id.equals("1");
     for (Obj target : meta.targets) {
       if (gen != generation || vm.threads.closed) return;
-      if (!(target.data instanceof GuestSurface surface)) continue;
+      GuestSurface surface = session.producer(target);
+      if (surface == null) continue;
       try {
         boolean delivered = source.deliver(surface, meta, front, rotation, n, timestamp);
         if (surface.reader != null) {

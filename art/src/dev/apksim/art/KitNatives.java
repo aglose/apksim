@@ -158,6 +158,7 @@ final class KitNatives {
           Camera.enabled(vm) && ((int) a[0] == 0 || (int) a[0] == 1) ? Camera.of(vm).sizes.clone() : new int[0];
       case "Landroid/media/ImageReader;.open(II)Landroid/view/Surface;" -> Textures.reader(vm, a[0], (int) a[1], (int) a[2]);
       case "Landroid/media/ImageWriter;.size(Landroid/view/Surface;)J" -> a[0] instanceof Vm.Obj s && s.data instanceof GuestSurface to && to.valid() ? (long) to.width() << 32 | to.height() : 0L;
+      case "Landroid/media/ImageWriter;.producer(Landroid/view/Surface;)Landroid/view/Surface;" -> a[0] instanceof Vm.Obj s && s.data instanceof GuestSurface to ? to.wrapper() : a[0];
       case "Landroid/media/ImageWriter;.post(Landroid/view/Surface;[BII)V" -> { ((GuestSurface) ((Vm.Obj) a[0]).data).post((byte[]) a[1], (int) a[2], (int) a[3]); yield null; }
       default -> throw new UnsupportedOperationException("kit native " + owner + "." + key);
     };

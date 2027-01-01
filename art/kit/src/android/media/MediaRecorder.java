@@ -238,7 +238,7 @@ public class MediaRecorder {
     when(state == INITIAL);
     if (surface == null) throw new NullPointerException("surface is null");
     if (!surface.isValid()) throw new IllegalArgumentException("the Surface is released");
-    persistentSurface = surface;
+    persistentSurface = ImageWriter.producer(surface);
   }
 
   public synchronized Surface getSurface() {

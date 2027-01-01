@@ -90,6 +90,11 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
     return r == null ? null : r.get();
   }
 
+  /** Another Surface of [r], read from a parcel, has this handle. */
+  public static void share(long handle, ImageReader r) {
+    READERS.put(handle, new WeakReference<>(r));
+  }
+
   /** The Surface with this handle was released. */
   public static void forget(long handle) {
     READERS.remove(handle);

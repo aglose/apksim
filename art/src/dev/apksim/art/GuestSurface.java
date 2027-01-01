@@ -30,10 +30,13 @@ final class GuestSurface {
   private volatile Obj texture;
   private Runnable unregister;
   private boolean released;
+  private Obj owner; // the Surface whose release ends this producer. Any other one of it only lets go
+  private boolean shared; // a parcel took it to another Surface, so no release ends it
   private final boolean persistent;
   enum ConsumerType { TEXTURE, IMAGE_READER, ACTIVITY, ENCODER }
   private final ConsumerType consumer;
   private GuestCanvas locked;
+  private Obj lockedBy;
   private BufferedImage back;
   private long lastUnlockNs = Long.MIN_VALUE;
 
@@ -81,7 +84,7 @@ final class GuestSurface {
     this.vm = vm;
     this.watched = watched;
     holder = vm.allocate(HOLDER);
-    surface = vm.allocate(SURFACE);
+    owner = surface = vm.allocate(SURFACE);
     holder.data = surface.data = this;
   }
 
@@ -216,12 +219,14 @@ final class GuestSurface {
   }
 
   /** The next frame to draw on, which starts as the last one, or empty for a canvas that records. Null without a surface. */
-  private synchronized Object lock(Obj dirty, boolean hardware) {
+  private synchronized Object lock(Obj by, Obj dirty, boolean hardware) {
+    if (by.data != this) throw new Vm.Thrown(new IllegalStateException("Surface has already been released.")); // on another thread, just now
     if (!valid && activityWindow()) throw new Vm.Thrown(new IllegalArgumentException("Window disconnected"));
     if (!valid) return null;
     if (locked != null) throw new Vm.Thrown(new IllegalArgumentException("Surface was already locked"));
     prepareBack(hardware);
     locked = hardware ? GuestCanvas.window(back) : new GuestCanvas(GuestCanvas.graphics(back), width, height, null);
+    lockedBy = by;
     if (dirty != null) {
       if (image == null) vm.call(dirty, "set", "(IIII)V", 0, 0, width, height); // there is no last frame around it
       vm.call(locked.peer, "clipRect", "(Landroid/graphics/Rect;)Z", dirty);
@@ -250,18 +255,26 @@ final class GuestSurface {
   private synchronized void unlock(Object canvas) {
     if (locked == null || locked.peer != canvas)
       throw new Vm.Thrown(new IllegalArgumentException("canvas object must be the same instance that was previously returned by lockCanvas"));
-    try { locked.close(); }
-    catch (Gpu.Failed e) {
-      // Only the app can draw it again: this frame is dropped, and the next one is drawn in software.
-      Gpu.failed(e);
-      locked = null;
-      return;
-    }
-    locked = null;
+    if (!close()) return;
     if (released) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
     // follow() retires both buffers on resize, even if a canvas is still locked.
     if (!valid || back == null || back.getWidth() != width || back.getHeight() != height) return;
     swap();
+  }
+
+  /** Ends the locked canvas. False when its frame is lost. */
+  private boolean close() {
+    GuestCanvas canvas = locked;
+    locked = null;
+    lockedBy = null;
+    try {
+      canvas.close();
+      return true;
+    } catch (Gpu.Failed e) {
+      // Only the app can draw it again: this frame is dropped, and the next one is drawn in software.
+      Gpu.failed(e);
+      return false;
+    }
   }
 
   private void swap() {
@@ -306,6 +319,7 @@ final class GuestSurface {
       height = h;
       activeFormat = format;
       valid = true;
+      surface.data = this; // the app may have released the last one
     }
     // Never hold the pixel lock during callbacks. These can block until a native worker has drawn.
     try {
@@ -336,27 +350,35 @@ final class GuestSurface {
   }
 
   /** A Surface constructed from a texture owns its producer, even when the framework
-   * allocated its Java peer separately. A native toSurface wrapper only borrows it. */
+   * allocated its Java peer separately. */
   void producer(Obj peer, Obj texture, Runnable unregister) {
     this.texture = texture;
     this.unregister = unregister;
-    if (peer instanceof Wrapper wrapper) wrapper.borrowed = false; // readFromParcel replaced the borrowed producer
+    owner = peer;
     peer.data = this;
   }
 
   Obj texture() { return texture; }
 
-  private static final class Wrapper extends Obj {
-    boolean borrowed = true;
-    Wrapper(GuestSurface owner) { super(SURFACE); data = owner; }
+  /** Another Surface of the same producer: for ANativeWindow_toSurface, and for a consumer that keeps the producer
+   * when the app's own Surface lets go of it. */
+  Obj wrapper() {
+    Obj peer = vm.allocate(SURFACE);
+    peer.data = this;
+    return peer;
   }
 
-  Obj wrapper() { return new Wrapper(this); }
+  /** Written to a parcel: the Surfaces read from it outlive this one. */
+  synchronized void share() { shared = true; }
 
   void release(Obj peer) {
-    if (peer instanceof Wrapper wrapper && wrapper.borrowed) { peer.data = null; return; }
     Runnable remove;
     synchronized (this) {
+      if (shared || peer != owner) {
+        peer.data = null;
+        if (locked != null && lockedBy == peer) close(); // it cannot unlock any more, and the others share the lock
+        return;
+      }
       released = true;
       release();
       remove = unregister;
@@ -374,10 +396,10 @@ final class GuestSurface {
         if (!callbacks.contains(a[0])) callbacks.add(a[0]);
       }
       case "removeCallback(Landroid/view/SurfaceHolder$Callback;)V" -> callbacks.remove(a[0]);
-      case "lockCanvas()Landroid/graphics/Canvas;" -> { return lock(null, false); }
+      case "lockCanvas()Landroid/graphics/Canvas;" -> { return lock(self, null, false); }
       case "lockCanvas(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", "lockHardwareCanvas()Landroid/graphics/Canvas;",
           "lockHardwareWideColorGamutCanvas()Landroid/graphics/Canvas;" -> {
-        Object canvas = lock(a.length == 0 ? null : (Obj) a[0], a.length == 0);
+        Object canvas = lock(self, a.length == 0 ? null : (Obj) a[0], a.length == 0);
         if (canvas == null && self != holder) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
         return canvas;
       }

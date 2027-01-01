@@ -14,6 +14,7 @@ final class LegacyCamera {
   private CameraParameters parameters;
   private int orientation;
   private Obj target;
+  private GuestSurface producer; // the target's. The app may let go of its Surface meanwhile
   private boolean owned;
   volatile boolean previewing;
   private final ArrayDeque<byte[]> buffers = new ArrayDeque<>();
@@ -112,6 +113,7 @@ final class LegacyCamera {
   private void target(Obj surface, boolean own) {
     if (owned && target != null) vm.call(target, "release", "()V");
     target = surface;
+    producer = surface != null && surface.data instanceof GuestSurface s ? s : null;
     owned = own;
   }
 
@@ -158,7 +160,8 @@ final class LegacyCamera {
     if (!previewing) return Frame.IDLE;
     CameraParameters.Size size = parameters.size("preview-size");
     int w = size.width(), h = size.height();
-    if (target != null && target.data instanceof GuestSurface surface && surface.valid()) {
+    GuestSurface surface = producer;
+    if (surface != null && surface.valid()) {
       int display = Math.floorMod(turn + (front ? -orientation : orientation), 360);
       Bitmaps.Pixels pixels = source.render(w, h, display, front, frame);
       surface.cameraFrame = true;

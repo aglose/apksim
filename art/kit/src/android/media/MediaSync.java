@@ -78,7 +78,7 @@ public final class MediaSync {
 
   public void setSurface(Surface surface) {
     synchronized (lock) {
-      outputSurface = surface;
+      outputSurface = ImageWriter.producer(surface);
     }
   }
 

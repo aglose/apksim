@@ -6,7 +6,7 @@ import dev.apksim.art.Vm.Obj;
 final class SurfaceRenderer implements Hosts.Peer {
   static final String REQUEST = "Landroid/graphics/HardwareRenderer$FrameRenderRequest;";
   private final Vm vm;
-  private Obj target;
+  private GuestSurface target;
   private RenderNodes.Node root;
   private boolean stopped, opaque = true;
 
@@ -18,9 +18,10 @@ final class SurfaceRenderer implements Hosts.Peer {
   }
 
   void setSurface(Obj surface) {
-    if (surface != null && (!(surface.data instanceof GuestSurface s) || !s.valid() || s.readerFormat == 35 || s.readerFormat == 256))
+    GuestSurface s = surface != null && surface.data instanceof GuestSurface to ? to : null;
+    if (surface != null && (s == null || !s.valid() || s.readerFormat == 35 || s.readerFormat == 256))
       throw new Vm.Thrown(new IllegalArgumentException("Surface is not drawable"));
-    target = surface;
+    target = s; // the app's Surface may let go of it meanwhile
   }
   void setContentRoot(Obj node) { root = node == null ? null : (RenderNodes.Node) node.data; }
   void clearContent() { root = null; }
@@ -52,7 +53,7 @@ final class SurfaceRenderer implements Hosts.Peer {
 
     int syncAndDraw() {
       if (stopped || !isDrawingEnabled(vm)) return 4; // SYNC_CONTEXT_IS_STOPPED
-      if (target == null || !(target.data instanceof GuestSurface surface) || !surface.render(root))
+      if (target == null || !target.render(root))
         return 2; // SYNC_LOST_SURFACE_REWARD_IF_FOUND
       if (callback != null) {
         Object action = callback;

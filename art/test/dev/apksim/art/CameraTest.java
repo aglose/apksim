@@ -118,6 +118,14 @@ public final class CameraTest {
     }
   }
 
+  /** Releases the app's own Surface, whose producer goes on in the one read from the parcel. */
+  private static void returned(Vm vm, Obj surface) {
+    Object parcel = vm.callStatic(Parcels.TYPE, "obtain", "()" + Parcels.TYPE);
+    vm.call(surface, "writeToParcel", "(" + Parcels.TYPE + "I)V", parcel, 1); // PARCELABLE_WRITE_RETURN_VALUE
+    vm.call(parcel, "recycle", "()V");
+    check((int) vm.call(surface, "isValid", "()Z") == 0, "the returned Surface is released");
+  }
+
   private static void testLegacyControls() throws Exception {
     var manifest = Apk.read(Path.of("testapks/legacy-camera-fixture/legacy-camera-fixture.apk")).manifest();
     Vm vm = new Vm(List.of(), manifest.packageName());
@@ -153,6 +161,7 @@ public final class CameraTest {
       GuestSurface display = new GuestSurface(vm);
       display.follow(32, 24);
       vm.call(legacy, "setPreviewDisplay", "(" + GuestSurface.HOLDER + ")V", display.holder);
+      returned(vm, display.surface); // the preview goes on
       List<Integer> errors = new ArrayList<>();
       List<byte[]> frames = new ArrayList<>();
       Obj listener = new Obj("Landroid/hardware/Camera$PreviewCallback;");
@@ -380,6 +389,15 @@ public final class CameraTest {
         ByteBuffer yOff = (ByteBuffer) vm.bridge.toHost(vm.call(offPlanes[0], "getBuffer", "()Ljava/nio/ByteBuffer;"), ByteBuffer.class);
         check((yOff.get(0) & 0xff) <= 20, "black luma when off");
         vm.call(offImg, "close", "()V");
+
+        // The running session draws on into a Surface that the app returned through a Parcel.
+        returned(vm, yuvSurface);
+        for (Obj late; (late = (Obj) vm.call(yuvReader, "acquireNextImage", "()" + IMAGE)) != null;) vm.call(late, "close", "()V");
+        Thread.sleep(300);
+        Obj after = (Obj) vm.call(yuvReader, "acquireLatestImage", "()" + IMAGE);
+        check(after != null, "no frame after the app's Surface let go");
+        vm.call(after, "close", "()V");
+        returned(vm, jpegSurface); // and a request made later can still name one
 
         // Switch back to pattern and issue a single JPEG capture with EXIF orientation 90.
         check(Camera.of(vm).command("pattern").equals("camera: test pattern"), "pattern command");

@@ -39,7 +39,7 @@ public class ImageWriter implements AutoCloseable {
     if (format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888) throw new UnsupportedOperationException("ImageWriter format " + format);
     long size = size(surface);
     if (size == 0) throw new IllegalArgumentException("Surface is not valid");
-    this.surface = surface;
+    this.surface = producer(surface);
     this.max = max;
     this.format = format;
     this.space = space;
@@ -51,6 +51,8 @@ public class ImageWriter implements AutoCloseable {
   public static ImageWriter newInstance(Surface surface, int max, int format) { return new ImageWriter(surface, max, format, 0, 48); }
 
   private static native long size(Surface surface);
+  /** A Surface of the same producer for whoever draws into the app's: the app may release its own, or return it through a Parcel, meanwhile. */
+  static native Surface producer(Surface surface);
   private static native void post(Surface surface, byte[] rgba, int width, int height);
 
   private void live() { if (closed) throw new IllegalStateException("ImageWriter is already closed"); }

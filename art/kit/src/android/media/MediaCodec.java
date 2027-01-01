@@ -204,7 +204,7 @@ public final class MediaCodec {
       throw new IllegalStateException();
     Surface next = Objects.requireNonNull(surface);
     if (!next.isValid()) throw new IllegalArgumentException("Invalid output surface");
-    this.surface = next;
+    this.surface = ImageWriter.producer(next);
     this.detachedSurface = false;
   }
 
@@ -351,7 +351,7 @@ public final class MediaCodec {
       inputFormat = copyFormat(format);
       inputBufSize = Math.max(65536, Math.min(2 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144)));
       outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_RAW, width, height);
-      this.surface = surface;
+      this.surface = ImageWriter.producer(surface);
       state = CONFIGURED;
       return;
     }
@@ -377,7 +377,7 @@ public final class MediaCodec {
       outputFormat.setInteger(MediaFormat.KEY_STRIDE, w);
       outputFormat.setInteger(MediaFormat.KEY_SLICE_HEIGHT, h);
     }
-    this.surface = surface;
+    this.surface = ImageWriter.producer(surface);
     state = CONFIGURED;
   }
 

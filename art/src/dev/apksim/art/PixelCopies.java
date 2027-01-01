@@ -97,7 +97,7 @@ final class PixelCopies implements Hosts.Peer {
     int[] size = size(vm, from);
     if (size[0] <= 0 || size[1] <= 0) {
       if (from.data instanceof PhoneWindow) throw new Vm.Thrown(new IllegalArgumentException("Window doesn't have a backing surface!"));
-      if (from.data instanceof Surfaces.Surface || from.data instanceof GuestSurface) throw new Vm.Thrown(new IllegalArgumentException("Surface isn't valid, source.isValid() == false"));
+      if (from.data instanceof Surfaces.Surface || from.data instanceof GuestSurface || from.type.equals(GuestSurface.SURFACE)) throw new Vm.Thrown(new IllegalArgumentException("Surface isn't valid, source.isValid() == false"));
       throw new UnsupportedOperationException(TYPE + ".request of " + from.type);
     }
     int l = rect == null ? 0 : rect[0], t = rect == null ? 0 : rect[1], w = rect == null ? size[0] : rect[2] - l, h = rect == null ? size[1] : rect[3] - t;

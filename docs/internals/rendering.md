@@ -145,6 +145,21 @@ A resize retires a locked canvas's buffer. Unlock discards that frame and the ne
 Unlock after the app released the Surface throws IllegalStateException. A local Parcel holds the
 SurfaceTexture in its object table so each read can make an independent producer. A returned Surface
 can be released on write. Reading into an existing Surface unregisters its previous producer.
+Any other Surface (an ImageReader's, a SurfaceView's, a codec's input) has no texture to make a producer of: its copies
+share the `GuestSurface`, and `release` on any of them, or on the written one from then on, only lets go of it
+(issue #1768: it ended the producer for all). A Surface that has let go has no producer: `lockCanvas`,
+`unlockCanvasAndPost`, `setFrameRate` and `clearFrameRate` throw IllegalStateException. One whose own release ended the
+producer refuses a canvas too, but its `setFrameRate` still does nothing.
+- *A view's*: a SurfaceView whose Surface the app returned through a Parcel gets it back when the surface's size or format
+  next changes or the surface is made again, not with the next frame.
+- *A canvas*: the lock is the `GuestSurface`'s, so a Surface that lets go while it holds a canvas drops that frame and
+  the lock, and the others can draw. Not compared with a device, where the queue may stay connected.
+- *What draws into one*: `ImageWriter`, `HardwareRenderer`, `MediaCodec`, `MediaPlayer`, `MediaSync`, `MediaRecorder`'s
+  input, both camera APIs, EGL and `ANativeWindow` keep the producer they were given, so they go on when the app's own Surface lets go.
+  Not done: a release that ends the producer (a SurfaceTexture's Surface, or one that no parcel has carried) still stops what draws into it; on a device that goes on (issue 1786).
+  New code that keeps a Surface does the same (`ImageWriter.producer` in the kit, else the `GuestSurface`), and does not
+  read the `data` of the app's Surface again later: that is null by then.
+- *Checks*: `SurfaceMovieTest` (the view, the lock, the writer, the renderer, the players, `PixelCopy`) and `CameraTest`.
 This does not transfer a buffer queue to another process. `SurfaceProducerTest` covers these lifetimes.
 An opaque TextureView reads the raw RGB channels even when the producer wrote zero alpha.
 
