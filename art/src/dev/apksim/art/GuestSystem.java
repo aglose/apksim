@@ -32,6 +32,7 @@ final class GuestSystem {
   private final Set<Object> hooks = Collections.newSetFromMap(new IdentityHashMap<>());
   volatile PrintStream out = stream(System.out), err = stream(System.err);
   volatile Object urls; // the app's URLStreamHandlerFactory
+  volatile Object cookies; // the app's default CookieHandler
   volatile InputStream in = InputStream.nullInputStream();
 
   /** Ends the app's process. Tests replace it. */

@@ -14,13 +14,12 @@ import javax.net.ssl.*;
 /**
  * In-process HTTP/1.1 & HTTPS URLConnection backed by GuestSocket, honoring --network-host,
  * --network-trust, recording, inspector rules (mock, latency, forward/rebase, JSON patch),
- * and offline gating. Headers, cookies and redirects are as in the JDK's own connection, which an app has
- * when nothing listens. Traffic shaping is the caller's: GuestNet's for a URL connection, GuestSocket's
+ * and offline gating. Headers, cookies and redirects are as in JdkHttp's connection, which an app has
+ * when nothing listens: GuestRequest's. Traffic shaping is the caller's: GuestNet's for a URL connection, GuestSocket's
  * for a socket and HarReplay's for a request it fetches.
  */
 final class GuestHttp {
   private static final int DEFAULT_TIMEOUT = 30_000;
-  private static final int MAX_REQUESTS = 20; // redirects included
   private static final int MAX_TEE_BYTES = 8 * 1024 * 1024;
 
   /** Marker for connections already recorded by GuestHttp / GuestNetwork. */
@@ -98,7 +97,7 @@ final class GuestHttp {
     List<Header> currentHeaders = reqHeaders == null ? List.of() : reqHeaders;
     long t0 = System.nanoTime();
     HostnameVerifier defaultVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
-    for (int hop = 0; hop < MAX_REQUESTS; hop++) {
+    for (;;) {
       URL u = new URL(currentUrl);
       boolean secure = "https".equalsIgnoreCase(u.getProtocol());
       if (!secure && !"http".equalsIgnoreCase(u.getProtocol())) throw new IOException("unsupported protocol: " + u.getProtocol());
@@ -144,8 +143,9 @@ final class GuestHttp {
         OutputStream out = wire.getOutputStream();
         String path = u.getFile();
         if (path == null || path.isEmpty()) path = "/";
-        StringBuilder head = new StringBuilder(currentMethod).append(' ').append(path).append(" HTTP/1.1\r\nHost: ").append(host);
-        if (port != u.getDefaultPort()) head.append(':').append(port);
+        StringBuilder head = new StringBuilder(currentMethod).append(' ').append(path).append(" HTTP/1.1\r\nHost: ");
+        String named = headerValue(currentHeaders, "Host"); // the app's own
+        head.append(named != null ? named : port != u.getDefaultPort() ? host + ":" + port : host);
         head.append("\r\nConnection: close\r\n");
         boolean hasUa = false, hasBody = currentBody != null && currentBody.length > 0;
         for (Header h : currentHeaders) {
@@ -187,35 +187,14 @@ final class GuestHttp {
           }
         } while (status >= 100 && status < 200);
 
-        // Same-protocol redirects only (never HTTP <-> HTTPS), as Android's and the JDK's. The JDK hands a 308 to the app.
-        if (followRedirects && (status >= 300 && status <= 303 || status == 307)) {
-          String loc = headerValue(respHeaders, "Location");
-          if (loc != null && !loc.isEmpty()) {
-            URL next = new URL(u, loc);
-            if (u.getProtocol().equalsIgnoreCase(next.getProtocol())) {
-              wire.close();
-              if (request != null) request.answer(respHeaders);
-              if (status < 307 && "POST".equalsIgnoreCase(currentMethod)) {
-                // The JDK starts the new request without the app's headers, which were about the body among others.
-                currentMethod = "GET";
-                currentBody = null;
-                currentHeaders = List.of();
-              }
-              if (!u.getHost().equalsIgnoreCase(next.getHost())
-                  || port != (next.getPort() > 0 ? next.getPort() : next.getDefaultPort())) {
-                List<Header> safe = new ArrayList<>();
-                for (Header h : currentHeaders) {
-                  String k = h.name().toLowerCase(Locale.ROOT);
-                  if (!k.equals("authorization") && !k.equals("cookie")) safe.add(h);
-                }
-                currentHeaders = safe;
-                if (request != null) request.forget();
-              }
-              if (request != null) currentHeaders = request.next(next, currentHeaders);
-              currentUrl = next.toExternalForm();
-              continue;
-            }
-          }
+        List<Header> next = followRedirects && request != null ? request.redirect(status, respHeaders) : null;
+        if (next != null) {
+          wire.close();
+          currentUrl = request.url.toExternalForm();
+          currentMethod = request.method;
+          currentHeaders = next;
+          currentBody = null;
+          continue;
         }
 
         String te = headerValue(respHeaders, "Transfer-Encoding");
@@ -241,7 +220,6 @@ final class GuestHttp {
         if (!handedOff) try { raw.close(); } catch (IOException ignored) {}
       }
     }
-    throw new IOException("too many redirects");
   }
 
   /** Apply inspector rules and/or execute live, returning a Reply and recording in GuestNetwork. */
@@ -616,7 +594,7 @@ final class GuestHttp {
   private static final class Exchange {
     final Vm vm;
     final URL url;
-    final GuestRequest request = new GuestRequest();
+    final GuestRequest request;
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     boolean output; // the app asked for OUT
     List<Header> reqHeaders = List.of();
@@ -627,12 +605,14 @@ final class GuestHttp {
     TeeStream tee;
     Certificate[] certs;
     String cipherSuite;
+    private volatile IOException failure; // no request is sent again, as on a phone
     volatile boolean closed;
 
-    Exchange(Vm vm, URL url) { this.vm = vm; this.url = url; }
+    Exchange(Vm vm, URL url) { this.vm = vm; this.url = url; request = new GuestRequest(vm, url); }
 
     void check() throws IOException {
       if (closed) throw new IOException("disconnected");
+      if (failure != null) throw failure;
       if (!Connectivity.online(vm)) throw new UnknownHostException("Unable to resolve host \"" + url.getHost() + "\"");
     }
 
@@ -647,18 +627,23 @@ final class GuestHttp {
     synchronized void answer(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) throws IOException {
       check();
       if (status >= 0) return;
+      try { ask(c, sf, hv); } catch (IOException e) { throw failure = e; }
+      request.tooMany();
+    }
+
+    private void ask(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) throws IOException {
       c.connect();
       String method = c.getRequestMethod();
       String urlStr = url.toExternalForm();
       byte[] reqBody = output ? out.toByteArray() : null;
-      boolean follow = c.getInstanceFollowRedirects() && HttpURLConnection.getFollowRedirects();
+      boolean follow = c.getInstanceFollowRedirects();
       GuestInspector.Rule rule = vm.net.inspector.match(method, urlStr);
-      reqHeaders = request.first(c, reqHeaders, reqBody);
+      List<Header> sent = request.first(c, reqHeaders, reqBody);
       // Buffer only when an inspector rule answers or patches the body; stream everything else live.
       if (rule != null && (rule.answers() || rule.patching)) {
         Certificate[][] certHolder = new Certificate[1][];
         String[] cipherHolder = new String[1];
-        Reply reply = dispatchLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
+        Reply reply = dispatchLive(vm, method, urlStr, sent, reqBody, sf, hv,
             c.getConnectTimeout(), c.getReadTimeout(), follow, certHolder, cipherHolder, request);
         status = reply.status();
         reason = reply.reason();
@@ -675,7 +660,7 @@ final class GuestHttp {
         try { Thread.sleep(rule.latencyMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new InterruptedIOException(); }
         addedMs = rule.latencyMs;
       }
-      Opened opened = openLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
+      Opened opened = openLive(vm, method, urlStr, sent, reqBody, sf, hv,
           c.getConnectTimeout(), c.getReadTimeout(), follow, request);
       status = opened.status;
       reason = opened.reason;
@@ -685,7 +670,7 @@ final class GuestHttp {
       if (opened.noBody) {
         try { opened.wire.close(); } catch (IOException ignored) {}
         HarFile.Entry e = makeEntry(wallStart, (System.nanoTime() - opened.t0) / 1_000_000L, method, urlStr,
-            reqHeaders, reqBody, status, reason, respHeaders, new byte[0], false);
+            sent, reqBody, status, reason, respHeaders, new byte[0], false);
         vm.net.record(e, certs, rule != null ? rule.id : 0, addedMs, false, null);
         in = new ByteArrayInputStream(new byte[0]);
       } else {
@@ -694,7 +679,7 @@ final class GuestHttp {
             : opened.contentLength >= 0 ? new LimitedInputStream(opened.bin, opened.contentLength)
             : opened.bin;
         tee = new TeeStream(bodyStream, opened.wire, vm, wallStart, opened.t0,
-            rule != null ? rule.id : 0, addedMs, false, method, urlStr, reqHeaders, reqBody,
+            rule != null ? rule.id : 0, addedMs, false, method, urlStr, sent, reqBody,
             status, reason, respHeaders, opened.gzip, certs);
         in = tee;
       }
@@ -732,18 +717,17 @@ final class GuestHttp {
     Map<String, List<String>> headers(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) {
       try {
         answer(c, sf, hv);
-        Map<String, List<String>> all = new LinkedHashMap<>();
-        all.put(null, List.of("HTTP/1.1 " + status + " " + reason));
-        for (Header h : respHeaders) all.computeIfAbsent(h.name(), k -> new ArrayList<>()).add(h.value());
-        all.replaceAll((k, v) -> List.copyOf(v));
-        return Collections.unmodifiableMap(all);
-      } catch (IOException e) { return Map.of(); }
+        return GuestRequest.multimap(respHeaders, "HTTP/1.1 " + status + " " + reason);
+      } catch (IOException e) { return Collections.emptyMap(); }
     }
   }
 
   private static final class Plain extends HttpURLConnection implements Observed {
     private final Exchange x;
     Plain(Exchange x) { super(x.url); this.x = x; }
+    // A null value is ignored, as on a phone.
+    @Override public void setRequestProperty(String name, String value) { if (value != null) super.setRequestProperty(name, value); }
+    @Override public void addRequestProperty(String name, String value) { if (value != null) super.addRequestProperty(name, value); }
     @Override public void connect() throws IOException {
       x.check();
       if (!connected) { x.captureHeaders(this); connected = true; }
@@ -775,6 +759,9 @@ final class GuestHttp {
     private SSLSocketFactory customFactory;
     private HostnameVerifier customVerifier;
     Secure(Exchange x) { super(x.url); this.x = x; }
+    // A null value is ignored, as on a phone.
+    @Override public void setRequestProperty(String name, String value) { if (value != null) super.setRequestProperty(name, value); }
+    @Override public void addRequestProperty(String name, String value) { if (value != null) super.addRequestProperty(name, value); }
     @Override public void setSSLSocketFactory(SSLSocketFactory sf) { super.setSSLSocketFactory(sf); customFactory = sf; }
     @Override public void setHostnameVerifier(HostnameVerifier v) { super.setHostnameVerifier(v); customVerifier = v; }
     @Override public void connect() throws IOException {

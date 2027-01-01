@@ -80,44 +80,81 @@ still use their control connection. `TrafficProfileTest` uses an injected delay 
 HAR and a replay socket. It sends no external traffic. It checks pacing, connect timeouts, a
 radio round trip and stable capability snapshots, and the no-network launch ceiling.
 
-## Standalone ART connections that apksim sends itself
+## Standalone ART URL connections
 
-With recording, the inspector, `--network-host` or `--network-trust` on, `GuestNet` opens `GuestHttp`'s
-connection in place of the JDK's. What the app then sends must be what it sends without them, so its headers, cookies
-and redirects are the JDK's (issue 1748; read in JDK 24's `sun.net.www.protocol.http.HttpURLConnection`,
-and run on JDK 17, 21 and 24):
+An app's `HttpURLConnection` is `JdkHttp`'s with nothing listening, `GuestHttp`'s with recording, the inspector,
+`--network-host` or `--network-trust` on, and `HarReplay`'s in a replay. What the app sends, and what it gets, must
+not depend on which (issue 1748), and is a phone's (issue 1789): read in `external/okhttp` of android-17.0.0_r1 (the
+same in android-16.0.0_r1), `HttpURLConnectionImpl`, `HttpEngine.networkRequest` and `HttpEngine.followUpRequest`.
+`GuestRequest` decides it for all three:
 
-- `GuestRequest` adds what the JDK's adds where the app set none: `Content-Type: application/x-www-form-urlencoded`
-  when the app asked for the output stream (but not for a PUT), `Accept: */*` (JDK 17's longer one before JDK 19; 18, out of support, spells it a little differently and is not matched), `If-Modified-Since`, and `Cache-Control`
-  and `Pragma` for `setUseCaches(false)`. Without the first, a sign-in form that left its type to the connection was no
-  form to the server as soon as something recorded. `HarReplay` does the same, so a match that includes headers, and a
-  fetched miss, have them. Either `Accept` is left out of a match, so recordings without it, or from another JDK, still match.
-- `GuestRequest` asks the `CookieHandler` there was when the connection was opened, for the first request and
-  for each redirect, and tells it of every answer: also of a redirect's, a rule's and, in `HarReplay`, a replayed one.
-  The kept cookies go before the app's own `Cookie` header, which stays behind on a redirect to another host or port.
-  The recorded request has the cookies that were sent, redacted by default.
-- A POST answered with 300 to 303 becomes a GET without the body and without any of the app's headers. Android's own
-  client would keep those that are not about the body, but the JDK's connection, which an app has here when nothing is
-  recorded, does not. Other methods keep theirs, with the body. At most 20 requests in all, where it was 6.
-- A 308 goes to the app, whatever the method, as it does with nothing recorded and on the default engine, which
-  has the JDK's connection too. Android's own client (`HttpEngine.followUpRequest` in its OkHttp) follows a 307 and a 308
-  for GET and HEAD only. The JDK follows a 307 for every method, with the body, and never a 308. Neither engine has Android's rule.
-- `Content-Length` is always the body's, and there is none when the app never asked for the output stream. An app's own is
-  ignored as by the JDK: after a redirect it announced a body that never came.
+- **Redirects.** 300 to 303: a POST, PUT, DELETE or OPTIONS becomes a GET without the body, `Content-Type`,
+  `Content-Length` and `Transfer-Encoding`. The app's other headers stay, its own `Cookie` too. `Authorization` stays
+  unless the host or port is another. A 307 or 308 is followed for GET and HEAD only, and the app gets that of another
+  method. So does it one to another protocol (HTTP to HTTPS too), or one that is no URL. After 20 redirects,
+  "Too many follow-up requests: 21" is thrown once, and then the app gets that last redirect's answer. A streamed body
+  does not matter, as no redirect is sent one.
+- **Cookies.** The app's `CookieHandler`, the one there was when the connection was opened, is asked for each request,
+  redirects included, and told of every answer: also of a redirect's, a rule's and a replayed one. The kept cookies
+  are a `Cookie` header of their own after the app's. The recorded request has the cookies that were sent, redacted by
+  default. The handler gets the headers in a map that finds a name in any case, as `getHeaderFields` gives the app.
+- **Restricted headers.** `Origin`, `Access-Control-Request-*`, `Via` and so on are sent, and the app's own `Host`,
+  after a redirect too. `art/jvm.options` has `sun.net.http.allowRestrictedHeaders` for `JdkHttp`: the JDK reads it
+  once, when its class loads.
+- **Null values.** `setRequestProperty` and `addRequestProperty` ignore one. `GuestHttp` used to send the word `null`.
+- **A request that failed stays failed.** What the app asks the connection next throws the same, or is null, and nothing
+  is sent again. `GuestHttp` used to send a POST once more for each question. In `JdkHttp` this goes for a failed
+  `connect()` and `getOutputStream()` too (the JDK would try again), but not for the `ProtocolException` of an output
+  stream that there is not, or no longer.
+- **Disconnected before the answer.** In `JdkHttp` the request fails, and no other is sent. The JDK's connection forgets a
+  `disconnect()` that comes while it connects, and connects once more after one, so `JdkHttp` looks for one itself
+  before it connects, after that and after the answer.
+- **Headers the connection adds.** These are still the JDK's: `Content-Type: application/x-www-form-urlencoded` when
+  the app asked for the output stream (but not for a PUT), `Accept: */*` (JDK 17's longer one before JDK 19; 18, out
+  of support, spells it a little differently and is not matched), `If-Modified-Since`, and `Cache-Control` and
+  `Pragma` for `setUseCaches(false)`. Either `Accept` is left out of a match, so recordings without it, or from
+  another JDK, still match.
+- `Content-Length` is always the body's, and there is none when the app never asked for the output stream. An app's
+  own, or a `Transfer-Encoding`, is ignored: it announced a body that never came.
 
-`GuestNetworkParityTest.checkCookiesAndRedirects` runs the same requests against a local server with nothing on, while
-recording, inspected and with a rule, and compares what the server was sent and what the cookie store kept.
-A recording made before issue 1748 was fixed lacks the form `Content-Type` and the cache headers, so a replay that matches on headers needs it made again.
-Not done, each a difference from the run with nothing on (issue 1788; what the JDK's own connection does unlike a phone's is issue 1789):
-- `getURL()` after a redirect is still the first address, where the JDK's is the last.
-- `Set-Cookie` lines marked `HttpOnly` stay readable, as on a phone, where the JDK hides them from an app with a cookie handler.
-- On JDK 17 the JDK's connection tells the app's `CookieHandler` of an answer's cookies last to first, so of two values for one name the first stays. Here the last does, as on a phone and since JDK 18.
-- The app's `java.net.Authenticator` and `java.net.ResponseCache` are not asked.
-- A body in a streaming mode is sent whole with its length. A redirect is followed, where the JDK's `getResponseCode` is the 30x and its `getInputStream` throws.
-- `Origin` and the JDK's other restricted headers are sent, as on a phone, where the JDK drops them.
-- After a POST's redirect the JDK's `User-Agent` is `Java/24`, as its own headers go with the app's. Here it is the phone's.
-- A recording has one entry for a chain of redirects, with the first address and the last answer, so a cookie that a 302 set is
-  not in it. A replay hands a recorded 30x, and the inspector a rule's 30x, to the app.
+`JdkHttp` has the JDK's own connection send each request, a new one for each redirect, so keep-alive, proxies, TLS
+with the app's factory and verifier, timeouts and streamed bodies are still the JDK's. Sending everything
+through `GuestHttp` was the other way. It has none of keep-alive, proxies and streamed uploads, and it
+gives up after 30 s where a phone waits. `CookieHandler.getDefault` and `setDefault` keep the app's handler in its VM
+(`GuestNet.install`). The JDK's connection would ask a default of the JVM's itself, and then it takes the `HttpOnly`
+cookies out of every `Set-Cookie` that it shows the app.
+
+Measured on Linux x86_64 with JDK 24 against a server in the same process, warmed up, per request: a small GET
+70-90 us before and 50-91 us after, a small POST 71-103 and 59-101, a GET with one redirect 500-620 and 91-168. The
+JDK closes a socket that answered with a redirect, and `JdkHttp` reads the answer and keeps it: 1000 redirects opened
+1000 sockets before, and none after. Uploads and a download of 300 MB run in a 100 MB heap.
+
+`GuestNetworkParityTest.checkAsOnAPhone` has Android's rules, with nothing on, while recording, inspected and with a
+rule. `checkCookiesAndRedirects` runs more requests in the same four ways, and compares what the server was sent and
+what the cookie store kept. A recording made before issue 1748 was fixed lacks the form `Content-Type` and the cache
+headers, so a replay that matches on headers needs it made again.
+
+Not done, unlike a phone:
+- On JDK 24 with nothing listening, an app's own `Host` header is replaced by the address's, whatever the JDK's options
+  say (issue 1820). Run on 24.0.2. Each of 17 to 23 sends it, and so does 25.0.5.
+- Whether or not anything listens, a phone sends `Accept-Encoding: gzip` and unpacks the answer, sends no `Accept` and
+  no cache headers of its own, gives a PUT a form's `Content-Type` too, takes `PATCH`, and sends a POST when
+  `setDoOutput(true)` was called and the stream was never asked for.
+- The default engine has the JDK's connection as it is, and so all of issue 1789 (issue 1819).
+
+Not done, a difference between the run with nothing on and the others (issue 1788):
+- `getURL()` after a redirect is still the first address in `GuestHttp`, where it is the last in `JdkHttp` and on a
+  phone.
+- The app's `java.net.Authenticator` and `java.net.ResponseCache` are asked only by the JDK, so only in `JdkHttp`. The
+  JDK answers a 401 with the `Authenticator`'s password by itself, and the app's `CookieHandler` does not hear of the
+  cookies that came with that 401.
+- `GuestHttp` sends a body in a streaming mode whole, with its length. Its `connect()` and `getOutputStream()` connect
+  to nothing, so a server that cannot be reached shows at the app's next question.
+- `GuestHttp` does not look for a `disconnect()` from another thread during a request: that goes on, and the app gets the
+  answer.
+- `getRequestProperty` throws once `GuestHttp`'s or `HarReplay`'s connection is connected.
+- A recording has one entry for a chain of redirects, with the first address and the last answer, so a cookie that a
+  302 set is not in it. A replay hands a recorded 30x, and the inspector a rule's 30x, to the app.
 
 ## Standalone ART replay
 

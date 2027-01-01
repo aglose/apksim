@@ -489,6 +489,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   over HTTP/1.1, without a cache or two-way streams. A `PdfDocument` is written with each page as a picture. `PdfRenderer` shows
   pages through PDFKit on macOS and Windows.Data.Pdf on 64-bit Windows with a JDK 22+ build and runtime.
   Neither backend exposes the page's text, links or form fields as data. See [Windows](windows.md) for rendering limits.
+- `HttpURLConnection` sends headers, follows redirects and keeps cookies as on a phone, recorded or not: a redirected POST
+  becomes a GET with the app's other headers, a 307 or 308 is followed for GET and HEAD. On JDK 24, an app's own `Host`
+  header is sent only while recorded or inspected.
 - `--network record FILE.har`, `--network replay FILE.har`, `--network-inspect`, `--network-host` and
   `--network-trust` work across `HttpURLConnection`, OkHttp, raw sockets, native sockets and `--webview on`.
   Replay supports `--network-match`, `--network-loose`, `--network-redact`, `--network-ignore-header`,

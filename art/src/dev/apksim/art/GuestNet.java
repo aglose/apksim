@@ -93,11 +93,8 @@ final class GuestNet {
       if (vm.replay != null) return vm.replay.open(vm, u);
       if (!vm.network) return new Offline(u);
       if (proxy == null && vm.net.interceptHttp(u.getHost())) return GuestHttp.open(vm, u);
-      URL plain = new URL(u.toExternalForm());
-      URLConnection c = proxy == null ? plain.openConnection() : plain.openConnection(proxy);
-      if (!Connectivity.track(vm, c)) return new Offline(u);
-      c.setRequestProperty("User-Agent", vm.system.property("http.agent"));
-      return c;
+      URLConnection c = JdkHttp.open(vm, u, proxy);
+      return Connectivity.track(vm, c) ? c : new Offline(u);
     }
   }
 
@@ -287,6 +284,10 @@ final class GuestNet {
       vm.system.urls = a[0];
       return null;
     });
+    // The JDK's connections see none: with one, they hide the HttpOnly cookies from the app. GuestRequest asks the app's.
+    String cookies = "Ljava/net/CookieHandler;";
+    t.on(cookies, "getDefault()" + cookies, (vm, self, a) -> vm.system.cookies);
+    t.on(cookies, "setDefault(" + cookies + ")V", (vm, self, a) -> { vm.system.cookies = a[0]; return null; });
     t.on("Ljava/net/HttpURLConnection;", "setFollowRedirects(Z)V", (vm, self, a) -> { HttpURLConnection.setFollowRedirects((int) a[0] != 0); return null; });
 
     t.on(ADDRESS, "getByName(" + STRING + ")" + ADDRESS, (vm, self, a) -> addresses(vm, (String) a[0])[0]);
