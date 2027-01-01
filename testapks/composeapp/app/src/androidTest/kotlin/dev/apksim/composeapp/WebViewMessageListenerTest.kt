@@ -39,15 +39,19 @@ class WebViewMessageListenerTest {
 
   @get:Rule val timeout: Timeout = Timeout.seconds(60)
 
+  /** Whether a text with another base shows files: not yet by WebKitGTK. */
+  private val textsHaveFiles = runCatching { Class.forName("dev.apksim.HostOs", false, WebView::class.java.classLoader).getField("MAC").getBoolean(null) }.getOrDefault(true)
+
   @Before fun create() {
     assumeTrue("no -e webview true", InstrumentationRegistry.getArguments().getString("webview") == "true")
     onMain {
       web = WebView(instrumentation.targetContext)
       web.settings.javaScriptEnabled = true
+      web.settings.domStorageEnabled = true
       web.webViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
           if (request.url.scheme == "file") return null
-          val page = pages[request.url.toString()]
+          val page = pages[request.url.toString().substringBefore('#')]
           return WebResourceResponse("text/html", "utf-8", if (page == null) 404 else 200, "answer", emptyMap(), (page ?: "").byteInputStream())
         }
         override fun onPageFinished(view: WebView, url: String) { finished += url }
@@ -134,6 +138,21 @@ class WebViewMessageListenerTest {
     onMain { replies[0].postMessage("for the good page") }
     waitFor("the reply") { evaluate("said.join()") == "\"for the good page\"" }
     load("$evil/again", "<script>const got = []; for (const n of localStorage.names.split(',')) try { window[n] = (...a) => got.push(a.join()) } catch (e) {}</script>")
+    assertEquals("the name is not for a page without the object", "false", evaluate("localStorage.names.split(',').some(n => n.startsWith('__apksim_'))"))
+    onMain { replies[0].postMessage("secret") }
+    onMain {}
+    assertEquals("\"\"", evaluate("got.filter(g => g.includes('secret')).join()"))
+  }
+
+  /** A page that goes on by itself tells the next one each name. That is the same load, so only the origin keeps the reply from it. */
+  @Test fun aReplyIsNotForWhereThePageGoes() {
+    listen(GOOD)
+    val evil = "https://evil.example/"
+    pages[evil] = "<script>const names = decodeURIComponent(location.hash.slice(1)).split(','), got = []; for (const n of names) window[n] = (...a) => got.push(a.join())</script>"
+    pages["$GOOD/"] = "<script>app.postMessage('hello'); onload = () => setTimeout(() => location.href = '$evil#' + Object.getOwnPropertyNames(window).filter(n => n.startsWith('__apksim_')).join())</script>"
+    onMain { web.loadUrl("$GOOD/") }
+    waitFor("the next page") { replies.size == 1 && finished.any { it.startsWith(evil) } }
+    assertEquals("it has the name", "true", evaluate("names.some(n => n.startsWith('__apksim_') && typeof window[n] === 'function')"))
     onMain { replies[0].postMessage("secret") }
     onMain {}
     assertEquals("\"\"", evaluate("got.filter(g => g.includes('secret')).join()"))
@@ -254,6 +273,32 @@ class WebViewMessageListenerTest {
     evaluate("var said = []; app.onmessage = e => said.push(e.data); 0")
     onMain { replies.last().postMessage("still you") }
     waitFor("the reply") { evaluate("said.includes('still you')") == "true" }
+  }
+
+  /** A text shows the app's files whatever its base (WebViewFilesTest): in a frame such a page is a file's like any other. */
+  @Test fun aFileInATextsFrameIsHeard() {
+    assumeTrue(textsHaveFiles)
+    listen("*")
+    aFileInATextsFrame()
+    assertEquals(listOf("from a file|null|frame"), heard.toList())
+  }
+
+  @Test fun theRuleForFilesIsForOneInATextsFrameToo() {
+    assumeTrue(textsHaveFiles)
+    listen("file://")
+    aFileInATextsFrame()
+    assertEquals(listOf("from a file|null|frame"), heard.toList())
+    assertEquals("\"undefined\"", evaluate("typeof app"))
+  }
+
+  private fun aFileInATextsFrame() {
+    val page = java.io.File(instrumentation.targetContext.filesDir, "speaks.html").apply { writeText("<script>app.postMessage('from a file')</script>") }
+    finished.clear()
+    onMain {
+      web.settings.allowFileAccess = true
+      web.loadDataWithBaseURL("$GOOD/", "<iframe src='file://${page.path}'></iframe>", "text/html", "utf-8", null)
+    }
+    waitFor("the message") { heard.isNotEmpty() }
   }
 
   /** A page of the app's own files is under the rule file://, and the app is told the origin "null". */

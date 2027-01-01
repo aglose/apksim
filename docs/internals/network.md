@@ -525,7 +525,8 @@ looking no name up itself in either case.
 - **Where a page may go:** over HTTP CONNECT (`!Conn.socks`), loopback addresses and this Mac's own are refused (macOS WebKit goes to them without any proxy). A
   name that a lookup finds there is not: the app may use it too. Over Linux SOCKS5 (`Conn.socks`), WebKit routes loopback and `localhost` through the proxy too; under `--no-network`, plain HTTP to loopback is routed through `PageReader` (so `X-Apksim-*` headers are stripped and `postUrl` works) while TLS to loopback is blocked before connecting.
   `*.localhost` is 127.0.0.1 without a lookup, always. With `noNetwork` only that, mapped hosts and a replayed recording are
-  let through, and everything else is refused before any lookup. A recording still being filled (`--network-unmatched
+  let through, and for what is fetched here (`PageFetch`) a loopback address in digits without TLS, as WebKit goes there by itself: a
+  page's icon, and on Linux an `<a download>`. Everything else is refused before any lookup. A recording still being filled (`--network-unmatched
   fetch:`) does not count, as the engine would look its hosts up.
 - **Failures:** WebKit reports every failed CONNECT alike, so `failure(host, port, since)` keeps the reason (unknown host,
   refused, unreachable, timed out, reset, bad certificate, offline, blocked, leaf refused). WebKit tries again at once, two

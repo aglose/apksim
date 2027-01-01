@@ -157,7 +157,7 @@ def webview_files(check):
                             "filesAreForAnAppThatAllowsThem contentIsTheProviders aProvidersVideoPlays "
                             "aLargeFileArrivesWholeAndIsLetGo aTextOfAnyAddressShowsFiles "
                             "aTextWithFilesSaysWhatItSaid aFileInATextsFrameReadsNone aTextOfAnyAddressGoesToFiles "
-                            "aTextThatComesAgainHasNoFiles",
+                            "aTextThatComesAgainHasNoFiles aDrawingInATextKeepsItsFiles",
     }, flags=("--webview", "offline", "-e", "webview", "true"))
     # Offline a page of the web has nothing in it that could ask for a file.
     check("WebView files (pages of the web)", {

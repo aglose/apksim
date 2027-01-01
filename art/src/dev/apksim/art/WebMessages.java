@@ -111,7 +111,7 @@ final class WebMessages {
         .append("});");
     b.append("DP(window,KEY,{value:api,writable:false,configurable:false,enumerable:false});");
     if (!listeners.isEmpty()) {
-      b.append("var origin=location.origin||'null';");
+      b.append("var origin=location.origin||'null';if(origin==='apksim-file://')origin='file://';");  // PageTexts
       for (Listener l : listeners.values()) {
         b.append("if(").append(originCheckJs(l.rules)).append("){")
             .append("(function(nm){var o={onmessage:null,_l:[],")
