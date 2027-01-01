@@ -247,9 +247,21 @@ public final class ApkCache {
     return Files.exists(launched) && launchedEntry.getFileName().toString().endsWith("-" + key(launched));
   }
 
+  /** ApkCache's key for a folder: every APK's own key, in name order, so the entry changes with any of them. */
+  private static String folderKey(Path dir) throws IOException {
+    java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+    java.util.zip.Adler32 adler = new java.util.zip.Adler32();
+    for (Path p : Splits.apksIn(dir)) {
+      byte[] b = (p.getFileName() + "=" + ApkCache.key(p) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      crc.update(b);
+      adler.update(b);
+    }
+    return Long.toHexString(1L << 32 | crc.getValue()).substring(1) + Long.toHexString(1L << 32 | adler.getValue()).substring(1);
+  }
+
   /** CRCs of the central directory and the file's length; for a file it cannot read as a ZIP, of its length and mtime. */
   static String key(Path apk) throws IOException {
-    if (java.nio.file.Files.isDirectory(apk)) return Splits.folderKey(apk);  // a folder of splits: the set's key
+    if (java.nio.file.Files.isDirectory(apk)) return folderKey(apk);  // a folder of splits: the set's key
     try (RandomAccessFile f = new RandomAccessFile(apk.toFile(), "r")) {
       long len = f.length();
       // CRC32 and Adler32, both native: SHA-256 (MessageDigest's provider lookup) took ~60 ms of a cold JVM, CRC32C (a Java loop, interpreted in a fresh instance) ~3 ms of a warm launch.

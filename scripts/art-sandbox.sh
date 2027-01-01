@@ -90,6 +90,14 @@ art_sandbox() {
   for e in "$apk" "${TEST_APK:-}" "${CONTROL_TOKEN_FILE:-}" "${APKSIM_ART_FFMPEG:-}" "${HEADERS_FILE:-}"; do [[ -n "$e" ]] && files+=("$e"); done
   [[ -z "${ART_GLES:-}" ]] || files+=("$ART_GLES/libEGL.dylib" "$ART_GLES/libGLESv2.dylib")
   for i in "${!files[@]}"; do [[ -f "${files[i]}" ]] || unset "files[i]"; done
+  # Let the VM list a split folder and read its APKs, without granting access to unrelated files.
+  if [[ -d "$apk" ]]; then
+    files+=("$apk")
+    for e in "$apk"/*.[aA][pP][kK] "$apk"/.*.[aA][pP][kK]; do
+      [[ -f "$e" && ! -L "$e" ]] || continue
+      files+=("$e")
+    done
+  fi
   # A new scratch folder: one that a killed launch with this PID left may hold links.
   [[ ! -L "$STATE/tmp" ]] || art_sandbox_die "$STATE/tmp is a link"
   local keep_headers=""
@@ -311,7 +319,7 @@ $rw
 $net"
   # The JVM reads its working folder, and that one may be denied. Names stay relative to where the launch began.
   cd /
-  if [[ "$slots" =~ ^[a-z][a-z0-9]{0,15}$ && "$slots" != instance && -f "$apk" ]]; then
+  if [[ "$slots" =~ ^[a-z][a-z0-9]{0,15}$ && "$slots" != instance && ( -f "$apk" || -d "$apk" ) ]]; then
     # An app reads and writes its own package's slots. The package is in the APK, so a JVM in this sandbox, offline, says.
     # Only the package belongs on stdout. During a rebuild the JVM may warn that the old archive no longer fits.
     pkg="$(art_exec /usr/bin/sandbox-exec -p "$profile

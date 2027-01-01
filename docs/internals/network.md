@@ -142,16 +142,28 @@ Not done, unlike a phone:
   `setDoOutput(true)` was called and the stream was never asked for.
 - The default engine has the JDK's connection as it is, and so all of issue 1789 (issue 1819).
 
-Not done, a difference between the run with nothing on and the others (issue 1788):
-- The app's `java.net.Authenticator` and `java.net.ResponseCache` are asked only by the JDK, so only in `JdkHttp`. The
-  JDK answers a 401 with the `Authenticator`'s password by itself, and the app's `CookieHandler` does not hear of the
-  cookies that came with that 401.
-- `GuestHttp` sends a body in a streaming mode whole, with its length. Its `connect()` and `getOutputStream()` connect
-  to nothing, so a server that cannot be reached shows at the app's next question.
-- A disconnect closes the active live socket. It cannot interrupt a separate inspector forward or a shared replay fetch.
+The JDK retries a buffered POST internally when the server closes without a status line.
+ART sets `sun.net.http.retryPost=false` at startup. `GuestNetworkParityTest.checkPostOnce` counts
+both an explicit POST and a GET turned into one by writing to it. Neither may send the order twice.
 
-Each redirect gets its own inspector match and HAR entry. A followed redirect closes the stream
-without reading its body. The final URL is visible through `getURL()`. After connection a single
+`GuestHttpCallbacks` keeps the app's `Authenticator` and `ResponseCache` in its VM. An unmapped
+live request with an authenticator lets the JDK handle a challenge on that hop. Host mappings and
+inspector answers keep their own transport. An explicit proxy bypasses the guest cache. A cache
+hit needs no wire request. Closing a read early aborts the cache write. The JDK can handle a 401
+internally, so the cookie handler does not see every intermediate challenge.
+
+`GuestHttp` opens its socket at connect or first output and reuses it when sending the request.
+It defers the connection for a possible mock, cache hit or JDK authentication. Streaming uploads
+are still buffered. A disconnect closes the active live socket. It cannot interrupt a separate
+inspector forward or a shared replay fetch. When an app cancels before the status line, the
+recording keeps the cancellation. The default engine also records a client close while waiting
+for the mapped server, including a partial response when available. Replay skips these entries.
+
+Each redirect gets its own inspector match and HAR entry. For a followed response the live
+socket has a short read budget and a capture limit. With a JDK authenticator only already available
+bytes are taken. When a fetched redirect points back to its own key, `HarReplay` drops that
+cached response on follow-up so the next request can receive the site's new answer.
+The final URL is visible through `getURL()`. After connection a single
 request property comes from the app's captured headers. `GuestNetworkParityTest.checkRedirectHops`
 uses synthetic cookies with redaction off for those headers and checks that replay of both hops
 makes no live request. `checkDisconnect` stops a request waiting for headers.

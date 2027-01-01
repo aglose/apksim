@@ -12,33 +12,39 @@ import java.util.zip.*;
 import static java.nio.file.StandardOpenOption.*;
 
 /** A read-only APK. Keep large DEX files out of the managed heap even when compressed. */
-record Apk(ArtManifest manifest, List<DexFile> files, ApkIndex index) {
+record Apk(ArtManifest manifest, List<DexFile> files, InstalledApks installed) {
   Apk(ArtManifest manifest, List<DexFile> files) { this(manifest, files, null); }
+  ApkIndex index() { return installed == null ? null : installed.base().index(); }
   /** Read just the package for the Mac data slot rule, with the same limits as the launch. */
   public static void main(String[] args) throws IOException {
-    System.out.println(manifest(new ApkIndex(Path.of(args[0]).toAbsolutePath())).packageName());
+    System.out.println(manifest(new InstalledApks(Path.of(args[0]).toAbsolutePath()).base().index()).packageName());
   }
 
   static Apk read(Path path) throws IOException {
-    ApkIndex index = new ApkIndex(path);
+    return read(new InstalledApks(path));
+  }
+
+  static Apk read(InstalledApks installed) throws IOException {
+    ApkIndex index = installed.base().index();
     ArtManifest manifest = manifest(index);
-    List<ApkIndex.Entry> entries = new ArrayList<>();
+    record Dex(ApkIndex source, ApkIndex.Entry entry) {}
+    List<Dex> entries = new ArrayList<>();
     int large = 0;
     long total = 0;
-    for (int i = 1; ; i++) {
+    for (var part : installed.parts) for (int i = 1; ; i++) {
       String name = i == 1 ? "classes.dex" : "classes" + i + ".dex";
-      ApkIndex.Entry entry = index.entry(name);
+      ApkIndex.Entry entry = part.index().entry(name);
       if (entry == null) break;
       if (entry.size() < 112 || (total += entry.size()) > (1L << 30))
         throw new IOException("invalid or oversized " + name);
-      entries.add(entry);
+      entries.add(new Dex(part.index(), entry));
       if (entry.size() >= 512 * 1024 && entry.method() == ZipEntry.DEFLATED) large++;
     }
     List<DexFile> files = new ArrayList<>();
     int workers = Math.min(large, Math.min(8, Runtime.getRuntime().availableProcessors()));
     if (workers < 2) {
       total = 0;
-      for (ApkIndex.Entry entry : entries) readDex(index, entry, total += entry.size(), files);
+      for (Dex dex : entries) readDex(dex.source, dex.entry, total += dex.entry.size(), files);
       if (total >= 512 * 1024) new Thread(() -> files.forEach(DexFile::indexClasses), "apksim-dex-reader").start();
     } else {
       // Inflation dominates opening a large multidex APK. Each worker reads its own compressed entry
@@ -48,11 +54,11 @@ record Apk(ArtManifest manifest, List<DexFile> files, ApkIndex index) {
       try {
         List<Future<List<DexFile>>> futures = new ArrayList<>(entries.size());
         total = 0;
-        for (ApkIndex.Entry entry : entries) {
-          long end = total += entry.size();
+        for (Dex dex : entries) {
+          long end = total += dex.entry.size();
           futures.add(pool.submit(() -> {
             List<DexFile> part = new ArrayList<>();
-            readDex(index, entry, end, part);
+            readDex(dex.source, dex.entry, end, part);
             return part;
           }));
         }
@@ -79,9 +85,9 @@ record Apk(ArtManifest manifest, List<DexFile> files, ApkIndex index) {
     if (files.isEmpty() && ((manifest.appFlags() & 4) != 0 || manifest.components(ArtManifest.Kind.ACTIVITY).stream()
         .noneMatch(info -> frameworkActivity(manifest.activityTarget(info.name()))))) {
       String launcher = manifest.launcherName();
-      throw new IOException("no classes.dex in " + path + (launcher == null ? "" : " (launcher " + launcher + ")"));
+      throw new IOException("no classes.dex in " + installed.base().path() + (launcher == null ? "" : " (launcher " + launcher + ")"));
     }
-    return new Apk(manifest, files, index);
+    return new Apk(manifest, files, installed);
   }
 
   private static void readDex(ApkIndex index, ApkIndex.Entry entry, long total, List<DexFile> files) throws IOException {

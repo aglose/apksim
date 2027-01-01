@@ -1357,6 +1357,7 @@ fi
 art_warm() {
   local on=""
   ART_WARM="" ART_WARM_ARGS=()
+  [[ -z "$ART_SPLITS" ]] || return 0  # a standby stages only a single APK
   if [[ "$OS" == Darwin ]]; then [[ "${APKSIM_STANDBY:-1}" != 0 ]] && on=1
   elif [[ "$OS" == Linux && ( "${APKSIM_STANDBY:-}" == 1 || "${APKSIM_STANDBY:-}" == cold ) ]]; then on=1; fi
   [[ -n "$on" && "${APKSIM_STANDBY:-}" != cold && -x "$CLIENT" && -z "$STANDBY_SOCK" && ( -z "${NO_SANDBOX:-}" || -n "$ART_BARE" ) &&
@@ -1420,6 +1421,12 @@ elif [[ -n "${ENGINE:-}" ]]; then
     ART_PROFILE_ARGS=()
     [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && ART_PROFILE_ARGS=(--device-profile "$DEFAULT_PROFILE")
     EXTRA+=("-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}")
+    ART_APK="" ART_SPLITS=""
+    [[ ${#REST[@]} -eq 0 ]] || ART_APK="${REST[${#REST[@]}-1]}"
+    case "$ART_APK" in
+      *.[aA][pP][kK][sSmM]|*.[xX][aA][pP][kK]) ART_SPLITS=1 ;;
+      *) [[ ! -d "$ART_APK" ]] || ART_SPLITS=1 ;;
+    esac
     # A JVM that has started already (art/src/dev/apksim/art/Standby.java), or a cold launch through this script again.
     art_warm
     if [[ -n "$ART_WARM" ]]; then
@@ -1446,7 +1453,9 @@ elif [[ -n "${ENGINE:-}" ]]; then
     # plain JavaScript (React Native without Hermes bytecode). An APK's list of files is at its end, in plain text.
     # Its libraries need no option (Main.chooseNative).
     ART_C2=""
-    if [[ -z "$ART_NO_NATIVE" && ${#REST[@]} -gt 0 && -f "${REST[${#REST[@]}-1]}" && -r "${REST[${#REST[@]}-1]}" ]] &&
+    if [[ -n "$ART_SPLITS" && -z "$ART_NO_NATIVE" ]]; then
+      ART_NATIVE="${ART_NATIVE:-auto}"  # the outer ZIP cannot tell whether a split has ARM64 libraries
+    elif [[ -z "$ART_NO_NATIVE" && ${#REST[@]} -gt 0 && -f "${REST[${#REST[@]}-1]}" && -r "${REST[${#REST[@]}-1]}" ]] &&
         ART_FILES="$(tail -c 4000000 "${REST[${#REST[@]}-1]}" | LC_ALL=C grep -aoE 'lib/arm64-v8a/[^/]*\.so|assets/index\.android\.bundle' || true)"; then
       [[ "$ART_FILES" != *lib/arm64-v8a/* ]] || ART_NATIVE="${ART_NATIVE:-auto}"
       [[ -z "$ART_NATIVE" ]] || case "$ART_FILES" in
@@ -1479,7 +1488,6 @@ elif [[ -n "${ENGINE:-}" ]]; then
       [[ -z "${NO_SANDBOX:-}" ]] || echo "[apksim] art: a saved --no-sandbox is ignored, type it to launch without the sandbox" >&2
       has_script art art-sandbox.sh
       source "$ROOT/scripts/art-sandbox.sh"
-      ART_APK=""; [[ ${#REST[@]} -eq 0 ]] || ART_APK="${REST[${#REST[@]}-1]}"
       art_sandbox "$ART_APK" ${EXTRA[@]+"${EXTRA[@]}"}
       ART_EXEC=art_exec
     fi

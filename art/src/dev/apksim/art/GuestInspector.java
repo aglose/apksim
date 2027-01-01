@@ -141,11 +141,21 @@ final class GuestInspector {
     return false;
   }
 
+  boolean answers(String method, String url) {
+    Rule rule = find(method, url);
+    return rule != null && rule.answers();
+  }
+
   Rule match(String method, String url) {
+    Rule rule = find(method, url);
+    if (rule != null) rule.hits.incrementAndGet();
+    return rule;
+  }
+
+  private Rule find(String method, String url) {
     if (!on) return null;
     for (Rule r : rules) {
       if ((r.method.equals("*") || r.method.equalsIgnoreCase(method)) && r.test(url)) {
-        r.hits.incrementAndGet();
         return r;
       }
     }

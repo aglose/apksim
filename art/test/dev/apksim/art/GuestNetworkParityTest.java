@@ -709,6 +709,34 @@ public final class GuestNetworkParityTest {
     @Override public void put(URI uri, Map<String, List<String>> headers) { told.add("put " + uri.getPath() + " " + headers.get("set-COOKIE")); }
   }
 
+  /** A fresh server takes the whole buffered POST and closes without answering. It may already have acted on it. */
+  private static void checkPostOnce() throws Exception {
+    Vm vm = new Vm(List.of(), "dev.apksim.test");
+    Connectivity.Profile.ONLINE.initialize(vm);
+    List<String> asked = Collections.synchronizedList(new ArrayList<>());
+    HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    srv.createContext("/", ex -> {
+      asked.add(ex.getRequestMethod() + " " + new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+      ex.close();
+    });
+    srv.start();
+    try {
+      for (String method : List.of("POST", "GET")) { // writing a body turns a GET into a POST
+        asked.clear();
+        HttpURLConnection c = connection(vm, method, "http://127.0.0.1:" + srv.getAddress().getPort() + "/");
+        c.setDoOutput(true);
+        try (OutputStream out = c.getOutputStream()) { out.write("order".getBytes(StandardCharsets.UTF_8)); }
+        Object why = code(c);
+        check(why instanceof String, "expected a failed POST, got " + why);
+        expect(null, c.getHeaderField("Location"));
+        expect(why, code(c));
+        expect(List.of("POST order"), List.copyOf(asked));
+      }
+    } finally {
+      srv.stop(0);
+    }
+  }
+
   /** Answers every request with a line that has no colon, and sends the first to /end. */
   private static ServerSocket oddServer(int port, List<String> asked) throws IOException {
     ServerSocket srv = new ServerSocket(port, 10, InetAddress.getByName("127.0.0.1"));
@@ -1143,6 +1171,7 @@ public final class GuestNetworkParityTest {
   public static void main(String[] args) throws Exception {
     Path dir = Files.createTempDirectory("art-net-parity-");
     try {
+      checkPostOnce();
       checkHostMapAndTrust(dir);
       checkHeadersNetrcAndDownload(dir);
       checkRecordRedactReplayAndFetch(dir);

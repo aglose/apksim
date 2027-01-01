@@ -7,7 +7,7 @@
 #   base-xhdpi.apk      config.xhdpi: the xhdpi density value   (aapt2 --split)
 #   base-arm64_v8a.apk  config.arm64_v8a: lib/arm64-v8a/libsplitfixture.so
 #   base-x86_64.apk     config.x86_64: lib/x86_64/libsplitfixture.so
-#   feature-master.apk  feature: the Feature class's DEX
+#   feature-master.apk  feature: the Feature class's DEX and a sample asset
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -26,13 +26,18 @@ mkdir -p "$OUT/splits" "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/fclasses" "$OU
 javac --release 11 -nowarn -cp "$ANDROID_JAR" -d "$OUT/classes" $(find "$HERE/base/src" "$OUT/gen" -name "*.java")
 (cd "$OUT/classes" && jar cf "$OUT/base.jar" .)
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/base.jar"
-(cd "$OUT/dex" && zip -q -X "$OUT/splits/base-master.apk" classes.dex)
+mkdir -p "$OUT/dex/assets/sample"
+printf B > "$OUT/dex/assets/sample/base"
+(cd "$OUT/dex" && zip -q -X "$OUT/splits/base-master.apk" classes.dex assets/sample/base)
 # Feature: its own DEX, in an APK whose manifest names the split.
 javac --release 11 -nowarn -cp "$ANDROID_JAR" -d "$OUT/fclasses" $(find "$HERE/feature/src" -name "*.java")
 (cd "$OUT/fclasses" && jar cf "$OUT/feature.jar" .)
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/fdex" "$OUT/feature.jar"
 "$BT/aapt2" link -o "$OUT/splits/feature-master.apk" -I "$ANDROID_JAR" --manifest "$HERE/feature/AndroidManifest.xml"
-(cd "$OUT/fdex" && zip -q -X "$OUT/splits/feature-master.apk" classes.dex)
+# AssetManager must list entries from both APKs and open the feature's file.
+mkdir -p "$OUT/fdex/assets/sample"
+printf F > "$OUT/fdex/assets/sample/feature"
+(cd "$OUT/fdex" && zip -q -X "$OUT/splits/feature-master.apk" classes.dex assets/sample/feature)
 # ABI splits: the library for each ABI apksim runs (arm64-v8a on a Mac, x86_64 in the Linux image), 16 KB pages.
 for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   abi="${pair%%:*}" arch="${pair##*:}" name="${abi//-/_}"

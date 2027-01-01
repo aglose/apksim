@@ -31,6 +31,7 @@
 -Djavax.xml.accessExternalSchema=
 -Djavax.xml.accessExternalStylesheet=
 -Dsun.net.http.allowRestrictedHeaders=true
+-Dsun.net.http.retryPost=false
 -Dfile.encoding=UTF-8
 -Dstdout.encoding=UTF-8
 -Dstderr.encoding=UTF-8

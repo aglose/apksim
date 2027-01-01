@@ -32,12 +32,12 @@ import java.util.zip.ZipFile;
  * holds every inner APK's CRC and size, and a folder's by every APK's own key, so the entry is the set's.
  * docs/internals/translator-and-caches.md "Split APKs".
  */
-final class Splits {
+public final class Splits {
   /**
    * The base and the splits a launch runs. Names are the manifests' split names ("config.de", "feature"). {@code others}
    * are the ABI splits left out, for other CPUs: only to say why a library is missing (ElfLoader).
    */
-  record Apks(Path base, List<Path> splits, List<String> names, List<Path> others) {}
+  public record Apks(Path base, List<Path> splits, List<String> names, List<Path> others) {}
 
   /** At most this many APKs in an archive or folder (bundletool's largest sets have a few dozen). */
   private static final int MAX_APKS = 256;
@@ -60,7 +60,7 @@ final class Splits {
   private Splits() {}
 
   /** Whether a launch's target is a set of APKs rather than one: an `.apks`, `.xapk` or `.apkm` archive, or a folder. */
-  static boolean isSet(Path p) {
+  public static boolean isSet(Path p) {
     String n = p.getFileName() == null ? "" : p.getFileName().toString().toLowerCase(Locale.ROOT);
     return n.endsWith(".apks") || n.endsWith(".xapk") || n.endsWith(".apkm") || Files.isDirectory(p);
   }
@@ -102,19 +102,7 @@ final class Splits {
     return s == null ? List.of() : s.splits;
   }
 
-  /** ApkCache's key for a folder: every APK's own key, in name order, so the entry changes with any of them. */
-  static String folderKey(Path dir) throws IOException {
-    java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-    java.util.zip.Adler32 adler = new java.util.zip.Adler32();
-    for (Path p : apksIn(dir)) {
-      byte[] b = (p.getFileName() + "=" + ApkCache.key(p) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
-      crc.update(b);
-      adler.update(b);
-    }
-    return Long.toHexString(1L << 32 | crc.getValue()).substring(1) + Long.toHexString(1L << 32 | adler.getValue()).substring(1);
-  }
-
-  private static List<Path> apksIn(Path dir) throws IOException {
+  static List<Path> apksIn(Path dir) throws IOException {
     List<Path> out = new ArrayList<>();
     try (var s = Files.list(dir)) {
       for (Path p : (Iterable<Path>) s::iterator) {
@@ -131,13 +119,18 @@ final class Splits {
    * launch that finds them there takes them as they are).
    */
   static Apks open(Path target, Path entry) throws IOException {
+    return open(target, entry, ownAbiSplit());
+  }
+
+  /** ART runs Android ARM64 libraries even on a different host CPU. */
+  public static Apks open(Path target, Path entry, String abiSplit) throws IOException {
     List<Path> apks;
     if (Files.isDirectory(target)) {
       apks = apksIn(target);
     } else {
       apks = unpack(target, entry.resolve(UNPACKED));
     }
-    return choose(apks, target);
+    return choose(apks, target, abiSplit);
   }
 
   /**
@@ -152,8 +145,8 @@ final class Splits {
       for (String line : Files.readAllLines(done)) if (!line.isBlank()) out.add(dir.resolve(line.trim()));
       return out;
     }
-    Path tmp = dir.resolveSibling(UNPACKED + Storage.tmpTag());
-    Files.createDirectories(tmp);
+    Files.createDirectories(dir.getParent());
+    Path tmp = Files.createTempDirectory(dir.getParent(), UNPACKED + ".");
     List<String> written = new ArrayList<>();
     try (ZipFile zip = new ZipFile(archive.toFile())) {
       // bundletool's table of contents: which of its APKs are the splits for this device's SDK (a set can hold several
@@ -190,12 +183,12 @@ final class Splits {
         written.add(name);
       }
     } catch (java.util.zip.ZipException e) {
-      Storage.deleteTree(tmp);
+      discard(tmp);
       throw new IOException(archive.getFileName() + " could not be read as a ZIP archive (" + e.getMessage() + ")"
           + (archive.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".apkm")
               ? "; an encrypted .apkm needs APKMirror's installer to unpack it" : ""));
     } catch (IOException | RuntimeException e) {
-      Storage.deleteTree(tmp);
+      discard(tmp);
       throw e;
     }
     Files.writeString(tmp.resolve(".done"), String.join("\n", written) + "\n");
@@ -203,12 +196,20 @@ final class Splits {
       // Another launch of the same archive may have unpacked it meanwhile: its copy is the same, so either is kept.
       Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
     } catch (IOException e) {
-      Storage.deleteTree(tmp);
+      discard(tmp);
       if (!Files.isRegularFile(done)) throw e;
     }
     List<Path> out = new ArrayList<>();
     for (String n : written) out.add(dir.resolve(n));
     return out;
+  }
+
+  /** Only files named by the unpacker live directly under this temporary directory. */
+  private static void discard(Path tmp) {
+    try (var files = Files.newDirectoryStream(tmp)) {
+      for (Path file : files) Files.deleteIfExists(file);
+    } catch (IOException ignored) {}
+    try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
   }
 
   /** What an APK's manifest says of it: its package and split name ("" for a base). */
@@ -239,6 +240,10 @@ final class Splits {
 
   /** The base (the one APK with no split name) and the splits that go with it on this machine. */
   static Apks choose(List<Path> apks, Path target) throws IOException {
+    return choose(apks, target, ownAbiSplit());
+  }
+
+  private static Apks choose(List<Path> apks, Path target, String abi) throws IOException {
     if (apks.isEmpty()) throw new IOException("no APKs in " + target.getFileName());
     Path base = null;
     String pkg = null;
@@ -256,7 +261,6 @@ final class Splits {
       }
     }
     if (base == null) throw new IOException("no base APK in " + target.getFileName() + " (every APK is a split)");
-    String abi = "config." + HostOs.apkAbi().replace('-', '_');
     List<Path> splits = new ArrayList<>();
     List<String> names = new ArrayList<>();
     List<String> dropped = new ArrayList<>();

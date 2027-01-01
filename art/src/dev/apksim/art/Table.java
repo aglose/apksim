@@ -52,6 +52,7 @@ final class Table {
 
   boolean has(int pkg) { return packages.containsKey(pkg); }
   java.util.Set<Integer> packageIds() { return packages.keySet(); }
+  int stringCount() { return b.getInt(strings + 8); }
   String string(int index) { return Resources.string(b, strings, index - base); }
 
   /** Style runs of a pool string as (tag, first, last) triples. */
@@ -161,6 +162,12 @@ final class Table {
       if (!c.language().isEmpty()) all.add(c.language() + (c.script().isEmpty() ? "" : "-" + c.script()) + (c.region().isEmpty() ? "" : "-" + c.region()));
     }
     return all;
+  }
+
+  /** The best matching variant in this APK, to compare with the same ID in another split. */
+  ResConfig variant(int id) {
+    int t = chunk(id);
+    return t < 0 ? null : ResConfig.read(b, t + 20);
   }
 
   int find(int id) {

@@ -222,6 +222,10 @@ public final class TapCheck {
       webSocketSave(dir.resolve("socket.har"));
       System.exit(failures == 0 ? 0 : 1);
     }
+    if (args.length == 1 && args[0].equals("mapped-cancel")) {
+      mappedCancel(dir.resolve("cancel.har"));
+      System.exit(failures == 0 ? 0 : 1);
+    }
     Path ks = dir.resolve("ks.p12");
     new ProcessBuilder(System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-alias", "s", "-keyalg", "RSA", "-dname",
         "CN=localhost", "-keystore", ks.toString(), "-storepass", "changeit", "-storetype", "PKCS12", "-validity", "2")
@@ -542,6 +546,53 @@ public final class TapCheck {
     if (entries.size() != 1) throw new AssertionError("expected just the upgrade, got " + entries.size() + " entries");
     List<?> messages = (List<?>) ((Map<?, ?>) entries.getFirst()).get("_webSocketMessages");
     return messages.stream().map(m -> ((Map<?, ?>) m).get("data")).toList();
+  }
+
+  /** Issue 1885: the mapped-host engine sees the app leave while waiting for headers or the rest of a body. */
+  private static void mappedCancel(Path file) throws Exception {
+    try (ServerSocket server = new ServerSocket(0, 2, InetAddress.ofLiteral("127.0.0.1"))) {
+      server.setSoTimeout(5000);
+      System.setProperty("apksim.network", "record:" + file);
+      System.setProperty("apksim.networkHost", "mapped.test=127.0.0.1:" + server.getLocalPort());
+      Net.configure();
+      long before = NetFailures.count();
+      for (String path : List.of("/headers", "/body")) {
+        try (Socket app = new Socket()) {
+          Net.connect(app, InetSocketAddress.createUnresolved("mapped.test", 80), 5000);
+          String method = path.equals("/headers") ? "POST" : "GET";
+          Net.outputStream(app).write(ascii(method + " " + path + " HTTP/1.1\r\nHost: mapped.test\r\nAuthorization: test\r\n"
+              + (method.equals("POST") ? "Content-Length: 4\r\n\r\ndata" : "\r\n")));
+          try (Socket upstream = server.accept()) {
+            upstream.setSoTimeout(5000);
+            check(head(upstream.getInputStream()).startsWith(method + " " + path + " "), "mapped request reached the server");
+            if (method.equals("POST")) check(java.util.Arrays.equals(upstream.getInputStream().readNBytes(4), ascii("data")), "POST arrived");
+            if (path.equals("/body")) {
+              upstream.getOutputStream().write(ascii("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na"));
+              app.setSoTimeout(5000);
+              InputStream in = Net.inputStream(app);
+              check(head(in).startsWith("HTTP/1.1 200") && in.read() == 'a', "the app got part of the body");
+            }
+            app.close();
+            check(upstream.getInputStream().read() == -1, "the engine closed the stalled upstream");
+          }
+        }
+      }
+      Net.flush();
+      check(NetFailures.count() == before, "mapped cancellations do not count as failures");
+      Recording saved = Recording.load(file, Net.recording.match);
+      check(saved.entries.size() == 2, "one HAR entry per mapped cancellation, got " + saved.entries.size());
+      for (String path : List.of("/headers", "/body")) {
+        String url = "http://mapped.test" + path;
+        Recording.Entry e = saved.entries.stream().filter(x -> url.equals(x.url)).findFirst().orElse(null);
+        String method = path.equals("/headers") ? "POST" : "GET";
+        check(e != null && Tap.CLOSED_BY_APP.equals(e.error) && method.equals(e.method)
+            && (!method.equals("POST") || java.util.Arrays.equals(e.reqBody, ascii("data")))
+            && "REDACTED".equals(e.header(e.reqHeaders, "Authorization"))
+            && (path.equals("/body") ? e.status == 200 && java.util.Arrays.equals(e.respBody, ascii("a")) : e.status == 0)
+            && saved.find(method, url, List.of(), e.reqSha) == null,
+            "cancelled " + path + " is redacted, marked closed by the app and never replayed");
+      }
+    }
   }
 
   private static void failures() throws Exception {

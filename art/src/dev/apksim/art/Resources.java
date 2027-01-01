@@ -14,6 +14,33 @@ final class Resources {
   static final String ASSETS = "Landroid/content/res/AssetManager;", APK = "Landroid/content/res/ApkAssets;";
   private Table platform;
   private Source own = new Source(null, null, 0);
+  // The low 30 bits below PLATFORM hold up to 256 installed string pools of 2^22 strings.
+  private static final int POOL_BITS = 22;
+  private List<Source> installed = List.of(own);
+  private String[] splitNames = new String[0];
+
+  List<Source> installed() { return installed; }
+  String[] splitNames() { return splitNames.clone(); }
+  String[] splitPaths() { return installed.stream().skip(1).map(Source::path).toArray(String[]::new); }
+
+  void install(InstalledApks apks, String tag) {
+    configure(apks.base().path(), apks.base().index(), tag);
+    if (apks.parts.size() == 1) return;
+    List<Source> sources = new ArrayList<>(installed);
+    splitNames = new String[apks.parts.size() - 1];
+    for (int i = 1; i < apks.parts.size(); i++) {
+      var part = apks.parts.get(i);
+      splitNames[i - 1] = part.name();
+      Source source = new Source(part.path(), part.index(), i << POOL_BITS);
+      String file = "split_" + part.name().replaceAll("[^A-Za-z0-9._-]", "_") + ".apk";
+      source.name = own.path().substring(0, own.path().lastIndexOf('/') + 1) + file;
+      for (Source previous : sources) if (source.name.equals(previous.path()))
+        throw new IllegalArgumentException("duplicate installed APK path " + file);
+      sources.add(source);
+    }
+    installed = List.copyOf(sources);
+  }
+
   /** What apps added, in the order of the bases of their string indexes. */
   private final List<Source> added = new java.util.concurrent.CopyOnWriteArrayList<>();
   private final Map<String, Source> named = new HashMap<>(); // by path: what the file there last was
@@ -28,6 +55,8 @@ final class Resources {
 
   void configure(Path apk, ApkIndex index, String tag) {
     own = new Source(apk, apk == null ? null : index != null ? index : new ApkIndex(apk), 0);
+    installed = List.of(own);
+    splitNames = new String[0];
     try {
       system = locale = new Locale.Builder().setLanguageTag(tag.replace('_', '-')).build();
     } catch (IllformedLocaleException e) {
@@ -48,7 +77,7 @@ final class Resources {
 
   /** An APK: the installed one, or one that the app gave an AssetManager of its own. */
   final class Source {
-    private final Path apk;
+    final Path apk;
     final ApkIndex files;
     private final int base;
     private Table table;
@@ -73,6 +102,8 @@ final class Resources {
         if (entry != null) {
           if (entry.size() < 12 || entry.size() > 256L << 20) throw new IOException("invalid resources.arsc size");
           table = new Table(files.mapEntry(entry, entry.size()), base, Resources.this::wanted);
+          if (installed.size() > 1 && base < Table.PLATFORM && table.stringCount() > 1 << POOL_BITS)
+            throw new IllegalArgumentException("split resource string pool too large");
         }
         read = true;
         return table;
@@ -97,7 +128,8 @@ final class Resources {
 
   private int addOnly(Assets to, String name) {
     for (Source s : to.sources) if (s.path().equals(name)) return 2 + to.sources.indexOf(s);
-    Source found = name.equals(own.path()) ? own : null;
+    Source found = null;
+    for (Source s : installed) if (name.equals(s.path())) found = s;
     String stamp = vm.storage.stamp(name);
     Source last = named.get(name);
     if (found == null && last != null && java.util.Objects.equals(last.stamp, stamp)) found = last;
@@ -180,7 +212,21 @@ final class Resources {
   private Table table(int id) {
     if (id >>> 24 == 1) return platform();
     Assets set = set();
-    if (set == null) return app();
+    if (set == null) {
+      if (installed.size() == 1) return app();
+      Table best = null;
+      ResConfig selected = null, device = wanted();
+      for (Source s : installed) {
+        Table t = s.table();
+        if (t == null || !t.has(id >>> 24)) continue;
+        ResConfig variant = t.variant(id);
+        if (variant != null && (selected == null || variant.better(selected, device))) {
+          best = t;
+          selected = variant;
+        } else if (best == null) best = t;
+      }
+      return best;
+    }
     // As Android: of two APKs that have an entry, the one that was added first.
     Table first = null;
     for (Source s : set.sources) {
@@ -201,7 +247,8 @@ final class Resources {
 
   /** The APK that a string index is from, or null for the platform's. */
   private Source source(int index) {
-    return index < Table.PLATFORM ? own : index >>> 24 == Table.PLATFORM >>> 24 ? null : added.get((index - Table.PLATFORM >>> 24) - 1);
+    if (index < Table.PLATFORM) return installed.size() == 1 ? own : installed.get(index >>> POOL_BITS);
+    return index >>> 24 == Table.PLATFORM >>> 24 ? null : added.get((index - Table.PLATFORM >>> 24) - 1);
   }
 
   private Table stringTable(int index) {
@@ -369,8 +416,7 @@ final class Resources {
     if (type == null) return 0;
     if ("android".equals(pkg)) return table(0x01000000).identifier(type, name);
     Assets set = set();
-    if (set == null) return identifier(app(), name, type, pkg);
-    for (Source s : set.sources) {
+    for (Source s : set == null ? installed : set.sources) {
       int id = identifier(s.table(), name, type, pkg);
       if (id != 0) return id;
     }
@@ -620,12 +666,12 @@ final class Resources {
       if (!list) return entry(holder("assets/" + path), "assets/", path);
       Assets set = set();
       String folder = "assets/" + path + (path.isEmpty() || path.endsWith("/") ? "" : "/");
-      if (set == null) {
+      if (set == null && installed.size() == 1) {
         check(own, path);
         return own.files.list(folder);
       }
       Set<String> all = new java.util.TreeSet<>();
-      for (Source s : set.sources) {
+      for (Source s : set == null ? installed : set.sources) {
         check(s, path);
         all.addAll(Arrays.asList((String[]) s.files.list(folder)));
       }
@@ -638,7 +684,10 @@ final class Resources {
   // SoLoader enumerates the installed APK to find uncompressed ABI entries. The path
   // comes from ApplicationInfo. Never pass a guest-supplied filename to the host.
   /** The installed APK on the host, or null when the path is another file. */
-  Path archive(String path) { return own.apk == null || !own.path().equals(path) ? null : own.apk; }
+  Path archive(String path) {
+    for (Source s : installed) if (s.apk != null && s.path().equals(path)) return s.apk;
+    return null;
+  }
 
   /** A resource's file, or null: the platform's own for a platform ID, else one of the APK that has the resource. */
   InputStream file(int id) {
@@ -672,17 +721,22 @@ final class Resources {
   /** The APK of the current set that has a file: of two, the one added last. */
   private Source holder(String name) throws IOException {
     Assets set = set();
-    if (set == null) return own;
-    for (int i = set.sources.size() - 1; i >= 0; i--) if (set.sources.get(i).files.entry(name) != null) return set.sources.get(i);
+    if (set == null && installed.size() == 1) return own;
+    List<Source> sources = set == null ? installed : set.sources;
+    for (int i = sources.size() - 1; i >= 0; i--) if (sources.get(i).files.entry(name) != null) return sources.get(i);
     return new Source(null, null, 0);
   }
 
   /** A file of the installed APK. */
   InputStream classResource(String path) {
-    return file(own, path);
+    for (Source s : installed) {
+      InputStream in = file(s, path);
+      if (in != null) return in;
+    }
+    return null;
   }
 
-  private InputStream file(Source from, String path) {
+  InputStream file(Source from, String path) {
     try { return (InputStream) entry(from, "", path); }
     catch (Vm.Thrown e) {
       if (e.value instanceof FileNotFoundException) return null;
@@ -764,7 +818,7 @@ final class Resources {
   /** The languages that the app's resources have, or those of a set. */
   Set<String> languages(Assets set) {
     Set<String> all = new java.util.TreeSet<>();
-    for (Source s : set == null ? List.of(own) : set.sources) if (s.table() != null) all.addAll(s.table().languages());
+    for (Source s : set == null ? installed : set.sources) if (s.table() != null) all.addAll(s.table().languages());
     return all;
   }
 
@@ -825,7 +879,7 @@ final class Resources {
         List<Object> all = new ArrayList<>();
         all.add("/system/framework/framework-res.apk");
         if (self.data instanceof Assets made) for (Source s : made.sources) all.add(s.path());
-        else all.add(own.path());
+        else for (Source s : installed) all.add(s.path());
         Object[] out = (Object[]) Interpreter.newArray(vm, "[" + APK, all.size());
         for (int i = 0; i < out.length; i++) ((Vm.Obj) (out[i] = vm.allocate(APK))).data = all.get(i);
         yield out;

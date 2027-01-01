@@ -529,6 +529,13 @@ final class NetEngine {
       return b.size() == 0 ? null : b.toByteArray();
     }
 
+    /** Only a client close observed while waiting for the server, never a server failure or a forced reconnect. */
+    static final class ClientGone extends IOException {
+      ClientGone() {
+        super("the client went away while the server was still to answer");
+      }
+    }
+
     /** How often a read from the server that is waiting checks whether the client is still there. */
     static final int WATCH_MS = 500;
     /** Off while relaying: the relay's other thread reads the client then, and clientGone would race it. */
@@ -562,7 +569,8 @@ final class NetEngine {
             return in.read(b, off, len);
           } catch (SocketTimeoutException e) {
             if (peeking) throw e;
-            if (closed || watching && clientGone()) throw new IOException("the client went away while the server was still to answer");
+            if (closed) throw new IOException("connection closed");
+            if (watching && clientGone() && !closed) throw new ClientGone();
           }
         }
       }
@@ -1057,8 +1065,27 @@ final class NetEngine {
     boolean answering;
 
     boolean record(Request req) throws IOException {
+      long t0 = System.nanoTime();
+      Recording.Entry e = new Recording.Entry();
+      e.wallMs = System.currentTimeMillis();
+      e.started = java.time.Instant.ofEpochMilli(e.wallMs).toString();
+      Recording rec = Net.recording;
+      e.keepAtStart = rec == null || rec.keep;
+      e.method = req.method;
+      e.url = req.url;
+      e.httpVersion = req.version;
+      e.reqHeaders = redacted(req.headers);
       try {
-        return recordExchange(req);
+        return recordExchange(req, e, t0);
+      } catch (ClientGone gone) {
+        // Like the tap, keep the request for inspection, but never use an incomplete answer for replay.
+        e.error = Tap.CLOSED_BY_APP;
+        e.timeMs = (System.nanoTime() - t0) / 1_000_000;
+        if (e.status == 0) e.wait = e.timeMs - e.send;
+        else e.receive = e.timeMs - e.send - e.wait;
+        add(e);
+        Net.log("network record: " + req.method + " " + req.url + " failed: " + gone);
+        return false;
       } finally {
         if (answering) {
           answering = false;
@@ -1067,11 +1094,7 @@ final class NetEngine {
       }
     }
 
-    boolean recordExchange(Request req) throws IOException {
-      long t0 = System.nanoTime();
-      long startWall = System.currentTimeMillis();
-      Recording rec = Net.recording;
-      boolean keepAtStart = rec == null || rec.keep;
+    boolean recordExchange(Request req, Recording.Entry e, long t0) throws IOException {
       long sent = t0;
       boolean expect = "100-continue".equalsIgnoreCase(req.header("Expect"));
       byte[] statusLine = null;
@@ -1109,11 +1132,19 @@ final class NetEngine {
           sink.flush();
           cutShort = sink.stopped;
           sent = System.nanoTime();
+          e.send = (sent - t0) / 1_000_000;
           watching = true;
-          statusLine = answer.get(0);
         }
-      } catch (Exception e) {
-        Net.log("network record: " + req.method + " " + req.url + " failed: " + e);
+        e.connect = exchanges == 0 ? connectMs : -1;
+        // An upload over MAX_BODY is matched and stored by its hash alone: its kept prefix is not held for the run.
+        e.reqBody = !req.hasBody ? null : req.bodyTruncated ? new byte[0] : req.body;
+        e.reqSha = req.bodySha;
+        e.reqTruncated = req.bodyTruncated;
+        if (early == null) statusLine = answer.get(0);
+      } catch (ClientGone gone) {
+        throw gone;
+      } catch (Exception failure) {
+        Net.log("network record: " + req.method + " " + req.url + " failed: " + failure);
         return false;
       } finally {
         watching = true;
@@ -1144,23 +1175,11 @@ final class NetEngine {
       cout.write(resp.head);
       cout.flush();
 
-      Recording.Entry e = new Recording.Entry();
-      e.wallMs = startWall;
-      e.started = java.time.Instant.ofEpochMilli(startWall).toString();
-      e.keepAtStart = keepAtStart;
-      e.method = req.method;
-      e.url = req.url;
-      e.httpVersion = req.version;
-      e.reqHeaders = redacted(req.headers);
-      // An upload over MAX_BODY is matched and stored by its hash alone: its kept prefix is not held for the run.
-      e.reqBody = !req.hasBody ? null : req.bodyTruncated ? new byte[0] : req.body;
-      e.reqSha = req.bodySha;
-      e.reqTruncated = req.bodyTruncated;
       e.expectAnswered = early != null;
       e.status = resp.status;
       e.statusText = resp.text;
       e.respHeaders = redacted(resp.headers);
-      e.connect = exchanges == 0 ? connectMs : -1;
+      e.wait = (waited - sent) / 1_000_000;
       boolean keep = true;
       if (resp.status == 101) {
         // Not added: what follows is not recorded, so a replay could not answer it; replaying, it is unmatched.
@@ -1173,15 +1192,21 @@ final class NetEngine {
       String te = resp.header("Transfer-Encoding");
       String cl = resp.header("Content-Length");
       boolean none = req.method.equals("HEAD") || resp.status == 204 || resp.status == 304;
-      if (none) {
-        // nothing
-      } else if (te != null && te.toLowerCase(Locale.ROOT).contains("chunked")) {
-        copyChunked(src, new Paced(cout, true), body);
-      } else if (cl != null) {
-        copy(src, new Paced(cout, true), body, Long.parseLong(cl.trim()), true);
-      } else {
-        copy(src, new Paced(cout, true), body, Long.MAX_VALUE, false);
-        keep = false;
+      try {
+        if (none) {
+          // nothing
+        } else if (te != null && te.toLowerCase(Locale.ROOT).contains("chunked")) {
+          copyChunked(src, new Paced(cout, true), body);
+        } else if (cl != null) {
+          copy(src, new Paced(cout, true), body, Long.parseLong(cl.trim()), true);
+        } else {
+          copy(src, new Paced(cout, true), body, Long.MAX_VALUE, false);
+          keep = false;
+        }
+      } catch (ClientGone gone) {
+        e.truncated = body.truncated();
+        if (!e.truncated) e.respBody = body.kept();
+        throw gone;
       }
       cout.flush();
       long done = System.nanoTime();
@@ -1200,8 +1225,6 @@ final class NetEngine {
         }
       }
       e.respBody = e.truncated ? new byte[0] : bytes;
-      e.send = (sent - t0) / 1_000_000;
-      e.wait = (waited - sent) / 1_000_000;
       e.receive = (done - waited) / 1_000_000;
       e.timeMs = (done - t0) / 1_000_000;
       add(e);

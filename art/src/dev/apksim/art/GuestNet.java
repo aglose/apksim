@@ -92,7 +92,7 @@ final class GuestNet {
       }
       if (vm.replay != null) return vm.replay.open(vm, u);
       if (!vm.network) return new Offline(u);
-      if (proxy == null && vm.net.interceptHttp(u.getHost())) return GuestHttp.open(vm, u);
+      if (proxy == null && (vm.net.interceptHttp(u.getHost()) || GuestHttpCallbacks.hasCache(vm))) return GuestHttp.open(vm, u);
       URLConnection c = JdkHttp.open(vm, u, proxy);
       return Connectivity.track(vm, c) ? c : new Offline(u);
     }
@@ -257,6 +257,7 @@ final class GuestNet {
   }
 
   static void install(HostHooks.Table t) {
+    GuestHttpCallbacks.install(t);
     GuestSocket.install(t);
     t.on(URL, "openStream()Ljava/io/InputStream;", (vm, self, a) -> {
       URLConnection c = ((URL) vm.bridge.toHost(self, URL.class)).openConnection();

@@ -10,7 +10,8 @@ import javax.net.ssl.*;
 /**
  * An app's HttpURLConnection when nothing listens to its network. The JDK's own sends each request, so sockets, TLS,
  * proxies, kept connections, streamed bodies and timeouts are its. What the JDK does unlike a phone is done here around
- * it: redirects and cookies are {@link GuestRequest}'s. art/jvm.options has it send the headers it calls restricted.
+ * it: redirects and cookies are {@link GuestRequest}'s. art/jvm.options has it send the headers it calls restricted
+ * and disables its internal retry of a buffered POST when the server closes without an answer.
  */
 final class JdkHttp {
   private JdkHttp() {}
@@ -58,10 +59,13 @@ final class JdkHttp {
     /** Everything that is set before a request is made. */
     private HttpURLConnection prepare(HttpURLConnection next, HttpURLConnection c, List<Header> sent) throws IOException {
       next.setInstanceFollowRedirects(false);
+      Authenticator auth = GuestHttpCallbacks.authenticator(vm);
+      if (auth != null) next.setAuthenticator(auth);
+      else if (Authenticator.getDefault() != null) next.setAuthenticator(new Authenticator() {});
       next.setRequestMethod(request.method);
       next.setConnectTimeout(c.getConnectTimeout());
       next.setReadTimeout(c.getReadTimeout());
-      next.setUseCaches(c.getUseCaches());
+      next.setUseCaches(c.getUseCaches() && ResponseCache.getDefault() == null);
       next.setDoInput(c.getDoInput());
       next.setAllowUserInteraction(c.getAllowUserInteraction());
       next.setRequestProperty("User-Agent", vm.system.property("http.agent"));

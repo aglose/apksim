@@ -381,32 +381,26 @@ final class GuestNetwork {
     t.start();
   }
 
+  // Snapshot and publish in the same order. Background flush and an explicit save
+  // use the same temporary file. Recording new entries need not wait for disk I/O.
+  private final Object writer = new Object();
+
   void flush() {
-    Path file = recordFile;
-    if (file != null) {
-      List<HarFile.Entry> entries;
-      Map<String, List<byte[]>> certs;
-      synchronized (recordLock) {
-        if (!dirty && writtenOnce) return;
-        dirty = false;
-        entries = new ArrayList<>(recorded);
-        certs = new LinkedHashMap<>(recordedCerts);
-      }
-      try {
-        HarFile.write(file, entries, certs, redact(), null, false);
-        writtenOnce = true;
-      } catch (IOException e) {
-        dirty = true;
-        System.err.println("[apksim] network record: cannot write " + file + ": " + e);
-      }
+    synchronized (writer) {
+      if (recordFile != null && (dirty || !writtenOnce)) writeRecording(recordFile, true);
     }
     if (vm.replay != null) vm.replay.flushFetched();
   }
 
   String saveCommand() {
     if (vm.replay != null && vm.replay.hasFetchFile()) return vm.replay.saveFetchedCommand();
-    Path file = recordFile;
-    if (file == null) return "error: not recording to a file";
+    synchronized (writer) {
+      if (recordFile == null) return "error: not recording to a file";
+      return writeRecording(recordFile, false);
+    }
+  }
+
+  private String writeRecording(Path file, boolean background) {
     List<HarFile.Entry> entries;
     Map<String, List<byte[]>> certs;
     synchronized (recordLock) {
@@ -420,6 +414,7 @@ final class GuestNetwork {
       return "saved " + count + " entries to " + file;
     } catch (IOException e) {
       dirty = true;
+      if (background) System.err.println("[apksim] network record: cannot write " + file + ": " + e);
       return "error: cannot write " + file + ": " + e;
     }
   }

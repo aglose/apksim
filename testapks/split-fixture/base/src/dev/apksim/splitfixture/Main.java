@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.util.Log;
 import android.widget.TextView;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 
 /**
@@ -33,6 +35,16 @@ public class Main extends Activity {
         + " splits=" + (splits == null ? "none" : String.join(",", sorted(splits)));
     if (!greeting.equals("Hallo") || !density.equals("xhdpi") || nat != 42 || !feature.equals("feature-ok") || splits == null) {
       throw new IllegalStateException("splitfixture: " + line);
+    }
+    String[] paths = getApplicationInfo().splitSourceDirs;
+    if (paths == null || paths.length != splits.length || Arrays.asList(paths).contains(null))
+      throw new IllegalStateException("splitfixture: missing split paths " + Arrays.toString(paths));
+    try (InputStream in = getAssets().open("sample/feature")) {
+      String[] files = getAssets().list("sample");
+      if (!Arrays.equals(sorted(files), new String[]{"base", "feature"}) || in.read() != 'F' || in.read() != -1)
+        throw new IllegalStateException("splitfixture: bad assets " + Arrays.toString(files));
+    } catch (IOException e) {
+      throw new IllegalStateException("splitfixture: missing feature asset", e);
     }
     Log.i("splitfixture", "splitfixture: ok " + line);
     TextView text = new TextView(this);

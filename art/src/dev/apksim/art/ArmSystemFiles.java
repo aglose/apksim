@@ -49,15 +49,20 @@ final class ArmSystemFiles {
     };
   }
 
+  private java.nio.file.Path installedBase() {
+    var base = rt.vm.resources.apk();
+    return base == null ? rt.elf.apk() : base;
+  }
+
   private ArmFiles.Source installed() {
     return new ArmFiles.Source() {
       private RandomAccessFile file() throws IOException {
         synchronized (ArmSystemFiles.this) {
-          if (apk == null) apk = new RandomAccessFile(rt.elf.apk().toFile(), "r");
+          if (apk == null) apk = new RandomAccessFile(installedBase().toFile(), "r");
           return apk;
         }
       }
-      public long length() { return rt.elf.apk().toFile().length(); }
+      public long length() { return installedBase().toFile().length(); }
       public int read(long position, byte[] into, int offset, int count) throws IOException {
         synchronized (ArmSystemFiles.this) {
           file().seek(position);

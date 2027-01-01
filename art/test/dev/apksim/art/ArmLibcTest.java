@@ -923,6 +923,14 @@ final class ArmLibcTest {
       try {
         rt.vm.framework.loopers.invoke(Loopers.LOOPER, null, "prepare()V", new Object[0]);
         long loop = worker.call("ALooper_prepare", 1);
+        // A holder can wake a looper after its worker detached. A new looper reusing
+        // that address must start with no pending wake.
+        worker.call("ALooper_acquire", loop);
+        looper.detach(worker.state.tls);
+        worker.call("ALooper_wake", loop);
+        worker.call("ALooper_release", loop);
+        loop = worker.call("ALooper_prepare", 1);
+        check(-3, worker.call("ALooper_pollOnce", 0, 0, 0, 0));
         long socket = worker.call("socket", 2, 2, 0);
         try {
           check(-1, worker.call("ALooper_addFd", main, socket, -1, 2, callback, 0));

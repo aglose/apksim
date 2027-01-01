@@ -568,6 +568,7 @@ final class ArmLooper {
   private void release(long id) {
     if (loopers.merge(id, -1, Integer::sum) > 0) return;
     loopers.remove(id);
+    wakes.remove(id); // another holder may have signalled it after detach
     listeners.remove(id);
     rt.mem.free(id);
   }

@@ -235,6 +235,11 @@ final class Packages {
         "minSdkVersion", 1, "dataDir", data, "deviceProtectedDataDir", "/data/user_de/0/" + pkg, "sourceDir", from.path,
         "publicSourceDir", from.path, "nativeLibraryDir", !from.installed ? null : "/data/app/" + pkg + "/lib/"
             + (vm.natives.abi().equals("arm64-v8a") ? "arm64" : vm.natives.abi()));
+    if (from.installed && from.resources.installed().size() > 1) {
+      Beans.set(out, "splitNames", from.resources.splitNames());
+      Beans.set(out, "splitSourceDirs", from.resources.splitPaths());
+      Beans.set(out, "splitPublicSourceDirs", from.resources.splitPaths());
+    }
     // APK libraries are mapped in place. Advertise only the guest install path, never a host path.
     if (manifest == null || manifest.appInfo() == null) return out;
     Info info = manifest.appInfo();
@@ -427,7 +432,8 @@ final class Packages {
     Vm vm = from.vm;
     ArtManifest manifest = from.manifest;
     Obj out = Beans.make(vm, P + "PackageInfo;", "packageName", from.pkg(), "applicationInfo", application(from, flags),
-        "splitNames", new String[0], "splitRevisionCodes", new int[0]);
+        "splitNames", from.installed ? from.resources.splitNames() : new String[0],
+        "splitRevisionCodes", new int[from.installed ? from.resources.installed().size() - 1 : 0]);
     if (manifest == null) return out;
     Object version = value(from.resources, manifest.version());
     Beans.set(out, "versionName", version == null ? null : version.toString());

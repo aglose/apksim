@@ -1,5 +1,6 @@
 runtime/src/main/java/dev/apksim/Answers.java
 runtime/src/main/java/dev/apksim/Axml.java
+runtime/src/main/java/dev/apksim/Splits.java
 runtime/src/main/java/dev/apksim/BeamSandbox.java
 runtime/src/main/java/dev/apksim/BinderLink.java
 runtime/src/main/java/dev/apksim/CameraFeed.java

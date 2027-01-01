@@ -1,9 +1,12 @@
 package dev.apksim.art;
 
+import com.sun.net.httpserver.HttpServer;
+import dev.apksim.net.HarFile.MatchConfig;
 import java.io.*;
 import java.net.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.HttpsURLConnection;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -22,6 +25,78 @@ public final class HarReplayTest {
     profile.initialize(vm);
     HarReplay.install(vm, replay);
     return vm;
+  }
+
+  private static void checkFetchRedirect(Path har, boolean manualFirst) throws IOException {
+    Path out = Files.createTempFile("art-fetched-", ".har");
+    AtomicInteger hits = new AtomicInteger();
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext("/again", exchange -> {
+      try (exchange) {
+        if (hits.incrementAndGet() == 1) {
+          exchange.getResponseHeaders().set("Location", "/again?b=2&a=1");
+          exchange.sendResponseHeaders(302, -1);
+        } else {
+          exchange.sendResponseHeaders(200, 2);
+          exchange.getResponseBody().write("ok".getBytes(UTF_8));
+        }
+      }
+    });
+    server.start();
+    try {
+      Vm vm = start(HarReplay.load(har, MatchConfig.DEFAULT, HarReplay.UnmatchedPolicy.FETCH, out),
+          Connectivity.Profile.ONLINE);
+      vm.net.map("sample.invalid=127.0.0.1:" + server.getAddress().getPort());
+      String address = "http://sample.invalid/again?a=1&b=2";
+      URL url = GuestNet.url(vm, null, address);
+      if (manualFirst) for (String marker : List.of("fetched", "recorded")) {
+        HttpURLConnection manual = (HttpURLConnection) url.openConnection();
+        manual.setInstanceFollowRedirects(false);
+        expect(302, manual.getResponseCode());
+        expect(marker, manual.getHeaderField("X-Apksim-Replay"));
+      }
+      expect(manualFirst ? 1 : 0, hits.get());
+      HttpURLConnection first = (HttpURLConnection) url.openConnection();
+      expect(200, first.getResponseCode());
+      expect("ok", new String(first.getInputStream().readAllBytes(), UTF_8));
+      expect("fetched", first.getHeaderField("X-Apksim-Replay"));
+      HttpURLConnection repeat = (HttpURLConnection) url.openConnection();
+      expect(200, repeat.getResponseCode());
+      expect("recorded", repeat.getHeaderField("X-Apksim-Replay"));
+      expect(2, hits.get());
+      HarReplay saved = HarReplay.load(out);
+      expect(302, saved.request("GET", address, new byte[0]).status());
+      expect(200, saved.request("GET", address, new byte[0]).status());
+    } finally {
+      server.stop(0);
+      Files.deleteIfExists(out);
+    }
+  }
+
+  private static void checkFailures(HarReplay template) throws IOException {
+    Vm vm = start(template, Connectivity.Profile.parse("3g"));
+    vm.state(Traffic.Delay.class, unused -> ms -> {});
+    for (boolean atConnect : List.of(true, false)) {
+      HttpURLConnection c = open(vm, "/");
+      c.setDoOutput(true);
+      if (atConnect) c.setConnectTimeout(1);
+      else c.setReadTimeout(1);
+      try {
+        if (atConnect) c.connect();
+        else c.getResponseCode();
+        throw new AssertionError("missed timeout");
+      } catch (SocketTimeoutException failure) {
+        c.setConnectTimeout(0);
+        c.setReadTimeout(0);
+        try { c.connect(); throw new AssertionError("retried connect"); }
+        catch (IOException again) { expect(failure, again); }
+        try { c.getOutputStream(); throw new AssertionError("accepted output after failure"); }
+        catch (IOException again) { expect(failure, again); }
+        try { c.getResponseCode(); throw new AssertionError("retried request"); }
+        catch (IOException again) { expect(failure, again); }
+      }
+    }
+    expect(200, open(vm, "/").getResponseCode());
   }
 
   public static void main(String[] args) throws IOException {
@@ -98,6 +173,8 @@ public final class HarReplayTest {
       catch (UnknownHostException expected) { }
       Connectivity.command(vm, "online");
       expect(false, vm.network);
+      try { lazy.connect(); throw new AssertionError("retried failed request after reconnect"); }
+      catch (UnknownHostException expected) { }
       expect(204, open(vm, "/").getResponseCode());
       Vm locked = start(template, Connectivity.Profile.BLOCKED);
       expect(true, Connectivity.command(locked, "online").startsWith("error:"));
@@ -108,6 +185,9 @@ public final class HarReplayTest {
       expect(false, visible.network);
       try { open(visible, "/").getResponseCode(); throw new AssertionError("allowed replay on a blocked launch"); }
       catch (UnknownHostException expected) { }
+      checkFetchRedirect(har, false);
+      checkFetchRedirect(har, true);
+      checkFailures(template);
       System.out.println("ART network replay passed");
     } finally {
       Files.deleteIfExists(har);

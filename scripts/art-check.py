@@ -146,7 +146,8 @@ def test_jar(tmp):
     tests.append("FaultsTest")
     tests += ["UnsafeTest", "HeaderTest", "LocalSharingTest"]
     tests.append("SoundTest")
-    tests += ["JobsTest", "WifiTest", "TelephonyTest", "DevicePolicyTest", "BiometricsTest", "BluetoothTest", "HarReplayTest", "TrafficProfileTest", "GuestNetworkParityTest"]
+    tests += ["JobsTest", "WifiTest", "TelephonyTest", "DevicePolicyTest", "BiometricsTest", "BluetoothTest", "HarReplayTest", "TrafficProfileTest", "GuestNetworkParityTest",
+              "GuestTransportTest", "GuestHttpCallbacksTest"]
     tests += ["BlobsTest", "ContactKeysTest", "SdkSandboxTest", "AdServicesTest", "DeviceServicesTest", "NativeParityTest"]
     tests += ["LocationTest", "VibrationsTest", "WallpaperTest", "NotificationPolicyTest", "SensorControlsTest", "ShortcutTest", "CameraTest"]
     tests += ["MediaSessionTest", "MediaSamplesTest", "MediaCodecParityTest", "AudioMediaParityTest"]
@@ -724,6 +725,50 @@ def view_drag(cmd):
         log.close()
 
 
+def split_apks(cmd, tmp):
+    """The same app in bundletool, APKPure, APKMirror and unpacked layouts, without an SDK."""
+    bundle = ROOT / "testapks/split-fixture/split-fixture.apks"
+    with zipfile.ZipFile(bundle) as z:
+        parts = {Path(n).stem: z.read(n) for n in z.namelist() if n.endswith(".apk")}
+    folder = tmp / "split folder"
+    folder.mkdir()
+    xapk, apkm = tmp / "sample.xapk", tmp / "sample.apkm"
+    package = "dev.apksim.splitfixture"
+    with zipfile.ZipFile(xapk, "w") as x, zipfile.ZipFile(apkm, "w") as m:
+        x.writestr("manifest.json", json.dumps({"package_name": package}))
+        m.writestr("info.json", json.dumps({"pname": package}))
+        for i, (stem, data) in enumerate(parts.items()):
+            # Neither order nor file names identify the base in the folder.
+            (folder / f"{i}.apk").write_bytes(data)
+            if stem == "base-master":
+                x.writestr(package + ".apk", data)
+                m.writestr("base.apk", data)
+            else:
+                name = "feature" if stem == "feature-master" else "config." + stem[5:]
+                x.writestr(name + ".apk", data)
+                m.writestr("split_" + name + ".apk", data)
+
+    def run(target):
+        # Automatic native detection must look inside the ABI split too.
+        flags = [] if target == bundle else ["--translate-arm64"]
+        return subprocess.run([*cmd, "--headless", "--no-network", *flags, "--locale", "de-DE",
+                               "--exit-after-first-frame", target], capture_output=True, timeout=60)
+
+    # Main also checks splitSourceDirs and lists and opens assets across the base and feature.
+    expected = (b"splitfixture: ok greeting=Hallo density=xhdpi native=42 feature=feature-ok "
+                b"splits=config.arm64_v8a,config.de,config.xhdpi,feature")
+    for target in (bundle, xapk, apkm, folder):
+        result = run(target)
+        check(result.returncode == 0 and expected in result.stderr and b"first-frame" in result.stderr,
+              (target, result.returncode, result.stderr[-2000:]))
+    for stem, error in (("base-master", b"more than one base APK"), ("feature-master", b"two splits named feature")):
+        (folder / "extra.apk").write_bytes(parts[stem])
+        result = run(folder)
+        check(result.returncode == 2 and error in result.stderr,
+              ("duplicate " + stem, result.returncode, result.stderr[-1500:]))
+    print("split-fixture passed for .apks, .xapk, .apkm and a folder of APKs")
+
+
 def bad_inputs(cmd, tmp):
     for flags in (["--no-native", "--allow-native"], ["--no-native", "--translate-arm64"], ["--ez", "flag", "yes"],
                   ["--ez", "flag"], ["--instrument", FOCUS], ["--activity", "Missing"], ["--device", "unsupported"],
@@ -855,6 +900,7 @@ def main():
         view_facts(cmd)
         surface_facts(cmd)
         view_drag(cmd)
+        split_apks(cmd, tmp)
         bad_inputs(cmd, tmp)
         if args.windows:
             print("focus first-frame ms, idle footprint MiB, heap MiB", launch(cmd, FOCUS, tmp, idle=6))

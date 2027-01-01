@@ -163,8 +163,13 @@ final class GuestNatives {
       return;
     }
     // Also by its place in nativeLibraryDir, which is where the system extracts a compressed library to.
-    String prefix = path.contains("!") ? vm.framework.context.sourceDir() + "!/lib/arm64-v8a/lib"
-        : vm.framework.context.sourceDir().replaceFirst("/[^/]*$", "/lib/arm64/lib");
+    String prefix = vm.framework.context.sourceDir().replaceFirst("/[^/]*$", "/lib/arm64/lib");
+    if (path.contains("!")) {
+      String apk = path.substring(0, path.indexOf('!'));
+      if (!apk.equals(vm.framework.context.sourceDir()) && vm.resources.archive(apk) == null)
+        throw failure("expected an ARM64 library inside the installed APK");
+      prefix = apk + "!/lib/arm64-v8a/lib";
+    }
     if (!translates() || !path.startsWith(prefix) || !path.endsWith(".so") || path.length() <= prefix.length() + 3)
       throw failure("expected an ARM64 library inside the installed APK");
     load(path.substring(prefix.length(), path.length() - 3));

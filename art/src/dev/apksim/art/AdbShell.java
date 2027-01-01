@@ -593,7 +593,11 @@ final class AdbShell {
           if (n >= 4 && a.get(2).equals("--user") && a.get(3).matches("0|current")) i += 2;
           if (verb.equals("path")) {
             if (n != i + 1) break;
-            if (a.get(i).equals(pkg)) return "package:" + app.context.sourceDir() + "\n";
+            if (a.get(i).equals(pkg)) {
+              StringBuilder paths = new StringBuilder();
+              for (Resources.Source apk : app.vm.resources.installed()) paths.append("package:").append(apk.path()).append('\n');
+              return paths.toString();
+            }
             if (a.get(i).equals(AdbTests.of(app.vm).packageName())) return "package:/data/app/" + a.get(i) + "/base.apk\n";
             throw new IOException("unknown package");
           }

@@ -19,6 +19,13 @@ A resource-only APK with `android:hasCode="false"` can launch `android.app.Activ
 through an activity alias. A custom activity still needs its class in the APK. Launching
 `android.app.NativeActivity` without DEX runs its ARM64 library.
 
+For a split app, pass one local `.apks`, `.xapk`, unencrypted `.apkm` or folder of APKs in place of `APP.apk`.
+For example, `apksim --engine art --headless --locale de-DE app.apks` uses the German resources when available.
+ART selects the base and features by manifest, keeps language and density splits, and selects ARM64 for Android
+libraries. The app sees one class loader and the installed paths in `ApplicationInfo.splitSourceDirs`.
+Split launches start cold. Only the base manifest supplies components. Isolated splits, on-demand delivery and
+OBB files are unsupported.
+
 For a source checkout, use a HotSpot JDK 17 or newer. No Android SDK, Gradle build or apksim setup is needed.
 On macOS and Linux, the build and launcher prefer a JDK 22+ installation for SQLite. Set
 `APKSIM_JDK` to a JDK home to pin a specific version. Run
@@ -234,7 +241,7 @@ a 90 second timeout. Each run inherits the current Bluetooth, Wi-Fi and cellular
 the device identity, launch settings and initial scales.
 Settings written later by the app or shell stay with the running device. Host network access stays blocked.
 The original activity stays open. The runner starts with fresh data and has
-no native access or plugins. Ordinary app installs and split packages are unsupported.
+no native access or plugins. ART ADB cannot install ordinary apps or split packages. For an app launched from splits, `pm path` lists each installed APK.
 
 ADB has no authentication.
 Do not enable it on a shared host. It cannot be combined with a control token.

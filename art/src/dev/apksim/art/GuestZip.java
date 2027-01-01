@@ -50,7 +50,10 @@ final class GuestZip implements Dynamic.Target {
   static byte[] entry(Vm vm, String path, String name) throws IOException {
     Resources apk = installed(vm, path);
     if (apk != null) {
-      try (InputStream in = apk.classResource(name)) { return in == null ? null : in.readAllBytes(); }
+      for (Resources.Source source : apk.installed()) if (source.path().equals(path)) {
+        try (InputStream in = apk.file(source, name)) { return in == null ? null : in.readAllBytes(); }
+      }
+      return null;
     }
     try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(vm.storage.read(path)))) {
       for (ZipEntry e; (e = in.getNextEntry()) != null;) if (e.getName().equals(name)) return in.readAllBytes();

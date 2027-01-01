@@ -395,9 +395,15 @@ final class InstrumentationRun {
   static int run(Path apk, Path testApk, Map<String, String> args, String locale, String device, String permissions,
       Connectivity.Profile profile, GuestNatives.Mode nativeMode, List<Path> plugins, Main.Environment environment,
       Options options) throws Exception {
+    return run(Apk.read(apk), apk, testApk, args, locale, device, permissions, profile, nativeMode, plugins, environment, options);
+  }
+
+  static int run(Apk archive, Path apk, Path testApk, Map<String, String> args, String locale, String device, String permissions,
+      Connectivity.Profile profile, GuestNatives.Mode nativeMode, List<Path> plugins, Main.Environment environment,
+      Options options) throws Exception {
     // A library's test APK tests itself: it is the app too.
-    boolean self = java.nio.file.Files.isSameFile(apk, testApk) || java.nio.file.Files.size(apk) == java.nio.file.Files.size(testApk) && java.nio.file.Files.mismatch(apk, testApk) == -1;
-    Apk archive = Apk.read(apk), tests = self ? archive : Apk.read(testApk);
+    boolean self = java.nio.file.Files.isSameFile(apk, testApk) || java.nio.file.Files.isRegularFile(apk) && java.nio.file.Files.size(apk) == java.nio.file.Files.size(testApk) && java.nio.file.Files.mismatch(apk, testApk) == -1;
+    Apk tests = self ? archive : Apk.read(testApk);
     ArtManifest manifest = archive.manifest();
     if (Boolean.getBoolean("apksim.deps") && (options.coverage != null ||
         options.childFlags != null && manifest.hasSecondaryProcesses()))
@@ -660,7 +666,7 @@ final class InstrumentationRun {
             vm.nativeWebView = options.nativeWebView;
             vm.instrumentation = new InstrumentationApi(vm, testApk, locale, tests.manifest(), args, options.testOutputs);
             environment.initialize(vm, profile);
-            vm.resources.configure(apk, locale);
+            vm.resources.install(archive.installed(), locale);
             Locale.setDefault(vm.resources.locale());
             Framework app = vm.framework;
             app.manifest = manifest;
@@ -680,7 +686,7 @@ final class InstrumentationRun {
             if (manager != null) manager.attach(vm);
             if (guests != null) guests.attach(vm);
             vm.natives.moveSharedData = options.moveSharedData;
-            vm.natives.enable(apk, nativeMode);
+            if (nativeMode != GuestNatives.Mode.OFF) vm.natives.enable(archive.installed().libraries(), nativeMode);
             vm.instrumentation.start(vm, runner, manifest.application());
             vm.instrumentation.grants = app.context.permissions.keep();
             for (String b : environment.broadcasts()) Broadcasts.sendShell(vm, b);

@@ -700,10 +700,10 @@ with several APKs.
   installs the device's own and fetches the rest on a change). bundletool's `.apks` may hold several variants (the test
   app's: `base-master.apk` for SDK 26-28, `base-master_2.apk` for 29+): its `toc.pb` is read with a bare protobuf
   wire-format reader (`Splits.Toc`; no protobuf library on the class path) and the variant with the highest minimum SDK
-  not above 36 is taken; without a table, `standalones/`, `instant/` and `system/` are left out. An archive is unpacked
+  not above 37 is taken; without a table, `standalones/`, `instant/` and `system/` are left out. An archive is unpacked
   into its `ApkCache` entry's `splits-1/` (base.apk, split_NAME.apk, named from the manifests, never from the archive's
   entry names), once: the entry is keyed by the archive's central directory, which holds every inner APK's CRC and size,
-  and a folder's by every APK's own key in name order (`Splits.folderKey`), so the entry and its manifest, libraries
+  and a folder's by every APK's own key in name order (`ApkCache.folderKey`), so the entry and its manifest, libraries
   and inflated DEX are the set's. The folder's name changes with how a launch chooses what to unpack, so a newer
   apksim never takes an older one's choice. An entry whose set was refused (no manifest written) is still swept.
 - **Resources.** `ShadowSimPackageParser` gives the package Robolectric parses from the base its splits
@@ -718,6 +718,15 @@ with several APKs.
   by CRC as before. A resource's URL has a device's path, `file:/…/base.apk!/NAME` (the split's file for a split's): libraries
   read their own APK's path out of it, and `substring` up to a missing `!` threw. The protocol stays `apksim:` where a device
   has `jar:`, as `URLStreamHandler.setURL` cannot change it. Checked by `JavaResourceTest`.
+- **ART** (issue 1879): `InstalledApks` uses the same `Splits.open` with ARM64 even when interpreting on another CPU.
+  A standby can stage only one APK, so sets launch cold. The Mac sandbox grants a folder listing and the individual
+  APKs. Archives unpack in the launch's scratch directory and go away on normal exit. `Apk.read` keeps one DEX size
+  budget across the set. Each `Resources.Source` owns a string pool (22 bits per index within an installed APK),
+  so a file comes from the table that won the `ResConfig` comparison. Java resources search base first, assets last
+  split first. `GuestFiles` exposes each APK under its guest name. When several supply native code, both ELF backends
+  use a temporary ZIP of just the library entries for cross-split dependencies. The common single ABI split needs no copy.
+  Checked headless with `scripts/art-check.py`'s split fixture in all four formats, including asset listing, split names,
+  translated ARM64 and rejection of duplicate bases and features.
 - **Libraries.** `ElfLoader` extracts `lib/<abi>/` from the base and then each split into the entry's `lib/`.
 - **adb.** `pm path` lists the base and each split. `adb install-multiple` (`pm install-create/-write/-commit` with
   several APKs, or `pm install-multiple`) of the running app succeeds when every APK is the one it runs (a split for

@@ -135,8 +135,8 @@ final class GuestLoaders {
     if (test != null) try (InputStream in = test.classResource(path)) {
       if (in != null) out.add(GuestNet.apkUrl(vm, test.path, path));
     }
-    try (InputStream in = vm.resources.classResource(path)) {
-      if (in != null) out.add(GuestNet.apkUrl(vm, vm.framework.context.sourceDir(), path));
+    for (Resources.Source source : vm.resources.installed()) try (InputStream in = vm.resources.file(source, path)) {
+      if (in != null) out.add(GuestNet.apkUrl(vm, source.path(), path));
     }
   }
 
@@ -173,7 +173,8 @@ final class GuestLoaders {
             : "dalvik.system.PathClassLoader[DexPathList[[zip file \"" + vm.framework.context.sourceDir()
                 + "\"],nativeLibraryDirectories=[" + vm.framework.context.sourceDir() + "!/lib/" + vm.natives.abi() + ", /system/lib64, /system_ext/lib64]]]";
       case "getLdLibraryPath()Ljava/lang/String;":
-        String path = self == app ? vm.framework.context.sourceDir() + "!/lib/" + vm.natives.abi() : own.libraries;
+        String path = self == app ? String.join(":", vm.resources.installed().stream()
+            .map(s -> s.path() + "!/lib/" + vm.natives.abi()).toList()) : own.libraries;
         return (path == null || path.isEmpty() ? "" : path + ":") + "/system/lib64:/system_ext/lib64";
       case "getSystemClassLoader()Ljava/lang/ClassLoader;": return system;
       case "getPlatformClassLoader()Ljava/lang/ClassLoader;": return boot;
@@ -219,9 +220,8 @@ final class GuestLoaders {
         String file = "lib" + a[0] + ".so";
         if (self == app) {
           String lib = "lib/" + vm.natives.abi() + "/" + file;
-          try (InputStream in = vm.resources.classResource(lib)) {
-            if (in != null) return vm.framework.context.sourceDir() + "!/" + lib;
-          }
+          for (Resources.Source source : vm.resources.installed())
+            if (source.files != null && source.files.entry(lib) != null) return source.path() + "!/" + lib;
           Resources test = testApk();
           if (test != null) try (InputStream in = test.classResource(lib)) {
             if (in != null) return test.path + "!/" + lib;
@@ -384,8 +384,10 @@ final class GuestLoaders {
   }
 
   private static void providers(Resources resources, String path, Set<String> names) throws IOException {
-    try (InputStream in = resources.classResource(path)) {
-      if (in != null) names.addAll(providers(in));
+    for (Resources.Source source : resources.installed()) {
+      try (InputStream in = resources.file(source, path)) {
+        if (in != null) names.addAll(providers(in));
+      }
     }
   }
 

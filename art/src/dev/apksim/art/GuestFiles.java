@@ -552,30 +552,33 @@ final class GuestFiles {
     String apk = vm.framework.context.sourceDir(), folder = parent(apk);
     try {
       for (String p = folder; p != null; p = parent(p)) if (!tree.containsKey(p)) tree.put(p, new Node(true));
-      Node base = new Node(true);
-      base.spill = HostChannel.open(vm.resources.apk());
-      base.size = base.spill.size();
-      base.handles = 1; // never released
-      base.fixed = true;
-      tree.put(apk, base);
       String abi = vm.natives.abi(), prefix = "lib/" + abi + "/";
       libraryDir = folder + "/lib/" + (abi.equals("arm64-v8a") ? "arm64" : abi);
       tree.put(folder + "/lib", new Node(true));
       tree.put(libraryDir, new Node(true));
-      ApkIndex index = vm.resources.files();
       long total = 0;
-      for (String name : index.list(prefix)) {
-        if (tree.size() >= MAX_ENTRIES) break;
-        ApkIndex.Entry e = ArmApkLibraries.entry(index, prefix, name, base.size);
-        if (e == null || e.size() > LIMIT - total) continue;
-        total += e.size();
-        Node node = new Node(false);
-        node.library = new ArmApkLibraries.Library(index, e, total);
-        node.id = ++nextId;
-        node.mode = 0555;
-        node.size = (int) e.size();
-        node.fixed = true;
-        tree.put(libraryDir + "/" + name, node);
+      for (Resources.Source source : vm.resources.installed()) {
+        Node base = new Node(true);
+        base.spill = HostChannel.open(source.apk);
+        base.size = base.spill.size();
+        base.handles = 1; // never released
+        base.fixed = true;
+        tree.put(source.path(), base);
+        ApkIndex index = source.files;
+        for (String name : index.list(prefix)) {
+          if (tree.size() >= MAX_ENTRIES) break;
+          if (tree.containsKey(libraryDir + "/" + name)) continue;
+          ApkIndex.Entry e = ArmApkLibraries.entry(index, prefix, name, base.size);
+          if (e == null || e.size() > LIMIT - total) continue;
+          total += e.size();
+          Node node = new Node(false);
+          node.library = new ArmApkLibraries.Library(index, e, total);
+          node.id = ++nextId;
+          node.mode = 0555;
+          node.size = (int) e.size();
+          node.fixed = true;
+          tree.put(libraryDir + "/" + name, node);
+        }
       }
     } catch (IOException e) { throw new Vm.Thrown(new IOException("installed APK", e)); }
   }
