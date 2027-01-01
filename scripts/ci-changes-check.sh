@@ -67,6 +67,7 @@ done
 want "testapks/manifest-fixture/expected.txt" "code loader"
 want "scripts/portable-pilot-check.py" "code loader"
 want "testapks/portable-fixture/build.gradle.kts" "code loader"
+want "testapks/split-fixture/split-fixture.apks" "code loader"
 want "experimental/portable/Measure.java" "code startup loader"
 want "runtime/src/main/java/dev/apksim/PortableRuntimeRegistry.java" "code startup loader"
 for f in scripts/art{_plugin_check,-automation-check,-issues,-check,-processes-check,-sandbox-check}.py; do
