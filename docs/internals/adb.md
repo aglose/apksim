@@ -48,7 +48,16 @@ shadow AlarmManager holds; `jobscheduler` has `Registered jobs:` with `JOB #u0aN
 JobInfo constraints and latency, and `Active jobs:` (those `jobs` shows as running); `notification` has
 `NotificationRecord(0xhash: pkg=PKG user=UserHandle{0} id=N tag=T importance=N key=0|PKG|N|T|UID: Notification(...))`
 and the extras (`android.title=String (...)`). `bluetooth_manager` is unchanged; `dumpsys -l` lists these.
-Not done: the dumps' device-wide sections, `dumpsys meminfo|battery|display|...`, and an `activity` subcommand other
+`display` has one `mCurrentOrientation=N` (Surface.ROTATION_*) and one `mActiveRenderFrameRate=`. `gfxinfo [PKG] [reset]` is
+`FrameTimes`: each frame from the start of its recording on the main thread until it was shown, in 0.1 ms buckets since the
+launch or the last `reset`, apart from the counters the `fps` and `frames` commands start over at each read. Janky is longer
+than one period of the display's rate. `framestats` is accepted and gives no row per frame. `meminfo [PKG]` is `Footprint` as
+`TOTAL PSS`, with the JVM and the framework in it, which a device counts apart: compare it with itself, not with a phone.
+`cmd package query-activities [--brief|--components]` prints what PackageManagerShellCommand does. `settings put system
+user_rotation 0-3` turns the display (`rotate 0|90|180|270`) while `accelerometer_rotation` is 0, as does turning that off;
+an app that fixes its orientation is turned all the same, and a new process starts upright whatever the setting says. In a
+test run the setting alone changes. agent-device (github.com/callstack/agent-device) reads all of these.
+Not done: the dumps' device-wide sections, `dumpsys battery|...`, and an `activity` subcommand other
 than `activities` and `top`. `scripts/adb-check.py` checks the deep links above, the activity, window, package and notification formats, and the alarm and job entries after the Settings tab's Background button.
 App Links (issue 1310, `AppLinks`): `pm set-app-links`, `get-app-links`, `set-app-links-user-selection`,
 `set-app-links-allowed` and `reset-app-links`, with the arguments, output and errors of AOSP's DomainVerificationShell
@@ -338,12 +347,14 @@ lines) refuses every client with a `KO: cannot read ...` line and a log line, as
 when it cannot read or create the file: it fails closed. The token is compared as bytes (Latin-1 both sides) and as
 the whole rest of the `auth` line. `KO: unknown command, try 'help'` before auth and for anything it lacks,
 `kill` (`OK: killing emulator, bye bye`, then the control command `quit adb emu kill`, whose words become the exit
-line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am alive!`), `avd name|id|path|status` (see "Android Studio's Device Manager"), `help`,
+line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am alive!`), `avd name|id|path|status` (see "Android Studio's Device Manager"), `geo fix LONGITUDE LATITUDE` (`location`;
+altitude, satellites and velocity are taken and dropped), `finger touch ID` (`biometrics match` for 1, `nomatch` for any other,
+OK with no prompt showing, as on an emulator) and `finger remove`, `help`,
 and `status` (apksim's: state, package, top activity, seconds since launch, adb port; the emulator has no such
-command, the issue asked for one). A line that looks like an HTTP request ends the session (`Control.looksLikeHttp`: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher always passes its adb server port as `-Dapksim.adbServerPort` (`$ANDROID_ADB_SERVER_PORT`, else 5037): a warm launch has the environment its standby booted with, which may name another port. Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (geo, sms, power, network, sensor,
+command, the issue asked for one). A line that looks like an HTTP request ends the session (`Control.looksLikeHttp`: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher always passes its adb server port as `-Dapksim.adbServerPort` (`$ANDROID_ADB_SERVER_PORT`, else 5037): a warm launch has the environment its standby booted with, which may name another port. Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (sms, power, network, sensor,
 rotate, screenrecord...; their control commands are `adb shell apksim CMD`), `--adb emulator` with serve or beam
 (they choose ports themselves), and a check in CI (`scripts/adb-emu-check.py`, Mac, by hand: listed, shell, ping, avd,
-status, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`; then under
+status, geo, finger, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`; then under
 an isolated `$HOME`: `emu ping` with no token file, an unreadable one refusing `kill`, an empty one).
 
 ## Android Studio's Device Manager (`apksim avd`)

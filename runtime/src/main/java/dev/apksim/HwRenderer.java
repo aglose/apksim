@@ -42,6 +42,8 @@ final class HwRenderer {
   volatile long syncWaitNanos;
   volatile long presented;
   volatile long overBudget;
+  /** When the main thread began the frame now being rasterized: written before go.release(). */
+  private volatile long frameStart;
 
   private static final long BUDGET_NANOS = 1_000_000_000L / 120;
 
@@ -160,6 +162,7 @@ final class HwRenderer {
       presentNanos += t2 - t1;
       if (t2 - t0 > BUDGET_NANOS) overBudget++;
       presented++;
+      FrameTimes.add(t2 - frameStart);
       long interval = t2 - lastPresent;
       lastPresent = t2;
       // Gaps longer than this are the app having nothing to draw, not slow frames.
@@ -464,6 +467,7 @@ final class HwRenderer {
       signalSynced();
     });
     dev.apksim.gpu.TrackedRuntimeShader.rasterBusy = true;
+    frameStart = t0;
     awayToken = AwayActivities.front == 0 ? 0 : AwayActivities.drawn();
     if (awayToken != 0) {
       awayTakes = Host.awayTakes(awayToken);

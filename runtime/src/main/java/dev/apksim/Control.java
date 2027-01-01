@@ -52,6 +52,11 @@ final class Control {
       done.await();
       return result;
     }
+
+    /** After {@link #await}: whether {@link #fail} ended it. {@link Answers#isFailed} knows that on the command's thread only. */
+    boolean failed() {
+      return failed;
+    }
   }
 
   static final ConcurrentLinkedQueue<Pending> QUEUE = new ConcurrentLinkedQueue<>();

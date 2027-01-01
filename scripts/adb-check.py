@@ -60,6 +60,10 @@ def adb(serial, *args, check=True):
 LOG = None  # an instance's own (--update)
 
 
+def adb_bytes(serial, *args):
+    return subprocess.run([ADB, "-s", serial, *args], capture_output=True, timeout=120, check=True).stdout
+
+
 def fail(why):
     print(f"adb check FAILED: {why}", file=sys.stderr)
     if LOG:
@@ -1011,6 +1015,65 @@ def dumpsys(serial):
         fail(f"dumpsys notification lacks the posted notification's record: {out[:800]!r}")
     if "Can't find service: nope" not in adb(serial, "shell", "dumpsys", "nope"):
         fail("dumpsys of an unknown service did not say so")
+    device_reads(serial, pkg)
+
+
+def device_reads(serial, pkg):
+    """What agent-device reads besides: the launcher activities, the display, frame times and memory; and the display
+    turned by `settings put system user_rotation`, which a device does only while auto-rotate is off."""
+    query = "cmd package query-activities %s -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+    out = adb(serial, "shell", query % "--brief")
+    if not re.match(r"[1-9]\d* activities found:\n  Activity #0:\n    priority=", out) or f"\n    {pkg}/.MainActivity\n" not in out:
+        fail(f"cmd package query-activities --brief: {out[:400]!r}")
+    if f"{pkg}/.MainActivity" not in adb(serial, "shell", query % "--components").splitlines():
+        fail("cmd package query-activities --components does not list the launcher activity")
+    if adb(serial, "shell", "cmd package query-activities --brief -a nosuch.ACTION").strip() != "No activities found":
+        fail("cmd package query-activities of an unknown action found something")
+
+    def turned():
+        out = adb(serial, "shell", "dumpsys", "display")
+        found = re.findall(r"mCurrentOrientation=(\d)", out)
+        if len(found) != 1 or not re.search(r"mActiveRenderFrameRate=[1-9]", out):
+            fail(f"dumpsys display: {out[:400]!r}")
+        size = struct.unpack("<II", adb_bytes(serial, "exec-out", "screencap")[:8])
+        return found[0], size[0] > size[1]
+
+    if turned() != ("0", False):
+        fail(f"the phone is not upright to begin with: {turned()}")
+    adb(serial, "shell", "settings put system user_rotation 1")
+    if turned() != ("0", False):
+        fail("user_rotation turned the display while auto-rotate is on")
+    try:
+        for command, want in (("settings put system accelerometer_rotation 0", ("1", True)),
+                              ("settings put system user_rotation 3", ("3", True)),
+                              ("settings put system user_rotation 2", ("2", False)),
+                              ("settings put system user_rotation 0", ("0", False))):
+            adb(serial, "shell", command)
+            if turned() != want:
+                fail(f"{command}: (rotation, landscape) is {turned()}, not {want}")
+    finally:
+        adb(serial, "shell", "settings put system user_rotation 0; settings put system accelerometer_rotation 1")
+
+    def frames(*args):
+        out = adb(serial, "shell", "dumpsys", "gfxinfo", pkg, *args)
+        found = re.search(r"^Total frames rendered: (\d+)\nJanky frames: (\d+) \([\d.]+%\)$", out, re.M)
+        if not found or int(found[2]) > int(found[1]):
+            fail(f"dumpsys gfxinfo: {out[:600]!r}")
+        return int(found[1])
+
+    if frames("reset") < 5:
+        fail("dumpsys gfxinfo counted hardly any frame since the launch")
+    left = frames()
+    adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://bluetooth")
+    if frames() <= left:
+        fail("dumpsys gfxinfo did not count a new screen's frames")
+    memory = re.search(r"TOTAL PSS:\s+(\d+)", adb(serial, "shell", "dumpsys", "meminfo", pkg))
+    if not memory or not 20_000 < int(memory[1]) < 20_000_000:
+        fail(f"dumpsys meminfo: {memory and memory[0]}")
+    for service in ("gfxinfo", "meminfo"):
+        if "No process found for: no.such.pkg" not in adb(serial, "shell", "dumpsys", service, "no.such.pkg"):
+            fail(f"dumpsys {service} of a package that does not run did not say so")
+    print("ok   query-activities, dumpsys display, gfxinfo and meminfo, user_rotation")
 
 
 def wait_texts(port, want, seconds=10):

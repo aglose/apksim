@@ -81,6 +81,37 @@ final class Dumpsys {
     };
   }
 
+  /** dumpsys display: the one display, its rotation and its rate, under the names scripts grep for. */
+  static String display(Application app) {
+    android.view.Display d = app.getSystemService(android.view.WindowManager.class).getDefaultDisplay();
+    android.util.DisplayMetrics m = app.getResources().getDisplayMetrics();
+    return "DISPLAY MANAGER (dumpsys display)\n\nDisplay Devices: size=1\n"
+        + "  mActiveModeId=1\n  mActiveRenderFrameRate=" + d.getRefreshRate() + "\n"
+        + "  mCurrentOrientation=" + d.getRotation() + "\n\nLogical Displays: size=1\n  Display 0:\n    mDisplayId=0\n"
+        + "    mBaseDisplayInfo=DisplayInfo{\"" + d.getName() + "\", displayId 0, real " + m.widthPixels + " x " + m.heightPixels
+        + ", rotation " + d.getRotation() + ", density " + m.densityDpi + "}\n";
+  }
+
+  /** dumpsys gfxinfo: the frames of every window together ({@link FrameTimes}); `framestats` has no row per frame here. */
+  static String graphics(Application app, String pkg) {
+    float rate = app.getSystemService(android.view.WindowManager.class).getDefaultDisplay().getRefreshRate();
+    long uptime = SystemClock.uptimeMillis();
+    return "Applications Graphics Acceleration Info:\nUptime: " + uptime + " Realtime: " + SystemClock.elapsedRealtime()
+        + "\n\n** Graphics info for pid " + ProcessHandle.current().pid() + " [" + pkg + "] **\n\n" + FrameTimes.summary(uptime, rate) + "\n";
+  }
+
+  /** dumpsys meminfo: this process as `stats` counts it ({@link Footprint}), so the JVM and the framework are in it. */
+  static String memory(String pkg) {
+    Runtime rt = Runtime.getRuntime();
+    long total = Footprint.bytes() >> 10;
+    long java = rt.totalMemory() - rt.freeMemory() >> 10;
+    if (total <= 0) total = java;
+    return "Applications Memory Usage (in Kilobytes):\nUptime: " + SystemClock.uptimeMillis() + " Realtime: " + SystemClock.elapsedRealtime()
+        + "\n\n** MEMINFO in pid " + ProcessHandle.current().pid() + " [" + pkg + "] **\n\n App Summary\n"
+        + String.format(Locale.ROOT, "%29s\n%29s\n", "Pss(KB)", "------")
+        + String.format(Locale.ROOT, "%20s %8d\n%20s %8d\n\n%20s %8d\n", "Java Heap:", java, "Private Other:", Math.max(0, total - java), "TOTAL PSS:", total);
+  }
+
   /** dumpsys activity activities | top. */
   static String activities(String pkg, boolean top) throws InterruptedException {
     List<String[]> st = entries();

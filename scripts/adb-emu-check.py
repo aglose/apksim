@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks `--adb emulator` (issue 879, docs/adb.md): the instance is listed by the adb server as `emulator-N` with no
 `adb connect`, `adb -s emulator-N shell` works, and `adb emu` reaches its console on port N: `ping`, `avd name`,
+`geo fix`, `finger touch`,
 `avd status`, apksim's `status` (package and top activity), an unknown command (KO), a wrong `auth` token refused on
 a raw socket (when ~/.emulator_console_auth_token has one), and `kill`, which must end the instance with
 `[apksim] exit 0: adb emu kill` and drop it from `adb devices`. Then a second instance under an isolated $HOME:
@@ -145,9 +146,32 @@ def main():
         if "package: dev.apksim.composeapp" not in out or "activity: dev.apksim.composeapp." not in out or not out.endswith("OK"):
             fail("emu status: " + out)
         print("ok: emu status (" + out.replace("\n", "; ") + ")")
-        rc, out = adb("-s", serial, "emu", "geo", "fix", "1", "2")
+        # geo fix is longitude first; finger 1 is the enrolled one, and no prompt is showing for it to answer.
+        for cmd, want in [(["geo", "fix", "2.35", "48.85"], "OK"), (["finger", "touch", "1"], "OK"), (["finger", "remove"], "OK")]:
+            rc, out = adb("-s", serial, "emu", *cmd)
+            if rc != 0 or out != want:
+                fail("emu %s: %r (status %d), want %r" % (" ".join(cmd), out, rc, want))
+        out = adb("-s", serial, "shell", "apksim", "location")[1]
+        if out != "48.850000, 2.350000":
+            fail("emu geo fix left the device at " + out)
+        for cmd in (["geo", "fix", "999", "99"], ["geo"], ["finger", "touch"]):
+            out = adb("-s", serial, "emu", *cmd)[1]
+            if not out.startswith("KO: ") or "unknown command" in out:
+                fail("emu %s: %r, want a KO with the reason" % (" ".join(cmd), out))
+        adb("-s", serial, "shell", "apksim", "biometrics", "enroll")
+        adb("-s", serial, "shell", "apksim", "tap", "515", "1690")
+        time.sleep(2)
+        adb("-s", serial, "shell", "apksim", "tap-text", "Unlock")
+        time.sleep(1)
+        for finger, showing in (("9999", True), ("1", False)):
+            out = adb("-s", serial, "emu", "finger", "touch", finger)[1]
+            state = adb("-s", serial, "shell", "apksim", "biometrics")[1]
+            if out != "OK" or ("prompt showing" in state) != showing:
+                fail("emu finger touch %s: %r, then %r" % (finger, out, state))
+        print("ok: emu geo fix, finger touch and remove")
+        rc, out = adb("-s", serial, "emu", "sms", "send", "1", "2")
         if not out.startswith("KO: unknown command"):
-            fail("emu geo: " + out)
+            fail("emu sms: " + out)
         print("ok: an unknown command is KO")
         token_file = os.path.expanduser("~/.emulator_console_auth_token")
         if os.path.isfile(token_file) and open(token_file).read().strip():

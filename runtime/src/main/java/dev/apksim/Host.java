@@ -686,6 +686,7 @@ public class Host {
     long last = System.nanoTime();
     clockBaseMs = SystemClock.uptimeMillis();
     clockBaseNanos = last;
+    FrameTimes.reset();  // a standby's JVM is older than the launch
     ShadowRealSleep.takeMainAdvancedMs();  // the standby's warm-up, or the app's start before the loop: real time
     firstFrame = true;
     NativeVsync.clock(clockBaseNanos, clockBaseMs);

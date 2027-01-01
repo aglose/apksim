@@ -20,8 +20,9 @@ import java.nio.file.Path;
  * `OK` line. So an instance reached as `localhost:PORT` (`adb connect`) cannot have one: AdbServer listens on N + 1 and
  * announces itself to the adb server (`host:emulator:N+1`, as an emulator does) to be listed as `emulator-N`, and this
  * console listens on N. Commands, worded as the emulator's: `kill` (quits through the usual exit line), `ping`, `avd
- * name|id|path|status` (the AVD of `--avd`, which `apksim avd` sets up for Android Studio's Device Manager), `help`, `quit`/`exit`, and apksim's own `status` (package, top activity, uptime). The emulator's other
- * commands (geo, sms, power, network, sensor, rotate...) answer `KO: unknown command`: use `adb shell apksim CMD`.
+ * name|id|path|status` (the AVD of `--avd`, which `apksim avd` sets up for Android Studio's Device Manager), `help`, `quit`/`exit`, `geo fix` (the `location` command), `finger
+ * touch|remove` (`biometrics`), and apksim's own `status` (package, top activity, uptime). The emulator's other
+ * commands (sms, power, network, sensor, rotate...) answer `KO: unknown command`: use `adb shell apksim CMD`.
  */
 final class EmulatorConsole {
   private static final String TOKEN_FILE = ".emulator_console_auth_token";
@@ -159,6 +160,8 @@ final class EmulatorConsole {
             + "    kill             quit this apksim instance\r\n"
             + "    ping             check if the console is alive\r\n"
             + "    avd              name, id, path and status of the virtual device\r\n"
+            + "    geo fix          geo fix LONGITUDE LATITUDE: the device's location\r\n"
+            + "    finger           finger touch ID (1 is the enrolled finger, any other is not), finger remove\r\n"
             + "    status           apksim: the package, its top activity and the uptime\r\n"
             + "    quit|exit        close this console session\r\n"
             + "\r\nother emulator commands: adb shell apksim CMD (docs/adb.md)\r\nOK\r\n";
@@ -181,9 +184,37 @@ final class EmulatorConsole {
       case "status" -> {
         return status();
       }
+      case "geo" -> {
+        // geo fix LONGITUDE LATITUDE [ALTITUDE [SATELLITES [VELOCITY]]]: what follows the two is not simulated.
+        if (w.length < 4 || w.length > 7 || !w[1].equalsIgnoreCase("fix")) return "KO: usage: geo fix LONGITUDE LATITUDE\r\n";
+        return control("location", w[3], w[2]);
+      }
+      case "finger" -> {
+        String sub = w.length > 1 ? w[1].toLowerCase(java.util.Locale.ROOT) : "";
+        if (sub.equals("remove") && w.length == 2) return "OK\r\n";
+        if (!sub.equals("touch") || w.length != 3 || !w[2].matches("[0-9]{1,9}")) return "KO: usage: finger touch ID | finger remove\r\n";
+        // Finger 1 is the enrolled one. Touching the sensor with nothing asking for it is no error on an emulator either.
+        String asked = control("biometrics");
+        if (!asked.startsWith("KO") && !asked.contains("prompt showing")) return "OK\r\n";
+        return control("biometrics", Integer.parseInt(w[2]) == 1 ? "match" : "nomatch");
+      }
       default -> {
         return "KO: unknown command, try 'help'\r\n";
       }
+    }
+  }
+
+  /** A control command's answer as the console's: OK, what it said when that is more, or KO and the reason. */
+  private static String control(String... command) {
+    if (!AdbServer.frameworkStarted()) return "KO: still starting, retry\r\n";
+    try {
+      Control.Pending p = new Control.Pending(command);
+      String r = AdbShell.control(p);
+      if (AdbShell.failed(p, r)) return "KO: " + r.replaceAll("[\r\n]+", " ") + "\r\n";
+      return (r.equals("ok") ? "" : r + "\r\n") + "OK\r\n";
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return "KO: interrupted\r\n";
     }
   }
 

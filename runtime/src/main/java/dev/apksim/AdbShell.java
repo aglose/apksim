@@ -1491,6 +1491,36 @@ final class AdbShell {
         c.addAll(a.subList(i + 1, a.size()));
         return reply(control(c.toArray(new String[0])), false);
       }
+      case "query-activities" -> {
+        // Every activity an intent finds, in the layout of a device's PackageManagerShellCommand.
+        List<String> q = new ArrayList<>(a.subList(1, a.size()));
+        boolean components = q.remove("--components");
+        Parsed parsed = intent(q);
+        if (parsed == null) return 1;
+        List<ResolveInfo> found = onMain(() -> app().getPackageManager().queryIntentActivities(parsed.intent, 0));
+        if (found.isEmpty()) {
+          print("No activities found\n");
+          return 0;
+        }
+        StringBuilder b = new StringBuilder();
+        if (!components) b.append(found.size()).append(" activities found:\n");
+        for (int i = 0; i < found.size(); i++) {
+          ResolveInfo ri = found.get(i);
+          String prefix = components ? "" : "    ";
+          if (!components) b.append("  Activity #").append(i).append(":\n");
+          if (!components && !parsed.brief) {
+            ri.dump(new android.util.StringBuilderPrinter(b), prefix);
+            continue;
+          }
+          if (!components) {
+            b.append(prefix).append("priority=").append(ri.priority).append(" preferredOrder=").append(ri.preferredOrder).append(" match=0x")
+                .append(Integer.toHexString(ri.match)).append(" specificIndex=").append(ri.specificIndex).append(" isDefault=").append(ri.isDefault).append('\n');
+          }
+          b.append(prefix).append(new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name).flattenToShortString()).append('\n');
+        }
+        print(b.toString());
+        return 0;
+      }
       case "resolve-activity" -> {
         Parsed parsed = intent(a.subList(1, a.size()));
         if (parsed == null) return 1;
@@ -1626,6 +1656,7 @@ final class AdbShell {
           put(ns, key, value);
           return null;
         });
+        if (ns.equals("system") && key.matches("user_rotation|accelerometer_rotation")) return userRotation();
         return 0;
       }
       case "delete" -> {
@@ -1640,6 +1671,21 @@ final class AdbShell {
         return usage("settings get|put|delete NAMESPACE KEY [VALUE]");
       }
     }
+  }
+
+  /**
+   * With auto-rotate off, `user_rotation` is how the display is turned (Surface.ROTATION_*); with it on, the sensor says,
+   * and here nothing turns by itself. A test run keeps the setting alone.
+   */
+  private int userRotation() throws Exception {
+    if (TestActivities.testRun() || !"0".equals(onMain(() -> get("system", "accelerometer_rotation")))) return 0;
+    String to = onMain(() -> get("system", "user_rotation"));
+    if (to == null || !to.matches("[0-3]")) return 0;
+    Control.Pending p = new Control.Pending(new String[] {"rotate", String.valueOf(Integer.parseInt(to) * 90)});
+    String r = control(p);
+    if (!failed(p, r)) return 0;
+    print(r + "\n");
+    return 1;
   }
 
   private static String get(String ns, String key) {
@@ -1774,12 +1820,12 @@ final class AdbShell {
   }
 
   // dumpsys activity [activities|top] | window [windows] | package [PKG] | alarm | jobscheduler | notification |
-  // bluetooth_manager: state this process keeps, in the layout of a device's dump (Dumpsys).
+  // bluetooth_manager | display | gfxinfo [PKG] [reset] | meminfo [PKG]: state this process keeps, in the layout of a device's dump (Dumpsys).
   private int dumpsys(List<String> a) throws Exception {
     String service = a.isEmpty() ? "" : a.get(0);
     switch (service) {
       case "-l" -> {
-        print("Currently running services:\n  activity\n  alarm\n  bluetooth_manager\n  jobscheduler\n  notification\n  package\n  window\n");
+        print("Currently running services:\n  activity\n  alarm\n  bluetooth_manager\n  display\n  gfxinfo\n  jobscheduler\n  meminfo\n  notification\n  package\n  window\n");
         return 0;
       }
       case "activity", "a" -> {
@@ -1797,6 +1843,24 @@ final class AdbShell {
       }
       case "package" -> {
         print(onMain(() -> Dumpsys.pkg(a.size() > 1 && !a.get(a.size() - 1).startsWith("-") && !a.get(a.size() - 1).equals("packages") ? a.get(a.size() - 1) : null, app())));
+        return 0;
+      }
+      case "display" -> {
+        print(onMain(() -> Dumpsys.display(app())));
+        return 0;
+      }
+      case "gfxinfo", "meminfo" -> {
+        List<String> names = a.subList(1, a.size()).stream().filter(x -> !x.startsWith("-") && !x.matches("framestats|reset")).toList();
+        if (!names.isEmpty() && !names.contains(pkg()) || stopped()) {
+          print("No process found for: " + (names.isEmpty() ? pkg() : names.get(0)) + "\n");
+          return 0;
+        }
+        if (service.equals("meminfo")) {
+          print(Dumpsys.memory(pkg()));
+          return 0;
+        }
+        print(onMain(() -> Dumpsys.graphics(app(), pkg())));
+        if (a.contains("reset")) FrameTimes.reset();
         return 0;
       }
       case "alarm" -> {
@@ -2631,6 +2695,11 @@ final class AdbShell {
    */
   static String control(String... args) throws InterruptedException {
     return control(new Control.Pending(args));
+  }
+
+  /** Whether `p`, which {@link #control(Control.Pending)} answered with `r`, did not do what it was asked. */
+  static boolean failed(Control.Pending p, String r) {
+    return p.failed() || Answers.isFailed(r) || r.startsWith("error");
   }
 
   static String control(Control.Pending p) throws InterruptedException {
