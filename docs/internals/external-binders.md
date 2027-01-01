@@ -177,7 +177,9 @@ which is how Google's clients load what they get from Play services. A launch wi
 nor the class. The app and a plugin may each have a copy of a `Parcelable`. As a phone does, `Extras` makes a value the class of the bundle's
 loader when it is asked for (`Extras.own`, by writing it to a Parcel and reading it again), and `Intents.arrived` gives the extras the
 receiving component's loader on delivery: to an activity, a service, a receiver or a result. So a PendingIntent, a broadcast and a Binder
-call need no code of their own. A Messenger of the same guest hands over its Message, so that gets a copy of the data. Without a guest plugin that is one field read. `ServiceLoader` with a plugin's loader, or for a plugin's
+call need no code of their own. A Messenger, a `ResultReceiver` and a provider's `call` hand over the Bundle itself. `GuestPlugins.crossing`
+copies it where the calling code (`side`, from the guest's stack) and the reader are not of one loader, so the reader's `setClassLoader` does
+not reach what the sender has kept. Within the app or within a plugin it stays the same Bundle, as in one process on a phone. Without a guest plugin that is one field read. `ServiceLoader` with a plugin's loader, or for a plugin's
 interface, reads the `META-INF/services` of its JAR. Not done: renderers, other Java resources in the JAR, a `Serializable` of a class both have
 (it keeps the sender's), a uid of the plugin's own, the plugin in an app's other processes
 (`--processes declared`). `testapks/guest-plugin` has two committed plugins, one JAR each for both engines, which

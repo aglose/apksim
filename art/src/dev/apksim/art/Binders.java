@@ -60,6 +60,7 @@ final class Binders {
     Object face;
     String descriptor;
     Obj handler;
+    Obj side; // the loader of who made the Messenger, where a plugin runs in the guest
     ServicePlugins.Endpoint external;
     HostHandler host;
   }
@@ -221,6 +222,7 @@ final class Binders {
       Local local = new Local();
       local.descriptor = "android.os.IMessenger";
       local.handler = handler;
+      if (vm.framework.guestPlugins != null) local.side = vm.framework.guestPlugins.side();
       made.data = local;
       Beans.set(handler, "binder", made);
       return made;
@@ -249,9 +251,8 @@ final class Binders {
         Obj binder = self.data instanceof Obj b ? b : null;
         Obj handler = binder != null ? local(binder).handler : null;
         if (handler != null) {
-          // Between the app and a plugin in its guest, the reader's setClassLoader must not reach a Bundle that the sender has kept.
-          if (vm.framework.guestPlugins != null && a[0] instanceof Obj message && message.fields.get("data") instanceof Obj kept)
-            message.fields.put("data", Extras.copy(kept));
+          if (vm.framework.guestPlugins != null && a[0] instanceof Obj message && message.fields != null && message.fields.get("data") instanceof Obj kept)
+            message.fields.put("data", vm.framework.guestPlugins.crossing(kept, local(binder).side));
           vm.call(handler, "sendMessage", "(Landroid/os/Message;)Z", a[0]);
         } else if (binder != null) {
           Obj data = (Obj) vm.callStatic(PARCEL, "obtain", "()" + PARCEL);
@@ -281,6 +282,7 @@ final class Binders {
       case "<init>(" + HANDLER + ")V" -> self.data = new Receiver((Obj) a[0], self);
       case "send(I" + Extras.BUNDLE + ")V" -> {
         Receiver to = (Receiver) self.data;
+        if (vm.framework.guestPlugins != null) a[1] = vm.framework.guestPlugins.crossing((Obj) a[1], vm.loaders.defining(to.target.type));
         if (to.handler == null) vm.call(to.target, "onReceiveResult", "(I" + Extras.BUNDLE + ")V", a);
         else vm.call(to.handler, "post", "(Ljava/lang/Runnable;)Z", Tasks.of(() -> vm.call(to.target, "onReceiveResult", "(I" + Extras.BUNDLE + ")V", a)));
       }

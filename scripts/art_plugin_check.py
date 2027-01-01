@@ -226,6 +226,8 @@ def check_guest_plugins(tmp, launchers):
                  "service: note from the app", "app: result sss", "app: broadcast 111", "app: registered 222", "app: service 333",
                  "app: new intent 444", "app: broadcast 555", "app: service 555", "app: activity 555", "app: message 666", "service: kept 666",
                  "app: ordered 777", "app: sticky 888", "service: also the plugin",
+                 "service: its own result true", "app: its own message true", "service: array eee", "service: a change yes",
+                 "app: result receiver 999", "service: kept 999", "app: provider ccc", "service: answer ddd", "service: asked ccc", "app: given ddd",
                  "client: permissions example.ONE example.BOTH example.TWO [2, 2, 0]"]
         with open(log, "w") as out:
             p = subprocess.Popen([*command, "--headless", "--no-network", "--timeout", "40", *flags, app], stdout=out, stderr=out)
