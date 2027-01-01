@@ -59,7 +59,7 @@ final class GuestMemory {
           if (relOff >= fileEnd) break;
           int count = (int) Math.min(PAGE, fileEnd - relOff);
           if (count > 0) {
-            fileNode.write((int) (fileOffset + relOff), backing, backingOffset + (int) relOff, count);
+            fileNode.write(fileOffset + relOff, backing, backingOffset + (int) relOff, count);
           }
         }
         fileNode.modified = System.currentTimeMillis();
@@ -111,7 +111,7 @@ final class GuestMemory {
           if (n == null) return -EBADF;
           int avail = (int) Math.max(0L, Math.min(byteCount, n.size - offset));
           if (avail > 0) {
-            try { n.read((int) offset, data, 0, avail); }
+            try { n.read(offset, data, 0, avail); }
             catch (IOException e) { return -EINVAL; }
           }
           if (shared) fileNode = n;

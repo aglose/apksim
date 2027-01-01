@@ -82,7 +82,7 @@ final class Recovery {
     if (length < count) throw new IOException("offset < 0: " + (length - count));
     byte[] bytes = new byte[count];
     for (int done = 0, n; done < count; done += n) {
-      n = file.read((int) (length - count) + done, bytes, done, count - done);
+      n = file.read(length - count + done, bytes, done, count - done);
       if (n <= 0) throw new EOFException();
     }
     return bytes;
@@ -125,7 +125,7 @@ final class Recovery {
     @Override public int read(byte[] b, int off, int len) throws IOException {
       // An interrupted caller ends it early, and hears so once the flag has been cleared.
       if (done >= size || Thread.currentThread().isInterrupted()) return -1;
-      int n = file.read((int) done, b, off, (int) Math.min(len, size - done));
+      int n = file.read(done, b, off, (int) Math.min(len, size - done));
       if (n < 0) return -1;
       done += n;
       long now = vm.currentTimeMillis();

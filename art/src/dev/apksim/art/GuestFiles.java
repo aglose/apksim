@@ -188,8 +188,9 @@ final class GuestFiles {
     synchronized void pin() { pins++; }
     synchronized void unpin() { pins--; }
 
-    int size, handles, reserved; // fallocate(KEEP_SIZE) can reserve guest space beyond EOF
-    int allocated() { return Math.max(size, reserved); }
+    long size; // over an int's range for a file of the host: the installed APK, or one that lend gives
+    int handles, reserved; // fallocate(KEEP_SIZE) can reserve guest space beyond EOF
+    long allocated() { return Math.max(size, reserved); }
     final List<GuestChannel.Lock> locks = new ArrayList<>();
     long modified = System.currentTimeMillis(), created = modified;
     long id;
@@ -222,14 +223,14 @@ final class GuestFiles {
         java.nio.file.Path temp = java.nio.file.Files.createTempFile("apksim-art-", ".data");
         spill = HostChannel.open(temp, java.nio.file.StandardOpenOption.READ,
             java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE);
-        write(0, bytes, 0, size);
+        write(0, bytes, 0, (int) size);
         bytes = null;
       } else if (capacity > bytes.length) bytes = Arrays.copyOf(bytes, Math.min(SPILL, Math.max(capacity, Math.max(32, bytes.length * 2))));
     }
 
-    void read(int at, byte[] to, int from, int count) throws IOException {
-      if (library != null) { library.read(at, to, from, count); return; }
-      if (spill == null) { System.arraycopy(bytes, at, to, from, count); return; }
+    void read(long at, byte[] to, int from, int count) throws IOException {
+      if (library != null) { library.read((int) at, to, from, count); return; }
+      if (spill == null) { System.arraycopy(bytes, (int) at, to, from, count); return; }
       var buffer = java.nio.ByteBuffer.wrap(to, from, count);
       while (buffer.hasRemaining()) {
         // A hole at the end of a file that was only made longer.
@@ -237,8 +238,8 @@ final class GuestFiles {
       }
     }
 
-    void write(int at, byte[] data, int from, int count) throws IOException {
-      if (spill == null) { System.arraycopy(data, from, bytes, at, count); return; }
+    void write(long at, byte[] data, int from, int count) throws IOException {
+      if (spill == null) { System.arraycopy(data, from, bytes, (int) at, count); return; }
       var buffer = java.nio.ByteBuffer.wrap(data, from, count);
       while (buffer.hasRemaining()) spill.write(buffer, at + buffer.position() - from);
     }
@@ -248,7 +249,15 @@ final class GuestFiles {
       if (spill != null) {
         if (length < size) spill.truncate(length);
       } else if (length == 0) bytes = EMPTY;
-      else if (length > size) Arrays.fill(bytes, size, length, (byte) 0);
+      else if (length > size) Arrays.fill(bytes, (int) size, length, (byte) 0);
+    }
+
+    /** All of it. An array holds no more than an int's range. */
+    byte[] all() throws IOException {
+      if (size > Integer.MAX_VALUE) throw new IOException("File too large to read at once: " + size + " bytes");
+      byte[] all = new byte[(int) size];
+      read(0, all, 0, all.length);
+      return all;
     }
 
     void release() {
@@ -474,7 +483,7 @@ final class GuestFiles {
       Info i = there.info(path);
       if (i == null) return null;
       Node n = new Node(i.folder);
-      n.size = (int) i.size;
+      n.size = i.size;
       n.modified = i.modified;
       n.created = i.created;
       n.id = i.id;
@@ -492,7 +501,7 @@ final class GuestFiles {
     if (n != null && n.host != null) {
       vm.framework.database.flush(n.host, vm.processes != null);
       try {
-        n.size = Math.toIntExact(n.spill.size());
+        n.size = n.spill.size();
         n.modified = java.nio.file.Files.getLastModifiedTime(n.host).toMillis();
       } catch (IOException e) { throw new UncheckedIOException(e); }
     }
@@ -510,7 +519,7 @@ final class GuestFiles {
       String known = lentAt.get(key);
       if (known != null) return known;
       Node n = new Node(false);
-      n.size = Math.toIntExact(key.size);
+      n.size = key.size;
       n.modified = key.modified;
       n.spill = HostChannel.open(file);
       n.bytes = null;
@@ -522,7 +531,7 @@ final class GuestFiles {
       tree.put(path, n);
       lentAt.put(key, path);
       return path;
-    } catch (IOException | ArithmeticException e) { return null; }
+    } catch (IOException e) { return null; }
   }
 
   private String libraryDir;
@@ -545,7 +554,7 @@ final class GuestFiles {
       for (String p = folder; p != null; p = parent(p)) if (!tree.containsKey(p)) tree.put(p, new Node(true));
       Node base = new Node(true);
       base.spill = HostChannel.open(vm.resources.apk());
-      base.size = Math.toIntExact(base.spill.size());
+      base.size = base.spill.size();
       base.handles = 1; // never released
       base.fixed = true;
       tree.put(apk, base);
@@ -568,7 +577,7 @@ final class GuestFiles {
         node.fixed = true;
         tree.put(libraryDir + "/" + name, node);
       }
-    } catch (IOException | ArithmeticException e) { throw new Vm.Thrown(new IOException("installed APK", e)); }
+    } catch (IOException e) { throw new Vm.Thrown(new IOException("installed APK", e)); }
   }
 
   // What a saved image has in place of a file's size. A build that does not know one refuses the image.
@@ -709,9 +718,7 @@ final class GuestFiles {
     if (away(key) != null) try (InputStream in = open(key)) { return in.readAllBytes(); }
     Node n = node(key);
     if (n == null || n.folder()) throw new FileNotFoundException(path);
-    byte[] all = new byte[n.size];
-    n.read(0, all, 0, n.size);
-    return all;
+    return n.all();
   }
 
   /** The host file behind a guest database, or null when there is none and none may be made. */
@@ -726,9 +733,7 @@ final class GuestFiles {
     if (n.host != null) return n.host;
     try {
       java.nio.file.Path host = vm.framework.database.file(vm.processes);
-      byte[] all = new byte[n.size];
-      n.read(0, all, 0, n.size);
-      java.nio.file.Files.write(host, all);
+      java.nio.file.Files.write(host, n.all());
       if (n.spill != null) n.spill.close();
       n.spill = HostChannel.open(host, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE);
       n.bytes = null;
@@ -829,9 +834,7 @@ final class GuestFiles {
   synchronized byte[] readBytes(String path) throws IOException {
     Node n = node(canonical(name(path).path));
     if (n == null || n.folder()) throw new FileNotFoundException(path);
-    byte[] out = new byte[n.size];
-    if (n.size > 0) n.read(0, out, 0, n.size);
-    return out;
+    return n.all();
   }
 
   // The process file protocol carries stat data only. Its temporary nodes cannot retain changes.
@@ -1254,7 +1257,7 @@ final class GuestFiles {
       case "canWrite()Z" -> bit(n != null && may(path, n, 2));
       case "isDirectory()Z" -> bit(n != null && n.folder());
       case "isFile()Z" -> bit(n != null && !n.folder());
-      case "length()J" -> n == null ? 0L : (long) n.size;
+      case "length()J" -> n == null ? 0L : n.size;
       case "lastModified()J" -> n == null ? 0L : n.modified;
       case "setLastModified(J)Z" -> {
         long time = (long) args[0];
@@ -1300,8 +1303,8 @@ final class GuestFiles {
   // The system occupies the rest of the simulated volume. Only the guest quota is writable.
   synchronized long freeBlocks() { return (LIMIT - used(null)) / DeviceStorage.BLOCK; }
 
-  private int used(Node except) {
-    int used = 0;
+  private long used(Node except) {
+    long used = 0;
     for (Node other : tree.values()) if (other != except && !other.fixed) used += other.allocated();
     for (Node other : unlinked.keySet()) if (other != except) used += other.allocated();
     return used;
@@ -1506,7 +1509,7 @@ final class GuestFiles {
   /** One open file: the position shared by its stream, its channel and its descriptor. */
   final class Cursor implements Closeable, Bridge.Internal {
     private Node node;
-    final int[] place; // the position, shared by duplicates of the descriptor
+    final long[] place; // the position, shared by duplicates of the descriptor
     final String path;
     private int remote; // the default process's number for it, when that keeps the file
     private int[] uses; // of that number, by duplicates
@@ -1529,7 +1532,7 @@ final class GuestFiles {
       ProcessFiles there = away(path);
       if (there != null) {
         this.write = write;
-        place = new int[1];
+        place = new long[1];
         remote = there.open(path, write, truncate);
         uses = new int[]{1};
         node = new Node(false); // only its locks count
@@ -1544,7 +1547,7 @@ final class GuestFiles {
       if (((write ? 0200 : 0400) & n.mode) == 0 && writable(path) && !path.startsWith(EXTERNAL + "/"))
         throw new FileNotFoundException(raw + ": open failed: EACCES (Permission denied)");
       node = n;
-      place = new int[1];
+      place = new long[1];
       this.write = write;
       if (truncate) resize(0);
       n.handles++;
@@ -1561,7 +1564,7 @@ final class GuestFiles {
     /** A service may hand out a read-only view of its anonymous file. Never upgrade access. */
     Cursor(Cursor from, boolean sharePosition, boolean writable) throws IOException {
       node = from.current();
-      place = sharePosition ? from.place : new int[1];
+      place = sharePosition ? from.place : new long[1];
       path = from.path;
       write = from.write && writable;
       status = from.status;
@@ -1590,7 +1593,7 @@ final class GuestFiles {
       node.id = ++nextId;
       node.handles = 1;
       unlinked.put(node, true);
-      place = new int[1];
+      place = new long[1];
       path = null;
       write = true;
       status = new Append();
@@ -1607,7 +1610,7 @@ final class GuestFiles {
       Info i;
       try { i = vm.processes.files.stat(remote); } catch (IOException e) { throw new UncheckedIOException(e); }
       Node n = new Node(false);
-      n.size = (int) i.size;
+      n.size = i.size;
       n.modified = i.modified;
       n.created = i.created;
       n.id = i.id;
@@ -1669,7 +1672,7 @@ final class GuestFiles {
       if (hook != null) hook.run();
     }
 
-    int size() throws IOException { synchronized (GuestFiles.this) { return remote == 0 ? current().size : Objects.requireNonNullElse(stat(), current()).size; } }
+    long size() throws IOException { synchronized (GuestFiles.this) { return remote == 0 ? current().size : Objects.requireNonNullElse(stat(), current()).size; } }
 
     // Check EOF and enlarge the file under the same lock as writes. A racing write past the
     // requested end must survive. KEEP_SIZE charges guest quota without growing the backing file.
@@ -1684,7 +1687,7 @@ final class GuestFiles {
             if (end > LIMIT - used(node)) return 28;
             node.reserved = Math.max(node.reserved, (int) end);
           } else {
-            int position = place[0];
+            long position = place[0];
             resize(end);
             place[0] = position;
           }
@@ -1703,7 +1706,7 @@ final class GuestFiles {
         if (remote != 0) {
           vm.processes.files.resize(remote, requested);
           tell(FileWatch.MODIFY, path);
-          if (clampPosition && place[0] > requested) place[0] = (int) requested;
+          if (clampPosition && place[0] > requested) place[0] = requested;
           return;
         }
         if (requested > n.size && requested > LIMIT - used(n)) throw new IOException("write failed: ENOSPC (No space left on device)");
@@ -1723,7 +1726,7 @@ final class GuestFiles {
     }
 
     /** Reads at a place without moving the place[0]. -1 at the end of the file. */
-    int read(int at, byte[] buf, int off, int len) throws IOException {
+    int read(long at, byte[] buf, int off, int len) throws IOException {
       synchronized (GuestFiles.this) {
         Objects.checkFromIndexSize(off, len, buf.length);
         if (!read) throw new IOException("Write only");
@@ -1731,9 +1734,10 @@ final class GuestFiles {
           current();
           return len == 0 ? 0 : vm.processes.files.read(remote, at, buf, off, len);
         }
-        int count = Math.min(len, current().size - at);
+        long left = current().size - at;
         if (len == 0) return 0;
-        if (count <= 0) return -1;
+        if (left <= 0) return -1;
+        int count = (int) Math.min(len, left);
         node.read(at, buf, off, count);
         tell(FileWatch.ACCESS, path);
         return count;
@@ -1742,26 +1746,26 @@ final class GuestFiles {
 
     // Return the end chosen by the file owner. Only sequential callers advance
     // the shared position. An append may race other processes before this write.
-    int write(int at, byte[] buf, int off, int len) throws IOException {
+    long write(long at, byte[] buf, int off, int len) throws IOException {
       synchronized (GuestFiles.this) {
         Objects.checkFromIndexSize(off, len, buf.length);
         Node n = current();
         if (!write) throw new IOException("Read only");
         if (len == 0) return at;
         if (remote != 0) {
-          int end = vm.processes.files.write(remote, at, buf, off, len, status.enabled);
+          long end = vm.processes.files.write(remote, at, buf, off, len, status.enabled);
           tell(FileWatch.MODIFY, path);
           return end;
         }
         if (status.enabled) at = n.size;
-        long end = (long) at + len;
+        long end = Math.max(at, at + len); // past the quota in any case when the sum overflows
         if (end > n.size) resize(end, false);
         n.write(at, buf, off, len);
         n.modified = System.currentTimeMillis();
         String current = n.currentPath != null ? n.currentPath : path;
         tell(FileWatch.MODIFY, current);
         notifyInotify(ArmInotify.IN_MODIFY, n, current);
-        return (int) end;
+        return end;
       }
     }
 
@@ -1769,7 +1773,7 @@ final class GuestFiles {
     final class FileInput extends InputStream {
       private final byte[] one = new byte[1];
       Cursor cursor() { return Cursor.this; }
-      @Override public int available() throws IOException { return Math.max(0, size() - place[0]); }
+      @Override public int available() throws IOException { return (int) Math.max(0, Math.min(Integer.MAX_VALUE, size() - place[0])); }
       @Override public int read() throws IOException {
         synchronized (GuestFiles.this) { return read(one, 0, 1) < 0 ? -1 : one[0] & 255; }
       }
@@ -1784,8 +1788,8 @@ final class GuestFiles {
       @Override public long skip(long n) throws IOException {
         synchronized (GuestFiles.this) {
           current();
-          long next = Math.max(0, Math.min(Integer.MAX_VALUE, place[0] + n)), moved = next - place[0];
-          place[0] = (int) next;
+          long next = Math.max(0, place[0] + Math.min(n, Long.MAX_VALUE - place[0])), moved = next - place[0];
+          place[0] = next;
           return moved;
         }
       }
@@ -1808,14 +1812,14 @@ final class GuestFiles {
   private Object random(Cursor c, Obj self, String name, String desc, String[] params, Object[] a) throws IOException {
     switch (name + desc) {
       case "close()V": c.close(); return null;
-      case "length()J": return (long) c.size();
+      case "length()J": return c.size();
       case "setLength(J)V": c.resize((long) a[0]); return null;
-      case "getFilePointer()J": c.size(); return (long) c.place[0];
+      case "getFilePointer()J": c.size(); return c.place[0];
       case "seek(J)V":
         c.size();
         long next = (long) a[0];
-        if (next < 0 || next > Integer.MAX_VALUE) throw new IOException("Invalid seek");
-        c.place[0] = (int) next;
+        if (next < 0) throw new IOException("Invalid seek");
+        c.place[0] = next;
         return null;
     }
     if (name.equals("read")) return Core.invoke(vm, base(IN), name, desc, params, c.input, a);
@@ -1834,7 +1838,7 @@ final class GuestFiles {
   synchronized Cursor cursor(Cursor from) throws IOException { return new Cursor(from); }
 
   /** Each write sends the current append flag so the hub can choose EOF under its file lock. */
-  synchronized Cursor descriptor(String path, boolean read, boolean write, boolean append, boolean truncate, int offset)
+  synchronized Cursor descriptor(String path, boolean read, boolean write, boolean append, boolean truncate, long offset)
       throws IOException {
     Cursor c = new Cursor(path, write, append, truncate);
     try {

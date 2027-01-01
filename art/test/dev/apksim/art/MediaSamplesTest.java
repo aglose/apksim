@@ -287,7 +287,7 @@ public final class MediaSamplesTest {
         vm.call(extractor, "setDataSource", "(Ljava/io/FileDescriptor;JJ)V", fd, 41L, (long) bytes.length);
         vm.call(retriever, "setDataSource", "(Ljava/io/FileDescriptor;JJ)V", fd, 41L, (long) bytes.length);
         vm.call(player, "setDataSource", "(Ljava/io/FileDescriptor;JJ)V", fd, 41L, (long) bytes.length);
-        expect(7, original.place[0]);
+        expect(7L, original.place[0]);
       }
       // The caller closed its descriptor. Replacing the input clears the previous file's facts.
       boolean video = name.endsWith(".mp4") || name.startsWith("vp");
@@ -351,14 +351,14 @@ public final class MediaSamplesTest {
           Object muxer = vm.construct("Landroid/media/MediaMuxer;", "(Ljava/io/FileDescriptor;I)V", fd, 0);
           expect(0, vm.call(muxer, "addTrack", "(Landroid/media/MediaFormat;)I", format));
           vm.call(muxer, "start", "()V");
-          expect(77, original.place[0]);
+          expect(77L, original.place[0]);
           Object info = vm.construct("Landroid/media/MediaCodec$BufferInfo;");
           vm.call(info, "set", "(IIJI)V", 11, n, pts, 1);
           vm.call(muxer, "writeSampleData", "(ILjava/nio/ByteBuffer;Landroid/media/MediaCodec$BufferInfo;)V", 0, buf, info);
           vm.call(muxer, "stop", "()V");
           vm.call(muxer, "release", "()V");
           expect(true, original.open());
-          expect(77, original.place[0]);
+          expect(77L, original.place[0]);
           if (original.size() <= n || original.size() >= 4096) throw new AssertionError("wrong MP4 size");
         }
       }

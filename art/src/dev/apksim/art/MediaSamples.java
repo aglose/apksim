@@ -40,7 +40,7 @@ final class MediaSamples {
         public long length() { return size; }
         public int read(long pos, byte[] bytes, int start, int count) throws IOException {
           if (pos < 0 || pos >= size) return -1;
-          return cursor.read((int) (offset + pos), bytes, start, (int) Math.min(count, size - pos));
+          return cursor.read(offset + pos, bytes, start, (int) Math.min(count, size - pos));
         }
       });
     } finally {

@@ -210,7 +210,7 @@ final class Blobs {
     boolean accepted = false;
     try {
       byte[] bytes = new byte[8192];
-      int size = s.file.size();
+      int size = (int) s.file.size(); // within the guest quota
       copy.resize(size);
       for (int at = 0; at < size; ) {
         int count = s.file.read(at, bytes, 0, Math.min(bytes.length, size - at));

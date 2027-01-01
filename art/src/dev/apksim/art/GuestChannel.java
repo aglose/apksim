@@ -32,9 +32,9 @@ final class GuestChannel extends FileChannel {
     if (!write && !readable) throw new NonReadableChannelException();
   }
 
-  private static int offset(long position) {
+  private static long offset(long position) {
     if (position < 0) throw new IllegalArgumentException("negative position");
-    return (int) Math.min(position, Integer.MAX_VALUE);
+    return position;
   }
 
   @Override public int read(ByteBuffer dst, long position) throws IOException {
@@ -102,7 +102,7 @@ final class GuestChannel extends FileChannel {
     check(true);
     if (size < 0) throw new IllegalArgumentException("negative size");
     if (size < file.size()) file.resize(size);
-    if (file.place[0] > size) file.place[0] = (int) size;
+    if (file.place[0] > size) file.place[0] = size;
     return this;
   }
 
@@ -142,6 +142,7 @@ final class GuestChannel extends FileChannel {
   @Override public MappedByteBuffer map(MapMode mode, long position, long size) throws IOException {
     if (mode == MapMode.READ_WRITE) throw new UnsupportedOperationException("FileChannel.map READ_WRITE");
     check(false);
+    if (size > Integer.MAX_VALUE) throw new IllegalArgumentException("Size exceeds Integer.MAX_VALUE");
     return snapshot(this, mode, position, size);
   }
 

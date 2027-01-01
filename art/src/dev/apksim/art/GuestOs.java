@@ -98,8 +98,8 @@ final class GuestOs {
           synchronized (c.lock()) {
             long from = switch ((int) a[3]) { case 0 -> 0; case 1 -> c.place[0]; case 2 -> c.size(); default -> Long.MIN_VALUE; };
             long next = from + (long) a[1];
-            if (from < 0 || next < 0 || next > Integer.MAX_VALUE) yield (long) -INVAL;
-            c.place[0] = (int) next;
+            if (from < 0 || next < 0) yield (long) -INVAL;
+            c.place[0] = next;
             yield next;
           }
         }
@@ -112,7 +112,7 @@ final class GuestOs {
           synchronized (c.lock()) {
             if ((int) a[3] != 0 && size <= c.size()) yield 0;
             if (size > GuestFiles.LIMIT) yield (int) a[3] != 0 ? -NOSPC : -FBIG;
-            int at = c.place[0]; // ftruncate leaves the position alone
+            long at = c.place[0]; // ftruncate leaves the position alone
             c.resize(size);
             c.place[0] = at;
           }
@@ -418,13 +418,12 @@ final class GuestOs {
     if (fd instanceof GuestFiles.Cursor c) {
       if (write ? !c.write : !c.read) return -BADF;
       if (count == 0) return 0;
-      if (position > Integer.MAX_VALUE - (long) count) return write ? -FBIG : 0;
       if (write) {
         if (position < 0) c.output.write(b, at, count);
-        else c.write((int) position, b, at, count);
+        else c.write(position, b, at, count);
         return count;
       }
-      return Math.max(0, position < 0 ? c.input.read(b, at, count) : c.read((int) position, b, at, count));
+      return Math.max(0, position < 0 ? c.input.read(b, at, count) : c.read(position, b, at, count));
     }
     if (position >= 0) return -SPIPE;
     if (write) {

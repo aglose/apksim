@@ -69,21 +69,21 @@ final class ProcessFiles {
   }
   GuestFiles.Info stat(int file) throws IOException { return readInfo(ask(STAT, p -> p.writeInt(file))); }
   /** At most CHUNK bytes, as a read may give fewer than it is asked for. -1 at the end. */
-  int read(int file, int at, byte[] to, int off, int len) throws IOException {
-    byte[] got = ask(READ, p -> { p.writeInt(file); p.writeInt(at); p.writeInt(Math.min(len, CHUNK)); }).readRawBytes();
+  int read(int file, long at, byte[] to, int off, int len) throws IOException {
+    byte[] got = ask(READ, p -> { p.writeInt(file); p.writeLong(at); p.writeInt(Math.min(len, CHUNK)); }).readRawBytes();
     if (got == null) return -1;
     System.arraycopy(got, 0, to, off, got.length);
     return got.length;
   }
-  int write(int file, int at, byte[] from, int off, int len, boolean append) throws IOException {
-    int end = at;
+  long write(int file, long at, byte[] from, int off, int len, boolean append) throws IOException {
+    long end = at;
     for (int done = 0; done < len; done += CHUNK) {
       int start = done, count = Math.min(CHUNK, len - done);
       end = ask(WRITE, p -> {
         p.writeInt(file);
-        p.writeInt(append ? -1 : at + start); // F_SETFL can change append after OPEN
+        p.writeLong(append ? -1 : at + start); // F_SETFL can change append after OPEN
         p.writeRawBytes(Arrays.copyOfRange(from, off + start, off + start + count));
-      }).readInt();
+      }).readLong();
     }
     return end;
   }
@@ -157,16 +157,16 @@ final class ProcessFiles {
       case STAT -> writeInfo(out, files.info(cursor(in.readInt())));
       case READ -> {
         GuestFiles.Cursor c = cursor(in.readInt());
-        int at = in.readInt();
+        long at = in.readLong();
         byte[] to = new byte[Math.min(in.readInt(), CHUNK)];
         int count = c.read(at, to, 0, to.length);
         out.writeRawBytes(count < 0 ? null : count == to.length ? to : Arrays.copyOf(to, count));
       }
       case WRITE -> {
         GuestFiles.Cursor c = cursor(in.readInt());
-        int at = in.readInt();
+        long at = in.readLong();
         byte[] from = in.readRawBytes();
-        synchronized (files) { out.writeInt(c.write(at == -1 ? c.size() : at, from, 0, from.length)); } // O_APPEND: whoever else writes
+        synchronized (files) { out.writeLong(c.write(at == -1 ? c.size() : at, from, 0, from.length)); } // O_APPEND: whoever else writes
       }
       case RESIZE -> cursor(in.readInt()).resize(in.readLong());
       case CLOSE -> {

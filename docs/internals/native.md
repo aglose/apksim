@@ -160,6 +160,16 @@ the data slot. In both ARM64 modes, maps and smaps give file-backed pages the gu
 and page offset. Whole zero-fill pages are anonymous. Checked by `GuestFilesTest` and the sample's
 unwinder copy, library path and proc tests. The unwinder fixture's signal loop is x86-64 only.
 
+The installed APK can be over 2 GiB, so a guest file's size and every place in one are `long`: `GuestFiles.Node.size`
+and `Cursor`, and with them `File.length`, streams, channels, `android.system.Os`, native `fstat`, `lseek`, `pread` and
+`mmap`, media sources and the file protocol between an app's processes. Files the app writes stay within the 1 GiB
+quota, so a write past it fails with ENOSPC and the arrays that hold small files keep `int` indexes. Reading a whole
+file over 2 GiB into one array is an IOException, and `FileChannel.map` of over 2 GiB an IllegalArgumentException
+before anything is copied. Before, `install` failed on such an APK and left its folder without
+`base.apk` and `lib` (issue 1804). `GuestFilesTest` checks it with a sparse APK whose entries and directory start past
+2 GiB, `DescriptorStatusTest` a place past an int's range in another process's file. `DexFile` and a class loader
+given the APK's path still refuse one over 64 MiB (`GuestDex`), and ZIP64 is not read (`ApkIndex`).
+
 For the APK's own libraries, `ArmElf.loadFile` looks up an exact filename first. A bare `dlopen` or
 `DT_NEEDED` may also use the first loaded image with that SONAME. Neither a path nor a Java load
 aliases a different APK entry by SONAME. `RTLD_NOLOAD` stops before opening the ZIP, and a versioned

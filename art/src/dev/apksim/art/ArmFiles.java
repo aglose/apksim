@@ -233,8 +233,7 @@ final class ArmFiles {
       Vm.Obj file = open == null ? null : open.file;
       if (file == null) return dirFds.containsKey(fd) ? error(cpu, 21) : error(cpu, 9);
       if (length == 0) return 0;
-      if (positioned && offset > GuestFiles.LIMIT) return read ? 0 : error(cpu, 28);
-      if (!read && length > GuestFiles.LIMIT) return error(cpu, 28);
+      if (!read && (length > GuestFiles.LIMIT || positioned && offset > GuestFiles.LIMIT)) return error(cpu, 28);
       int count = (int) Math.min(length, GuestFiles.LIMIT);
       try {
         long prior = positioned ? (long) rt.vm.call(file, "getFilePointer", "()J") : 0;

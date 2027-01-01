@@ -99,6 +99,124 @@ public final class GuestFilesTest {
     } finally { java.nio.file.Files.delete(apk); }
   }
 
+  /** An installed APK over 2 GiB: its directory, a library and an asset all lie past an int's range. The hole before them takes no disk. */
+  private static void largeApk() throws Exception {
+    Path from = Path.of("testapks/arm64-fixture/arm64-fixture.apk"), apk = java.nio.file.Files.createTempFile("large", ".apk");
+    java.nio.file.Files.delete(apk); // only a new file can be a sparse one on Windows
+    byte[] content = "past two GiB".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    try {
+      var packed = new java.io.ByteArrayOutputStream();
+      byte[] library;
+      try (var in = new java.util.zip.ZipFile(from.toFile()); var out = new java.util.zip.ZipOutputStream(packed)) {
+        library = in.getInputStream(in.getEntry("lib/arm64-v8a/liboffset.so")).readAllBytes();
+        for (String name : List.of("AndroidManifest.xml", "resources.arsc", "lib/arm64-v8a/liboffset.so", "assets/data.bin")) {
+          byte[] bytes = name.startsWith("assets/") ? content : in.getInputStream(in.getEntry(name)).readAllBytes();
+          var entry = new java.util.zip.ZipEntry(name);
+          var crc = new java.util.zip.CRC32();
+          crc.update(bytes);
+          entry.setMethod(java.util.zip.ZipEntry.STORED);
+          entry.setSize(bytes.length);
+          entry.setCrc(crc.getValue());
+          out.putNextEntry(entry);
+          out.write(bytes);
+        }
+      }
+      long hole = (1L << 31) + 4096;
+      var zip = java.nio.ByteBuffer.wrap(packed.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      int end = zip.limit() - 22, directory = zip.getInt(end + 16);
+      for (int at = directory; at < end; at += 46 + zip.getShort(at + 28) + zip.getShort(at + 30) + zip.getShort(at + 32))
+        zip.putInt(at + 42, (int) (hole + zip.getInt(at + 42)));
+      zip.putInt(end + 16, (int) (hole + directory));
+      try (var out = java.nio.channels.FileChannel.open(apk, java.nio.file.StandardOpenOption.CREATE_NEW,
+          java.nio.file.StandardOpenOption.SPARSE, java.nio.file.StandardOpenOption.WRITE)) {
+        out.write(zip, hole);
+      }
+      long size = hole + zip.limit(), last = size - 22; // where the end of the ZIP directory starts
+      byte[] tail = java.util.Arrays.copyOfRange(zip.array(), end, zip.limit());
+
+      Vm vm = new Vm(List.of(), "guest");
+      vm.resources.configure(apk, "en-US");
+      NativeWay.enable(vm, from);
+      String source = vm.framework.context.sourceDir(), dir = source.substring(0, source.lastIndexOf('/')) + "/lib/arm64";
+      long free = vm.storage.freeBlocks();
+      Object file = create(vm, FILE, "(Ljava/lang/String;)V", source);
+      expect(size, vm.call(file, "length", "()J"));
+      expect(List.of("liboffset.so"), List.of(vm.storage.children(dir)));
+      expect(true, java.util.Arrays.equals(library, vm.storage.read(dir + "/liboffset.so")));
+      expect(free, vm.storage.freeBlocks());
+
+      Object random = create(vm, RAF, "(Ljava/io/File;Ljava/lang/String;)V", file, "r");
+      expect(size, vm.call(random, "length", "()J"));
+      vm.call(random, "seek", "(J)V", last);
+      byte[] got = new byte[tail.length];
+      vm.call(random, "readFully", "([B)V", got);
+      expect(true, java.util.Arrays.equals(tail, got));
+      expect(size, vm.call(random, "getFilePointer", "()J"));
+      expect(-1, vm.call(random, "read", "()I"));
+      vm.call(random, "seek", "(J)V", Long.MAX_VALUE);
+      expect(-1, vm.call(random, "read", "()I"));
+      vm.call(random, "close", "()V");
+
+      Object stream = create(vm, IN, "(Ljava/io/File;)V", file);
+      expect(Integer.MAX_VALUE, vm.call(stream, "available", "()I"));
+      expect(last, vm.call(stream, "skip", "(J)J", last));
+      expect(tail.length, vm.call(stream, "available", "()I"));
+      expect(0x50, vm.call(stream, "read", "()I"));
+      var channel = (java.nio.channels.FileChannel) vm.call(stream, "getChannel", "()Ljava/nio/channels/FileChannel;");
+      expect(size, channel.size());
+      expect(last + 1, channel.position());
+      var mapped = channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, last, tail.length);
+      expect(java.nio.ByteBuffer.wrap(tail), mapped);
+      try { // refused before any of the file is copied, or the end of the file would be the complaint
+        channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, last, 1L << 31);
+        throw new AssertionError("mapped over 2 GiB");
+      } catch (IllegalArgumentException expected) {}
+
+      String fd = "Ljava/io/FileDescriptor;";
+      Object handle = vm.call(stream, "getFD", "()" + fd);
+      expect(last, vm.callStatic(GuestOs.OS, "lseek", "(" + fd + "JI)J", handle, last, 0));
+      java.util.Arrays.fill(got, (byte) 0);
+      expect(tail.length, vm.callStatic(GuestOs.OS, "pread", "(" + fd + "[BIIJ)I", handle, got, 0, got.length, last));
+      expect(true, java.util.Arrays.equals(tail, got));
+      vm.call(stream, "close", "()V");
+      // As another process gets a descriptor over Binder, at the sender's place in the file.
+      Object copy = Descriptors.reopen(vm, file, Descriptors.parse("r"), last);
+      expect(0x50, vm.call(Descriptors.stream(vm, copy, false), "read", "()I"));
+
+      Object context = vm.allocate("Landroid/content/Context;"), manager = vm.call(context, "getAssets", "()Landroid/content/res/AssetManager;");
+      Object asset = vm.call(manager, "openFd", "(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;", "data.bin");
+      expect(true, (long) vm.call(asset, "getStartOffset", "()J") > hole);
+      Object data = vm.call(asset, "createInputStream", "()" + IN);
+      byte[] read = new byte[content.length];
+      expect(read.length, vm.call(data, "read", "([B)I", read));
+      expect(true, java.util.Arrays.equals(content, read));
+      vm.call(data, "close", "()V");
+
+      ArmRuntime rt = vm.natives.armRuntime();
+      ArmRuntime.State state = rt.new State();
+      rt.attach(state);
+      ArmCpu cpu = new ArmCpu(rt.mem);
+      cpu.tls = state.tls;
+      long out = rt.mem.allocate(128), number = (int) vm.call(copy, "getFd", "()I");
+      expect(last + 1, call(rt, state, cpu, "lseek", number, 0, 1));
+      expect(0L, call(rt, state, cpu, "fstat", number, out));
+      expect(size, rt.mem.read(out + 48, 8));
+      expect(last, call(rt, state, cpu, "lseek", number, -tail.length, 2));
+      expect(4L, call(rt, state, cpu, "read", number, out, 4));
+      expect(0x06054b50L, rt.mem.read(out, 4));
+      expect(4L, call(rt, state, cpu, "pread", number, out, 4, hole));
+      expect(0x04034b50L, rt.mem.read(out, 4));
+      long view = call(rt, state, cpu, "mmap", 0, 4096, 1, 2, number, hole);
+      expect(0x04034b50L, rt.mem.read(view, 4));
+      vm.call(copy, "close", "()V");
+    } finally { java.nio.file.Files.deleteIfExists(apk); }
+  }
+
+  private static long call(ArmRuntime rt, ArmRuntime.State state, ArmCpu cpu, String name, long... args) {
+    System.arraycopy(args, 0, cpu.x, 0, args.length);
+    return rt.libc.call(name, cpu, state);
+  }
+
   private static void silence() throws Exception {
     Apk apk = Apk.read(Path.of("testapks/replaced-class-fixture/replaced-class-fixture.apk"));
     Vm vm = new Vm(apk.files(), apk.manifest().packageName());
@@ -309,6 +427,7 @@ public final class GuestFilesTest {
     if (args.length == 1) kotlin(Path.of(args[0]));
     silence();
     library();
+    largeApk();
     descriptors();
     System.out.println("Guest file checks passed");
   }

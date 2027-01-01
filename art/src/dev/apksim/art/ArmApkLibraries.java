@@ -32,7 +32,7 @@ final class ArmApkLibraries {
   }
 
   /** list() also returns folder names. Only take a direct child backed by an actual file. */
-  static ApkIndex.Entry entry(ApkIndex apk, String prefix, String name, int apkSize) throws IOException {
+  static ApkIndex.Entry entry(ApkIndex apk, String prefix, String name, long apkSize) throws IOException {
     if (!NAME.matcher(name).matches()) return null;
     ApkIndex.Entry e;
     try { e = apk.entry(prefix + name); }

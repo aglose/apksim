@@ -344,11 +344,11 @@ final class Descriptors {
   /** Reopen an existing file without repeating creation or truncation. Append is a property of every
    * write, independent of the sender's current offset. */
   static Obj reopen(Vm vm, Object file, int mode, long offset) throws IOException {
-    if (offset < 0 || offset > Integer.MAX_VALUE) throw new IOException("Invalid seek");
-    return open(vm, file, mode & (READ | WRITE | APPEND), (int) offset);
+    if (offset < 0) throw new IOException("Invalid seek");
+    return open(vm, file, mode & (READ | WRITE | APPEND), offset);
   }
 
-  private static Obj open(Vm vm, Object file, int mode, int offset) {
+  private static Obj open(Vm vm, Object file, int mode, long offset) {
     String path = vm.storage.pathOf(file);
     boolean write = (mode & WRITE) != 0;
     if (!write && (mode & READ) == 0) throw new Vm.Thrown(new IllegalArgumentException("Must specify MODE_READ_ONLY, MODE_WRITE_ONLY, or MODE_READ_WRITE"));

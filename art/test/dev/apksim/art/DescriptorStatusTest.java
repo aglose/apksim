@@ -116,6 +116,36 @@ public final class DescriptorStatusTest {
     }
   }
 
+  /** A place past an int's range reaches the process that keeps the file unchanged. */
+  private void farPlace(Vm owner) throws IOException {
+    Vm vm = rt.vm;
+    try (var out = owner.storage.create(PATH)) { out.write(new byte[]{1, 2}); }
+    Obj file = vm.allocate("Ljava/io/RandomAccessFile;");
+    vm.call(file, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", PATH, "rw");
+    long far = (1L << 32) + 1; // cut to an int, this would be the second byte
+    try {
+      vm.call(file, "seek", "(J)V", far);
+      if ((int) vm.call(file, "read", "()I") != -1) throw new AssertionError("read past the end");
+      try {
+        vm.call(file, "write", "(I)V", 9);
+        throw new AssertionError("wrote past the quota");
+      } catch (Vm.Thrown e) {
+        if (!(e.value instanceof IOException io) || !io.getMessage().contains("ENOSPC")) throw e;
+      }
+      Object handle = vm.call(file, "getFD", "()" + Descriptors.JAVA);
+      for (long at : new long[]{GuestFiles.LIMIT, far, Long.MAX_VALUE}) {
+        try {
+          vm.callStatic(GuestOs.OS, "pwrite", "(" + Descriptors.JAVA + "[BIIJ)I", handle, new byte[]{3}, 0, 1, at);
+          throw new AssertionError("pwrite past the quota");
+        } catch (Vm.Thrown e) {
+          if (!e.getMessage().contains("pwrite failed: ENOSPC")) throw e;
+        }
+      }
+      if ((long) vm.call(file, "getFilePointer", "()J") != far) throw new AssertionError("moved");
+    } finally { vm.call(file, "close", "()V"); }
+    expect(owner, new byte[]{1, 2});
+  }
+
   private void socket() throws IOException {
     Vm vm = rt.vm;
     int fd = (int) call("socket", 1, 1, 0);
@@ -147,6 +177,7 @@ public final class DescriptorStatusTest {
       test.write(owner, false, true);
       test.write(owner, true, true);
       test.streamDuplicates(owner);
+      test.farPlace(owner);
       test.socket();
     }
     System.out.println("DescriptorStatusTest passed");
