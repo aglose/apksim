@@ -394,11 +394,14 @@ def check_outputs(b):
     shutil.copy(KEYBOARD, hostile / "a.apk")
     leads = b.home / "leads.apk"
     leads.symlink_to(hostile / "a.apk")
+    split = b.home / "splits"
+    split.mkdir()
+    (split / "base.apk").symlink_to(KEYBOARD)
     for options, apk in ((("--shot", link), KEYBOARD), (("--shot", other), KEYBOARD),
                          (("--shot", b.state / "cache/cds/art.jsa"), KEYBOARD),
                          (("--shot", ROOT / "README.md"), KEYBOARD), (("--shot", out), KEYBOARD),
                          (("--shot", b.home / 'a") (x.png'), KEYBOARD), (("--shot", b.home / "a\nb.png"), KEYBOARD),
-                         ((), hostile / "a.apk"), ((), leads)):
+                         ((), hostile / "a.apk"), ((), leads), ((), split)):
         run = b.run(*options, apk=apk, env={"APKSIM_SANDBOX_TEST": "echo started"})
         check(run.returncode == 2 and "started" not in run.stdout and run.stderr.startswith("apksim: "), (options, apk, run.stdout, run.stderr))
     print("ok   links to apksim's files, its own files, folders and quotes in names are refused before the launch")

@@ -812,8 +812,15 @@ final class GuestHttp {
         }
         if (headerValue(headers, "User-Agent") == null) hop.setRequestProperty("User-Agent", vm.system.property("http.agent"));
         for (Header h : headers) if (!GuestRequest.frames(h.name())) hop.addRequestProperty(h.name(), h.value());
+        if (body != null) hop.setDoOutput(true);
+        // Distinguish a timeout while connecting from one waiting for the response.
+        try {
+          hop.connect();
+        } catch (SocketTimeoutException e) {
+          connectFailed(e, start, t0);
+          throw e;
+        }
         if (body != null) {
-          hop.setDoOutput(true);
           try (OutputStream out = hop.getOutputStream()) { out.write(body); }
         }
         status = hop.getResponseCode();
@@ -841,14 +848,18 @@ final class GuestHttp {
         }
         handedOff = true;
       } catch (ConnectException | UnknownHostException | NoRouteToHostException e) {
-        URL targetUrl = request.url;
-        if (!closed) vm.net.recordConnectFailure(targetUrl.getHost(),
-            targetUrl.getPort() < 0 ? targetUrl.getDefaultPort() : targetUrl.getPort(), e,
-            start, (System.nanoTime() - t0) / 1_000_000L);
+        connectFailed(e, start, t0);
         throw e;
       } finally {
         if (!handedOff) hop.disconnect();
       }
+    }
+
+    private void connectFailed(IOException e, long start, long t0) {
+      URL targetUrl = request.url;
+      if (!closed) vm.net.recordConnectFailure(targetUrl.getHost(),
+          targetUrl.getPort() < 0 ? targetUrl.getDefaultPort() : targetUrl.getPort(), e,
+          start, (System.nanoTime() - t0) / 1_000_000L);
     }
 
     private void direct(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv,
