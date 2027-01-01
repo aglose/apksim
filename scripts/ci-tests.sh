@@ -361,6 +361,10 @@ EOF
   python3 scripts/instrument.py --apksim "docker run --rm --network none -v $PWD/tests:/work $IMAGE" app.apk test.apk \
     --xml tests/junit-proxy-only.xml -e class dev.apksim.composeapp.SystemSourcesTest \
     -- --jvm -Dhttps.proxyHost=127.0.0.1 --jvm -Dhttps.proxyPort=9
+  # The same with a recording as the only source of answers
+  echo '{"log":{"version":"1.2","creator":{"name":"ci","version":"1"},"entries":[]}}' > tests/empty.har
+  python3 scripts/instrument.py --apksim "docker run --rm --network none -v $PWD/tests:/work $IMAGE" app.apk test.apk \
+    --xml tests/junit-replay-only.xml -e class dev.apksim.composeapp.SystemSourcesTest -- --network replay /work/empty.har
   # WebView pages on Linux (WebKitGTK): lifecycle, JS, @JavascriptInterface, cookies, navigation, input, tree, dialogs, files, intercept, localhost
   local wvp=dev.apksim.composeapp
   python3 scripts/instrument.py --apksim "docker run --rm --init -v $PWD/tests:/work $IMAGE" app.apk test.apk \

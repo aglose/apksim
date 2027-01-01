@@ -411,6 +411,11 @@ public final class Net {
     return r != null && mode == Mode.REPLAY ? r.report() : null;
   }
 
+  /** Whether requests are answered from a recording (`--network replay`). */
+  public static boolean replaying() {
+    return mode == Mode.REPLAY;
+  }
+
   /** A hosted replay explicitly handed back with live networking. Drop the replay connections and cached
    * placeholder addresses. A new in-memory recording keeps late readers safe and the source HAR read-only. */
   public static synchronized void leaveReplay() {

@@ -289,7 +289,9 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   flushes its resolver's) and takes ConnectivityManager's default network away (`NetConnectivity`). Robolectric finds
   the active network by its type (`getActiveNetwork` looks up netId TYPE_WIFI), so `HostNetworks` gives the default
   network that netId: before, apps got Robolectric's stand-in (no INTERNET or VALIDATED capability). On Linux the
-  container's `eth0` counts as Ethernet; before, ConnectivityManager had no network there at all.
+  container's `eth0` counts as Ethernet; before, ConnectivityManager had no network there at all. Where no `en*` or `eth*`
+  has an address, `wl*` counts (a Linux laptop on Wi-Fi), and without that `tap*` (a sandbox's user-mode network): both had
+  no network before. Beside an `en*`, `eth*` or `wl*` with an address a tap does not count: a virtual machine host has them for its guests.
   `setDefaultNetworkActive(true)` with an active network calls onAvailable itself, so NetConnectivity sets it first.
   The shadow's state is static, so NetConnectivity applies an offline launch profile before the Application exists
   (`SimTestEnvironment.setUpApplicationState`): `Application.onCreate` sees no network, in Host and in tests.
@@ -325,7 +327,9 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   `socksProxyHost`), is online: `HostNetworks` shows a stand-in Wi-Fi there (`wlan0`, 10.0.2.16/24). Without it the app was
   told of no network, so WorkManager never ran work that needs one, and an app that picks a network for its requests
   sent none. Checked: `SystemSourcesTest` in a container with `--network none` (`scripts/ci-tests.sh`): 11 of its 18
-  tests failed before. With neither an interface nor a proxy there is still no network, as before. Not done: the app's own
+  tests failed before. The same with `--network replay` and no interface (`Net.replaying`), where every request is answered
+  from the recording: before, a hermetic run there had requests answered but no network, and failed the same 11 tests.
+  With neither an interface, a proxy nor a recording there is still no network. Not done: the app's own
   `NetworkInterface` and native `getifaddrs` calls, which still see only the loopback.
   `--engine art` needs none of this: its Wi-Fi is simulated whatever the host has, and it takes no proxy for its JVM.
   A WebView's pages go through that proxy too: `Net.connectThrough` asks it for the host with a CONNECT, by name, for
@@ -337,11 +341,12 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   with no interface. Not done: `socksProxyHost`, a proxy with a password, a proxy that takes no CONNECT for port 80. The app's
   own requests are as before. An HTTP client that connects to the proxy itself (OkHttp) makes, for one at a loopback address, a
   connection that rules, conditions, offline and replay leave alone: with `--network replay` it still reaches the real
-  server, and nothing is listed as unmatched. Its HTTPS is recorded (`Tap.layered`), its plain http is not.
+  server, and nothing is listed as unmatched. For a proxy elsewhere all but the rules and `--network-host` of the host asked
+  for apply: `Net.route` sees the proxy's name. At a loopback address its HTTPS is recorded (`Tap.layered`), its plain http is not.
   `HttpURLConnection` goes through `Net.open`, which looks at the host asked for: offline refuses a new request, rules, conditions
   and replay apply, and its plain http is recorded. What the engine sends for it (plain http while `Tap.on`, a slowed
   request, one to a host with a rule or a mapped one, a fetched one under replay) goes out directly, as `NetEngine.Conn.proxy` is set only for a page's tunnel, so in a
-  sandbox whose only way out is the proxy it fails (502). HTTPS that is only recorded goes through the JVM's proxy.
+  sandbox whose only way out is the proxy it fails: a 502, or for a fetched one the 599 of an unmatched request, listed as such. HTTPS that is only recorded goes through the JVM's proxy.
 - WifiManager as a connected API 31+ device's (`SimWifi`; issue 96's actual cause): getMaxSignalLevel() 4 and
   calculateSignalLevel(rssi) on RssiUtil's default thresholds (-88/-77/-66/-55), the static
   calculateSignalLevel(rssi, n) by the classic -100..-55 formula, getConnectionInfo at -50 dBm, 5180 MHz, 866 Mbps while

@@ -30,7 +30,8 @@ import org.robolectric.shadows.ShadowNetworkCapabilities;
  * name, so without this a WebRTC call only ever offered loopback candidates. The interface with the
  * default route becomes Wi-Fi; tunnel interfaces with an IPv4 address (WireGuard-style VPNs) become VPNs that also carry the
  * underlying Wi-Fi's transport, WifiInfo and signal, as a device's VPN network does (issue 347); VPN-only without one.
- * Without any interface but the loopback, and with a proxy for the JVM, a stand-in Wi-Fi is there ({@link #proxied}).
+ * Without any interface but the loopback, a stand-in Wi-Fi is there when requests are answered all the same: by a proxy for
+ * the JVM ({@link #proxied}), or from a recording (`--network replay`).
  */
 final class HostNetworks {
   private HostNetworks() {}
@@ -76,6 +77,11 @@ final class HostNetworks {
     for (NetworkInterface ni : interfaces) {
       if (isDirect(ni)) { underlying = ni; break; }
     }
+    // Without Ethernet: a Linux laptop's Wi-Fi, or else the tap that is some sandboxes' and virtual machines' only way
+    // out. Beside one of those, a tap is a virtual machine host's end of a guest's network, which leads nowhere.
+    String instead = null;
+    if (underlying == null) underlying = named(interfaces, instead = "wl");
+    if (underlying == null) underlying = named(interfaces, instead = "tap");
     NetworkInfo active = null;
     NetworkCapabilities activeCaps = null;
     LinkProperties activeLinks = null;
@@ -83,7 +89,7 @@ final class HostNetworks {
       if (!ni.isUp() || ni.isLoopback() || !hasIpv4(ni)) continue;
       boolean tunnel = isTunnel(ni);
       // Bridges and virtual adapters are not the way out.
-      if (!tunnel && !isDirect(ni)) continue;
+      if (!tunnel && !isDirect(ni) && (instead == null || !ni.getName().startsWith(instead))) continue;
       int type = tunnel ? ConnectivityManager.TYPE_VPN : ConnectivityManager.TYPE_WIFI;
       NetworkInfo info = NetInfos.connected(type);
       // Robolectric finds the active network by its type (getActiveNetwork looks netId TYPE_WIFI up), so the default
@@ -117,7 +123,7 @@ final class HostNetworks {
       }
       if (Boolean.getBoolean("apksim.verbose")) System.err.println("[apksim] network " + ni.getName() + " as " + info.getTypeName());
     }
-    if (noInterface(interfaces) && proxied()) {
+    if (noInterface(interfaces) && (proxied() || dev.apksim.net.Net.replaying())) {
       active = NetInfos.connected(ConnectivityManager.TYPE_WIFI);
       LinkAddress address = new LinkAddress(InetAddress.ofLiteral("10.0.2.16"), 24);  // as an emulator's Wi-Fi
       activeCaps = capabilities(false, true, address.getAddress());
@@ -288,6 +294,14 @@ final class HostNetworks {
   private static boolean isDirect(NetworkInterface ni) throws java.net.SocketException {
     return ni.isUp() && !ni.isLoopback() && hasIpv4(ni) && !isTunnel(ni)
         && (ni.getName().startsWith("en") || ni.getName().startsWith("eth"));
+  }
+
+  /** The first interface in use, with an address, whose name starts so; or null. */
+  private static NetworkInterface named(List<NetworkInterface> interfaces, String prefix) throws java.net.SocketException {
+    for (NetworkInterface ni : interfaces) {
+      if (ni.getName().startsWith(prefix) && ni.isUp() && hasIpv4(ni) && !isTunnel(ni)) return ni;
+    }
+    return null;
   }
 
   private static boolean hasIpv4(NetworkInterface ni) {
