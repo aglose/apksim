@@ -1,0 +1,1 @@
+This app counts references by hand: build.py compiles it with -fno-objc-arc.

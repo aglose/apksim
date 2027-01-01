@@ -1,0 +1,123 @@
+%{
+# Every documented form of `result(...)`: a value, an intent to open (the generic form, and `some AppIntent` of iOS 18.2, whose type is not in the
+# result), a dialog, and what is shown.
+def forms(shown):
+    for value in (False, True):
+        for opens in (None, "typed", "some"):
+            for dialog in (False, True):
+                if shown == "intent" and opens == "typed": continue
+                generics = (["Value: _IntentValue"] if value else []) + (["OpensAppIntent: AppIntent"] if opens == "typed" else [])
+                args = (["value: Value"] if value else []) + (["opensIntent: OpensAppIntent"] if opens == "typed" else ["opensIntent: some AppIntent"] if opens else []) + \
+                    (["dialog: IntentDialog"] if dialog else [])
+                snippet = {"intent": "_SnippetIntentContainer", None: "Never"}[shown]
+                if shown: args.append("snippetIntent: some SnippetIntent = EmptySnippetIntent()")
+                kind = f"IntentResultContainer<{'Value' if value else 'Never'}, {'OpensAppIntent' if opens == 'typed' else 'Never'}, {snippet}, {'IntentDialog' if dialog else 'Never'}>"
+                given = [f"value: {'value' if value else 'nil'}", f"opensIntent: {'opensIntent' if opens == 'typed' else 'nil'}", f"next: {'opensIntent' if opens else 'nil'}",
+                         f"dialog: {'dialog' if dialog else 'nil'}", f"snippet: {'.init(intent: snippetIntent)' if shown else 'nil'}"]
+                yield (f"<{', '.join(generics)}>" if generics else ""), ", ".join(args), kind, ", ".join(given), opens == "some"
+}%
+// What an intent answers: a value, words, a view, another intent to open. The forms with a view are in SwiftUI's part (_AppIntents_SwiftUI).
+import Foundation
+
+public protocol IntentResult: Sendable {
+    associatedtype Value: _IntentValue = Never
+    associatedtype OpensAppIntent: AppIntent = Never
+    associatedtype Snippet = Never
+    associatedtype Dialog = Never
+    var value: Value? { get }
+}
+public protocol ProvidesDialog: IntentResult where Dialog == IntentDialog {}
+public protocol ReturnsValue<Value>: IntentResult {}
+public protocol OpensIntent: IntentResult {}
+/// Shows a view of the app's with the answer.
+public protocol ShowsSnippetView: IntentResult where Snippet == _SnippetViewContainer {}
+/// Shows the view that another intent makes, which is performed again when something has changed.
+@available(iOS 26.0, *) public protocol ShowsSnippetIntent: IntentResult where Snippet == _SnippetIntentContainer {}
+
+/// UNDOCUMENTED but for the names: a view, as the controller that shows it, which AppIntents by itself knows nothing of.
+public struct _SnippetViewContainer: @unchecked Sendable {
+    let make: @MainActor () -> AnyObject
+    public init(_apxController make: @escaping @MainActor () -> AnyObject) { self.make = make }
+}
+public struct _SnippetIntentContainer: Sendable { let intent: any AppIntent }
+
+@available(iOS 26.0, *) public protocol SnippetIntent: AppIntent where PerformResult: ShowsSnippetView {}
+@available(iOS 26.0, *) extension SnippetIntent {
+    /// Performs the intent again if its view is on the screen, and shows the new one.
+    public static func reload() { Task { @MainActor in await _ApxIntents.again(fullName(of: Self.self)) } }
+}
+func fullName(of type: Any.Type) -> String { String(reflecting: type) }
+@available(iOS 26.0, *) public struct EmptySnippetIntent: SnippetIntent {
+    public static var title: LocalizedStringResource { "Nothing" }
+    public init() {}
+    public func perform() async throws -> some IntentResult & ShowsSnippetView {
+        IntentResultContainer<Never, Never, _SnippetViewContainer, Never>(value: nil, opensIntent: nil, next: nil, dialog: nil, snippet: nil)
+    }
+}
+
+public struct IntentResultContainer<Value: _IntentValue, OpensAppIntent: AppIntent, Snippet, Dialog>: IntentResult, @unchecked Sendable {
+    public var value: Value?
+    public var opensIntent: OpensAppIntent?
+    let next: (any AppIntent)?
+    public var dialog: IntentDialog?
+    public var activityIdentifier: String?
+    let snippet: Snippet?
+    let actionButton: (any AppIntent)?
+    init(value: Value?, opensIntent: OpensAppIntent?, next: (any AppIntent)?, dialog: IntentDialog?, snippet: Snippet?,
+         actionButton: (any AppIntent)? = nil, activityIdentifier: String? = nil) {
+        (self.value, self.opensIntent, self.next, self.dialog, self.snippet, self.actionButton, self.activityIdentifier) =
+            (value, opensIntent, next, dialog, snippet, actionButton, activityIdentifier)
+    }
+    /// For the forms with a view.
+    public init(_apxValue value: Value?, opens: OpensAppIntent?, next: (any AppIntent)?, dialog: IntentDialog?, shows: Snippet) {
+        self.init(value: value, opensIntent: opens, next: next, dialog: dialog, snippet: shows)
+    }
+}
+extension IntentResultContainer: ProvidesDialog where Dialog == IntentDialog {}
+extension IntentResultContainer: ReturnsValue {}
+extension IntentResultContainer: OpensIntent {}
+extension IntentResultContainer: ShowsSnippetView where Snippet == _SnippetViewContainer {}
+@available(iOS 26.0, *) extension IntentResultContainer: ShowsSnippetIntent where Snippet == _SnippetIntentContainer {}
+
+protocol AnyResult {
+    var said: IntentDialog? { get }
+    var next: (any AppIntent)? { get }
+    var returned: Any? { get }
+    var shows: Any? { get }
+    var actionButtonIntent: (any AppIntent)? { get }
+}
+extension IntentResultContainer: AnyResult {
+    var said: IntentDialog? { dialog }
+    var returned: Any? { value }
+    var shows: Any? { snippet }
+    var actionButtonIntent: (any AppIntent)? { actionButton }
+}
+
+// Both forms of an intent to open fit a result that is `some OpensIntent`: that with its type goes first.
+extension IntentResult {
+% for generics, args, kind, given, late in forms(None):
+%   if late:
+    @available(iOS 18.2, *) @_disfavoredOverload
+%   end
+    public static func result${generics}(${args}) -> Self where Self == ${kind} { Self(${given}) }
+% end
+}
+@available(iOS 26.0, *) extension IntentResult {
+% for generics, args, kind, given, late in forms("intent"):
+    public static func result${generics}(${args}) -> Self where Self == ${kind} { Self(${given}) }
+% end
+}
+extension IntentResult {
+    public static func result<Intent: AppIntent>(actionButtonIntent: Intent) -> Self where Self == IntentResultContainer<Never, Never, Never, Never> {
+        Self(value: nil, opensIntent: nil, next: nil, dialog: nil, snippet: nil, actionButton: actionButtonIntent)
+    }
+    public static func result<Intent: AppIntent>(actionButtonIntent: Intent, activityIdentifier: String) -> Self where Self == IntentResultContainer<Never, Never, Never, Never> {
+        Self(value: nil, opensIntent: nil, next: nil, dialog: nil, snippet: nil, actionButton: actionButtonIntent, activityIdentifier: activityIdentifier)
+    }
+    public static func result<Intent: AppIntent>(actionButtonIntent: Intent, dialog: IntentDialog) -> Self where Self == IntentResultContainer<Never, Never, Never, IntentDialog> {
+        Self(value: nil, opensIntent: nil, next: nil, dialog: dialog, snippet: nil, actionButton: actionButtonIntent)
+    }
+    public static func result<Intent: AppIntent>(actionButtonIntent: Intent, activityIdentifier: String, dialog: IntentDialog) -> Self where Self == IntentResultContainer<Never, Never, Never, IntentDialog> {
+        Self(value: nil, opensIntent: nil, next: nil, dialog: dialog, snippet: nil, actionButton: actionButtonIntent, activityIdentifier: activityIdentifier)
+    }
+}

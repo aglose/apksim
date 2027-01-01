@@ -1,0 +1,239 @@
+%{
+# Which overload a call takes is decided by what the trait's values are; all do the same, and are there for the names that apps import.
+def rows():
+    plain = ["Bool", "Int", "Double", "CGFloat", "Int?", "Double?", "CGFloat?"]
+    return ["T: UITraitDefinition"] + [f"T: UITraitDefinition, T.Value == {v}" for v in plain] + \
+        ["T: UITraitDefinition, T.Value: RawRepresentable"] + \
+        [f"T: UITraitDefinition, T.Value: RawRepresentable, T.Value.RawValue == {v}" for v in ("Int", "Double", "CGFloat")]
+SYSTEM = [("UserInterfaceIdiom", "UIUserInterfaceIdiom", ".unspecified"), ("UserInterfaceStyle", "UIUserInterfaceStyle", ".unspecified"),
+          ("LayoutDirection", "UITraitEnvironmentLayoutDirection", ".unspecified"), ("DisplayScale", "CGFloat", "0"),
+          ("HorizontalSizeClass", "UIUserInterfaceSizeClass", ".unspecified"), ("VerticalSizeClass", "UIUserInterfaceSizeClass", ".unspecified"),
+          ("ForceTouchCapability", "UIForceTouchCapability", ".unknown"), ("PreferredContentSizeCategory", "UIContentSizeCategory", ".unspecified"),
+          ("DisplayGamut", "UIDisplayGamut", ".unspecified"), ("AccessibilityContrast", "UIAccessibilityContrast", ".unspecified"),
+          ("UserInterfaceLevel", "UIUserInterfaceLevel", ".unspecified"), ("LegibilityWeight", "UILegibilityWeight", ".unspecified"),
+          ("ActiveAppearance", "UIUserInterfaceActiveAppearance", ".unspecified"), ("TypesettingLanguage", "Locale.Language?", "nil"),
+          ("ListEnvironment", "UIListEnvironment", ".unspecified"), ("ImageDynamicRange", "UIImage.DynamicRange", ".unspecified"),
+          ("SceneCaptureState", "UISceneCaptureState", ".unspecified"), ("HDRHeadroomUsageLimit", "UIHDRHeadroomUsageLimit", ".unspecified"),
+          ("ToolbarItemPresentationSize", "UINSToolbarItemPresentationSize", ".unspecified"),
+          ("SplitViewControllerLayoutEnvironment", "UISplitViewController.LayoutEnvironment", ".none"),
+          ("TabAccessoryEnvironment", "UITabAccessory.Environment", ".unspecified"),
+          ("NavigationTitleAlignment", "UINavigationItem.TitleAlignment", ".automatic"),
+          ("ResolvesNaturalAlignmentWithBaseWritingDirection", "Bool", "false"), ("SystemPrefersReducedResourceUsage", "Bool", "false")]
+COLOR = ("UserInterfaceStyle", "DisplayGamut", "AccessibilityContrast", "UserInterfaceLevel", "ActiveAppearance")
+}%
+// Traits in Swift: types that stand for a value in a trait collection, the system's and an app's own; registrations for their changes, and
+// overrides. The values are in UIKit's trait collections (frameworks/UIKit/core/UITraitCollection.m), by the traits' identifiers, as the numbers
+// and objects that the documentation says a trait has in Objective-C: a trait that an app defines in both languages is one.
+// UNDOCUMENTED: the numbers behind the values of the last ten.
+@_exported import UIKit
+@_implementationOnly import _ApxTraits
+import CoreGraphics
+import Foundation
+
+@available(iOS 17.0, *) public protocol UITraitDefinition {
+  associatedtype Value
+  static var defaultValue: Value { get }
+  static var name: String { get }
+  static var identifier: String { get }
+  static var affectsColorAppearance: Bool { get }
+}
+@available(iOS 17.0, *) extension UITraitDefinition {
+  public static var name: String { String(describing: Self.self) }
+  /// UNDOCUMENTED: the default; here the type's full name.
+  public static var identifier: String { String(reflecting: Self.self) }
+  public static var affectsColorAppearance: Bool { false }
+}
+@available(iOS 17.0, *) public typealias UITrait = any UITraitDefinition.Type
+
+% for name, value, default in SYSTEM:
+@available(iOS 17.0, *) public struct UITrait${name}: UITraitDefinition {
+  public typealias Value = ${value}
+  public static var defaultValue: Value { ${default} }
+  public static var name: String { "${name}" }
+  public static var identifier: String { "UITrait${name}" }
+%   if name in COLOR:
+  public static var affectsColorAppearance: Bool { true }
+%   end
+}
+% end
+
+// MARK: Values
+
+/// The traits that were named so far. A type is found again by its identifier, and UIKit learns what it is by default.
+@available(iOS 17.0, *) private final class Seen: @unchecked Sendable {
+  static let shared = Seen()
+  private let lock = NSLock()
+  private var types: [String: UITrait] = [
+% for name, _, _ in SYSTEM:
+    "UITrait${name}": UITrait${name}.self,
+% end
+  ]
+  func identifier<T: UITraitDefinition>(of trait: T.Type) -> String {
+    let id = trait.identifier
+    lock.lock()
+    let isNew = types[id] == nil
+    if isNew { types[id] = trait }
+    lock.unlock()
+    if isNew { ApxTraitDefine(id, packed(trait.defaultValue), trait.affectsColorAppearance) }
+    return id
+  }
+  func type(of identifier: String) -> UITrait? { lock.withLock { types[identifier] } }
+}
+/// A value that has no form in Objective-C. Those that cannot be compared are never the same.
+@available(iOS 17.0, *) private final class Box: NSObject {
+  let value: Any
+  init(_ value: Any) { self.value = value }
+  override func isEqual(_ other: Any?) -> Bool {
+    guard let other = other as? Box else { return false }
+    func same<E: Equatable>(_ a: E) -> Bool { a == other.value as? E }
+    return other === self || (value as? any Equatable).map { same($0) } ?? false
+  }
+  override var hash: Int { (value as? any Hashable)?.hashValue ?? 0 }
+}
+@available(iOS 17.0, *) private func packed<V>(_ value: V) -> Any {
+  func one<R: RawRepresentable>(_ r: R) -> Any { packed(r.rawValue) }
+  switch V.self {
+  case is Bool.Type: return NSNumber(value: value as! Bool ? 1 : 0)
+  case is Int.Type: return NSNumber(value: value as! Int)
+  case is Double.Type: return NSNumber(value: value as! Double)
+  case is CGFloat.Type: return NSNumber(value: Double(value as! CGFloat))
+  case is String.Type: return value as! String as NSString
+  case is Int?.Type: return NSNumber(value: value as! Int? ?? NSNotFound)
+  case is Double?.Type: return NSNumber(value: value as! Double? ?? .greatestFiniteMagnitude)
+  case is CGFloat?.Type: return NSNumber(value: Double(value as! CGFloat? ?? .greatestFiniteMagnitude))
+  case is Locale.Language?.Type: return (value as! Locale.Language?).map { $0.minimalIdentifier as NSString } ?? NSNull()
+  case is AnyClass: return value
+  case let r as any RawRepresentable.Type where hasRaw(r):
+    let raw = value as! any RawRepresentable
+    return one(raw)
+  default: return Box(value)
+  }
+}
+/// Whether what stands for it is a number or a string too.
+@available(iOS 17.0, *) private func hasRaw<R: RawRepresentable>(_: R.Type) -> Bool { [Int.self, Double.self, CGFloat.self, String.self].contains { $0 == R.RawValue.self } }
+@available(iOS 17.0, *) private func unpacked<V>(_ v: Any, _: V.Type) -> V? {
+  func one<R: RawRepresentable>(_: R.Type) -> R? { unpacked(v, R.RawValue.self).flatMap { R(rawValue: $0) } }
+  if let b = v as? Box { return b.value as? V }
+  let n = v as? NSNumber
+  switch V.self {
+  case is Bool.Type: return n.map { $0.intValue != 0 } as! V?
+  case is Int.Type: return n?.intValue as! V?
+  case is Double.Type: return n?.doubleValue as! V?
+  case is CGFloat.Type: return n.map { CGFloat($0.doubleValue) } as! V?
+  case is Int?.Type: return n.map { $0.intValue == NSNotFound ? Int?.none : $0.intValue } as! V?
+  case is Double?.Type: return n.map { $0.doubleValue == .greatestFiniteMagnitude ? Double?.none : $0.doubleValue } as! V?
+  case is CGFloat?.Type: return n.map { $0.doubleValue == .greatestFiniteMagnitude ? CGFloat?.none : CGFloat($0.doubleValue) } as! V?
+  case is Locale.Language?.Type: return .some((v as? String).map { Locale.Language(identifier: $0) } as! V)
+  case let r as any RawRepresentable.Type where hasRaw(r): return one(r) as! V?
+  default: return v as? V
+  }
+}
+@available(iOS 17.0, *) private func value<T: UITraitDefinition>(_ trait: T.Type, in traits: UITraitCollection) -> T.Value {
+  traits._apxValue(of: Seen.shared.identifier(of: trait)).flatMap { unpacked($0, T.Value.self) } ?? trait.defaultValue
+}
+@available(iOS 17.0, *) private func set<T: UITraitDefinition>(_ value: T.Value, _ trait: T.Type, in traits: UITraitCollection) {
+  traits._apxSet(packed(value), of: Seen.shared.identifier(of: trait))
+}
+
+// MARK: Collections
+
+@available(iOS 17.0, *) public protocol UIMutableTraits {
+% for r in rows():
+  subscript<T>(trait: T.Type) -> T.Value where ${r} { get set }
+% end
+}
+@available(iOS 17.0, *) extension UIMutableTraits {
+% for name, value, _ in SYSTEM:
+  public var ${name[0].lower() + name[1:]}: ${value} { get { self[UITrait${name}.self] } set { self[UITrait${name}.self] = newValue } }
+% end
+}
+/// What a closure that changes traits is given.
+@available(iOS 17.0, *) private struct Mutable: UIMutableTraits {
+  let traits: UITraitCollection
+% for r in rows():
+  subscript<T>(trait: T.Type) -> T.Value where ${r} { get { value(trait, in: traits) } nonmutating set { set(newValue, trait, in: traits) } }
+% end
+}
+
+@available(iOS 17.0, *) extension UITraitCollection {
+  public typealias TraitMutations = (inout any UIMutableTraits) -> Void
+  @nonobjc public convenience init(mutations: TraitMutations) { self.init(traitsFrom: [UITraitCollection().modifyingTraits(mutations)]) }
+  @nonobjc public func modifyingTraits(_ mutations: TraitMutations) -> UITraitCollection {
+    let copy = _apxMutable()
+    var traits: any UIMutableTraits = Mutable(traits: copy)
+    mutations(&traits)
+    return copy
+  }
+  @nonobjc public convenience init(typesettingLanguage: Locale.Language?) { self.init { $0.typesettingLanguage = typesettingLanguage } }
+  @nonobjc public var typesettingLanguage: Locale.Language? { self[UITraitTypesettingLanguage.self] }
+  /// UNDOCUMENTED: the order; and from nil, which are here all that are set.
+  @nonobjc public func changedTraits(from traitCollection: UITraitCollection?) -> [UITrait] {
+    _apxChanges(from: traitCollection).compactMap { Seen.shared.type(of: $0) }
+  }
+  @nonobjc public static var systemTraitsAffectingColorAppearance: [UITrait] { system(__systemTraitsAffectingColorAppearance) }
+  @nonobjc public static var systemTraitsAffectingImageLookup: [UITrait] { system(__systemTraitsAffectingImageLookup) }
+  @nonobjc public static var systemTraitsAffectingVerticalBarEdge: [UITrait] { system(__systemTraitsAffectingVerticalBarEdge) }
+  @nonobjc public var resolvesNaturalAlignmentWithBaseWritingDirection: Bool { __resolvesNaturalAlignmentWithBaseWritingDirection }
+  @nonobjc public var systemPrefersReducedResourceUsage: Bool { __systemPrefersReducedResourceUsage }
+  @nonobjc public convenience init(resolvesNaturalAlignmentWithBaseWritingDirection value: Bool) { self.init { $0.resolvesNaturalAlignmentWithBaseWritingDirection = value } }
+  @nonobjc public convenience init(systemPrefersReducedResourceUsage value: Bool) { self.init { $0.systemPrefersReducedResourceUsage = value } }
+  private static func system(_ all: [AnyClass]) -> [UITrait] { all.compactMap { Seen.shared.type(of: NSStringFromClass($0)) } }
+% for r in rows():
+  @nonobjc public convenience init<T>(_ trait: T.Type, value: T.Value) where ${r} { self.init { $0[trait] = value } }
+  @nonobjc public subscript<T>(trait: T.Type) -> T.Value where ${r} { UIKit.value(trait, in: self) }
+  @nonobjc public func replacing<T>(_ trait: T.Type, value: T.Value) -> UITraitCollection where ${r} { modifyingTraits { $0[trait] = value } }
+% end
+}
+
+// MARK: Overrides
+
+/// What a view, a controller, a presentation or a scene sets for itself and what is in it. The copies are of one: what is set shows at once.
+@available(iOS 17.0, *) public struct UITraitOverrides: UIMutableTraits, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+  let traits: UITraitCollection
+  fileprivate init(_ overrides: any __UITraitOverrides) { traits = overrides as! UITraitCollection }
+% for r in rows():
+  public subscript<T>(trait: T.Type) -> T.Value where ${r} { get { value(trait, in: traits) } set { set(newValue, trait, in: traits) } }
+% end
+  public func contains(_ trait: UITrait) -> Bool { traits._apxValue(of: Seen.shared.identifier(of: trait)) != nil }
+  public mutating func remove(_ trait: UITrait) { traits._apxSet(nil, of: Seen.shared.identifier(of: trait)) }
+  private var all: [(String, Any)] {
+    traits._apxChanges(from: nil).sorted().map { id in (Seen.shared.type(of: id)?.name ?? id, traits._apxValue(of: id).map { ($0 as? Box)?.value ?? $0 } ?? "nil") }
+  }
+  /// UNDOCUMENTED: the words.
+  public var description: String { "UITraitOverrides(\(all.map { "\($0.0): \($0.1)" }.joined(separator: ", ")))" }
+  public var debugDescription: String { description }
+  public var customMirror: Mirror { Mirror(self, children: all.map { (label: $0.0, value: $0.1) }, displayStyle: .struct) }
+}
+% for c in ("UIView", "UIViewController", "UIPresentationController", "UIWindowScene"):
+@available(iOS 17.0, *) extension ${c} {
+  @nonobjc public var traitOverrides: UITraitOverrides {
+    get { UITraitOverrides(__traitOverrides) }
+    set { if newValue.traits !== UITraitOverrides(__traitOverrides).traits { UITraitOverrides(__traitOverrides).traits._apxTake(newValue.traits) } }
+  }
+}
+@available(iOS 17.0, *) extension ${c}: UITraitChangeObservable {}
+% end
+
+// MARK: Changes
+
+@available(iOS 17.0, *) @MainActor public protocol UITraitChangeObservable {
+  typealias TraitChangeHandler<TraitEnvironment> = (TraitEnvironment, UITraitCollection) -> Void where TraitEnvironment: UITraitEnvironment
+  @discardableResult func registerForTraitChanges<TraitEnvironment>(_ traits: [UITrait], handler: @escaping TraitChangeHandler<TraitEnvironment>) -> any UITraitChangeRegistration where TraitEnvironment: UITraitEnvironment
+  @discardableResult func registerForTraitChanges(_ traits: [UITrait], target: Any, action: Selector) -> any UITraitChangeRegistration
+  @discardableResult func registerForTraitChanges(_ traits: [UITrait], action: Selector) -> any UITraitChangeRegistration
+  func unregisterForTraitChanges(_ registration: any UITraitChangeRegistration)
+}
+@available(iOS 17.0, *) extension UITraitChangeObservable where Self: NSObject {
+  private var observed: any ApxTraitObservable { self as! any ApxTraitObservable }
+  @discardableResult public func registerForTraitChanges<TraitEnvironment>(_ traits: [UITrait], handler: @escaping TraitChangeHandler<TraitEnvironment>) -> any UITraitChangeRegistration where TraitEnvironment: UITraitEnvironment {
+    observed._apxRegister(forTraits: traits.map { Seen.shared.identifier(of: $0) }, handler: { handler($0 as! TraitEnvironment, $1) }, target: nil, action: nil)
+  }
+  @discardableResult public func registerForTraitChanges(_ traits: [UITrait], target: Any, action: Selector) -> any UITraitChangeRegistration {
+    observed._apxRegister(forTraits: traits.map { Seen.shared.identifier(of: $0) }, handler: nil, target: target, action: action)
+  }
+  @discardableResult public func registerForTraitChanges(_ traits: [UITrait], action: Selector) -> any UITraitChangeRegistration {
+    registerForTraitChanges(traits, target: self, action: action)
+  }
+  public func unregisterForTraitChanges(_ registration: any UITraitChangeRegistration) { observed.unregister(forTraitChanges: registration) }
+}
+\n

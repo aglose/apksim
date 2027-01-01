@@ -1,0 +1,28 @@
+apps	weak_in	kind	symbol	demangled
+1	0	swift	_$s7Network10NWEndpointO4HostOMa	type metadata accessor for Network.NWEndpoint.Host
+1	0	swift	_$s7Network10NWEndpointO4HostOyAESScfC	Network.NWEndpoint.Host.init(Swift.String) -> Network.NWEndpoint.Host
+1	0	swift	_$s7Network10NWEndpointO4PortV8rawValueAESgs6UInt16V_tcfC	Network.NWEndpoint.Port.init(rawValue: Swift.UInt16) -> Network.NWEndpoint.Port?
+1	0	swift	_$s7Network10NWEndpointO4PortVMa	type metadata accessor for Network.NWEndpoint.Port
+1	0	swift	_$s7Network10NWEndpointO4PortVMn	nominal type descriptor for Network.NWEndpoint.Port
+1	0	swift	_$s7Network12NWConnectionC14ContentContextC14defaultMessageAEvgZ	static Network.NWConnection.ContentContext.defaultMessage.getter : Network.NWConnection.ContentContext
+1	0	swift	_$s7Network12NWConnectionC14ContentContextCMa	type metadata accessor for Network.NWConnection.ContentContext
+1	0	swift	_$s7Network12NWConnectionC14SendCompletionO16contentProcessedyAEyAA7NWErrorOSgccAEmFWC	enum case for Network.NWConnection.SendCompletion.contentProcessed(Network.NWConnection.SendCompletion.Type) -> ((Network.NWError?) -> ()) -> Network.NWConnection.SendCompletion
+1	0	swift	_$s7Network12NWConnectionC14SendCompletionOMa	type metadata accessor for Network.NWConnection.SendCompletion
+1	0	swift	_$s7Network12NWConnectionC18stateUpdateHandleryAC5StateOcSgvs	Network.NWConnection.stateUpdateHandler.setter : ((Network.NWConnection.State) -> ())?
+1	0	swift	_$s7Network12NWConnectionC4host4port5usingAcA10NWEndpointO4HostO_AH4PortVAA12NWParametersCtcfC	Network.NWConnection.__allocating_init(host: Network.NWEndpoint.Host, port: Network.NWEndpoint.Port, using: Network.NWParameters) -> Network.NWConnection
+1	0	swift	_$s7Network12NWConnectionC4send7content0D7Context10isComplete10completiony10Foundation4DataVSg_AC07ContentE0CSbAC14SendCompletionOtF	Network.NWConnection.send(content: Foundation.Data?, contentContext: Network.NWConnection.ContentContext, isComplete: Swift.Bool, completion: Network.NWConnection.SendCompletion) -> ()
+1	0	swift	_$s7Network12NWConnectionC5StateO5readyyA2EmFWC	enum case for Network.NWConnection.State.ready(Network.NWConnection.State.Type) -> Network.NWConnection.State
+1	0	swift	_$s7Network12NWConnectionC5StateO6failedyAeA7NWErrorOcAEmFWC	enum case for Network.NWConnection.State.failed(Network.NWConnection.State.Type) -> (Network.NWError) -> Network.NWConnection.State
+1	0	swift	_$s7Network12NWConnectionC5StateO7waitingyAeA7NWErrorOcAEmFWC	enum case for Network.NWConnection.State.waiting(Network.NWConnection.State.Type) -> (Network.NWError) -> Network.NWConnection.State
+1	0	swift	_$s7Network12NWConnectionC5StateO9cancelledyA2EmFWC	enum case for Network.NWConnection.State.cancelled(Network.NWConnection.State.Type) -> Network.NWConnection.State
+1	0	swift	_$s7Network12NWConnectionC5StateOMa	type metadata accessor for Network.NWConnection.State
+1	0	swift	_$s7Network12NWConnectionC5start5queueySo012OS_dispatch_D0C_tF	Network.NWConnection.start(queue: __C.OS_dispatch_queue) -> ()
+1	0	swift	_$s7Network12NWConnectionC6cancelyyF	Network.NWConnection.cancel() -> ()
+1	0	swift	_$s7Network12NWConnectionC7receive23minimumIncompleteLength07maximumF010completionySi_Siy10Foundation4DataVSg_AC14ContentContextCSgSbAA7NWErrorOSgtctF	Network.NWConnection.receive(minimumIncompleteLength: Swift.Int, maximumLength: Swift.Int, completion: (Foundation.Data?, Network.NWConnection.ContentContext?, Swift.Bool, Network.NWError?) -> ()) -> ()
+1	0	swift	_$s7Network12NWConnectionCMa	type metadata accessor for Network.NWConnection
+1	0	swift	_$s7Network12NWParametersC3tcpACvgZ	static Network.NWParameters.tcp.getter : Network.NWParameters
+1	0	swift	_$s7Network12NWParametersCMa	type metadata accessor for Network.NWParameters
+1	0	swift	_$s7Network7NWErrorOMa	type metadata accessor for Network.NWError
+1	0	swift	_$s7Network7NWErrorOMn	nominal type descriptor for Network.NWError
+1	0	swift	_$s7Network7NWErrorOSQAAMc	protocol conformance descriptor for Network.NWError : Swift.Equatable in Network
+1	0	swift	_$s7Network7NWErrorOs5ErrorAAMc	protocol conformance descriptor for Network.NWError : Swift.Error in Network

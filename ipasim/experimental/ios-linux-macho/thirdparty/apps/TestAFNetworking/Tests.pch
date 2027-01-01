@@ -1,0 +1,6 @@
+// AFNetworking's own prefix header has only the first line.
+#ifdef __OBJC__
+#import <Foundation/Foundation.h>
+#endif
+OSStatus here_trust(CFTypeRef certificates, CFTypeRef policies, SecTrustRef *trust);  // Here.m
+#define SecTrustCreateWithCertificates here_trust

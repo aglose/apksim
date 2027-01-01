@@ -1,0 +1,8 @@
+#import <UIKit/UIKit.h>
+
+#define CHLocalized(key) NSLocalizedString(key, nil)
+#ifdef DEBUG
+#define CHLog(...) NSLog(__VA_ARGS__)
+#else
+#define CHLog(...) do {} while (0)
+#endif

@@ -1,0 +1,6 @@
+apps	weak_in	kind	symbol	demangled
+2	1	c	_CSSearchableItemActionType	
+2	1	c	_CSSearchableItemActivityIdentifier	
+2	1	objc	_OBJC_CLASS_$_CSSearchableIndex	
+2	1	objc	_OBJC_CLASS_$_CSSearchableItem	
+2	1	objc	_OBJC_CLASS_$_CSSearchableItemAttributeSet	

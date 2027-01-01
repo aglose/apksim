@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>CheckSystem</string>
+  <key>CFBundleIdentifier</key><string>dev.apksim.checksystem</string>
+  <key>CFBundleName</key><string>System</string>
+  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>MinimumOSVersion</key><string>15.0</string>
+  <key>NSFaceIDUsageDescription</key><string>To check</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>To find you</string>
+  <key>NSCameraUsageDescription</key><string>To see</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>To look at them</string>
+  <key>NSContactsUsageDescription</key><string>To call them</string>
+  <key>NSCalendarsUsageDescription</key><string>To plan</string>
+  <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>To add to it</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>To see it all</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>To remind you</string>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>To keep one</string>
+  <key>NSUserTrackingUsageDescription</key><string>For better ads</string>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>dev.apksim.sketch</string>
+      <key>UTTypeDescription</key><string>Sketch of a test</string>
+      <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>sketchy</string></array>
+        <key>public.mime-type</key><string>application/x-sketchy</string>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>dev.apksim.board</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>myBoard</string></array>
+        <key>public.mime-type</key><array><string>application/vnd.Board+Data</string></array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

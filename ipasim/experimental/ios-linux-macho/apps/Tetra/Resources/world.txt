@@ -1,0 +1,30 @@
+# Tetra: the world. One record per room; a line is a keyword and its value.
+title The Quay at Dusk
+start quay
+
+room quay
+  name Old Quay
+  desc Fog hangs over the water. A rope ladder leads down to a boat, and the warehouse stands to the north.
+  exit north warehouse
+  exit down boat
+  item lantern 1.25 "brass lantern" It is half full of oil.
+  item anvil 80.5 "rusty anvil" Whoever left it here had good reasons.
+
+room boat
+  name Rowing Boat
+  desc It leaks, but slowly.
+  exit up quay
+  item key 0.05 "iron key" The tag says "office".
+  item coin .01 "silver coin" Worn smooth on both sides.
+
+room warehouse dark
+  name Warehouse
+  desc Crates up to the ceiling. A door in the east wall is marked OFFICE.
+  exit south quay
+  exit east office key
+
+room office
+  name Harbour Master's Office
+  desc A desk, a chair, and forty years of paper.
+  exit west warehouse
+  item ledger 2.4 "leather ledger" The last page is dated tomorrow.

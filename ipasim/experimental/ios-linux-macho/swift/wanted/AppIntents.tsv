@@ -1,0 +1,234 @@
+apps	weak_in	kind	symbol	demangled
+5	1	swift	_$s10AppIntents09_SupportsA12DependenciesMp	protocol descriptor for AppIntents._SupportsAppDependencies
+5	1	swift	_$s10AppIntents0A6IntentMp	protocol descriptor for AppIntents.AppIntent
+5	1	swift	_$s10AppIntents0A6IntentP04openA7WhenRunSbvgZTq	method descriptor for static AppIntents.AppIntent.openAppWhenRun.getter : Swift.Bool
+5	1	swift	_$s10AppIntents0A6IntentP11descriptionAA0C11DescriptionVSgvgZTq	method descriptor for static AppIntents.AppIntent.description.getter : AppIntents.IntentDescription?
+5	1	swift	_$s10AppIntents0A6IntentP13PerformResultAC_AA0cE0Tn	associated conformance descriptor for AppIntents.AppIntent.AppIntents.AppIntent.PerformResult: AppIntents.IntentResult
+5	1	swift	_$s10AppIntents0A6IntentP14SummaryContentAC_AA09ParameterD0Tn	associated conformance descriptor for AppIntents.AppIntent.AppIntents.AppIntent.SummaryContent: AppIntents.ParameterSummary
+5	1	swift	_$s10AppIntents0A6IntentP14isDiscoverableSbvgZTq	method descriptor for static AppIntents.AppIntent.isDiscoverable.getter : Swift.Bool
+5	1	swift	_$s10AppIntents0A6IntentP16parameterSummary0E7ContentQzvgZTq	method descriptor for static AppIntents.AppIntent.parameterSummary.getter : A.SummaryContent
+5	1	swift	_$s10AppIntents0A6IntentP20authenticationPolicyAA0c14AuthenticationE0OvgZTq	method descriptor for static AppIntents.AppIntent.authenticationPolicy.getter : AppIntents.IntentAuthenticationPolicy
+5	1	swift	_$s10AppIntents0A6IntentP5title10Foundation23LocalizedStringResourceVvgZTq	method descriptor for static AppIntents.AppIntent.title.getter : Foundation.LocalizedStringResource
+5	1	swift	_$s10AppIntents0A6IntentP7perform13PerformResultQzyYaKFTq	method descriptor for AppIntents.AppIntent.perform() async throws -> A.PerformResult
+5	1	swift	_$s10AppIntents0A6IntentPAA09_SupportsA12DependenciesTb	base conformance descriptor for AppIntents.AppIntent: AppIntents._SupportsAppDependencies
+5	1	swift	_$s10AppIntents0A6IntentPAA24PersistentlyIdentifiableTb	base conformance descriptor for AppIntents.AppIntent: AppIntents.PersistentlyIdentifiable
+5	1	swift	_$s10AppIntents0A6IntentPAAE11descriptionAA0C11DescriptionVSgvgZ	static (extension in AppIntents):AppIntents.AppIntent.description.getter : AppIntents.IntentDescription?
+5	1	swift	_$s10AppIntents0A6IntentPAAE14isDiscoverableSbvgZ	static (extension in AppIntents):AppIntents.AppIntent.isDiscoverable.getter : Swift.Bool
+5	1	swift	_$s10AppIntents0A6IntentPAAE16parameterSummaryQrvgZ	static (extension in AppIntents):AppIntents.AppIntent.parameterSummary.getter : some
+5	1	swift	_$s10AppIntents0A6IntentPAAE16parameterSummaryQrvpZQOMQ	opaque type descriptor for <<opaque return type of static (extension in AppIntents):AppIntents.AppIntent.parameterSummary : some>>
+5	1	swift	_$s10AppIntents0A6IntentPAAE20authenticationPolicyAA0c14AuthenticationE0OvgZ	static (extension in AppIntents):AppIntents.AppIntent.authenticationPolicy.getter : AppIntents.IntentAuthenticationPolicy
+5	1	swift	_$s10AppIntents0A6IntentPAAE20persistentIdentifierSSvgZ	static (extension in AppIntents):AppIntents.AppIntent.persistentIdentifier.getter : Swift.String
+5	1	swift	_$s10AppIntents0A6IntentPxycfCTq	method descriptor for AppIntents.AppIntent.init() -> A
+5	1	swift	_$s10AppIntents12IntentResultMp	protocol descriptor for AppIntents.IntentResult
+5	1	swift	_$s10AppIntents12IntentResultPAAE6resultAA0cD9ContainerVys5NeverOA3HGyAIRszrlFZ	static (extension in AppIntents):AppIntents.IntentResult.result< where A == AppIntents.IntentResultContainer<Swift.Never, Swift.Never, Swift.Never, Swift.Never>>() -> AppIntents.IntentResultContainer<Swift.Never, Swift.Never, Swift.Never, Swift.Never>
+5	1	swift	_$s10AppIntents21IntentResultContainerVMn	nominal type descriptor for AppIntents.IntentResultContainer
+5	1	swift	_$s10AppIntents21IntentResultContainerVyxq_q0_q1_GAA0cD0AAMc	protocol conformance descriptor for AppIntents.IntentResultContainer<A, B, C, D> : AppIntents.IntentResult in AppIntents
+5	1	swift	_$s10AppIntents24PersistentlyIdentifiableMp	protocol descriptor for AppIntents.PersistentlyIdentifiable
+5	1	swift	_$s10AppIntents24PersistentlyIdentifiableP20persistentIdentifierSSvgZTq	method descriptor for static AppIntents.PersistentlyIdentifiable.persistentIdentifier.getter : Swift.String
+5	1	swift	_$s13PerformResult10AppIntents0C6IntentPTl	associated type descriptor for AppIntents.AppIntent.PerformResult
+5	1	swift	_$s14SummaryContent10AppIntents0C6IntentPTl	associated type descriptor for AppIntents.AppIntent.SummaryContent
+4	1	swift	_$s10AppIntents0A14ShortcutPhraseV19StringInterpolationV06appendF0yyAA0acD5TokenOF	AppIntents.AppShortcutPhrase.StringInterpolation.appendInterpolation(AppIntents.AppShortcutPhraseToken) -> ()
+4	1	swift	_$s10AppIntents0A14ShortcutPhraseV19StringInterpolationV13appendLiteralyySSF	AppIntents.AppShortcutPhrase.StringInterpolation.appendLiteral(Swift.String) -> ()
+4	1	swift	_$s10AppIntents0A14ShortcutPhraseV19StringInterpolationV15literalCapacity18interpolationCountAEyx_GSi_SitcfC	AppIntents.AppShortcutPhrase.StringInterpolation.init(literalCapacity: Swift.Int, interpolationCount: Swift.Int) -> AppIntents.AppShortcutPhrase<A>.StringInterpolation
+4	1	swift	_$s10AppIntents0A14ShortcutPhraseV19StringInterpolationVMn	nominal type descriptor for AppIntents.AppShortcutPhrase.StringInterpolation
+4	1	swift	_$s10AppIntents0A14ShortcutPhraseV19stringInterpolationACyxGAC06StringF0Vyx_G_tcfC	AppIntents.AppShortcutPhrase.init(stringInterpolation: AppIntents.AppShortcutPhrase<A>.StringInterpolation) -> AppIntents.AppShortcutPhrase<A>
+4	1	swift	_$s10AppIntents0A14ShortcutPhraseVMn	nominal type descriptor for AppIntents.AppShortcutPhrase
+4	1	swift	_$s10AppIntents0A17ShortcutsProviderMp	protocol descriptor for AppIntents.AppShortcutsProvider
+4	1	swift	_$s10AppIntents0A17ShortcutsProviderP03appC0SayAA0A8ShortcutVGvgZTq	method descriptor for static AppIntents.AppShortcutsProvider.appShortcuts.getter : [AppIntents.AppShortcut]
+4	1	swift	_$s10AppIntents0A17ShortcutsProviderP17shortcutTileColorAA08ShortcutfG0OvgZTq	method descriptor for static AppIntents.AppShortcutsProvider.shortcutTileColor.getter : AppIntents.ShortcutTileColor
+4	1	swift	_$s10AppIntents0A19ShortcutPhraseTokenO15applicationNameyA2CmFWC	enum case for AppIntents.AppShortcutPhraseToken.applicationName(AppIntents.AppShortcutPhraseToken.Type) -> AppIntents.AppShortcutPhraseToken
+4	1	swift	_$s10AppIntents0A19ShortcutPhraseTokenOMa	type metadata accessor for AppIntents.AppShortcutPhraseToken
+4	3	swift	_$s10AppIntents0A6IntentP14supportedModesAA0cE0VvgZTq	method descriptor for static AppIntents.AppIntent.supportedModes.getter : AppIntents.IntentModes
+4	0	swift	_$s10AppIntents0A6IntentPAAE04openA7WhenRunSbvgZ	static (extension in AppIntents):AppIntents.AppIntent.openAppWhenRun.getter : Swift.Bool
+4	3	swift	_$s10AppIntents0A6IntentPAAE14supportedModesAA0cE0VvgZ	static (extension in AppIntents):AppIntents.AppIntent.supportedModes.getter : AppIntents.IntentModes
+4	1	swift	_$s10AppIntents0A8ShortcutVMa	type metadata accessor for AppIntents.AppShortcut
+4	1	swift	_$s10AppIntents0A8ShortcutVMn	nominal type descriptor for AppIntents.AppShortcut
+4	1	swift	_$s10AppIntents12IntentDialogVMa	type metadata accessor for AppIntents.IntentDialog
+4	1	swift	_$s10AppIntents12IntentDialogVMn	nominal type descriptor for AppIntents.IntentDialog
+3	1	swift	_$s10AppIntents0A17ShortcutsProviderPAAE17shortcutTileColorAA08ShortcutfG0OvgZ	static (extension in AppIntents):AppIntents.AppShortcutsProvider.shortcutTileColor.getter : AppIntents.ShortcutTileColor
+3	1	swift	_$s10AppIntents0A5ValueMp	protocol descriptor for AppIntents.AppValue
+3	1	swift	_$s10AppIntents0A5ValuePAA07_IntentC0Tb	base conformance descriptor for AppIntents.AppValue: AppIntents._IntentValue
+3	1	swift	_$s10AppIntents0A5ValuePAA24PersistentlyIdentifiableTb	base conformance descriptor for AppIntents.AppValue: AppIntents.PersistentlyIdentifiable
+3	1	swift	_$s10AppIntents0A5ValuePAA24TypeDisplayRepresentableTb	base conformance descriptor for AppIntents.AppValue: AppIntents.TypeDisplayRepresentable
+3	3	swift	_$s10AppIntents0A6IntentP23allowedExecutionTargetsAA0ceF0VvgZTq	method descriptor for static AppIntents.AppIntent.allowedExecutionTargets.getter : AppIntents.IntentExecutionTargets
+3	3	swift	_$s10AppIntents0A6IntentPAAE23allowedExecutionTargetsAA0ceF0VvgZ	static (extension in AppIntents):AppIntents.AppIntent.allowedExecutionTargets.getter : AppIntents.IntentExecutionTargets
+3	0	swift	_$s10AppIntents0A8ShortcutV6intent7phrases10shortTitle15systemImageNameACx_SayAA0aC6PhraseVyxGG10Foundation23LocalizedStringResourceVSSYttcAA0A6IntentRzlufC	AppIntents.AppShortcut.init<A where A: AppIntents.AppIntent>(intent: A, phrases: [AppIntents.AppShortcutPhrase<A>], shortTitle: Foundation.LocalizedStringResource, systemImageName: _const Swift.String) -> AppIntents.AppShortcut
+3	1	swift	_$s10AppIntents12_IntentValueMp	protocol descriptor for AppIntents._IntentValue
+3	1	swift	_$s10AppIntents12_IntentValueP0D4TypeAC_AaBTn	associated conformance descriptor for AppIntents._IntentValue.AppIntents._IntentValue.ValueType: AppIntents._IntentValue
+3	1	swift	_$s10AppIntents12_IntentValueP13SpecificationAC_AA08ResolverE0Tn	associated conformance descriptor for AppIntents._IntentValue.AppIntents._IntentValue.Specification: AppIntents.ResolverSpecification
+3	1	swift	_$s10AppIntents12_IntentValueP13UnwrappedTypeAC_AaBTn	associated conformance descriptor for AppIntents._IntentValue.AppIntents._IntentValue.UnwrappedType: AppIntents._IntentValue
+3	1	swift	_$s10AppIntents12_IntentValueP28defaultResolverSpecification0G0QzvgZTq	method descriptor for static AppIntents._IntentValue.defaultResolverSpecification.getter : A.Specification
+3	1	swift	_$s10AppIntents15IntentParameterC12wrappedValuexvg	AppIntents.IntentParameter.wrappedValue.getter : A
+3	1	swift	_$s10AppIntents15IntentParameterC12wrappedValuexvs	AppIntents.IntentParameter.wrappedValue.setter : A
+3	1	swift	_$s10AppIntents15IntentParameterC14projectedValueACyxGvg	AppIntents.IntentParameter.projectedValue.getter : AppIntents.IntentParameter<A>
+3	1	swift	_$s10AppIntents15IntentParameterCMn	nominal type descriptor for AppIntents.IntentParameter
+3	1	swift	_$s10AppIntents21DisplayRepresentationV5ImageVMa	type metadata accessor for AppIntents.DisplayRepresentation.Image
+3	1	swift	_$s10AppIntents21DisplayRepresentationV5ImageVMn	nominal type descriptor for AppIntents.DisplayRepresentation.Image
+3	1	swift	_$s10AppIntents21DisplayRepresentationV5title8subtitle5imageAC10Foundation23LocalizedStringResourceV_AISgAC5ImageVSgtcfC	AppIntents.DisplayRepresentation.init(title: Foundation.LocalizedStringResource, subtitle: Foundation.LocalizedStringResource?, image: AppIntents.DisplayRepresentation.Image?) -> AppIntents.DisplayRepresentation
+3	1	swift	_$s10AppIntents21DisplayRepresentationVMa	type metadata accessor for AppIntents.DisplayRepresentation
+3	1	swift	_$s10AppIntents21DisplayRepresentationVMn	nominal type descriptor for AppIntents.DisplayRepresentation
+3	1	swift	_$s10AppIntents23InputConnectionBehaviorO7defaultyA2CmFWC	enum case for AppIntents.InputConnectionBehavior.default(AppIntents.InputConnectionBehavior.Type) -> AppIntents.InputConnectionBehavior
+3	1	swift	_$s10AppIntents23InputConnectionBehaviorOMa	type metadata accessor for AppIntents.InputConnectionBehavior
+3	1	swift	_$s10AppIntents24PersistentlyIdentifiablePAAE20persistentIdentifierSSvgZ	static (extension in AppIntents):AppIntents.PersistentlyIdentifiable.persistentIdentifier.getter : Swift.String
+3	1	swift	_$s10AppIntents24TypeDisplayRepresentableMp	protocol descriptor for AppIntents.TypeDisplayRepresentable
+3	1	swift	_$s10AppIntents24TypeDisplayRepresentableP04typeD14RepresentationAA0cdG0VvgZTq	method descriptor for static AppIntents.TypeDisplayRepresentable.typeDisplayRepresentation.getter : AppIntents.TypeDisplayRepresentation
+3	1	swift	_$s10AppIntents25TypeDisplayRepresentationVMa	type metadata accessor for AppIntents.TypeDisplayRepresentation
+3	1	swift	_$s13Specification10AppIntents12_IntentValuePTl	associated type descriptor for AppIntents._IntentValue.Specification
+3	1	swift	_$s13UnwrappedType10AppIntents12_IntentValuePTl	associated type descriptor for AppIntents._IntentValue.UnwrappedType
+3	1	swift	_$s9ValueType10AppIntents07_IntentA0PTl	associated type descriptor for AppIntents._IntentValue.ValueType
+2	1	swift	_$s10AppIntents0A14ShortcutPhraseV19StringInterpolationV06appendF0yyqd_0_AA12_IntentValueRd__s8SendableRd__s7KeyPathCyxAA0H9ParameterCyqd__GGRbd_0_r0_lF	AppIntents.AppShortcutPhrase.StringInterpolation.appendInterpolation<A, B where A1: AppIntents._IntentValue, A1: Swift.Sendable, B1: Swift.KeyPath<A, AppIntents.IntentParameter<A1>>>(B1) -> ()
+2	1	swift	_$s10AppIntents0A16ShortcutsBuilderO10buildBlockySayAA0A8ShortcutVGAFd_tFZ	static AppIntents.AppShortcutsBuilder.buildBlock(AppIntents.AppShortcut...) -> [AppIntents.AppShortcut]
+2	0	swift	_$s10AppIntents0A16ShortcutsBuilderO10buildBlockySayAA0A8ShortcutVGAGd_tFZ	static AppIntents.AppShortcutsBuilder.buildBlock([AppIntents.AppShortcut]...) -> [AppIntents.AppShortcut]
+2	1	swift	_$s10AppIntents0A16ShortcutsBuilderO15buildExpressionyAA0A8ShortcutVAFFZ	static AppIntents.AppShortcutsBuilder.buildExpression(AppIntents.AppShortcut) -> AppIntents.AppShortcut
+2	0	swift	_$s10AppIntents0A16ShortcutsBuilderO15buildExpressionySayAA0A8ShortcutVGAFFZ	static AppIntents.AppShortcutsBuilder.buildExpression(AppIntents.AppShortcut) -> [AppIntents.AppShortcut]
+2	0	swift	_$s10AppIntents0A4EnumMp	protocol descriptor for AppIntents.AppEnum
+2	0	swift	_$s10AppIntents0A4EnumP8RawValueSY_s25LosslessStringConvertibleTn	associated conformance descriptor for AppIntents.AppEnum.Swift.RawRepresentable.RawValue: Swift.LosslessStringConvertible
+2	0	swift	_$s10AppIntents0A4EnumPAA0A5ValueTb	base conformance descriptor for AppIntents.AppEnum: AppIntents.AppValue
+2	0	swift	_$s10AppIntents0A4EnumPAA26StaticDisplayRepresentableTb	base conformance descriptor for AppIntents.AppEnum: AppIntents.StaticDisplayRepresentable
+2	0	swift	_$s10AppIntents0A4EnumPAAE28defaultResolverSpecificationQrvgZ	static (extension in AppIntents):AppIntents.AppEnum.defaultResolverSpecification.getter : some
+2	0	swift	_$s10AppIntents0A4EnumPAAE28defaultResolverSpecificationQrvpZQOMQ	opaque type descriptor for <<opaque return type of static (extension in AppIntents):AppIntents.AppEnum.defaultResolverSpecification : some>>
+2	0	swift	_$s10AppIntents0A4EnumPSYTb	base conformance descriptor for AppIntents.AppEnum: Swift.RawRepresentable
+2	1	swift	_$s10AppIntents0A6EntityMp	protocol descriptor for AppIntents.AppEntity
+2	1	swift	_$s10AppIntents0A6EntityP12DefaultQueryAC_AA0cE0Tn	associated conformance descriptor for AppIntents.AppEntity.AppIntents.AppEntity.DefaultQuery: AppIntents.EntityQuery
+2	1	swift	_$s10AppIntents0A6EntityP12defaultQuery07DefaultE0QzvgZTq	method descriptor for static AppIntents.AppEntity.defaultQuery.getter : A.DefaultQuery
+2	1	swift	_$s10AppIntents0A6EntityP2IDs12IdentifiableP_AA0C21IdentifierConvertibleTn	associated conformance descriptor for AppIntents.AppEntity.Swift.Identifiable.ID: AppIntents.EntityIdentifierConvertible
+2	1	swift	_$s10AppIntents0A6EntityPAA0A5ValueTb	base conformance descriptor for AppIntents.AppEntity: AppIntents.AppValue
+2	1	swift	_$s10AppIntents0A6EntityPAA20DisplayRepresentableTb	base conformance descriptor for AppIntents.AppEntity: AppIntents.DisplayRepresentable
+2	1	swift	_$s10AppIntents0A6EntityPAAE28defaultResolverSpecificationAA05EmptyeF0VyxGvgZ	static (extension in AppIntents):AppIntents.AppEntity.defaultResolverSpecification.getter : AppIntents.EmptyResolverSpecification<A>
+2	1	swift	_$s10AppIntents0A6EntityPs12IdentifiableTb	base conformance descriptor for AppIntents.AppEntity: Swift.Identifiable
+2	1	swift	_$s10AppIntents11EntityQueryMp	protocol descriptor for AppIntents.EntityQuery
+2	1	swift	_$s10AppIntents11EntityQueryP0C0AC_AA0aC0Tn	associated conformance descriptor for AppIntents.EntityQuery.AppIntents.EntityQuery.Entity: AppIntents.AppEntity
+2	1	swift	_$s10AppIntents11EntityQueryP17suggestedEntities6ResultQzyYaKFTq	method descriptor for AppIntents.EntityQuery.suggestedEntities() async throws -> A.Result
+2	1	swift	_$s10AppIntents11EntityQueryP8entities3forSay0C0QzGSayAF_2IDQZG_tYaKFTq	method descriptor for AppIntents.EntityQuery.entities(for: [A.Entity.ID]) async throws -> [A.Entity]
+2	1	swift	_$s10AppIntents11EntityQueryPAA22DynamicOptionsProviderTb	base conformance descriptor for AppIntents.EntityQuery: AppIntents.DynamicOptionsProvider
+2	1	swift	_$s10AppIntents11EntityQueryPAA24PersistentlyIdentifiableTb	base conformance descriptor for AppIntents.EntityQuery: AppIntents.PersistentlyIdentifiable
+2	1	swift	_$s10AppIntents11EntityQueryPAAE7results6ResultQzyYaKF	(extension in AppIntents):AppIntents.EntityQuery.results() async throws -> A.Result
+2	1	swift	_$s10AppIntents11EntityQueryPAAE7results6ResultQzyYaKFTu	async function pointer to (extension in AppIntents):AppIntents.EntityQuery.results() async throws -> A.Result
+2	1	swift	_$s10AppIntents11EntityQueryPxycfCTq	method descriptor for AppIntents.EntityQuery.init() -> A
+2	0	swift	_$s10AppIntents12IntentDialogV13stringLiteralACSS_tcfC	AppIntents.IntentDialog.init(stringLiteral: Swift.String) -> AppIntents.IntentDialog
+2	0	swift	_$s10AppIntents12IntentResultPAAE6result6dialogAA0cD9ContainerVys5NeverOA2iA0C6DialogVGAK_tALRszrlFZ	static (extension in AppIntents):AppIntents.IntentResult.result< where A == AppIntents.IntentResultContainer<Swift.Never, Swift.Never, Swift.Never, AppIntents.IntentDialog>>(dialog: AppIntents.IntentDialog) -> AppIntents.IntentResultContainer<Swift.Never, Swift.Never, Swift.Never, AppIntents.IntentDialog>
+2	0	swift	_$s10AppIntents12SystemIntentMp	protocol descriptor for AppIntents.SystemIntent
+2	0	swift	_$s10AppIntents12SystemIntentPAA0aD0Tb	base conformance descriptor for AppIntents.SystemIntent: AppIntents.AppIntent
+2	0	swift	_$s10AppIntents14ProvidesDialogMp	protocol descriptor for AppIntents.ProvidesDialog
+2	0	swift	_$s10AppIntents15IntentParameterCA2A0A4Enum9ValueTypeRpzrlE5title11description7default07requestF6Dialog0k14DisambiguationL023inputConnectionBehavior15supportedValuesACyxG10Foundation23LocalizedStringResourceV_AQSg09UnwrappedG0QzSgYtAA0cL0VSgAxA05InputoP0OYtSayAFGtcfC	(extension in AppIntents):AppIntents.IntentParameter< where A.ValueType: AppIntents.AppEnum>.init(title: Foundation.LocalizedStringResource, description: Foundation.LocalizedStringResource?, default: _const A.UnwrappedType?, requestValueDialog: AppIntents.IntentDialog?, requestDisambiguationDialog: AppIntents.IntentDialog?, inputConnectionBehavior: _const AppIntents.InputConnectionBehavior, supportedValues: [A.ValueType]) -> AppIntents.IntentParameter<A>
+2	0	swift	_$s10AppIntents15IntentParameterCAASS9ValueTypeRtzrlE5title11description7default12inputOptions07requestE6Dialog0J18ConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_AOSg09UnwrappedF0QzSgYtSSAAE0c5InputK0VSgAA0cM0VSgAA0unO0OYttcfC	(extension in AppIntents):AppIntents.IntentParameter< where A.ValueType == Swift.String>.init(title: Foundation.LocalizedStringResource, description: Foundation.LocalizedStringResource?, default: _const A.UnwrappedType?, inputOptions: (extension in AppIntents):Swift.String.IntentInputOptions?, requestValueDialog: AppIntents.IntentDialog?, inputConnectionBehavior: _const AppIntents.InputConnectionBehavior) -> AppIntents.IntentParameter<A>
+2	0	swift	_$s10AppIntents16ParameterSummaryMp	protocol descriptor for AppIntents.ParameterSummary
+2	1	swift	_$s10AppIntents17EntityStringQueryMp	protocol descriptor for AppIntents.EntityStringQuery
+2	1	swift	_$s10AppIntents17EntityStringQueryP8entities8matching6ResultQzSS_tYaKFTq	method descriptor for AppIntents.EntityStringQuery.entities(matching: Swift.String) async throws -> A.Result
+2	1	swift	_$s10AppIntents17EntityStringQueryPAA0cE0Tb	base conformance descriptor for AppIntents.EntityStringQuery: AppIntents.EntityQuery
+2	1	swift	_$s10AppIntents20DisplayRepresentableMp	protocol descriptor for AppIntents.DisplayRepresentable
+2	1	swift	_$s10AppIntents20DisplayRepresentablePAA04TypecD0Tb	base conformance descriptor for AppIntents.DisplayRepresentable: AppIntents.TypeDisplayRepresentable
+2	1	swift	_$s10AppIntents20DisplayRepresentablePAA08InstancecD0Tb	base conformance descriptor for AppIntents.DisplayRepresentable: AppIntents.InstanceDisplayRepresentable
+2	0	swift	_$s10AppIntents21DisplayRepresentationV13stringLiteralACSS_tcfC	AppIntents.DisplayRepresentation.init(stringLiteral: Swift.String) -> AppIntents.DisplayRepresentation
+2	0	swift	_$s10AppIntents21IntentResultContainerVyxq_q0_q1_GAA14ProvidesDialogA2A0cG0VRs1_rlMc	protocol conformance descriptor for < where D == AppIntents.IntentDialog> AppIntents.IntentResultContainer<A, B, C, D> : AppIntents.ProvidesDialog in AppIntents
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderMp	protocol descriptor for AppIntents.DynamicOptionsProvider
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderP12DefaultValueAC_AA07_IntentG0Tn	associated conformance descriptor for AppIntents.DynamicOptionsProvider.AppIntents.DynamicOptionsProvider.DefaultValue: AppIntents._IntentValue
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderP13defaultResult12DefaultValueQzSgyYaFTq	method descriptor for AppIntents.DynamicOptionsProvider.defaultResult() async -> A.DefaultValue?
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderP6ResultAC_AA17ResultsCollectionTn	associated conformance descriptor for AppIntents.DynamicOptionsProvider.AppIntents.DynamicOptionsProvider.Result: AppIntents.ResultsCollection
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderP7results6ResultQzyYaKFTq	method descriptor for AppIntents.DynamicOptionsProvider.results() async throws -> A.Result
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderPAA09_SupportsA12DependenciesTb	base conformance descriptor for AppIntents.DynamicOptionsProvider: AppIntents._SupportsAppDependencies
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderPAAE13defaultResult12DefaultValueQzSgyYaF	(extension in AppIntents):AppIntents.DynamicOptionsProvider.defaultResult() async -> A.DefaultValue?
+2	1	swift	_$s10AppIntents22DynamicOptionsProviderPAAE13defaultResult12DefaultValueQzSgyYaFTu	async function pointer to (extension in AppIntents):AppIntents.DynamicOptionsProvider.defaultResult() async -> A.DefaultValue?
+2	0	swift	_$s10AppIntents22IntentParameterSummaryVMn	nominal type descriptor for AppIntents.IntentParameterSummary
+2	0	swift	_$s10AppIntents22IntentParameterSummaryV_5tableACyxGAA0dE6StringVyxG_SSSgtcfC	AppIntents.IntentParameterSummary.init(_: AppIntents.ParameterSummaryString<A>, table: Swift.String?) -> AppIntents.IntentParameterSummary<A>
+2	0	swift	_$s10AppIntents22IntentParameterSummaryVyxGAA0dE0AAMc	protocol conformance descriptor for AppIntents.IntentParameterSummary<A> : AppIntents.ParameterSummary in AppIntents
+2	0	swift	_$s10AppIntents22ParameterSummaryStringV13stringLiteralACyxGSS_tcfC	AppIntents.ParameterSummaryString.init(stringLiteral: Swift.String) -> AppIntents.ParameterSummaryString<A>
+2	0	swift	_$s10AppIntents22ParameterSummaryStringVMn	nominal type descriptor for AppIntents.ParameterSummaryString
+2	0	swift	_$s10AppIntents24CaseDisplayRepresentableMp	protocol descriptor for AppIntents.CaseDisplayRepresentable
+2	0	swift	_$s10AppIntents24CaseDisplayRepresentableP04caseD15RepresentationsSDyxAA0D14RepresentationVGvgZTq	method descriptor for static AppIntents.CaseDisplayRepresentable.caseDisplayRepresentations.getter : [A : AppIntents.DisplayRepresentation]
+2	0	swift	_$s10AppIntents24CaseDisplayRepresentableP10Foundation40CustomLocalizedStringResourceConvertibleTb	base conformance descriptor for AppIntents.CaseDisplayRepresentable: Foundation.CustomLocalizedStringResourceConvertible
+2	0	swift	_$s10AppIntents24CaseDisplayRepresentablePAAE23localizedStringResource10Foundation09LocalizedgH0Vvg	(extension in AppIntents):AppIntents.CaseDisplayRepresentable.localizedStringResource.getter : Foundation.LocalizedStringResource
+2	0	swift	_$s10AppIntents24CaseDisplayRepresentablePSHTb	base conformance descriptor for AppIntents.CaseDisplayRepresentable: Swift.Hashable
+2	0	swift	_$s10AppIntents24CaseDisplayRepresentablePs0C8IterableTb	base conformance descriptor for AppIntents.CaseDisplayRepresentable: Swift.CaseIterable
+2	0	swift	_$s10AppIntents25TypeDisplayRepresentationV13stringLiteralACSS_tcfC	AppIntents.TypeDisplayRepresentation.init(stringLiteral: Swift.String) -> AppIntents.TypeDisplayRepresentation
+2	1	swift	_$s10AppIntents26EmptyResolverSpecificationVMn	nominal type descriptor for AppIntents.EmptyResolverSpecification
+2	1	swift	_$s10AppIntents26EmptyResolverSpecificationVyxGAA0dE0AAMc	protocol conformance descriptor for AppIntents.EmptyResolverSpecification<A> : AppIntents.ResolverSpecification in AppIntents
+2	0	swift	_$s10AppIntents26StaticDisplayRepresentableMp	protocol descriptor for AppIntents.StaticDisplayRepresentable
+2	0	swift	_$s10AppIntents26StaticDisplayRepresentablePAA04CasedE0Tb	base conformance descriptor for AppIntents.StaticDisplayRepresentable: AppIntents.CaseDisplayRepresentable
+2	0	swift	_$s10AppIntents26StaticDisplayRepresentablePAA04TypedE0Tb	base conformance descriptor for AppIntents.StaticDisplayRepresentable: AppIntents.TypeDisplayRepresentable
+2	1	swift	_$s10AppIntents28InstanceDisplayRepresentableMp	protocol descriptor for AppIntents.InstanceDisplayRepresentable
+2	1	swift	_$s10AppIntents28InstanceDisplayRepresentableP10Foundation40CustomLocalizedStringResourceConvertibleTb	base conformance descriptor for AppIntents.InstanceDisplayRepresentable: Foundation.CustomLocalizedStringResourceConvertible
+2	1	swift	_$s10AppIntents28InstanceDisplayRepresentableP21displayRepresentationAA0dG0VvgTq	method descriptor for AppIntents.InstanceDisplayRepresentable.displayRepresentation.getter : AppIntents.DisplayRepresentation
+2	1	swift	_$s10AppIntents28InstanceDisplayRepresentablePAAE23localizedStringResource10Foundation09LocalizedgH0Vvg	(extension in AppIntents):AppIntents.InstanceDisplayRepresentable.localizedStringResource.getter : Foundation.LocalizedStringResource
+2	1	swift	_$s12DefaultQuery10AppIntents0C6EntityPTl	associated type descriptor for AppIntents.AppEntity.DefaultQuery
+2	1	swift	_$s12DefaultValue10AppIntents22DynamicOptionsProviderPTl	associated type descriptor for AppIntents.DynamicOptionsProvider.DefaultValue
+2	1	swift	_$s6Entity10AppIntents0A5QueryPTl	associated type descriptor for AppIntents.EntityQuery.Entity
+2	1	swift	_$s6Result10AppIntents22DynamicOptionsProviderPTl	associated type descriptor for AppIntents.DynamicOptionsProvider.Result
+2	1	swift	_$sSS10AppIntents27EntityIdentifierConvertibleAAWP	protocol witness table for Swift.String : AppIntents.EntityIdentifierConvertible in AppIntents
+2	0	swift	_$sSS10AppIntentsE18IntentInputOptionsVMa	type metadata accessor for (extension in AppIntents):Swift.String.IntentInputOptions
+2	0	swift	_$sSS10AppIntentsE18IntentInputOptionsVMn	nominal type descriptor for (extension in AppIntents):Swift.String.IntentInputOptions
+2	1	swift	_$sSayxG10AppIntents17ResultsCollectionA2B12_IntentValueRzlMc	protocol conformance descriptor for <A where A: AppIntents._IntentValue> [A] : AppIntents.ResultsCollection in AppIntents
+1	0	swift	_$s10AppIntents020CustomIntentMigratedaD0Mp	protocol descriptor for AppIntents.CustomIntentMigratedAppIntent
+1	0	swift	_$s10AppIntents020CustomIntentMigratedaD0P15intentClassNameSSvgZTq	method descriptor for static AppIntents.CustomIntentMigratedAppIntent.intentClassName.getter : Swift.String
+1	0	swift	_$s10AppIntents020CustomIntentMigratedaD0PAA0aD0Tb	base conformance descriptor for AppIntents.CustomIntentMigratedAppIntent: AppIntents.AppIntent
+1	0	swift	_$s10AppIntents020CustomIntentMigratedaD0PAAE20persistentIdentifierSSvgZ	static (extension in AppIntents):AppIntents.CustomIntentMigratedAppIntent.persistentIdentifier.getter : Swift.String
+1	1	swift	_$s10AppIntents0A17ShortcutsProviderPAAE06updateA18ShortcutParametersyyFZ	static (extension in AppIntents):AppIntents.AppShortcutsProvider.updateAppShortcutParameters() -> ()
+1	1	swift	_$s10AppIntents0A8ShortcutV6intent7phrases10shortTitle15systemImageNameACx_SayAA0aC6PhraseVyxGG10Foundation23LocalizedStringResourceVSgSSSgYttcAA0A6IntentRzlufC	AppIntents.AppShortcut.init<A where A: AppIntents.AppIntent>(intent: A, phrases: [AppIntents.AppShortcutPhrase<A>], shortTitle: Foundation.LocalizedStringResource?, systemImageName: _const Swift.String?) -> AppIntents.AppShortcut
+1	1	swift	_$s10AppIntents11EntityQueryP22displayRepresentations3forSDy0C0_2IDQZAA21DisplayRepresentationVGSayAHG_tYaKFTq	method descriptor for AppIntents.EntityQuery.displayRepresentations(for: [A.Entity.ID]) async throws -> [A.Entity.ID : AppIntents.DisplayRepresentation]
+1	1	swift	_$s10AppIntents11EntityQueryP23allowedExecutionTargetsAA06IntentfG0VvgZTq	method descriptor for static AppIntents.EntityQuery.allowedExecutionTargets.getter : AppIntents.IntentExecutionTargets
+1	1	swift	_$s10AppIntents11EntityQueryPAAE22displayRepresentations3forSDy0C0_2IDQZAA21DisplayRepresentationVGSayAHG_tYaKF	(extension in AppIntents):AppIntents.EntityQuery.displayRepresentations(for: [A.Entity.ID]) async throws -> [A.Entity.ID : AppIntents.DisplayRepresentation]
+1	1	swift	_$s10AppIntents11EntityQueryPAAE22displayRepresentations3forSDy0C0_2IDQZAA21DisplayRepresentationVGSayAHG_tYaKFTu	async function pointer to (extension in AppIntents):AppIntents.EntityQuery.displayRepresentations(for: [A.Entity.ID]) async throws -> [A.Entity.ID : AppIntents.DisplayRepresentation]
+1	1	swift	_$s10AppIntents11EntityQueryPAAE23allowedExecutionTargetsAA06IntentfG0VvgZ	static (extension in AppIntents):AppIntents.EntityQuery.allowedExecutionTargets.getter : AppIntents.IntentExecutionTargets
+1	0	swift	_$s10AppIntents15IntentParameterC15IntControlStyleO7stepperyAEyx_GAGmAA01_C5ValueRzs8SendableRzlFWC	enum case for AppIntents.IntentParameter.IntControlStyle.stepper<A where A: AppIntents._IntentValue, A: Swift.Sendable>(AppIntents.IntentParameter<A>.IntControlStyle.Type) -> AppIntents.IntentParameter<A>.IntControlStyle
+1	0	swift	_$s10AppIntents15IntentParameterC15IntControlStyleOMn	nominal type descriptor for AppIntents.IntentParameter.IntControlStyle
+1	0	swift	_$s10AppIntents15IntentParameterCA2A0A6Entity9ValueTypeRpzrlE5title11description7default07requestF6Dialog0k14DisambiguationL023inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_APSg09UnwrappedG0QzSgAA0cL0VSgAwA05InputoP0OYttcfC	(extension in AppIntents):AppIntents.IntentParameter< where A.ValueType: AppIntents.AppEntity>.init(title: Foundation.LocalizedStringResource, description: Foundation.LocalizedStringResource?, default: A.UnwrappedType?, requestValueDialog: AppIntents.IntentDialog?, requestDisambiguationDialog: AppIntents.IntentDialog?, inputConnectionBehavior: _const AppIntents.InputConnectionBehavior) -> AppIntents.IntentParameter<A>
+1	1	swift	_$s10AppIntents15IntentParameterCA2A0A6Entity9ValueTypeRpzrlE5title11description7default07requestF6Dialog0k14DisambiguationL023inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_APSg09UnwrappedG0QzSgYtAA0cL0VSgAwA05InputoP0OYttcfC	(extension in AppIntents):AppIntents.IntentParameter< where A.ValueType: AppIntents.AppEntity>.init(title: Foundation.LocalizedStringResource, description: Foundation.LocalizedStringResource?, default: _const A.UnwrappedType?, requestValueDialog: AppIntents.IntentDialog?, requestDisambiguationDialog: AppIntents.IntentDialog?, inputConnectionBehavior: _const AppIntents.InputConnectionBehavior) -> AppIntents.IntentParameter<A>
+1	0	swift	_$s10AppIntents15IntentParameterCAASb9ValueTypeRtzrlE5title11description7default11displayName07requestE6Dialog23inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_AOSg09UnwrappedF0QzSgYtSbAAE0c7DisplayK0VSgAA0cM0VSgAA05InputoP0OYttcfC	(extension in AppIntents):AppIntents.IntentParameter< where A.ValueType == Swift.Bool>.init(title: Foundation.LocalizedStringResource, description: Foundation.LocalizedStringResource?, default: _const A.UnwrappedType?, displayName: (extension in AppIntents):Swift.Bool.IntentDisplayName?, requestValueDialog: AppIntents.IntentDialog?, inputConnectionBehavior: _const AppIntents.InputConnectionBehavior) -> AppIntents.IntentParameter<A>
+1	0	swift	_$s10AppIntents15IntentParameterCAASi9ValueTypeRtzrlE5title11description7default12controlStyle14inclusiveRange07requestE6Dialog23inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_APSg09UnwrappedF0QzSgYtAC010IntControlK0Oyx_GYtSi10lowerBound_Si10upperBoundtSgYtAA0cO0VSgAA05InputqR0OYttcfC	(extension in AppIntents):AppIntents.IntentParameter< where A.ValueType == Swift.Int>.init(title: Foundation.LocalizedStringResource, description: Foundation.LocalizedStringResource?, default: _const A.UnwrappedType?, controlStyle: _const AppIntents.IntentParameter<A>.IntControlStyle, inclusiveRange: _const (lowerBound: Swift.Int, upperBound: Swift.Int)?, requestValueDialog: AppIntents.IntentDialog?, inputConnectionBehavior: _const AppIntents.InputConnectionBehavior) -> AppIntents.IntentParameter<A>
+1	0	swift	_$s10AppIntents16IntentPredictionV21displayRepresentationACyxytGAA07DisplayF0Vyc_tcytRs_rlufC	AppIntents.IntentPrediction.init< where B == ()>(displayRepresentation: () -> AppIntents.DisplayRepresentation) -> AppIntents.IntentPrediction<A, ()>
+1	0	swift	_$s10AppIntents16IntentPredictionVMn	nominal type descriptor for AppIntents.IntentPrediction
+1	0	swift	_$s10AppIntents16IntentPredictionVyxq_GAA0cD13ConfigurationAAMc	protocol conformance descriptor for AppIntents.IntentPrediction<A, B> : AppIntents.IntentPredictionConfiguration in AppIntents
+1	0	swift	_$s10AppIntents17PredictableIntentMp	protocol descriptor for AppIntents.PredictableIntent
+1	0	swift	_$s10AppIntents17PredictableIntentP10PredictionAC_AA0dE13ConfigurationTn	associated conformance descriptor for AppIntents.PredictableIntent.AppIntents.PredictableIntent.Prediction: AppIntents.IntentPredictionConfiguration
+1	0	swift	_$s10AppIntents17PredictableIntentP23predictionConfiguration10PredictionQzvgZTq	method descriptor for static AppIntents.PredictableIntent.predictionConfiguration.getter : A.Prediction
+1	0	swift	_$s10AppIntents17PredictableIntentPAA0aD0Tb	base conformance descriptor for AppIntents.PredictableIntent: AppIntents.AppIntent
+1	0	swift	_$s10AppIntents17ShortcutTileColorO4tealyA2CmFWC	enum case for AppIntents.ShortcutTileColor.teal(AppIntents.ShortcutTileColor.Type) -> AppIntents.ShortcutTileColor
+1	0	swift	_$s10AppIntents17ShortcutTileColorOMa	type metadata accessor for AppIntents.ShortcutTileColor
+1	0	swift	_$s10AppIntents18LiveActivityIntentMp	protocol descriptor for AppIntents.LiveActivityIntent
+1	0	swift	_$s10AppIntents18LiveActivityIntentPAA06SystemE0Tb	base conformance descriptor for AppIntents.LiveActivityIntent: AppIntents.SystemIntent
+1	0	swift	_$s10AppIntents19AudioPlaybackIntentMp	protocol descriptor for AppIntents.AudioPlaybackIntent
+1	0	swift	_$s10AppIntents19AudioPlaybackIntentPAA06SystemE0Tb	base conformance descriptor for AppIntents.AudioPlaybackIntent: AppIntents.SystemIntent
+1	1	swift	_$s10AppIntents21DisplayRepresentationV5title10Foundation23LocalizedStringResourceVvg	AppIntents.DisplayRepresentation.title.getter : Foundation.LocalizedStringResource
+1	1	swift	_$s10AppIntents21DisplayRepresentationV5title8subtitle5image8synonymsAC10Foundation23LocalizedStringResourceV_AJSgAC5ImageVSgSayAJGtcfC	AppIntents.DisplayRepresentation.init(title: Foundation.LocalizedStringResource, subtitle: Foundation.LocalizedStringResource?, image: AppIntents.DisplayRepresentation.Image?, synonyms: [Foundation.LocalizedStringResource]) -> AppIntents.DisplayRepresentation
+1	1	swift	_$s10AppIntents21IntentDonationManagerV6donate6intentAA0cD10IdentifierVx_tYaKAA0aC0RzlF	AppIntents.IntentDonationManager.donate<A where A: AppIntents.AppIntent>(intent: A) async throws -> AppIntents.IntentDonationIdentifier
+1	1	swift	_$s10AppIntents21IntentDonationManagerV6donate6intentAA0cD10IdentifierVx_tYaKAA0aC0RzlFTu	async function pointer to AppIntents.IntentDonationManager.donate<A where A: AppIntents.AppIntent>(intent: A) async throws -> AppIntents.IntentDonationIdentifier
+1	1	swift	_$s10AppIntents21IntentDonationManagerV6sharedACvgZ	static AppIntents.IntentDonationManager.shared.getter : AppIntents.IntentDonationManager
+1	1	swift	_$s10AppIntents21IntentDonationManagerVMa	type metadata accessor for AppIntents.IntentDonationManager
+1	1	swift	_$s10AppIntents21IntentResultContainerVMa	type metadata accessor for AppIntents.IntentResultContainer
+1	0	swift	_$s10AppIntents22IntentParameterSummaryV0D15KeyPathsBuilderO10buildBlockySays07PartialF4PathCyxGGAId_tFZ	static AppIntents.IntentParameterSummary.ParameterKeyPathsBuilder.buildBlock(Swift.PartialKeyPath<A>...) -> [Swift.PartialKeyPath<A>]
+1	0	swift	_$s10AppIntents22IntentParameterSummaryV0D15KeyPathsBuilderO15buildExpressionys07PartialF4PathCyxGs0fL0CyxAA0cD0Cyqd__GGAA01_C5ValueRd__s8SendableRd__lFZ	static AppIntents.IntentParameterSummary.ParameterKeyPathsBuilder.buildExpression<A where A1: AppIntents._IntentValue, A1: Swift.Sendable>(Swift.KeyPath<A, AppIntents.IntentParameter<A1>>) -> Swift.PartialKeyPath<A>
+1	0	swift	_$s10AppIntents22IntentParameterSummaryV_5table_ACyxGAA0dE6StringVyxG_SSSgSays14PartialKeyPathCyxGGyXEtcfC	AppIntents.IntentParameterSummary.init(_: AppIntents.ParameterSummaryString<A>, table: Swift.String?, _: () -> [Swift.PartialKeyPath<A>]) -> AppIntents.IntentParameterSummary<A>
+1	0	swift	_$s10AppIntents22ParameterSummaryStringV0E13InterpolationV06appendF0yyqd_0_AA12_IntentValueRd__s8SendableRd__s7KeyPathCyxAA0hC0Cyqd__GGRbd_0_r0_lF	AppIntents.ParameterSummaryString.StringInterpolation.appendInterpolation<A, B where A1: AppIntents._IntentValue, A1: Swift.Sendable, B1: Swift.KeyPath<A, AppIntents.IntentParameter<A1>>>(B1) -> ()
+1	0	swift	_$s10AppIntents22ParameterSummaryStringV0E13InterpolationV13appendLiteralyySSF	AppIntents.ParameterSummaryString.StringInterpolation.appendLiteral(Swift.String) -> ()
+1	0	swift	_$s10AppIntents22ParameterSummaryStringV0E13InterpolationV15literalCapacity18interpolationCountAEyx_GSi_SitcfC	AppIntents.ParameterSummaryString.StringInterpolation.init(literalCapacity: Swift.Int, interpolationCount: Swift.Int) -> AppIntents.ParameterSummaryString<A>.StringInterpolation
+1	0	swift	_$s10AppIntents22ParameterSummaryStringV0E13InterpolationVMn	nominal type descriptor for AppIntents.ParameterSummaryString.StringInterpolation
+1	0	swift	_$s10AppIntents22ParameterSummaryStringV19stringInterpolationACyxGAC0eG0Vyx_G_tcfC	AppIntents.ParameterSummaryString.init(stringInterpolation: AppIntents.ParameterSummaryString<A>.StringInterpolation) -> AppIntents.ParameterSummaryString<A>
+1	0	swift	_$s10AppIntents23ProgressReportingIntentMp	protocol descriptor for AppIntents.ProgressReportingIntent
+1	0	swift	_$s10AppIntents23ProgressReportingIntentPAA0aE0Tb	base conformance descriptor for AppIntents.ProgressReportingIntent: AppIntents.AppIntent
+1	0	swift	_$s10AppIntents23ProgressReportingIntentPAAE8progressSo10NSProgressCvg	(extension in AppIntents):AppIntents.ProgressReportingIntent.progress.getter : __C.NSProgress
+1	1	swift	_$s10AppIntents24IntentDonationIdentifierVMa	type metadata accessor for AppIntents.IntentDonationIdentifier
+1	0	swift	_$s10AppIntents24IntentPredictionsBuilderO10buildBlockyqd__qd__0C0Qyd__RszAA0C23PredictionConfigurationRd__lFZ	static AppIntents.IntentPredictionsBuilder.buildBlock<A where A == A1.Intent, A1: AppIntents.IntentPredictionConfiguration>(A1) -> A1
+1	0	swift	_$s10AppIntents24IntentPredictionsBuilderO15buildExpressionyqd__qd__0C0Qyd__RszAA0C23PredictionConfigurationRd__lFZ	static AppIntents.IntentPredictionsBuilder.buildExpression<A where A == A1.Intent, A1: AppIntents.IntentPredictionConfiguration>(A1) -> A1
+1	1	swift	_$s10AppIntents25TypeDisplayRepresentationV4name13numericFormatAC10Foundation23LocalizedStringResourceV_AHSgtcfC	AppIntents.TypeDisplayRepresentation.init(name: Foundation.LocalizedStringResource, numericFormat: Foundation.LocalizedStringResource?) -> AppIntents.TypeDisplayRepresentation
+1	0	swift	_$s10AppIntents25WidgetConfigurationIntentMp	protocol descriptor for AppIntents.WidgetConfigurationIntent
+1	0	swift	_$s10AppIntents25WidgetConfigurationIntentPAA0aE0Tb	base conformance descriptor for AppIntents.WidgetConfigurationIntent: AppIntents.AppIntent
+1	0	swift	_$s10AppIntents25WidgetConfigurationIntentPAAE7performs5NeverOyYaKF	(extension in AppIntents):AppIntents.WidgetConfigurationIntent.perform() async throws -> Swift.Never
+1	0	swift	_$s10AppIntents25WidgetConfigurationIntentPAAE7performs5NeverOyYaKFTu	async function pointer to (extension in AppIntents):AppIntents.WidgetConfigurationIntent.perform() async throws -> Swift.Never
+1	0	swift	_$s10AppIntents26ControlConfigurationIntentMp	protocol descriptor for AppIntents.ControlConfigurationIntent
+1	0	swift	_$s10AppIntents26ControlConfigurationIntentPAA0aE0Tb	base conformance descriptor for AppIntents.ControlConfigurationIntent: AppIntents.AppIntent
+1	0	swift	_$s10AppIntents26ControlConfigurationIntentPAAE7performs5NeverOyYaKF	(extension in AppIntents):AppIntents.ControlConfigurationIntent.perform() async throws -> Swift.Never
+1	0	swift	_$s10AppIntents26ControlConfigurationIntentPAAE7performs5NeverOyYaKFTu	async function pointer to (extension in AppIntents):AppIntents.ControlConfigurationIntent.perform() async throws -> Swift.Never
+1	1	swift	_$s10AppIntents26EmptyResolverSpecificationVMa	type metadata accessor for AppIntents.EmptyResolverSpecification
+1	0	swift	_$s10AppIntents27ForegroundContinuableIntentMp	protocol descriptor for AppIntents.ForegroundContinuableIntent
+1	0	swift	_$s10AppIntents27ForegroundContinuableIntentPAA0aE0Tb	base conformance descriptor for AppIntents.ForegroundContinuableIntent: AppIntents.AppIntent
+1	0	swift	_$s10AppIntents27ForegroundContinuableIntentPAAE019requestToContinueInC0_12continuationqd__AA0E6DialogVSg_qd__yYaKScMYcXEtYaKs8SendableRd__lF	(extension in AppIntents):AppIntents.ForegroundContinuableIntent.requestToContinueInForeground<A where A1: Swift.Sendable>(_: AppIntents.IntentDialog?, continuation: @Swift.MainActor () async throws -> A1) async throws -> A1
+1	0	swift	_$s10AppIntents27ForegroundContinuableIntentPAAE019requestToContinueInC0_12continuationqd__AA0E6DialogVSg_qd__yYaKScMYcXEtYaKs8SendableRd__lFTu	async function pointer to (extension in AppIntents):AppIntents.ForegroundContinuableIntent.requestToContinueInForeground<A where A1: Swift.Sendable>(_: AppIntents.IntentDialog?, continuation: @Swift.MainActor () async throws -> A1) async throws -> A1
+1	0	swift	_$s10AppIntents29IntentPredictionConfigurationMp	protocol descriptor for AppIntents.IntentPredictionConfiguration
+1	0	swift	_$s10Prediction10AppIntents17PredictableIntentPTl	associated type descriptor for AppIntents.PredictableIntent.Prediction
+1	0	swift	_$s11NeverResult10AppIntents25WidgetConfigurationIntentPTl	associated type descriptor for AppIntents.WidgetConfigurationIntent.NeverResult
+1	0	swift	_$s11NeverResult10AppIntents26ControlConfigurationIntentPTl	associated type descriptor for AppIntents.ControlConfigurationIntent.NeverResult
+1	0	swift	_$sSb10AppIntentsE17IntentDisplayNameVMa	type metadata accessor for (extension in AppIntents):Swift.Bool.IntentDisplayName
+1	0	swift	_$sSb10AppIntentsE17IntentDisplayNameVMn	nominal type descriptor for (extension in AppIntents):Swift.Bool.IntentDisplayName
+1	1	swift	_$ss5NeverO10AppIntents0B6IntentACMc	protocol conformance descriptor for Swift.Never : AppIntents.AppIntent in AppIntents
+1	0	swift	_$ss5NeverO10AppIntents12IntentResultACMc	protocol conformance descriptor for Swift.Never : AppIntents.IntentResult in AppIntents
+1	1	swift	_$ss5NeverO10AppIntents12_IntentValueACMc	protocol conformance descriptor for Swift.Never : AppIntents._IntentValue in AppIntents

@@ -1,0 +1,230 @@
+#ifndef APX_AVCONSTANTS_H
+#define APX_AVCONSTANTS_H
+#import <AVFoundation/AVFoundation.h>
+// Names without anything behind them here: no camera, no other player.
+NS_ASSUME_NONNULL_BEGIN
+// ---- Capture ----
+FOUNDATION_EXPORT AVCaptureDeviceType const AVCaptureDeviceTypeBuiltInDualWideCamera,
+    AVCaptureDeviceTypeBuiltInTripleCamera, AVCaptureDeviceTypeBuiltInLiDARDepthCamera,
+    AVCaptureDeviceTypeBuiltInDuoCamera, AVCaptureDeviceTypeMicrophone, AVCaptureDeviceTypeExternal,
+    AVCaptureDeviceTypeContinuityCamera;
+FOUNDATION_EXPORT AVCaptureSessionPreset const AVCaptureSessionPreset352x288 NS_SWIFT_NAME(cif352x288);
+FOUNDATION_EXPORT AVCaptureSessionPreset const AVCaptureSessionPresetInputPriority;
+FOUNDATION_EXPORT AVCaptureSessionPreset const AVCaptureSessionPresetiFrame960x540 NS_SWIFT_NAME(iFrame960x540);
+FOUNDATION_EXPORT AVCaptureSessionPreset const AVCaptureSessionPresetiFrame1280x720 NS_SWIFT_NAME(iFrame1280x720);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeCode39Mod43Code NS_SWIFT_NAME(code39Mod43);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeInterleaved2of5Code NS_SWIFT_NAME(interleaved2of5);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeITF14Code NS_SWIFT_NAME(itf14);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeCodabarCode NS_SWIFT_NAME(codabar);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeGS1DataBarCode NS_SWIFT_NAME(gs1DataBar);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeGS1DataBarExpandedCode NS_SWIFT_NAME(gs1DataBarExpanded);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeGS1DataBarLimitedCode NS_SWIFT_NAME(gs1DataBarLimited);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeMicroQRCode NS_SWIFT_NAME(microQR);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeMicroPDF417Code NS_SWIFT_NAME(microPDF417);
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeHumanBody;
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeHumanFullBody;
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeCatBody;
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeDogBody;
+FOUNDATION_EXPORT AVMetadataObjectType const AVMetadataObjectTypeSalientObject;
+FOUNDATION_EXPORT NSNotificationName const AVCaptureDeviceWasConnectedNotification,
+    AVCaptureDeviceWasDisconnectedNotification, AVCaptureDeviceSubjectAreaDidChangeNotification,
+    AVCaptureInputPortFormatDescriptionDidChangeNotification;
+FOUNDATION_EXPORT NSString *const AVCaptureSessionInterruptionReasonKey,
+    *const AVCaptureSessionInterruptionSystemPressureStateKey;
+typedef NSString *AVCaptureSystemPressureLevel NS_TYPED_ENUM;
+FOUNDATION_EXPORT AVCaptureSystemPressureLevel const AVCaptureSystemPressureLevelNominal,
+    AVCaptureSystemPressureLevelFair, AVCaptureSystemPressureLevelSerious, AVCaptureSystemPressureLevelCritical,
+    AVCaptureSystemPressureLevelShutdown;
+typedef NSString *AVCaptureReactionType NS_TYPED_ENUM;
+FOUNDATION_EXPORT AVCaptureReactionType const AVCaptureReactionTypeThumbsUp, AVCaptureReactionTypeThumbsDown,
+    AVCaptureReactionTypeBalloons, AVCaptureReactionTypeHeart, AVCaptureReactionTypeFireworks,
+    AVCaptureReactionTypeRain, AVCaptureReactionTypeConfetti, AVCaptureReactionTypeLasers;
+// ---- Sound ----
+FOUNDATION_EXPORT AVAudioSessionCategory const AVAudioSessionCategoryAudioProcessing;
+FOUNDATION_EXPORT AVAudioSessionPort const AVAudioSessionPortLineIn, AVAudioSessionPortUSBAudio,
+    AVAudioSessionPortCarAudio, AVAudioSessionPortContinuityMicrophone, AVAudioSessionPortVirtual,
+    AVAudioSessionPortPCI, AVAudioSessionPortFireWire, AVAudioSessionPortDisplayPort, AVAudioSessionPortAVB,
+    AVAudioSessionPortThunderbolt;
+FOUNDATION_EXPORT NSNotificationName const AVAudioSessionSpatialPlaybackCapabilitiesChangedNotification NS_SWIFT_NAME(AVAudioSession.spatialPlaybackCapabilitiesChangedNotification),
+    AVAudioSessionRenderingModeChangeNotification NS_SWIFT_NAME(AVAudioSession.renderingModeChangeNotification), AVAudioSessionRenderingCapabilitiesChangeNotification NS_SWIFT_NAME(AVAudioSession.renderingCapabilitiesChangeNotification),
+    AVAudioEngineConfigurationChangeNotification, AVAudioUnitComponentTagsDidChangeNotification,
+    AVAudioApplicationInputMuteStateChangeNotification;
+FOUNDATION_EXPORT NSString *const AVAudioSessionInterruptionReasonKey, *const AVAudioSessionInterruptionWasSuspendedKey,
+    *const AVAudioSessionSilenceSecondaryAudioHintTypeKey, *const AVAudioSessionSpatialAudioEnabledKey,
+    *const AVAudioSessionRenderingModeNewRenderingModeKey, *const AVAudioApplicationMuteStateKey;
+FOUNDATION_EXPORT NSString *const AVChannelLayoutKey, *const AVAudioFileTypeKey, *const AVEncoderAudioQualityForVBRKey,
+    *const AVEncoderBitRatePerChannelKey, *const AVEncoderBitRateStrategyKey, *const AVEncoderBitDepthHintKey,
+    *const AVSampleRateConverterAlgorithmKey, *const AVSampleRateConverterAudioQualityKey;
+FOUNDATION_EXPORT NSString *const AVAudioBitRateStrategy_Constant, *const AVAudioBitRateStrategy_LongTermAverage,
+    *const AVAudioBitRateStrategy_VariableConstrained, *const AVAudioBitRateStrategy_Variable,
+    *const AVSampleRateConverterAlgorithm_Normal, *const AVSampleRateConverterAlgorithm_Mastering,
+    *const AVSampleRateConverterAlgorithm_MinimumPhase;
+FOUNDATION_EXPORT NSString *const AVAudioUnitTypeOutput, *const AVAudioUnitTypeMusicDevice,
+    *const AVAudioUnitTypeMusicEffect, *const AVAudioUnitTypeEffect, *const AVAudioUnitTypeFormatConverter,
+    *const AVAudioUnitTypeMixer, *const AVAudioUnitTypePanner, *const AVAudioUnitTypeGenerator,
+    *const AVAudioUnitTypeOfflineEffect, *const AVAudioUnitTypeMIDIProcessor, *const AVAudioUnitManufacturerNameApple;
+FOUNDATION_EXPORT NSString *const AVSpeechSynthesisIPANotationAttribute;
+FOUNDATION_EXPORT NSNotificationName const AVSpeechSynthesisAvailableVoicesDidChangeNotification;
+// ---- Files, tracks and settings ----
+FOUNDATION_EXPORT AVMediaType const AVMediaTypeClosedCaption, AVMediaTypeSubtitle, AVMediaTypeTimecode,
+    AVMediaTypeMetadataObject, AVMediaTypeDepthData, AVMediaTypeHaptic, AVMediaTypeAuxiliaryPicture;
+FOUNDATION_EXPORT AVMediaCharacteristic const AVMediaCharacteristicVisual, AVMediaCharacteristicAudible,
+    AVMediaCharacteristicLegible, AVMediaCharacteristicFrameBased, AVMediaCharacteristicUsesWideGamutColorSpace,
+    AVMediaCharacteristicContainsHDRVideo, AVMediaCharacteristicContainsAlphaChannel,
+    AVMediaCharacteristicIsMainProgramContent, AVMediaCharacteristicIsAuxiliaryContent,
+    AVMediaCharacteristicIsOriginalContent, AVMediaCharacteristicContainsOnlyForcedSubtitles,
+    AVMediaCharacteristicTranscribesSpokenDialogForAccessibility,
+    AVMediaCharacteristicDescribesMusicAndSoundForAccessibility, AVMediaCharacteristicDescribesVideoForAccessibility,
+    AVMediaCharacteristicEnhancesSpeechIntelligibility, AVMediaCharacteristicEasyToRead,
+    AVMediaCharacteristicLanguageTranslation, AVMediaCharacteristicDubbedTranslation,
+    AVMediaCharacteristicVoiceOverTranslation, AVMediaCharacteristicTactileMinimal,
+    AVMediaCharacteristicContainsStereoMultiviewVideo, AVMediaCharacteristicCarriesVideoStereoMetadata;
+FOUNDATION_EXPORT AVFileType const AVFileType3GPP NS_SWIFT_NAME(mobile3GPP);
+FOUNDATION_EXPORT AVFileType const AVFileType3GPP2 NS_SWIFT_NAME(mobile3GPP2);
+FOUNDATION_EXPORT AVFileType const AVFileTypeAMR NS_SWIFT_NAME(amr);
+FOUNDATION_EXPORT AVFileType const AVFileTypeAIFC NS_SWIFT_NAME(aifc);
+FOUNDATION_EXPORT AVFileType const AVFileTypeSunAU NS_SWIFT_NAME(au);
+FOUNDATION_EXPORT AVFileType const AVFileTypeAC3 NS_SWIFT_NAME(ac3);
+FOUNDATION_EXPORT AVFileType const AVFileTypeEnhancedAC3 NS_SWIFT_NAME(eac3);
+FOUNDATION_EXPORT AVFileType const AVFileTypeJPEG NS_SWIFT_NAME(jpg);
+FOUNDATION_EXPORT AVFileType const AVFileTypeDNG NS_SWIFT_NAME(dng);
+FOUNDATION_EXPORT AVFileType const AVFileTypeHEIC NS_SWIFT_NAME(heic);
+FOUNDATION_EXPORT AVFileType const AVFileTypeHEIF NS_SWIFT_NAME(heif);
+FOUNDATION_EXPORT AVFileType const AVFileTypeAVCI NS_SWIFT_NAME(avci);
+FOUNDATION_EXPORT AVFileType const AVFileTypeTIFF NS_SWIFT_NAME(tif);
+FOUNDATION_EXPORT AVFileType const AVFileTypeAppleiTT NS_SWIFT_NAME(appleiTT);
+FOUNDATION_EXPORT AVFileType const AVFileTypeSCC NS_SWIFT_NAME(SCC);
+FOUNDATION_EXPORT AVFileType const AVFileTypeAHAP NS_SWIFT_NAME(AHAP);
+FOUNDATION_EXPORT NSString *const AVStreamingKeyDeliveryContentKeyType,
+    *const AVStreamingKeyDeliveryPersistentContentKeyType;
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeHEVC NS_SWIFT_NAME(hevc);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeHEVCWithAlpha NS_SWIFT_NAME(hevcWithAlpha);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeH264 NS_SWIFT_NAME(h264);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeJPEG NS_SWIFT_NAME(jpeg);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeAppleProRes4444 NS_SWIFT_NAME(proRes4444);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeAppleProRes422 NS_SWIFT_NAME(proRes422);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeAppleProRes422HQ NS_SWIFT_NAME(proRes422HQ);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeAppleProRes422LT NS_SWIFT_NAME(proRes422LT);
+FOUNDATION_EXPORT AVVideoCodecType const AVVideoCodecTypeAppleProRes422Proxy NS_SWIFT_NAME(proRes422Proxy);
+FOUNDATION_EXPORT NSString *const AVVideoCodecH264, *const AVVideoCodecJPEG, *const AVVideoCodecKey,
+    *const AVVideoWidthKey, *const AVVideoHeightKey, *const AVVideoPixelAspectRatioKey,
+    *const AVVideoPixelAspectRatioHorizontalSpacingKey, *const AVVideoPixelAspectRatioVerticalSpacingKey,
+    *const AVVideoCleanApertureKey, *const AVVideoCleanApertureWidthKey, *const AVVideoCleanApertureHeightKey,
+    *const AVVideoCleanApertureHorizontalOffsetKey, *const AVVideoCleanApertureVerticalOffsetKey,
+    *const AVVideoScalingModeKey, *const AVVideoScalingModeFit, *const AVVideoScalingModeResize,
+    *const AVVideoScalingModeResizeAspect, *const AVVideoScalingModeResizeAspectFill, *const AVVideoAllowWideColorKey,
+    *const AVVideoColorPropertiesKey, *const AVVideoColorPrimariesKey, *const AVVideoColorPrimaries_ITU_R_709_2,
+    *const AVVideoColorPrimaries_SMPTE_C, *const AVVideoColorPrimaries_P3_D65, *const AVVideoColorPrimaries_ITU_R_2020,
+    *const AVVideoTransferFunctionKey, *const AVVideoTransferFunction_ITU_R_709_2,
+    *const AVVideoTransferFunction_SMPTE_ST_2084_PQ, *const AVVideoTransferFunction_ITU_R_2100_HLG,
+    *const AVVideoTransferFunction_Linear, *const AVVideoTransferFunction_IEC_sRGB, *const AVVideoYCbCrMatrixKey,
+    *const AVVideoYCbCrMatrix_ITU_R_709_2, *const AVVideoYCbCrMatrix_ITU_R_601_4, *const AVVideoYCbCrMatrix_ITU_R_2020,
+    *const AVVideoCompressionPropertiesKey, *const AVVideoAverageBitRateKey, *const AVVideoQualityKey,
+    *const AVVideoMaxKeyFrameIntervalKey, *const AVVideoMaxKeyFrameIntervalDurationKey,
+    *const AVVideoAllowFrameReorderingKey, *const AVVideoExpectedSourceFrameRateKey,
+    *const AVVideoAverageNonDroppableFrameRateKey, *const AVVideoAppleProRAWBitDepthKey, *const AVVideoProfileLevelKey,
+    *const AVVideoProfileLevelH264Baseline30, *const AVVideoProfileLevelH264Baseline31,
+    *const AVVideoProfileLevelH264Baseline41, *const AVVideoProfileLevelH264BaselineAutoLevel,
+    *const AVVideoProfileLevelH264Main30, *const AVVideoProfileLevelH264Main31, *const AVVideoProfileLevelH264Main32,
+    *const AVVideoProfileLevelH264Main41, *const AVVideoProfileLevelH264MainAutoLevel,
+    *const AVVideoProfileLevelH264High40, *const AVVideoProfileLevelH264High41,
+    *const AVVideoProfileLevelH264HighAutoLevel, *const AVVideoH264EntropyModeKey, *const AVVideoH264EntropyModeCAVLC,
+    *const AVVideoH264EntropyModeCABAC;
+FOUNDATION_EXPORT NSString *const AVAssetExportPresetLowQuality, *const AVAssetExportPresetMediumQuality,
+    *const AVAssetExportPresetHighestQuality, *const AVAssetExportPresetHEVCHighestQuality,
+    *const AVAssetExportPresetHEVCHighestQualityWithAlpha, *const AVAssetExportPreset640x480,
+    *const AVAssetExportPreset960x540, *const AVAssetExportPreset1280x720, *const AVAssetExportPreset1920x1080,
+    *const AVAssetExportPreset3840x2160, *const AVAssetExportPresetHEVC1920x1080,
+    *const AVAssetExportPresetHEVC1920x1080WithAlpha, *const AVAssetExportPresetHEVC3840x2160,
+    *const AVAssetExportPresetHEVC3840x2160WithAlpha, *const AVAssetExportPresetHEVC7680x4320,
+    *const AVAssetExportPresetAppleM4A, *const AVAssetExportPresetAppleProRes422LPCM,
+    *const AVAssetExportPresetAppleProRes4444LPCM, *const AVAssetExportPresetPassthrough;
+FOUNDATION_EXPORT NSString *const AVURLAssetHTTPCookiesKey, *const AVURLAssetHTTPUserAgentKey,
+    *const AVURLAssetOverrideMIMETypeKey, *const AVURLAssetPrimarySessionIdentifierKey,
+    *const AVURLAssetReferenceRestrictionsKey, *const AVURLAssetAllowsCellularAccessKey,
+    *const AVURLAssetAllowsExpensiveNetworkAccessKey, *const AVURLAssetAllowsConstrainedNetworkAccessKey,
+    *const AVURLAssetShouldSupportAliasDataReferencesKey, *const AVURLAssetURLRequestAttributionKey;
+FOUNDATION_EXPORT NSNotificationName const AVAssetDurationDidChangeNotification,
+    AVAssetContainsFragmentsDidChangeNotification, AVAssetWasDefragmentedNotification,
+    AVAssetChapterMetadataGroupsDidChangeNotification, AVAssetMediaSelectionGroupsDidChangeNotification;
+FOUNDATION_EXPORT NSString *const AVAssetImageGeneratorApertureModeCleanAperture,
+    *const AVAssetImageGeneratorApertureModeProductionAperture, *const AVAssetImageGeneratorApertureModeEncodedPixels;
+FOUNDATION_EXPORT NSString *const AVErrorRecordingSuccessfullyFinishedKey, *const AVErrorFileSizeKey,
+    *const AVErrorFileTypeKey, *const AVErrorMediaSubTypeKey, *const AVErrorDiscontinuityFlagsKey,
+    *const AVErrorPersistentTrackIDKey, *const AVErrorPresentationTimeStampKey;
+FOUNDATION_EXPORT NSErrorDomain const AVKitErrorDomain;
+// ---- Playback ----
+FOUNDATION_EXPORT NSString *const AVPlayerItemTimeJumpedOriginatingParticipantKey, *const AVPlayerItemTrackVideoFieldModeDeinterlaceFields;
+FOUNDATION_EXPORT NSNotificationName const AVPlayerEligibleForHDRPlaybackDidChangeNotification, AVPlayerAvailableHDRModesDidChangeNotification,
+    AVPlayerItemRecommendedTimeOffsetFromLiveDidChangeNotification, AVPlayerItemMediaSelectionDidChangeNotification;
+FOUNDATION_EXPORT AVAudioTimePitchAlgorithm const AVAudioTimePitchAlgorithmLowQualityZeroLatency,
+    AVAudioTimePitchAlgorithmTimeDomain, AVAudioTimePitchAlgorithmSpectral, AVAudioTimePitchAlgorithmVarispeed;
+FOUNDATION_EXPORT AVContentKeySystem const AVContentKeySystemFairPlayStreaming, AVContentKeySystemClearKey, AVContentKeySystemAuthorizationToken;
+FOUNDATION_EXPORT NSNotificationName const AVSampleBufferDisplayLayerFailedToDecodeNotification,
+    AVSampleBufferDisplayLayerRequiresFlushToResumeDecodingDidChangeNotification,
+    AVRouteDetectorMultipleRoutesDetectedDidChangeNotification;
+FOUNDATION_EXPORT NSString *const AVSampleBufferDisplayLayerFailedToDecodeNotificationErrorKey;
+// ---- Metadata ----
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceCommon;
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceiTunes NS_SWIFT_NAME(iTunes);
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceID3 NS_SWIFT_NAME(id3);
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceIcy;
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifierIcyMetadataStreamTitle NS_SWIFT_NAME(icyMetadataStreamTitle);
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceQuickTimeMetadata;
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceQuickTimeUserData;
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceISOUserData;
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceHLSDateRange;
+FOUNDATION_EXPORT AVMetadataKeySpace const AVMetadataKeySpaceAudioFile;
+FOUNDATION_EXPORT AVMetadataFormat const AVMetadataFormatID3Metadata;
+FOUNDATION_EXPORT AVMetadataFormat const AVMetadataFormatiTunesMetadata NS_SWIFT_NAME(iTunesMetadata);
+FOUNDATION_EXPORT AVMetadataFormat const AVMetadataFormatQuickTimeMetadata;
+FOUNDATION_EXPORT AVMetadataFormat const AVMetadataFormatQuickTimeUserData;
+FOUNDATION_EXPORT AVMetadataFormat const AVMetadataFormatISOUserData;
+FOUNDATION_EXPORT AVMetadataFormat const AVMetadataFormatHLSMetadata;
+FOUNDATION_EXPORT AVMetadataFormat const AVMetadataFormatUnknown;
+FOUNDATION_EXPORT AVMetadataKey const AVMetadataCommonKeyTitle, AVMetadataCommonKeyCreator, AVMetadataCommonKeySubject,
+    AVMetadataCommonKeyDescription, AVMetadataCommonKeyPublisher, AVMetadataCommonKeyContributor,
+    AVMetadataCommonKeyCreationDate, AVMetadataCommonKeyLastModifiedDate, AVMetadataCommonKeyType,
+    AVMetadataCommonKeyFormat, AVMetadataCommonKeyIdentifier, AVMetadataCommonKeySource, AVMetadataCommonKeyLanguage,
+    AVMetadataCommonKeyRelation, AVMetadataCommonKeyLocation, AVMetadataCommonKeyCopyrights,
+    AVMetadataCommonKeyAlbumName, AVMetadataCommonKeyAuthor, AVMetadataCommonKeyArtist, AVMetadataCommonKeyArtwork,
+    AVMetadataCommonKeyMake, AVMetadataCommonKeyModel, AVMetadataCommonKeySoftware,
+    AVMetadataCommonKeyAccessibilityDescription;
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataCommonIdentifierTitle, AVMetadataCommonIdentifierCreator,
+    AVMetadataCommonIdentifierSubject, AVMetadataCommonIdentifierDescription, AVMetadataCommonIdentifierPublisher,
+    AVMetadataCommonIdentifierContributor, AVMetadataCommonIdentifierCreationDate,
+    AVMetadataCommonIdentifierLastModifiedDate, AVMetadataCommonIdentifierType, AVMetadataCommonIdentifierFormat,
+    AVMetadataCommonIdentifierAssetIdentifier, AVMetadataCommonIdentifierSource, AVMetadataCommonIdentifierLanguage,
+    AVMetadataCommonIdentifierRelation, AVMetadataCommonIdentifierLocation, AVMetadataCommonIdentifierCopyrights,
+    AVMetadataCommonIdentifierAlbumName, AVMetadataCommonIdentifierAuthor, AVMetadataCommonIdentifierArtist,
+    AVMetadataCommonIdentifierArtwork, AVMetadataCommonIdentifierMake, AVMetadataCommonIdentifierModel,
+    AVMetadataCommonIdentifierSoftware, AVMetadataCommonIdentifierAccessibilityDescription;
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataSongName NS_SWIFT_NAME(iTunesMetadataSongName);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataArtist NS_SWIFT_NAME(iTunesMetadataArtist);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataAlbum NS_SWIFT_NAME(iTunesMetadataAlbum);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataCoverArt NS_SWIFT_NAME(iTunesMetadataCoverArt);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataUserComment NS_SWIFT_NAME(iTunesMetadataUserComment);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataUserGenre NS_SWIFT_NAME(iTunesMetadataUserGenre);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataLyrics NS_SWIFT_NAME(iTunesMetadataLyrics);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataTrackSubTitle NS_SWIFT_NAME(iTunesMetadataTrackSubTitle);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifieriTunesMetadataDescription NS_SWIFT_NAME(iTunesMetadataDescription);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifierID3MetadataTitleDescription NS_SWIFT_NAME(id3MetadataTitleDescription);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifierID3MetadataLeadPerformer NS_SWIFT_NAME(id3MetadataLeadPerformer);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifierID3MetadataAlbumTitle NS_SWIFT_NAME(id3MetadataAlbumTitle);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifierID3MetadataAttachedPicture NS_SWIFT_NAME(id3MetadataAttachedPicture);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifierID3MetadataUnsynchronizedLyric NS_SWIFT_NAME(id3MetadataUnsynchronizedLyric);
+FOUNDATION_EXPORT AVMetadataIdentifier const AVMetadataIdentifierQuickTimeMetadataTitle, AVMetadataIdentifierQuickTimeMetadataArtist,
+    AVMetadataIdentifierQuickTimeMetadataCreationDate, AVMetadataIdentifierQuickTimeMetadataLocationISO6709,
+    AVMetadataIdentifierQuickTimeMetadataMake, AVMetadataIdentifierQuickTimeMetadataModel, AVMetadataIdentifierQuickTimeMetadataSoftware,
+    AVMetadataIdentifierQuickTimeMetadataDescription, AVMetadataIdentifierQuickTimeMetadataContentIdentifier;
+// ---- Numbers ----
+FOUNDATION_EXPORT const float AVCaptureMaxAvailableTorchLevel, AVCaptureLensPositionCurrent, AVCaptureISOCurrent,
+    AVCaptureExposureTargetBiasCurrent;
+FOUNDATION_EXPORT const CMTime AVCaptureExposureDurationCurrent;
+typedef struct {
+  float redGain, greenGain, blueGain;
+} AVCaptureWhiteBalanceGains;
+FOUNDATION_EXPORT const AVCaptureWhiteBalanceGains AVCaptureWhiteBalanceGainsCurrent;
+FOUNDATION_EXPORT const CFTimeInterval AVCoreAnimationBeginTimeAtZero;
+NS_ASSUME_NONNULL_END
+#endif

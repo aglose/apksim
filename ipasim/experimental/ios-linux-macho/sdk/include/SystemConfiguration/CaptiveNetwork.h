@@ -1,0 +1,13 @@
+#ifndef APX_CAPTIVENETWORK_H
+#define APX_CAPTIVENETWORK_H
+#include <CoreFoundation/CoreFoundation.h>
+CF_EXTERN_C_BEGIN
+CF_IMPLICIT_BRIDGING_ENABLED
+CF_ASSUME_NONNULL_BEGIN
+extern const CFStringRef kCNNetworkInfoKeySSIDData, kCNNetworkInfoKeySSID, kCNNetworkInfoKeyBSSID;
+CFArrayRef _Nullable CNCopySupportedInterfaces(void);
+CFDictionaryRef _Nullable CNCopyCurrentNetworkInfo(CFStringRef interfaceName);
+CF_ASSUME_NONNULL_END
+CF_IMPLICIT_BRIDGING_DISABLED
+CF_EXTERN_C_END
+#endif

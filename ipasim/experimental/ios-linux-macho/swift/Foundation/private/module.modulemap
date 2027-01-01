@@ -1,0 +1,25 @@
+module _ForSwiftFoundation [system] { header "ForSwiftFoundation.h" export * }
+module CoreFoundation_Private [system] {
+  module CFURL { header "CoreFoundation_Private.h" export * }
+  module CFString { export CoreFoundation_Private.CFURL }
+  module CFLocale { export CoreFoundation_Private.CFURL }
+  module CFNotificationCenter { export CoreFoundation_Private.CFURL }
+  module ForFoundationOnly { export CoreFoundation_Private.CFURL }
+}
+module Foundation_Private [system] {
+  module NSFileManager { header "Foundation_Private.h" export * }
+  module NSString { export Foundation_Private.NSFileManager }
+  module NSPredicate { export Foundation_Private.NSFileManager }
+  module NSExpression { export Foundation_Private.NSFileManager }
+  module NSAttributedString { export Foundation_Private.NSFileManager }
+  module NSLocale { export Foundation_Private.NSFileManager }
+  module NSPathUtilities { export Foundation_Private.NSFileManager }
+}
+module DarwinPrivate [system] {
+  header "DarwinPrivate.h"
+  export *
+  module sys { module content_protection { export DarwinPrivate } }
+  module dirhelper { export DarwinPrivate }
+  module sysdir { export DarwinPrivate }
+}
+module ObjectiveC_Private [system] { module objc_internal { header "objc_internal.h" export * } }

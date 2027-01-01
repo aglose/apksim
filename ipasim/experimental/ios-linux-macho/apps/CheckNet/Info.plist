@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>CheckNet</string>
+  <key>CFBundleIdentifier</key><string>dev.apksim.checknet</string>
+  <key>CFBundleName</key><string>Check Net</string>
+  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict><key>allowed.test</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict></dict>
+  </dict>
+  <key>MinimumOSVersion</key><string>15.0</string>
+</dict>
+</plist>

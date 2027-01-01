@@ -1,0 +1,27 @@
+/* Score boxes */
+"score.title" = "SCORE";
+"best.title" = "BEST";
+
+/* Buttons */
+"button.new" = "New Game";
+"button.undo" = "Undo";
+"button.again" = "Try Again";
+"button.continue" = "Keep Going";
+"button.start" = "Start";
+"button.cancel" = "Cancel";
+
+/* Line below the board: %1$@ is the seed or the challenge, %2$@ is moves.count from the stringsdict */
+"status.seed" = "Seed %1$@, %2$@";
+"status.challenge" = "%1$@, %2$@";
+"hint" = "Swipe to join equal tiles";
+
+/* Overlay */
+"overlay.over" = "Game over";
+"overlay.won" = "You made 2048!";
+
+/* New game menu */
+"menu.random" = "Random Game";
+"menu.seed" = "Play a Seed…";
+"menu.challenge" = "Challenge: %@";
+"seed.title" = "Play a Seed";
+"seed.message" = "Games with the same number get the same tiles.";

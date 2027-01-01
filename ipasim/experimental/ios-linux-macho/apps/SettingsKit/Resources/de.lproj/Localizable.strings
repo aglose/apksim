@@ -1,0 +1,56 @@
+/* Screens */
+"settings.title" = "Einstellungen";
+"display.title" = "Anzeige";
+"about.title" = "Info";
+
+/* Sections */
+"section.account" = "Account";
+"section.sound" = "Ton";
+"section.appearance" = "Erscheinungsbild";
+"section.quiet" = "Ruhezeit";
+"section.devices" = "Geräte";
+"section.quiet.footer" = "Anrufe und Nachrichten sind ab %@ stumm.";
+"section.quiet.footer.off" = "Anrufe und Nachrichten klingeln immer.";
+
+/* Rows */
+"row.name" = "Name";
+"row.passcode" = "Code";
+"row.passcode.set" = "Gesetzt";
+"row.passcode.unset" = "Nicht gesetzt";
+"row.sounds" = "Töne";
+"row.volume" = "Lautstärke";
+"row.theme" = "Design";
+"row.accent" = "Akzentfarbe";
+"row.display" = "Textgröße";
+"row.quiet" = "Geplant";
+"row.quiet.start" = "Von";
+"row.reset" = "Alle Einstellungen zurücksetzen";
+"row.about" = "Über SettingsKit";
+
+"theme.system" = "System";
+"theme.light" = "Hell";
+"theme.dark" = "Dunkel";
+"accent.blue" = "Blau";
+"accent.green" = "Grün";
+"accent.orange" = "Orange";
+"accent.purple" = "Violett";
+
+/* Alerts */
+"alert.name.title" = "Dein Name";
+"alert.passcode.title" = "Neuer Code";
+"alert.passcode.message" = "Mindestens vier Ziffern, zweimal eingegeben.";
+"alert.passcode.first" = "Code";
+"alert.passcode.second" = "Wiederholen";
+"alert.reset.message" = "Name, Code und Auswahl werden gelöscht.";
+"alert.reset.action" = "Zurücksetzen";
+"alert.save" = "Sichern";
+"alert.cancel" = "Abbrechen";
+
+/* Display */
+"display.preview.title" = "Vorschau";
+"display.preview.body" = "Franz jagt im komplett verwahrlosten Taxi quer durch Bayern.";
+"display.size" = "Textgröße";
+
+/* About; the build comes first here */
+"about.version" = "Build %2$@, Version %1$@";
+"about.changes" = "Änderungen seit dem Start: %ld";

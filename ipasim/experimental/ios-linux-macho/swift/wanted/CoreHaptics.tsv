@@ -1,0 +1,11 @@
+apps	weak_in	kind	symbol	demangled
+4	1	objc	_OBJC_CLASS_$_CHHapticEngine	
+3	1	c	_CHHapticEventParameterIDHapticIntensity	
+3	1	c	_CHHapticEventParameterIDHapticSharpness	
+3	1	c	_CHHapticEventTypeHapticContinuous	
+3	1	objc	_OBJC_CLASS_$_CHHapticDynamicParameter	
+3	1	objc	_OBJC_CLASS_$_CHHapticEvent	
+3	1	objc	_OBJC_CLASS_$_CHHapticEventParameter	
+3	1	objc	_OBJC_CLASS_$_CHHapticPattern	
+1	1	c	_CHHapticDynamicParameterIDHapticIntensityControl	
+1	1	c	_CHHapticEventTypeHapticTransient	

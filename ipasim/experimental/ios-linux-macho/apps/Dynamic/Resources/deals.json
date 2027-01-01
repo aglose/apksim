@@ -1,0 +1,12 @@
+[
+  {"title": "Harbour crane refit", "amount": 42000, "probability": 0.5, "stage": "proposal", "hot": true,
+   "closes": "2026-03-31T00:00:00Z", "tags": ["steel", "refit"], "website": "https://example.com/harbour",
+   "owner": {"name": "Ines Roth", "phone": 442071234}, "pin": {"x": 12.5, "y": -3}},
+  {"title": "School solar roof", "amount": "18500", "probability": 0.8, "stage": "negotiation", "hot": false,
+   "closes": "2026-01-15T00:00:00Z", "tags": ["solar"], "website": null,
+   "owner": {"name": "Mats Lind", "phone": "+46 8 123"}},
+  {"title": "Ferry timetable app", "amount": 9600, "probability": 0.25, "stage": "lead", "unknown_key": [1, 2],
+   "closes": "2026-06-01T00:00:00Z", "tags": [], "owner": {"name": "Ines Roth"}},
+  {"title": "Bakery ovens ×4", "amount": 12400, "probability": 1, "stage": "won", "hot": 1,
+   "closes": "2025-12-01T00:00:00Z", "tags": ["steel", "food"], "owner": {"name": "Ada Okafor"}}
+]

@@ -1,0 +1,102 @@
+// P-256, P-384 and P-521: a key for signatures and one for key agreement on each, which differ in what they do and not in how they are
+// written. Which hash belongs to a curve, and the forms of a key, are in the documentation of each type.
+import Foundation
+@_implementationOnly import _ApxCrypto
+
+%{
+CURVES = [("P256", 32, "SHA256"), ("P384", 48, "SHA384"), ("P521", 66, "SHA512")]
+}%
+% for curve, size, digest in CURVES:
+public enum ${curve}: Sendable {
+  public enum Signing: Sendable {}
+  public enum KeyAgreement: Sendable {}
+}
+
+%   for use in ("Signing", "KeyAgreement"):
+extension ${curve}.${use} {
+  public struct PublicKey: Sendable {
+    let key: ECPublicKey
+    init(key: ECPublicKey) { self.key = key }
+    /// The two coordinates.
+    public init<D: ContiguousBytes>(rawRepresentation data: D) throws { key = try ECPublicKey(${size}, bytes(data), counts: [${2 * size}]) }
+    /// The first coordinate of a point whose second is the smaller of the two that are possible.
+    public init<D: ContiguousBytes>(compactRepresentation data: D) throws { key = try ECPublicKey(${size}, bytes(data), counts: [${size}]) }
+    /// 4, and both coordinates.
+    public init<D: ContiguousBytes>(x963Representation data: D) throws { key = try ECPublicKey(${size}, bytes(data), counts: [${2 * size + 1}]) }
+    /// 2 or 3, and the first coordinate.
+    public init<D: ContiguousBytes>(compressedRepresentation data: D) throws { key = try ECPublicKey(${size}, bytes(data), counts: [${size + 1}]) }
+    public init(pemRepresentation text: String) throws { key = try ECPublicKey(${size}, der: pem(text, ["PUBLIC KEY"])) }
+    public init<B: RandomAccessCollection>(derRepresentation data: B) throws where B.Element == UInt8 { key = try ECPublicKey(${size}, der: Data(data)) }
+    public var rawRepresentation: Data { Data(key.point.dropFirst()) }
+    public var compactRepresentation: Data? { key.isCompact ? Data(key.point.dropFirst().prefix(${size})) : nil }
+    public var x963Representation: Data { key.point }
+    public var compressedRepresentation: Data { key.compressed }
+    public var derRepresentation: Data { key.der }
+    public var pemRepresentation: String { pem(key.der, "PUBLIC KEY") }
+  }
+
+  public struct PrivateKey: Sendable {
+    let key: ECPrivateKey
+    public init() { key = ECPrivateKey(${size}, compact: true) }
+    public init(compactRepresentable: Bool = true) { key = ECPrivateKey(${size}, compact: compactRepresentable) }
+    public init<D: ContiguousBytes>(rawRepresentation data: D) throws { key = try ECPrivateKey(${size}, raw: bytes(data)) }
+    /// The public key's, and the private number.
+    public init<D: ContiguousBytes>(x963Representation data: D) throws { key = try ECPrivateKey(${size}, x963: bytes(data)) }
+    /// PKCS #8, or the older form of SEC 1.
+    public init(pemRepresentation text: String) throws { key = try ECPrivateKey(${size}, der: pem(text, ["PRIVATE KEY", "EC PRIVATE KEY"])) }
+    public init<B: RandomAccessCollection>(derRepresentation data: B) throws where B.Element == UInt8 { key = try ECPrivateKey(${size}, der: Data(data)) }
+    public var publicKey: PublicKey { PublicKey(key: key.publicKey) }
+    public var rawRepresentation: Data { Data(key.x963.suffix(${size})) }
+    public var x963Representation: Data { key.x963 }
+    public var derRepresentation: Data { key.der }
+    public var pemRepresentation: String { pem(key.der, "PRIVATE KEY") }
+  }
+}
+%   end
+
+extension ${curve}.Signing {
+  public struct ECDSASignature: ContiguousBytes, Sendable {
+    /// r and s, ${size} bytes each.
+    public let rawRepresentation: Data
+    public init<D: DataProtocol>(rawRepresentation data: D) throws {
+      guard data.count == ${2 * size} else { throw CryptoKitError.incorrectParameterSize }
+      rawRepresentation = Data(data)
+    }
+    public init<D: DataProtocol>(derRepresentation data: D) throws {
+      guard let raw = signature(Data(data), toDER: false, ${size}) else { throw CryptoKitASN1Error.invalidASN1Object }
+      rawRepresentation = raw
+    }
+    public var derRepresentation: Data { signature(rawRepresentation, toDER: true, ${size})! }
+    public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { try rawRepresentation.withUnsafeBytes(body) }
+  }
+}
+extension ${curve}.Signing.PublicKey {
+  public func isValidSignature<D: DataProtocol>(_ signature: ${curve}.Signing.ECDSASignature, for data: D) -> Bool {
+    isValidSignature(signature, for: ${digest}.hash(data: data))
+  }
+  public func isValidSignature<D: Digest>(_ signature: ${curve}.Signing.ECDSASignature, for digest: D) -> Bool {
+    key.accepts(signature.rawRepresentation, bytes(digest))
+  }
+}
+extension ${curve}.Signing.PrivateKey {
+  public func signature<D: DataProtocol>(for data: D) throws -> ${curve}.Signing.ECDSASignature { try signature(for: ${digest}.hash(data: data)) }
+  public func signature<D: Digest>(for digest: D) throws -> ${curve}.Signing.ECDSASignature {
+    try ${curve}.Signing.ECDSASignature(rawRepresentation: key.sign(bytes(digest)))
+  }
+}
+
+extension ${curve}.KeyAgreement.PublicKey: HPKEDiffieHellmanPublicKey {
+  public typealias EphemeralPrivateKey = ${curve}.KeyAgreement.PrivateKey
+  public init<D: ContiguousBytes>(_ serialization: D, kem: HPKE.KEM) throws {
+    guard kem == .${curve}_HKDF_${digest} else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
+    try self.init(x963Representation: serialization)
+  }
+  public func hpkeRepresentation(kem: HPKE.KEM) throws -> Data {
+    guard kem == .${curve}_HKDF_${digest} else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
+    return x963Representation
+  }
+}
+extension ${curve}.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKeyGeneration {
+  public func sharedSecretFromKeyAgreement(with share: ${curve}.KeyAgreement.PublicKey) throws -> SharedSecret { try key.agree(with: share.key) }
+}
+% end

@@ -1,0 +1,25 @@
+{
+  "currency": "USD",
+  "banners": [
+    {"id": "spring", "title": "Spring glazes", "subtitle": "New greens and blues", "color": "3E7C59"},
+    {"id": "kiln", "title": "Straight from the kiln", "subtitle": "Seconds at half price", "color": "B5523B"},
+    {"id": "gift", "title": "Gift wrapping", "subtitle": "Free until Sunday", "color": "3B5BB5"}
+  ],
+  "categories": ["vases", "bowls", "cups"],
+  "products": [
+    {"id": "v1", "name": "Tall Fern Vase", "category": "vases", "price": 6400, "color": "3E7C59", "sizes": ["S", "M", "L"], "rating": 4.8,
+     "blurb": "Hand-thrown stoneware with a matt fern glaze. Watertight, and heavy enough for long branches."},
+    {"id": "v2", "name": "Bud Vase", "category": "vases", "price": 1850, "color": "D9A441", "sizes": ["M"], "rating": 4.1,
+     "blurb": "For a single stem."},
+    {"id": "b1", "name": "Ramen Bowl", "category": "bowls", "price": 2900, "color": "3B5BB5", "sizes": ["M", "L"], "rating": 4.9,
+     "blurb": "Deep, with a foot that stays cool. Dishwasher safe."},
+    {"id": "b2", "name": "Serving Bowl with a Very Long Name That Needs Two Lines", "category": "bowls", "price": 8800, "color": "8A5A44",
+     "sizes": ["L"], "rating": 3.9, "blurb": "Big enough for six."},
+    {"id": "c1", "name": "Espresso Cup", "category": "cups", "price": 1400, "color": "B5523B", "sizes": ["S"], "rating": 4.5,
+     "blurb": "Holds 80 ml and its temperature.", "sale": true},
+    {"id": "c2", "name": "Morning Mug", "category": "cups", "price": 2200, "color": "5E6B73", "sizes": ["M", "L"], "rating": 4.7,
+     "blurb": "A thumb rest where it belongs."},
+    {"id": "c3", "name": "Tea Bowl", "category": "cups", "price": 3100, "color": "2F3E46", "sizes": ["S", "M"], "rating": 4.2,
+     "blurb": "Without a handle, as it should be."}
+  ]
+}

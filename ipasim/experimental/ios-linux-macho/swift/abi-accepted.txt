@@ -1,0 +1,25 @@
+# What Apple's libraries export and the built ones do not (swift/check_abi.py): names or /regular expressions/, each group
+# with its reason in front.
+
+= swiftCore
+
+# Directives for Apple's linker about older systems, which no program refers to.
+/\$ld\$previous\$.*/
+
+# For Mac programs that run iOS code (Catalyst). Libraries for iOS alone do not have them.
+_$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF
+_$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF
+
+# Swift's own crash reporter, which is not on iOS.
+__swift_backtrace_isThunkFunction
+__swift_backtrace_demangle
+
+= swift_Concurrency
+
+# Directives for Apple's linker about older systems, which no program refers to.
+/\$ld\$previous\$.*/
+
+= swift_Builtin_float
+
+# Directives for Apple's linker about older systems, which no program refers to.
+/\$ld\$previous\$.*/

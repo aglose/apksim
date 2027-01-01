@@ -1,0 +1,53 @@
+apps	weak_in	kind	symbol	demangled
+6	0	objc	_OBJC_CLASS_$_AVAudioSession	
+5	0	c	_AVAudioSessionCategoryPlayback	
+4	0	c	_AVAudioSessionRouteChangeNotification	
+4	0	objc	_OBJC_CLASS_$_AVAudioEngine	
+4	0	objc	_OBJC_CLASS_$_AVAudioPlayerNode	
+3	0	c	_AVAudioEngineConfigurationChangeNotification	
+3	0	c	_AVAudioSessionCategoryPlayAndRecord	
+3	0	c	_AVAudioSessionInterruptionNotification	
+3	0	c	_AVAudioSessionInterruptionTypeKey	
+3	0	c	_AVAudioSessionPortBluetoothA2DP	
+3	0	objc	_OBJC_CLASS_$_AVAudioFormat	
+3	0	objc	_OBJC_CLASS_$_AVAudioPCMBuffer	
+3	0	objc	_OBJC_CLASS_$_AVAudioSessionPortDescription	
+2	0	c	_AVAudioSessionInterruptionOptionKey	
+2	0	c	_AVAudioSessionModeDefault	
+2	0	c	_AVAudioSessionModeMoviePlayback	
+2	0	c	_AVAudioSessionPortBluetoothHFP	
+2	0	c	_AVAudioSessionPortBluetoothLE	
+2	0	c	_AVAudioSessionPortBuiltInReceiver	
+2	0	c	_AVAudioSessionPortBuiltInSpeaker	
+2	0	c	_AVAudioSessionPortHeadphones	
+2	0	c	_AVAudioSessionRouteChangeReasonKey	
+2	0	c	_AVFormatIDKey	
+2	0	c	_AVNumberOfChannelsKey	
+2	0	c	_AVSampleRateKey	
+2	0	objc	_OBJC_CLASS_$_AVAudioConverter	
+2	0	objc	_OBJC_CLASS_$_AVAudioFile	
+2	0	objc	_OBJC_CLASS_$_AVAudioUnitEQ	
+2	0	objc	_OBJC_CLASS_$_AVAudioUnitTimePitch	
+1	1	swift	_$sSo14AVAudioSessionC8AVFAudioE22DidBecomeActiveMessageVMa	type metadata accessor for (extension in AVFAudio):__C.AVAudioSession.DidBecomeActiveMessage
+1	1	swift	_$sSo14AVAudioSessionC8AVFAudioE22DidBecomeActiveMessageVSo20NSNotificationCenterC10FoundationE09MainActorG0ACMc	protocol conformance descriptor for (extension in AVFAudio):__C.AVAudioSession.DidBecomeActiveMessage : (extension in Foundation):__C.NSNotificationCenter.MainActorMessage in AVFAudio
+1	1	swift	_$sSo14AVAudioSessionC8AVFAudioE24DidBecomeInactiveMessageVMa	type metadata accessor for (extension in AVFAudio):__C.AVAudioSession.DidBecomeInactiveMessage
+1	1	swift	_$sSo14AVAudioSessionC8AVFAudioE24DidBecomeInactiveMessageVSo20NSNotificationCenterC10FoundationE09MainActorG0ACMc	protocol conformance descriptor for (extension in AVFAudio):__C.AVAudioSession.DidBecomeInactiveMessage : (extension in Foundation):__C.NSNotificationCenter.MainActorMessage in AVFAudio
+1	0	c	_AVAudioSessionCategoryAmbient	
+1	0	c	_AVAudioSessionCategoryRecord	
+1	0	c	_AVAudioSessionCategorySoloAmbient	
+1	0	c	_AVAudioSessionModeSpokenAudio	
+1	0	c	_AVAudioSessionModeVideoChat	
+1	0	c	_AVAudioSessionModeVoiceChat	
+1	0	c	_AVAudioSessionPortBuiltInMic	
+1	0	c	_AVAudioSessionPortCarAudio	
+1	0	c	_AVAudioSessionPortHeadsetMic	
+1	0	c	_AVAudioSessionPortUSBAudio	
+1	0	c	_AVChannelLayoutKey	
+1	0	c	_AVEncoderAudioQualityKey	
+1	0	c	_AVEncoderBitRateKey	
+1	0	objc	_OBJC_CLASS_$_AVAudioApplication	
+1	0	objc	_OBJC_CLASS_$_AVAudioMixerNode	
+1	0	objc	_OBJC_CLASS_$_AVAudioPlayer	
+1	0	objc	_OBJC_CLASS_$_AVAudioRecorder	
+1	0	objc	_OBJC_CLASS_$_AVAudioSourceNode	
+1	0	objc	_OBJC_CLASS_$_AVAudioUnitEQFilterParameters	

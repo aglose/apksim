@@ -1,0 +1,109 @@
+[
+ {
+  "id": "kettle",
+  "name": "Copper Kettle",
+  "category": "kitchen",
+  "price": 49.5,
+  "stock": 4,
+  "details": [
+   "Heats a litre in three minutes.",
+   "Copper outside, steel inside."
+  ],
+  "rating": 4.5,
+  "image": "kettle.png",
+  "added_at": "2026-01-11T08:00:00Z"
+ },
+ {
+  "id": "mug",
+  "name": "Speckled Mug",
+  "category": "kitchen",
+  "price": 12,
+  "stock": 24,
+  "details": [
+   "Holds 350 ml.",
+   "Made by hand, so no two are the same."
+  ],
+  "rating": 4.0,
+  "image": "mug.png",
+  "added_at": "2026-02-11T08:00:00Z"
+ },
+ {
+  "id": "board",
+  "name": "Oak Board",
+  "category": "kitchen",
+  "price": 34,
+  "stock": 2,
+  "details": [
+   "One piece of oak, oiled."
+  ],
+  "rating": 3.5,
+  "image": "board.png",
+  "added_at": "2026-03-11T08:00:00Z"
+ },
+ {
+  "id": "lamp",
+  "name": "Reading Lamp",
+  "category": "home",
+  "price": 79.95,
+  "stock": 7,
+  "details": [
+   "Turns by 270 degrees.",
+   "The bulb is in the box."
+  ],
+  "rating": 5.0,
+  "image": "lamp.png",
+  "added_at": "2026-04-11T08:00:00Z"
+ },
+ {
+  "id": "blanket",
+  "name": "Wool Blanket",
+  "category": "home",
+  "price": 95,
+  "stock": 5,
+  "details": [
+   "Merino, 140 by 200 cm."
+  ],
+  "rating": 4.5,
+  "image": "blanket.png",
+  "added_at": "2026-05-11T08:00:00Z"
+ },
+ {
+  "id": "clock",
+  "name": "Wall Clock",
+  "category": "home",
+  "price": 42,
+  "stock": 0,
+  "details": [
+   "Silent movement."
+  ],
+  "rating": 3.0,
+  "image": "clock.png",
+  "added_at": "2026-06-11T08:00:00Z"
+ },
+ {
+  "id": "notebook",
+  "name": "Dotted Notebook",
+  "category": "desk",
+  "price": 9.5,
+  "stock": 40,
+  "details": [
+   "192 numbered pages."
+  ],
+  "rating": 4.0,
+  "image": "notebook.png",
+  "added_at": "2026-07-11T08:00:00Z"
+ },
+ {
+  "id": "pen",
+  "name": "Brass Pen",
+  "category": "desk",
+  "price": 28,
+  "stock": 11,
+  "details": [
+   "Takes standard refills."
+  ],
+  "rating": 4.5,
+  "image": "pen.png",
+  "added_at": "2026-08-11T08:00:00Z"
+ }
+]

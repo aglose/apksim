@@ -1,0 +1,3 @@
+# What build.py and Python leave in a checkout: in an image it would take the place of what the image builds.
+experimental/ios-linux-macho/**/build
+**/__pycache__

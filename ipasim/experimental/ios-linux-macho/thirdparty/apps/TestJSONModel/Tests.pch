@@ -1,0 +1,4 @@
+// The tests use UIColor without importing UIKit themselves.
+#ifdef __OBJC__
+@import UIKit;
+#endif

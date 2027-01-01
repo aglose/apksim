@@ -1,0 +1,8 @@
+[
+ {"id": 1, "name": "Silver Lake", "kind": "lake", "kilometers": 12.4, "heights": [420, 430, 470, 440, 425]},
+ {"id": 2, "name": "Mount Harrow", "kind": "mountain", "kilometers": 38, "heights": [500, 900, 1600, 2150, 1700]},
+ {"id": 3, "name": "Oldbridge", "kind": "city", "kilometers": 87.5, "heights": [110, 120, 115, 130, 118], "founded": 1254},
+ {"id": 4, "name": "Lake Arden", "kind": "lake", "kilometers": 140, "heights": [610, 640, 700, 650, 615]},
+ {"id": 5, "name": "Needle Peak", "kind": "mountain", "kilometers": 212, "heights": [800, 1500, 2600, 3120, 2200]},
+ {"id": 6, "name": "Port Selby", "kind": "city", "kilometers": 310, "heights": [2, 8, 30, 12, 3], "founded": 1688}
+]

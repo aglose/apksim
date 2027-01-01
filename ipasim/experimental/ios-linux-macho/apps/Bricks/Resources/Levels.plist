@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- One character a brick: letters are colours, S takes two hits, X cannot be broken, a dot is a gap. -->
+	<key>Colors</key>
+	<dict>
+		<key>R</key><string>E63946</string>
+		<key>O</key><string>F4A261</string>
+		<key>Y</key><string>E9C46A</string>
+		<key>G</key><string>2A9D8F</string>
+		<key>B</key><string>457B9D</string>
+		<key>S</key><string>ADB5BD</string>
+		<key>X</key><string>6C757D</string>
+	</dict>
+	<key>Levels</key>
+	<array>
+		<dict>
+			<key>Name</key><string>First Steps</string>
+			<key>Speed</key><real>260</real>
+			<key>Rows</key>
+			<array>
+				<string>.GGYYBB.</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Warm-up</string>
+			<key>Speed</key><real>260</real>
+			<key>Rows</key>
+			<array>
+				<string>RRRRRRRR</string>
+				<string>.OOOOOO.</string>
+				<string>..YYYY..</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Steel Roof</string>
+			<key>Speed</key><real>290</real>
+			<key>Rows</key>
+			<array>
+				<string>SSSSSSSS</string>
+				<string>RRRRRRRR</string>
+				<string>GG.GG.GG</string>
+				<string>BB.BB.BB</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Fortress</string>
+			<key>Speed</key><real>320</real>
+			<key>Rows</key>
+			<array>
+				<string>YYYYYYYY</string>
+				<string>YSSSSSSY</string>
+				<string>YSRRRRSY</string>
+				<string>YSRGGRSY</string>
+				<string>X..BB..X</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

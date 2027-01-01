@@ -1,0 +1,242 @@
+// For `@import Foundation;` and `-fmodules`, Xcode's default for new projects: a module per framework, ObjectiveC, Dispatch, os, and
+// Darwin for the C library. A new framework needs its line here: build.py says which one lacks it.
+module AVFAudio [system] { umbrella header "AVFAudio/AVFAudio.h" export * module * { export * } }
+module AVFoundation [system] { umbrella header "AVFoundation/AVFoundation.h" export * module * { export * } }
+module Speech [system] { umbrella header "Speech/Speech.h" export * module * { export * } }
+module SoundAnalysis [system] { umbrella header "SoundAnalysis/SoundAnalysis.h" export * module * { export * } }
+module AVKit [system] { umbrella header "AVKit/AVKit.h" export * module * { export * } }
+module Accelerate [system] { umbrella header "Accelerate/Accelerate.h" export * module * { export * } }
+module Accessibility [system] { umbrella header "Accessibility/Accessibility.h" export * module * { export * } }
+module AdSupport [system] { umbrella header "AdSupport/AdSupport.h" export * module * { export * } }
+module AppTrackingTransparency [system] { umbrella header "AppTrackingTransparency/AppTrackingTransparency.h" export * module * { export * } }
+module AudioToolbox [system] { umbrella header "AudioToolbox/AudioToolbox.h" export * module * { export * } }
+module CFNetwork [system] { umbrella header "CFNetwork/CFNetwork.h" export * module * { export * } }
+module CommonCrypto [system] { umbrella header "CommonCrypto/CommonCrypto.h" export * module * { export * } }
+module Contacts [system] { umbrella header "Contacts/Contacts.h" export * module * { export * } }
+module ContactsUI [system] { umbrella header "ContactsUI/ContactsUI.h" export * module * { export * } }
+module CoreAudio [system] { umbrella header "CoreAudio/CoreAudio.h" export * module * { export * } }
+module CoreAudioTypes [system] { umbrella header "CoreAudioTypes/CoreAudioTypes.h" export * module * { export * } }
+module CoreData [system] { umbrella header "CoreData/CoreData.h" export * module * { export * } }
+module CoreFoundation [system] { umbrella header "CoreFoundation/CoreFoundation.h" export * module * { export * } }
+module CoreGraphics [system] { umbrella header "CoreGraphics/CoreGraphics.h" export * module * { export * } }
+module CoreImage [system] {
+  umbrella header "CoreImage/CoreImage.h" export * module * { export * }
+  explicit module CIFilterBuiltins { header "CoreImage/CIFilterBuiltins.h" export * }
+}
+module CoreLocation [system] { umbrella header "CoreLocation/CoreLocation.h" export * module * { export * } }
+module CoreMedia [system] { umbrella header "CoreMedia/CoreMedia.h" export * module * { export * } }
+module CoreMotion [system] { umbrella header "CoreMotion/CoreMotion.h" export * module * { export * } }
+module CoreServices [system] { umbrella header "CoreServices/CoreServices.h" export * module * { export * } }
+module CoreTelephony [system] { umbrella header "CoreTelephony/CoreTelephony.h" export * module * { export * } }
+module CoreText [system] { umbrella header "CoreText/CoreText.h" export * module * { export * } }
+module CoreVideo [system] { umbrella header "CoreVideo/CoreVideo.h" export * module * { export * } }
+module EventKit [system] { umbrella header "EventKit/EventKit.h" export * module * { export * } }
+module Foundation [system] { umbrella header "Foundation/Foundation.h" export * module * { export * } }
+module ImageIO [system] { umbrella header "ImageIO/ImageIO.h" export * module * { export * } }
+module IOSurface [system] { umbrella header "IOSurface/IOSurface.h" export * module * { export * } }
+module Intents [system] { umbrella header "Intents/Intents.h" export * module * { export * } }
+module IntentsUI [system] { umbrella header "IntentsUI/IntentsUI.h" export * module * { export * } }
+module FileProvider [system] { umbrella header "FileProvider/FileProvider.h" export * module * { export * } }
+module LocalAuthentication [system] { umbrella header "LocalAuthentication/LocalAuthentication.h" export * module * { export * } }
+module MapKit [system] { umbrella header "MapKit/MapKit.h" export * module * { export * } }
+module MessageUI [system] { umbrella header "MessageUI/MessageUI.h" export * module * { export * } }
+module MobileCoreServices [system] { umbrella header "MobileCoreServices/MobileCoreServices.h" export * module * { export * } }
+module Network [system] { umbrella header "Network/Network.h" export * module * { export * } }
+module AssetsLibrary [system] { umbrella header "AssetsLibrary/AssetsLibrary.h" export * module * { export * } }
+module Photos [system] { umbrella header "Photos/Photos.h" export * module * { export * } }
+module PhotosUI [system] { umbrella header "PhotosUI/PhotosUI.h" export * module * { export * } }
+module QuartzCore [system] { umbrella header "QuartzCore/QuartzCore.h" export * module * { export * } }
+module QuickLook [system] { umbrella header "QuickLook/QuickLook.h" export * module * { export * } }
+module SafariServices [system] { umbrella header "SafariServices/SafariServices.h" export * module * { export * } }
+module Security [system] { umbrella header "Security/Security.h" export * module * { export * } }
+module StoreKit [system] { umbrella header "StoreKit/StoreKit.h" export * module * { export * } }
+module SystemConfiguration [system] { umbrella header "SystemConfiguration/SystemConfiguration.h" export * module * { export * } }
+module UIKit [system] {
+  umbrella header "UIKit/UIKit.h"
+  export *
+  module * { export * }
+  explicit module UIGestureRecognizerSubclass { header "UIKit/UIGestureRecognizerSubclass.h" export * }
+}
+module UniformTypeIdentifiers [system] { umbrella header "UniformTypeIdentifiers/UniformTypeIdentifiers.h" export * module * { export * } }
+module UserNotifications [system] { umbrella header "UserNotifications/UserNotifications.h" export * module * { export * } }
+module UserNotificationsUI [system] { umbrella header "UserNotificationsUI/UserNotificationsUI.h" export * module * { export * } }
+module VideoToolbox [system] { umbrella header "VideoToolbox/VideoToolbox.h" export * module * { export * } }
+module WebKit [system] { umbrella header "WebKit/WebKit.h" export * module * { export * } }
+module XCTest [system] { umbrella header "XCTest/XCTest.h" export * module * { export * } }
+module XCUIAutomation [system] { umbrella header "XCUIAutomation/XCUIAutomation.h" export * module * { export * } }
+module ObjectiveC [system] {
+  module api { header "objc/objc-api.h" export * }
+  module objc { header "objc/objc.h" export * }
+  module auto { header "objc/objc-auto.h" export * }
+  module NSObjCRuntime { header "objc/NSObjCRuntime.h" export * }
+  module NSObject { requires objc header "objc/NSObject.h" export * }
+  module Protocol { requires objc header "objc/Protocol.h" export * }
+  module runtime { header "objc/runtime.h" export * }
+  module objc_sync { header "objc/objc-sync.h" export * }
+  module message { header "objc/message.h" export * }
+  export *
+}
+module Dispatch [system] { header "dispatch/dispatch.h" export * }
+module os [system] {
+  module base { header "os/base.h" export * }
+  module lock { header "os/_lock.h" export * }  // the declarations are in Darwin, where Swift's libraries look for them
+  module log { header "os/log.h" export * }
+  module object { header "os/object.h" export * }
+  module proc { header "os/proc.h" export * }
+  module signpost { header "os/signpost.h" export * }
+  export *
+}
+module notify [system] { header "notify.h" header "notify_keys.h" export * }
+module SQLite3 [system] { header "sqlite3.h" export * }
+module zlib [system] { header "zlib.h" export * }
+module Darwin [system] {
+  module Availability { header "Availability.h" export * }
+  module AvailabilityMacros { header "AvailabilityMacros.h" export * }
+  module AvailabilityVersions { header "AvailabilityVersions.h" export * }
+  module Block { header "Block.h" export * }
+  module TargetConditionals { header "TargetConditionals.h" export * }
+  module MacTypes { header "MacTypes.h" export * }
+  module alloca { header "alloca.h" export * }
+  module asl { header "asl.h" export * }
+  module assert { header "assert.h" export * }
+  module copyfile { header "copyfile.h" export * }
+  module ctype { header "ctype.h" export * }
+  module dirent { header "dirent.h" export * }
+  module dlfcn { header "dlfcn.h" export * }
+  module dns_sd { header "dns_sd.h" export * }
+  module errno { header "errno.h" export * }
+  module execinfo { header "execinfo.h" export * }
+  module fcntl { header "fcntl.h" export * }
+  module fnmatch { header "fnmatch.h" export * }
+  module glob { header "glob.h" export * }
+  module iconv { header "iconv.h" export * }
+  module ifaddrs { header "ifaddrs.h" export * }
+  module inttypes { header "inttypes.h" export * }
+  module langinfo { header "langinfo.h" export * }
+  module libgen { header "libgen.h" export * }
+  module limits { header "limits.h" export * }
+  module locale { header "locale.h" export * }
+  module math { header "math.h" export * }
+  module memory { header "memory.h" export * }
+  module netdb { header "netdb.h" export * }
+  module nl_types { header "nl_types.h" export * }
+  module poll { header "poll.h" export * }
+  module pthread { header "pthread.h" export * }
+  module pwd { header "pwd.h" export * }
+  module regex { header "regex.h" export * }
+  module sched { header "sched.h" export * }
+  module semaphore { header "semaphore.h" export * }
+  module setjmp { header "setjmp.h" export * }
+  module signal { header "signal.h" export * }
+  module stdio { header "stdio.h" export * }
+  module stdint { header "stdint.h" export * }
+  module stdlib { header "stdlib.h" export * }
+  module string { header "string.h" export * }
+  module strings { header "strings.h" export * }
+  module syslog { header "syslog.h" export * }
+  module time { header "time.h" export * }
+  module unistd { header "unistd.h" export * }
+  module utime { header "utime.h" export * }
+  module wchar { header "wchar.h" export * }
+  module wctype { header "wctype.h" export * }
+  module xlocale { header "xlocale.h" export * }
+  module arpa_inet { header "arpa/inet.h" export * }
+  module libkern_OSAtomic { header "libkern/OSAtomic.h" export * }
+  module libkern_OSByteOrder { header "libkern/OSByteOrder.h" export * }
+  module mach_o_dyld { header "mach-o/dyld.h" export * }
+  module mach_o_getsect { header "mach-o/getsect.h" export * }
+  module mach_o_ldsyms { header "mach-o/ldsyms.h" export * }
+  module mach_o_loader { header "mach-o/loader.h" export * }
+  module mach_o_nlist { header "mach-o/nlist.h" export * }
+  module mach_mach { header "mach/mach.h" export * }
+  module mach_mach_time { header "mach/mach_time.h" export * }
+  module mach_clock { header "mach/clock.h" export * }
+  module mach_vm_map { header "mach/vm_map.h" export * }
+  module mach_vm_region { header "mach/vm_region.h" export * }
+  module mach_mach_types { header "mach/mach_types.h" export * }
+  module malloc_malloc { header "malloc/malloc.h" export * }
+  module net_if { header "net/if.h" export * }
+  module os_lock { header "os/lock.h" export * }
+  module net_if_dl { header "net/if_dl.h" export * }
+  module netinet_in { header "netinet/in.h" export * }
+  module netinet_tcp { header "netinet/tcp.h" export * }
+  module netinet6_in6 { header "netinet6/in6.h" export * }
+  module sys_s_ifmt { header "sys/_s_ifmt.h" export * }
+  module sys_attr { header "sys/attr.h" export * }
+  module sys_cdefs { header "sys/cdefs.h" export * }
+  module sys_clonefile { header "sys/clonefile.h" export * }
+  module sys_errno { header "sys/errno.h" export * }
+  module sys_file { header "sys/file.h" export * }
+  module sys_ioctl { header "sys/ioctl.h" export * }
+  module sys_mman { header "sys/mman.h" export * }
+  module sys_mount { header "sys/mount.h" export * }
+  module sys_param { header "sys/param.h" export * }
+  module sys_poll { header "sys/poll.h" export * }
+  module sys_qos { header "sys/qos.h" export * }
+  module sys_resource { header "sys/resource.h" export * }
+  module sys_select { header "sys/select.h" export * }
+  module sys_socket { header "sys/socket.h" export * }
+  module sys_stat { header "sys/stat.h" export * }
+  module sys_statvfs { header "sys/statvfs.h" export * }
+  module sys_sysctl { header "sys/sysctl.h" export * }
+  module sys_syslimits { header "sys/syslimits.h" export * }
+  module sys_time { header "sys/time.h" export * }
+  module sys_types { header "sys/types.h" export * }
+  module sys_uio { header "sys/uio.h" export * }
+  module sys_un { header "sys/un.h" export * }
+  module sys_utsname { header "sys/utsname.h" export * }
+  module uuid { header "uuid/uuid.h" export * }
+  module sys_xattr { header "sys/xattr.h" export * }
+  export *
+}
+module _ApxCrypto [system] { header "CryptoKit/Bridge.h" export * }
+module _ApxTraits [system] { header "ApxTraits.h" export * }
+module Compression [system] { header "compression.h" export * }
+module BackgroundTasks [system] { umbrella header "BackgroundTasks/BackgroundTasks.h" export * module * { export * } }
+module CoreSpotlight [system] { umbrella header "CoreSpotlight/CoreSpotlight.h" export * module * { export * } }
+module OSLog [system] { umbrella header "OSLog/OSLog.h" export * module * { export * } }
+module MediaPlayer [system] { umbrella header "MediaPlayer/MediaPlayer.h" export * module * { export * } }
+module JavaScriptCore [system] { umbrella header "JavaScriptCore/JavaScriptCore.h" export * module * { export * } }
+module CoreHaptics [system] { umbrella header "CoreHaptics/CoreHaptics.h" export * module * { export * } }
+module PassKit [system] { umbrella header "PassKit/PassKit.h" export * module * { export * } }
+module AuthenticationServices [system] { umbrella header "AuthenticationServices/AuthenticationServices.h" export * module * { export * } }
+module HealthKit [system] { umbrella header "HealthKit/HealthKit.h" export * module * { export * } }
+module HealthKitUI [system] { umbrella header "HealthKitUI/HealthKitUI.h" export * module * { export * } }
+module LinkPresentation [system] { umbrella header "LinkPresentation/LinkPresentation.h" export * module * { export * } }
+module QuickLookThumbnailing [system] { umbrella header "QuickLookThumbnailing/QuickLookThumbnailing.h" export * module * { export * } }
+module MetricKit [system] { umbrella header "MetricKit/MetricKit.h" export * module * { export * } }
+module HomeKit [system] { umbrella header "HomeKit/HomeKit.h" export * module * { export * } }
+module CarPlay [system] { umbrella header "CarPlay/CarPlay.h" export * module * { export * } }
+module Metal [system] { umbrella header "Metal/Metal.h" export * module * { export * } }
+module ModelIO [system] { umbrella header "ModelIO/ModelIO.h" export * module * { export * } }
+module MetalKit [system] { umbrella header "MetalKit/MetalKit.h" export * module * { export * } }
+module MetalPerformanceShaders [system] { umbrella header "MetalPerformanceShaders/MetalPerformanceShaders.h" export * module * { export * } }
+module Vision [system] { umbrella header "Vision/Vision.h" export * module * { export * } }
+module VisionKit [system] { umbrella header "VisionKit/VisionKit.h" export * module * { export * } }
+module PDFKit [system] { umbrella header "PDFKit/PDFKit.h" export * module * { export * } }
+module PencilKit [system] { umbrella header "PencilKit/PencilKit.h" export * module * { export * } }
+module OpenGLES [system] { umbrella header "OpenGLES/OpenGLES.h" export * explicit module ES2 { header "OpenGLES/ES2/gl.h" header "OpenGLES/ES2/glext.h" export * } explicit module ES3 { header "OpenGLES/ES3/gl.h" header "OpenGLES/ES3/glext.h" export * } }
+module GLKit [system] { umbrella header "GLKit/GLKit.h" export * module * { export * } }
+module CallKit [system] { umbrella header "CallKit/CallKit.h" export * module * { export * } }
+module PushKit [system] { umbrella header "PushKit/PushKit.h" export * module * { export * } }
+module CoreBluetooth [system] { umbrella header "CoreBluetooth/CoreBluetooth.h" export * module * { export * } }
+module WatchConnectivity [system] { umbrella header "WatchConnectivity/WatchConnectivity.h" export * module * { export * } }
+module ReplayKit [system] { umbrella header "ReplayKit/ReplayKit.h" export * module * { export * } }
+module MultipeerConnectivity [system] { umbrella header "MultipeerConnectivity/MultipeerConnectivity.h" export * module * { export * } }
+module ExternalAccessory [system] { umbrella header "ExternalAccessory/ExternalAccessory.h" export * module * { export * } }
+module Matter [system] { umbrella header "Matter/Matter.h" export * module * { export * } }
+module DeviceCheck [system] { umbrella header "DeviceCheck/DeviceCheck.h" export * module * { export * } }
+module AdServices [system] { umbrella header "AdServices/AdServices.h" export * module * { export * } }
+module Social [system] { umbrella header "Social/Social.h" export * module * { export * } }
+module CoreNFC [system] { umbrella header "CoreNFC/CoreNFC.h" export * module * { export * } }
+module GameController [system] { umbrella header "GameController/GameController.h" export * module * { export * } }
+module NaturalLanguage [system] { umbrella header "NaturalLanguage/NaturalLanguage.h" export * module * { export * } }
+module EventKitUI [system] { umbrella header "EventKitUI/EventKitUI.h" export * module * { export * } }
+module simd [system] { header "simd/simd.h" export * }
+module SceneKit [system] { umbrella header "SceneKit/SceneKit.h" export * module * { export * } explicit module ModelIO { header "SceneKit/ModelIO.h" export * } }
+module SpriteKit [system] { umbrella header "SpriteKit/SpriteKit.h" export * module * { export * } }
+module GameKit [system] { umbrella header "GameKit/GameKit.h" export * module * { export * } }
+module ARKit [system] { umbrella header "ARKit/ARKit.h" export * module * { export * } }
+module CoreML [system] { umbrella header "CoreML/CoreML.h" export * module * { export * } }
+module GameplayKit [system] { umbrella header "GameplayKit/GameplayKit.h" export * module * { export * } }
+module ScreenCaptureKit [system] { umbrella header "ScreenCaptureKit/ScreenCaptureKit.h" export * module * { export * } }

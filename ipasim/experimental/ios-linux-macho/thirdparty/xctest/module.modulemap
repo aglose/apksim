@@ -1,0 +1,4 @@
+module XCTest {
+  umbrella header "XCTest/XCTest.h"
+  export *
+}

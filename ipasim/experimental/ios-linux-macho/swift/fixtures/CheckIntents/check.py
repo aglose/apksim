@@ -1,0 +1,101 @@
+"""App Intents: what they ask, confirm and say, by the `intent` command and buttons, and controls by the `control` command and its page."""
+import time
+
+SECONDS = 120
+
+
+def check(app):
+    def result(words, seconds=60):
+        end = time.time() + seconds
+        while app.cmd(f"{words} result") == "running":
+            app.expect(time.time() < end, "it runs without end")
+            time.sleep(0.1)
+        return app.cmd(f"{words} result")
+
+    def runs(line, answer):
+        app.expect(app.cmd(line) == "started", line)
+        got = result(line.split()[0])
+        app.expect(got == answer, f"{line}: {got!r}, not {answer!r}")
+    listed = app.cmd("intent")
+    app.expect(listed == "AddNote(text) Burn(book, why?) Louder ReadBook(book, speed?, pages?, note?) SetLamp(value) Sweep Tear", listed)
+    app.expect(app.raw("intent Nothing").startswith("error: the app has no intent called"), "an intent that is not there")
+    app.expect(app.raw("intent Tear x=1").startswith("error: Tear has no parameter x"), "a parameter that is not there")
+    app.expect(app.cmd("intent result") == "none", "nothing has run")
+    # Everything given
+    app.cmd("intent ReadBook book=2 speed=fast pages=3 note=in the garden")
+    app.wait_text("You read 3 pages of Dune.")
+    app.cmd("settle 5000")
+    app.shot("dialog")
+    app.tap_text("OK")
+    app.expect(result("intent") == "ok value: 2 dialog: You read 3 pages of Dune.", app.cmd("intent result"))
+    app.wait_text("read Dune fast 3 in the garden")
+    # Nothing given: a choice, and a number that is asked for again until it fits
+    app.cmd("intent ReadBook")
+    app.wait_text("Which book?")
+    app.no_text("Ulysses")
+    app.cmd("settle 5000")
+    app.shot("choice")
+    app.tap_text("Emma")
+    app.wait_text("How many pages?")
+    app.type("50")
+    app.tap_text("Done")
+    app.wait_text("A number from 1 to 10")
+    app.cmd("settle 5000")
+    app.shot("question")
+    app.type("7")
+    app.tap_text("Done")
+    app.tap_text("OK")
+    app.expect(result("intent").startswith("ok value: 1"), app.cmd("intent result"))
+    app.wait_text("read Emma slow 7 -")
+    # By a title that only the search finds; a value that is none
+    app.cmd("intent ReadBook book=ulys pages=1")
+    app.tap_text("OK")
+    app.wait_text("read Ulysses slow 1 -")
+    app.expect(result("intent").startswith("ok value: 3"), app.cmd("intent result"))
+    app.cmd("intent ReadBook book=1 speed=sideways")
+    app.wait_text("“sideways” is not a value of the parameter.")
+    app.tap_text("OK")
+    # A confirmation, refused and given; an intent that opens another
+    app.cmd("intent Burn book=1")
+    app.wait_text("Burn Emma?")
+    app.tap_text("Cancel")
+    app.expect(result("intent") == "failed: The request was canceled.", app.cmd("intent result"))
+    app.cmd("intent Burn book=1")
+    app.tap_text("Go")
+    app.wait_text("Why?")
+    app.type("cold")
+    app.tap_text("Done")
+    app.wait_text("burnt Emma: cold")
+    app.wait_text("swept")
+    app.expect(result("intent") == "ok opened Sweep: ok", app.cmd("intent result"))
+    app.cmd("intent Tear")
+    app.wait_text("The book is torn.")
+    app.tap_text("OK")
+    app.expect(result("intent") == "failed: The book is torn.", app.cmd("intent result"))
+    # In the app
+    app.tap_text("Louder")
+    app.wait_text("level 1")
+    app.tap_text("Lamp")
+    app.wait_text("lamp on")
+    for text in "milk", "eggs":  # the button asks each time
+        app.tap_text("Add note")
+        app.wait_text("Text")
+        app.type(text)
+        app.tap_text("Done")
+        app.wait_text(f"note {text} by me")
+        app.wait_text(f"kept {text}")
+    # Controls
+    app.expect(app.cmd("control") == "lamp louder", app.cmd("control"))
+    runs("control lamp", "ok off")
+    app.wait_text("lamp off")
+    runs("control lamp on", "ok on")
+    runs("control louder", "ok")
+    app.wait_text("level 2")
+    app.cmd("control page")
+    app.wait_text("Shines")
+    app.wait_text("Reading lamp")
+    app.shot("controls")
+    app.tap_text("Shines")
+    app.wait_text("Dark")
+    app.tap_text("Done")
+    app.wait_text("lamp off")

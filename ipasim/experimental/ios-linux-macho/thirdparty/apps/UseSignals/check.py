@@ -1,0 +1,70 @@
+"""Signals of ReactiveObjC behind a form, a search and controls, and KVOController watching the same objects."""
+ARGS = ["--locale", "en_US", "--timezone", "UTC"]
+
+
+def logged(app, line):
+    app.wait_for(line, lambda: any(line in s for s in app.log))
+
+
+def check(app):
+    # Methods that got a signal at run time, one of them of a class that key-value observing replaced too
+    logged(app, "will appear, animated: 0")
+    logged(app, "scale NSSize: {2, 3} by 1.5 from NSPoint: {10, 20}")
+    logged(app, "37.5 of a Account")
+    logged(app, "the colour is new")
+
+    # The button is enabled by what both fields hold.
+    app.wait_text("tries 0 of Account")
+    app.tap_text("Create")
+    app.tap_text("Name")
+    app.type("root")
+    app.wait_text("name root of Account")
+    app.tap_text("Create")
+    app.settle()
+    app.no_text("tries 1 of Account")
+    app.tap_text("Password")
+    app.type("abcd")
+    app.keep("form")
+    app.tap_text("Create")
+    app.wait_text("Sorry: taken")
+    app.wait_text("tries 1 of Account")
+    app.tap_text("root")
+    app.type("ie")
+    app.tap_text("Create")
+    app.wait_text("Welcome rootie")
+    app.keep("welcome")
+    app.cmd("drag 390 1000 390 760 300")
+    app.wait_text("dragged up")
+
+    app.tap_text("Search")
+    app.wait_text("10 found")
+    app.tap_text("Fruit")
+    app.type("ap")
+    app.wait_text("3 found")
+    app.expect([n.text for n in app.nodes() if n.text in ("Apple", "Apricot", "Grape", "Banana")] == ["Apple", "Apricot", "Grape"], "what was found")
+    app.keep("search")
+    app.type("p")
+    app.wait_text("1 found")
+
+    app.tap_text("Controls")
+    app.wait_text("five ticks")
+    app.wait_text("abab")
+    app.wait_text("0%, off, small")
+    app.tap_text("Half")
+    app.wait_text("50%, off, small")
+    app.tap_text("Big")
+    app.wait_text("50%, off, big")
+    app.tap(100, 366)
+    app.wait_text("50%, on, big")
+    app.tap_text("Increment")
+    app.wait_text("1 steps kept")
+    app.tap_text("Ask")
+    app.wait_text("Half?")
+    app.tap_text("Full")
+    app.wait_text("100%, on, big")
+    app.cmd("appearance dark")
+    app.settle()
+    app.keep("controls-dark")
+    app.cmd("home")
+    logged(app, "in the background")
+    app.cmd("resume")

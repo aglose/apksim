@@ -1,0 +1,82 @@
+apps	weak_in	kind	symbol	demangled
+4	0	swift	_$s9CryptoKit12HashFunctionP6update13bufferPointerySW_tFTj	dispatch thunk of CryptoKit.HashFunction.update(bufferPointer: Swift.UnsafeRawBufferPointer) -> ()
+4	0	swift	_$s9CryptoKit12HashFunctionP8finalize6DigestQzyFTj	dispatch thunk of CryptoKit.HashFunction.finalize() -> A.Digest
+4	0	swift	_$s9CryptoKit12HashFunctionPxycfCTj	dispatch thunk of CryptoKit.HashFunction.init() -> A
+4	0	swift	_$s9CryptoKit12SHA256DigestVMa	type metadata accessor for CryptoKit.SHA256Digest
+4	0	swift	_$s9CryptoKit6SHA256VAA12HashFunctionAAMc	protocol conformance descriptor for CryptoKit.SHA256 : CryptoKit.HashFunction in CryptoKit
+4	0	swift	_$s9CryptoKit6SHA256VMa	type metadata accessor for CryptoKit.SHA256
+3	0	swift	_$s9CryptoKit12SHA256DigestVSTAAMc	protocol conformance descriptor for CryptoKit.SHA256Digest : Swift.Sequence in CryptoKit
+2	0	swift	_$s9CryptoKit0aB5ErrorO22incorrectParameterSizeyA2CmFWC	enum case for CryptoKit.CryptoKitError.incorrectParameterSize(CryptoKit.CryptoKitError.Type) -> CryptoKit.CryptoKitError
+2	0	swift	_$s9CryptoKit0aB5ErrorOMa	type metadata accessor for CryptoKit.CryptoKitError
+2	0	swift	_$s9CryptoKit0aB5ErrorOs0C0AAMc	protocol conformance descriptor for CryptoKit.CryptoKitError : Swift.Error in CryptoKit
+2	0	swift	_$s9CryptoKit12SHA256DigestVMn	nominal type descriptor for CryptoKit.SHA256Digest
+2	0	swift	_$s9CryptoKit12SymmetricKeyV4dataACx_tc10Foundation15ContiguousBytesRzlufC	CryptoKit.SymmetricKey.init<A where A: Foundation.ContiguousBytes>(data: A) -> CryptoKit.SymmetricKey
+2	0	swift	_$s9CryptoKit12SymmetricKeyVMa	type metadata accessor for CryptoKit.SymmetricKey
+2	0	swift	_$s9CryptoKit3AESO3GCMO5NonceVMa	type metadata accessor for CryptoKit.AES.GCM.Nonce
+2	0	swift	_$s9CryptoKit3AESO3GCMO5NonceVMn	nominal type descriptor for CryptoKit.AES.GCM.Nonce
+2	0	swift	_$s9CryptoKit3AESO3GCMO9SealedBoxV8combined10Foundation4DataVSgvg	CryptoKit.AES.GCM.SealedBox.combined.getter : Foundation.Data?
+2	0	swift	_$s9CryptoKit3AESO3GCMO9SealedBoxV8combinedAG10Foundation4DataV_tcfC	CryptoKit.AES.GCM.SealedBox.init(combined: Foundation.Data) -> CryptoKit.AES.GCM.SealedBox
+2	0	swift	_$s9CryptoKit3AESO3GCMO9SealedBoxVMa	type metadata accessor for CryptoKit.AES.GCM.SealedBox
+2	0	swift	_$s9CryptoKit8InsecureO10SHA1DigestVMa	type metadata accessor for CryptoKit.Insecure.SHA1Digest
+2	0	swift	_$s9CryptoKit8InsecureO10SHA1DigestVSTAAMc	protocol conformance descriptor for CryptoKit.Insecure.SHA1Digest : Swift.Sequence in CryptoKit
+2	0	swift	_$s9CryptoKit8InsecureO3MD5VAA12HashFunctionAAMc	protocol conformance descriptor for CryptoKit.Insecure.MD5 : CryptoKit.HashFunction in CryptoKit
+2	0	swift	_$s9CryptoKit8InsecureO3MD5VMa	type metadata accessor for CryptoKit.Insecure.MD5
+2	0	swift	_$s9CryptoKit8InsecureO4SHA1VAA12HashFunctionAAMc	protocol conformance descriptor for CryptoKit.Insecure.SHA1 : CryptoKit.HashFunction in CryptoKit
+2	0	swift	_$s9CryptoKit8InsecureO4SHA1VMa	type metadata accessor for CryptoKit.Insecure.SHA1
+2	0	swift	_$s9CryptoKit8InsecureO9MD5DigestVMa	type metadata accessor for CryptoKit.Insecure.MD5Digest
+2	0	swift	_$s9CryptoKit8InsecureO9MD5DigestVSTAAMc	protocol conformance descriptor for CryptoKit.Insecure.MD5Digest : Swift.Sequence in CryptoKit
+1	0	swift	_$s6Digest9CryptoKit12HashFunctionPTl	associated type descriptor for CryptoKit.HashFunction.Digest
+1	0	swift	_$s9CryptoKit03ChaC4PolyO5NonceV10Foundation15ContiguousBytesAAMc	protocol conformance descriptor for CryptoKit.ChaChaPoly.Nonce : Foundation.ContiguousBytes in CryptoKit
+1	0	swift	_$s9CryptoKit03ChaC4PolyO5NonceVAEycfC	CryptoKit.ChaChaPoly.Nonce.init() -> CryptoKit.ChaChaPoly.Nonce
+1	0	swift	_$s9CryptoKit03ChaC4PolyO5NonceVMa	type metadata accessor for CryptoKit.ChaChaPoly.Nonce
+1	0	swift	_$s9CryptoKit10Curve25519O7SigningO9PublicKeyV16isValidSignature_3forSbx_q_t10Foundation12DataProtocolRzAjKR_r0_lF	CryptoKit.Curve25519.Signing.PublicKey.isValidSignature<A, B where A: Foundation.DataProtocol, B: Foundation.DataProtocol>(_: A, for: B) -> Swift.Bool
+1	0	swift	_$s9CryptoKit10Curve25519O7SigningO9PublicKeyV17rawRepresentationAGx_tKc10Foundation15ContiguousBytesRzlufC	CryptoKit.Curve25519.Signing.PublicKey.init<A where A: Foundation.ContiguousBytes>(rawRepresentation: A) throws -> CryptoKit.Curve25519.Signing.PublicKey
+1	0	swift	_$s9CryptoKit10Curve25519O7SigningO9PublicKeyVMa	type metadata accessor for CryptoKit.Curve25519.Signing.PublicKey
+1	0	swift	_$s9CryptoKit10Curve25519O7SigningO9PublicKeyVMn	nominal type descriptor for CryptoKit.Curve25519.Signing.PublicKey
+1	0	swift	_$s9CryptoKit12HashFunctionMp	protocol descriptor for CryptoKit.HashFunction
+1	0	swift	_$s9CryptoKit12HashFunctionP6DigestAC_AaDTn	associated conformance descriptor for CryptoKit.HashFunction.CryptoKit.HashFunction.Digest: CryptoKit.Digest
+1	0	swift	_$s9CryptoKit12HashFunctionPAAE6update4datayqd___t10Foundation12DataProtocolRd__lF	(extension in CryptoKit):CryptoKit.HashFunction.update<A where A1: Foundation.DataProtocol>(data: A1) -> ()
+1	0	swift	_$s9CryptoKit12HashFunctionTL	protocol requirements base descriptor for CryptoKit.HashFunction
+1	0	swift	_$s9CryptoKit12SHA256DigestV10Foundation15ContiguousBytesAAMc	protocol conformance descriptor for CryptoKit.SHA256Digest : Foundation.ContiguousBytes in CryptoKit
+1	0	swift	_$s9CryptoKit12SHA256DigestVAA0D0AAMc	protocol conformance descriptor for CryptoKit.SHA256Digest : CryptoKit.Digest in CryptoKit
+1	0	swift	_$s9CryptoKit12SHA384DigestVAA0D0AAMc	protocol conformance descriptor for CryptoKit.SHA384Digest : CryptoKit.Digest in CryptoKit
+1	0	swift	_$s9CryptoKit12SHA384DigestVMa	type metadata accessor for CryptoKit.SHA384Digest
+1	0	swift	_$s9CryptoKit12SHA512DigestVAA0D0AAMc	protocol conformance descriptor for CryptoKit.SHA512Digest : CryptoKit.Digest in CryptoKit
+1	0	swift	_$s9CryptoKit12SHA512DigestVMa	type metadata accessor for CryptoKit.SHA512Digest
+1	0	swift	_$s9CryptoKit12SymmetricKeyVMn	nominal type descriptor for CryptoKit.SymmetricKey
+1	0	swift	_$s9CryptoKit24HashedAuthenticationCodeVMn	nominal type descriptor for CryptoKit.HashedAuthenticationCode
+1	0	swift	_$s9CryptoKit24HashedAuthenticationCodeVyxG10Foundation15ContiguousBytesAAMc	protocol conformance descriptor for CryptoKit.HashedAuthenticationCode<A> : Foundation.ContiguousBytes in CryptoKit
+1	0	swift	_$s9CryptoKit3AESO3GCMO4open_5using10Foundation4DataVAE9SealedBoxV_AA12SymmetricKeyVtKFZ	static CryptoKit.AES.GCM.open(_: CryptoKit.AES.GCM.SealedBox, using: CryptoKit.SymmetricKey) throws -> Foundation.Data
+1	0	swift	_$s9CryptoKit3AESO3GCMO4open_5using14authenticating10Foundation4DataVAE9SealedBoxV_AA12SymmetricKeyVxtKAI0I8ProtocolRzlFZ	static CryptoKit.AES.GCM.open<A where A: Foundation.DataProtocol>(_: CryptoKit.AES.GCM.SealedBox, using: CryptoKit.SymmetricKey, authenticating: A) throws -> Foundation.Data
+1	0	swift	_$s9CryptoKit3AESO3GCMO4seal_5using5nonce14authenticatingAE9SealedBoxVx_AA12SymmetricKeyVAE5NonceVSgq_tK10Foundation12DataProtocolRzAqRR_r0_lFZ	static CryptoKit.AES.GCM.seal<A, B where A: Foundation.DataProtocol, B: Foundation.DataProtocol>(_: A, using: CryptoKit.SymmetricKey, nonce: CryptoKit.AES.GCM.Nonce?, authenticating: B) throws -> CryptoKit.AES.GCM.SealedBox
+1	0	swift	_$s9CryptoKit3AESO3GCMO4seal_5using5nonceAE9SealedBoxVx_AA12SymmetricKeyVAE5NonceVSgtK10Foundation12DataProtocolRzlFZ	static CryptoKit.AES.GCM.seal<A where A: Foundation.DataProtocol>(_: A, using: CryptoKit.SymmetricKey, nonce: CryptoKit.AES.GCM.Nonce?) throws -> CryptoKit.AES.GCM.SealedBox
+1	0	swift	_$s9CryptoKit3AESO3GCMO5NonceV4dataAGx_tKc10Foundation12DataProtocolRzlufC	CryptoKit.AES.GCM.Nonce.init<A where A: Foundation.DataProtocol>(data: A) throws -> CryptoKit.AES.GCM.Nonce
+1	0	swift	_$s9CryptoKit4HKDFV9deriveKey05inputE8Material4info15outputByteCountAA09SymmetricE0VAI_qd__Sit10Foundation12DataProtocolRd__lFZ	static CryptoKit.HKDF.deriveKey<A where A1: Foundation.DataProtocol>(inputKeyMaterial: CryptoKit.SymmetricKey, info: A1, outputByteCount: Swift.Int) -> CryptoKit.SymmetricKey
+1	0	swift	_$s9CryptoKit4HKDFV9deriveKey05inputE8Material4salt15outputByteCountAA09SymmetricE0VAI_qd__Sit10Foundation12DataProtocolRd__lFZ	static CryptoKit.HKDF.deriveKey<A where A1: Foundation.DataProtocol>(inputKeyMaterial: CryptoKit.SymmetricKey, salt: A1, outputByteCount: Swift.Int) -> CryptoKit.SymmetricKey
+1	0	swift	_$s9CryptoKit4HMACV18authenticationCode3for5usingAA020HashedAuthenticationE0VyxGqd___AA12SymmetricKeyVt10Foundation12DataProtocolRd__lFZ	static CryptoKit.HMAC.authenticationCode<A where A1: Foundation.DataProtocol>(for: A1, using: CryptoKit.SymmetricKey) -> CryptoKit.HashedAuthenticationCode<A>
+1	0	swift	_$s9CryptoKit4P256O7SigningO10PrivateKeyV17rawRepresentationAGx_tKc10Foundation15ContiguousBytesRzlufC	CryptoKit.P256.Signing.PrivateKey.init<A where A: Foundation.ContiguousBytes>(rawRepresentation: A) throws -> CryptoKit.P256.Signing.PrivateKey
+1	0	swift	_$s9CryptoKit4P256O7SigningO10PrivateKeyV18x963Representation10Foundation4DataVvg	CryptoKit.P256.Signing.PrivateKey.x963Representation.getter : Foundation.Data
+1	0	swift	_$s9CryptoKit4P256O7SigningO10PrivateKeyVMa	type metadata accessor for CryptoKit.P256.Signing.PrivateKey
+1	0	swift	_$s9CryptoKit4P384O7SigningO10PrivateKeyV17rawRepresentationAGx_tKc10Foundation15ContiguousBytesRzlufC	CryptoKit.P384.Signing.PrivateKey.init<A where A: Foundation.ContiguousBytes>(rawRepresentation: A) throws -> CryptoKit.P384.Signing.PrivateKey
+1	0	swift	_$s9CryptoKit4P384O7SigningO10PrivateKeyV18x963Representation10Foundation4DataVvg	CryptoKit.P384.Signing.PrivateKey.x963Representation.getter : Foundation.Data
+1	0	swift	_$s9CryptoKit4P384O7SigningO10PrivateKeyVMa	type metadata accessor for CryptoKit.P384.Signing.PrivateKey
+1	0	swift	_$s9CryptoKit4P521O7SigningO10PrivateKeyV17rawRepresentationAGx_tKc10Foundation15ContiguousBytesRzlufC	CryptoKit.P521.Signing.PrivateKey.init<A where A: Foundation.ContiguousBytes>(rawRepresentation: A) throws -> CryptoKit.P521.Signing.PrivateKey
+1	0	swift	_$s9CryptoKit4P521O7SigningO10PrivateKeyV18x963Representation10Foundation4DataVvg	CryptoKit.P521.Signing.PrivateKey.x963Representation.getter : Foundation.Data
+1	0	swift	_$s9CryptoKit4P521O7SigningO10PrivateKeyVMa	type metadata accessor for CryptoKit.P521.Signing.PrivateKey
+1	0	swift	_$s9CryptoKit6DigestPAAE12makeIterators08IndexingE0VySays5UInt8VGGyF	(extension in CryptoKit):CryptoKit.Digest.makeIterator() -> Swift.IndexingIterator<[Swift.UInt8]>
+1	0	swift	_$s9CryptoKit6SHA256V6update13bufferPointerySW_tF	CryptoKit.SHA256.update(bufferPointer: Swift.UnsafeRawBufferPointer) -> ()
+1	0	swift	_$s9CryptoKit6SHA256V8finalizeAA0C6DigestVyF	CryptoKit.SHA256.finalize() -> CryptoKit.SHA256Digest
+1	0	swift	_$s9CryptoKit6SHA256VACycfC	CryptoKit.SHA256.init() -> CryptoKit.SHA256
+1	0	swift	_$s9CryptoKit6SHA256VMn	nominal type descriptor for CryptoKit.SHA256
+1	0	swift	_$s9CryptoKit6SHA384VAA12HashFunctionAAMc	protocol conformance descriptor for CryptoKit.SHA384 : CryptoKit.HashFunction in CryptoKit
+1	0	swift	_$s9CryptoKit6SHA384VACycfC	CryptoKit.SHA384.init() -> CryptoKit.SHA384
+1	0	swift	_$s9CryptoKit6SHA384VMa	type metadata accessor for CryptoKit.SHA384
+1	0	swift	_$s9CryptoKit6SHA512VAA12HashFunctionAAMc	protocol conformance descriptor for CryptoKit.SHA512 : CryptoKit.HashFunction in CryptoKit
+1	0	swift	_$s9CryptoKit6SHA512VACycfC	CryptoKit.SHA512.init() -> CryptoKit.SHA512
+1	0	swift	_$s9CryptoKit6SHA512VMa	type metadata accessor for CryptoKit.SHA512
+1	0	swift	_$s9CryptoKit8InsecureO10SHA1DigestVAA0E0AAMc	protocol conformance descriptor for CryptoKit.Insecure.SHA1Digest : CryptoKit.Digest in CryptoKit
+1	0	swift	_$s9CryptoKit8InsecureO3MD5V8finalizeAC0D6DigestVyF	CryptoKit.Insecure.MD5.finalize() -> CryptoKit.Insecure.MD5Digest
+1	0	swift	_$s9CryptoKit8InsecureO3MD5VAEycfC	CryptoKit.Insecure.MD5.init() -> CryptoKit.Insecure.MD5
+1	0	swift	_$s9CryptoKit8InsecureO4SHA1V8finalizeAC0D6DigestVyF	CryptoKit.Insecure.SHA1.finalize() -> CryptoKit.Insecure.SHA1Digest
+1	0	swift	_$s9CryptoKit8InsecureO4SHA1VAEycfC	CryptoKit.Insecure.SHA1.init() -> CryptoKit.Insecure.SHA1
+1	0	swift	_$s9CryptoKit8InsecureO9MD5DigestVAA0E0AAMc	protocol conformance descriptor for CryptoKit.Insecure.MD5Digest : CryptoKit.Digest in CryptoKit

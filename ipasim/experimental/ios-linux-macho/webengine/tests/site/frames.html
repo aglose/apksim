@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Frames</title><style>body{margin:0;font:16px sans-serif}iframe{border:2px solid gray;display:block}</style>
+<h2>Main text</h2><iframe id="same" src="inner.html?same" width="300" height="100" style="margin-left:20px"></iframe><iframe id="other" name="named" src="app://other/inner.html?other" width="300" height="100"></iframe>
+<a href="second.html?window" target="_blank" onclick="setTimeout(()=>window.tapped=1,100)">Another window</a><script>onmessage=e=>eval(e.data);</script>
