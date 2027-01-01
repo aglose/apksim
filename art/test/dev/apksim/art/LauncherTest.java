@@ -506,6 +506,106 @@ public final class LauncherTest {
     }
   }
 
+  /** What the app starts behind the lock screen is stopped behind it, and the phone stays locked until the user unlocks it. */
+  private static void testStartBehindTheLockScreen() throws Exception {
+    Apk apk = Apk.read(VIEW_APK);
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      Framework fw = vm.framework;
+      fw.manifest = apk.manifest();
+      vm.resources.configure(VIEW_APK, apk.index(), "en-US");
+      DisplayControls.device(fw, "phone");
+      fw.launcher.enable();
+      fw.application(apk.manifest().application());
+      fw.launch(apk.launchTarget(null));
+      waitUntil(fw, 5000, () -> !fw.stack.isEmpty() && fw.stack.peek().resumed, "the first screen");
+      Screen first = fw.stack.peek();
+      Obj intent = vm.construct(INTENT);
+      Intents.of(intent).component = new Component(apk.manifest().packageName(), "dev.apksim.viewfixture.PickerFacts");
+
+      expect("ok", fw.command("lock"));
+      Launches.start(vm, first.activity, intent, -1);
+      waitUntil(fw, 5000, () -> fw.stack.size() == 2, "the activity behind the lock screen");
+      expect("lock", fw.command("launcher"));
+      Screen second = fw.stack.peek();
+      check(!second.started && !second.resumed && !first.started, "stopped behind the lock screen: " + fw.command("stack"));
+      Launches.start(vm, second.activity, intent, -1); // singleTop: its onNewIntent, and it stays stopped
+      fw.tick();
+      check(fw.behind.locked && fw.stack.peek() == second && !second.started, "the same one: " + fw.command("stack"));
+      // Its task to the front, in both ways there are.
+      Obj am = (Obj) vm.call(second.activity, "getSystemService", "(" + S + ")Ljava/lang/Object;", "activity");
+      vm.call(((List<?>) vm.call(am, "getAppTasks", "()Ljava/util/List;")).get(0), "moveToFront", "()V");
+      fw.tick();
+      expect("lock", fw.command("launcher"));
+      vm.call(am, "moveTaskToFront", "(II)V", second.task.id, 0);
+      fw.tick();
+      expect("lock", fw.command("launcher"));
+      expect("ok", fw.command("unlock"));
+      expect("app", fw.command("launcher"));
+      check(second.resumed && !first.started, "up once unlocked: " + fw.command("stack"));
+
+      // A screen of the system's, over the app.
+      Obj capture = vm.construct(INTENT);
+      Intents.of(capture).action = "android.settings.SOUND_SETTINGS";
+      expect("ok", fw.command("lock"));
+      Launches.start(vm, second.activity, capture, -1);
+      fw.tick();
+      expect("lock", fw.command("launcher"));
+      check(!second.started, "the activity below it: " + fw.command("stack"));
+      check(!fw.command("nodes").contains("No app for this action"), "the system's notice waits: " + fw.command("nodes"));
+      expect("ok", fw.command("unlock"));
+      waitUntil(fw, 5000, () -> fw.command("nodes").contains("No app for this action"), "the system's notice");
+      expect("ok", fw.command("tap-text OK").startsWith("tapped ") ? "ok" : "no OK to tap");
+
+      // A tap on a notification unlocks, whatever it starts. Its button does only for an activity.
+      Obj told = vm.construct(INTENT);
+      Intents.of(told).action = "dev.apksim.viewfixture.TOLD";
+      Obj tap = (Obj) vm.callStatic(PendingIntents.TYPE, "getBroadcast", "(" + CONTEXT + "I" + INTENT + "I)" + PendingIntents.TYPE, second.activity, 1, told, 0x04000000);
+      Obj nm = (Obj) vm.call(second.activity, "getSystemService", "(" + S + ")Ljava/lang/Object;", "notification");
+      vm.call(nm, "createNotificationChannel", "(Landroid/app/NotificationChannel;)V",
+          vm.construct("Landroid/app/NotificationChannel;", "(" + S + CS + "I)V", "told", "Told", 3));
+      fw.manifest.startTag("uses-permission", Map.of("android:name", AndroidContext.NOTIFY));
+      fw.manifest.endTag("uses-permission");
+      fw.context.permissions.answer(List.of(AndroidContext.NOTIFY), true);
+      Obj builder = vm.construct("Landroid/app/Notification$Builder;", "(" + CONTEXT + S + ")V", second.activity, "told");
+      vm.call(builder, "setSmallIcon", "(I)Landroid/app/Notification$Builder;", 1);
+      vm.call(builder, "setContentIntent", "(" + PendingIntents.TYPE + ")Landroid/app/Notification$Builder;", tap);
+      vm.call(builder, "addAction", "(I" + CS + PendingIntents.TYPE + ")Landroid/app/Notification$Builder;", 0, "Tell", tap);
+      vm.call(nm, "notify", "(ILandroid/app/Notification;)V", 1, vm.call(builder, "build", "()Landroid/app/Notification;"));
+      expect("ok", fw.command("lock"));
+      expect("ok", fw.command("notifications action 1 1"));
+      expect("lock", fw.command("launcher"));
+      expect("ok", fw.command("notifications open 1"));
+      expect("app", fw.command("launcher"));
+
+      // The notice follows an activity that is made again while it waits.
+      expect("ok", fw.command("lock"));
+      Launches.start(vm, second.activity, capture, 7);
+      fw.tick();
+      expect("ok", fw.command("rotate"));
+      expect("ok", fw.command("unlock"));
+      waitUntil(fw, 5000, () -> fw.command("nodes").contains("No app for this action"), "the notice over the turned activity");
+      Screen turned = fw.stack.peek();
+      check(turned != second && fw.stack.size() == 2, "made again: " + fw.command("stack"));
+      check(fw.command("tap-text OK").startsWith("tapped "), "no OK to tap");
+
+      // The user's own start unlocks, and the app's last activity does not by ending. A notice under what the user opens is cancelled.
+      expect("ok", fw.command("lock"));
+      Launches.start(vm, turned.activity, capture, 8);
+      fw.tick();
+      expect("ok", fw.command("widget show"));
+      waitUntil(fw, 5000, () -> fw.stack.peek() != turned && fw.stack.peek().resumed, "the widgets' home screen");
+      expect("app", fw.command("launcher"));
+      expect(List.of(new Framework.Result(8, 0, null)), List.copyOf(turned.results));
+      expect("ok", fw.command("lock"));
+      for (Screen s : List.copyOf(fw.stack)) s.finish();
+      waitUntil(fw, 5000, fw.stack::isEmpty, "the end of the app");
+      expect("lock", fw.command("launcher"));
+      expect("ok", fw.command("unlock"));
+      expect("home", fw.command("launcher"));
+    }
+  }
+
   private interface Cond { boolean ok() throws Exception; }
 
   private static void waitUntil(Framework fw, long timeoutMs, Cond cond, String what) throws Exception {
@@ -802,6 +902,7 @@ public final class LauncherTest {
     testWearNotificationsAndInlineReply();
     testPhoneHomeAndShortcuts();
     testStartForAnotherAppOverWidgets();
+    testStartBehindTheLockScreen();
     testPlainFaceCanvasPixels();
     testNativeGlanceWearWidgets();
     testWffFormatFacePixels();

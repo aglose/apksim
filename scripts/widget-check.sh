@@ -331,6 +331,13 @@ if [[ -z "${3:-}" ]]; then
   expect 'no request is left' 'no widgets' widget
   if drive stack | grep -q HomeActivity; then echo "widget-check: a request outlived a restart: $(drive stack)" >&2; exit 1; fi
   shown 'Pinning supported: true'
+  # Made behind the lock screen, it waits there: only the user unlocks the phone.
+  expect 'that screen once more' 'pin-widget?when=pause -> o' 'open apksim://pin-widget?when=pause' 'settle 10000 300'
+  expect 'its question behind the lock screen' '(app in background' lock 'wait 1000' 'settle 10000 300'
+  expect 'which comes with the unlocking' 'HomeActivity=resumed' unlock 'settle 10000 300' stack
+  shown 'Add to home screen?'
+  expect 'no to it' ok 'widget pin reject' 'settle 10000 300' back 'settle 10000 300' restart 'settle 10000 300'
+  shown 'Pinning supported: true'
   expect 'a widget over a document' 'ok 1' 'widget add .ListWidget'
   shown Oslo
   expect 'a tap that starts another' tapped 'tap-text Oslo'

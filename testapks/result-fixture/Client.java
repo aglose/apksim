@@ -515,6 +515,9 @@ public class Client extends Activity {
     }
   }
 
+  /** A widget whose settings hand on. */
+  public static class Counter extends android.appwidget.AppWidgetProvider {}
+
   /** Is made anew before the answer comes: by itself with the extra "recreate", else by whoever starts it. With "sleep" its onCreate waits instead. */
   public static class Waiting extends Activity {
     @Override protected void onCreate(Bundle saved) {

@@ -11,7 +11,8 @@ trap 'rm -rf "$OUT"' EXIT
 "$JDK/bin/javac" --release 11 -cp "$PLATFORM" -d "$OUT/classes" Client.java Ticket.java
 "$JDK/bin/jar" cf "$OUT/in.jar" -C "$OUT/classes" .
 "$JDK/bin/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$PLATFORM" --output "$OUT" "$OUT/in.jar"
-"$BT/aapt2" link -o "$OUT/base.apk" -I "$PLATFORM" --manifest AndroidManifest.xml
+"$BT/aapt2" compile --dir res -o "$OUT/res.zip"
+"$BT/aapt2" link -o "$OUT/base.apk" -I "$PLATFORM" --manifest AndroidManifest.xml "$OUT/res.zip"
 (cd "$OUT" && zip -q -X base.apk classes.dex)
 cp "$OUT/base.apk" "$ROOT/work/result-fixture.apk"
 # Committed beside the sources, so scripts/check-activity-results.py runs in CI without an Android SDK.

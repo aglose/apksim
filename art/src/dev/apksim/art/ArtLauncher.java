@@ -131,7 +131,7 @@ final class ArtLauncher {
   void startAtHome() {
     if (!enabled) return;
     fw.behind.away = true;
-    fw.behind.locked = false;
+    fw.behind.unlock();
     show(defaultScreen());
   }
 
@@ -153,7 +153,7 @@ final class ArtLauncher {
   void showDefault() {
     if (!enabled) return;
     fw.behind.away = true;
-    fw.behind.locked = false;
+    fw.behind.unlock();
     show(defaultScreen());
   }
 
@@ -1164,7 +1164,7 @@ final class ArtLauncher {
     }
     leave();
     fw.behind.away = false;
-    fw.behind.locked = false;
+    fw.behind.unlock();
     Obj intent = Intents.launcher(info.name(), pkg);
     Intents.of(intent).flags = 0x10200000;
     Launches.start(vm, null, intent, -1);
@@ -1245,7 +1245,7 @@ final class ArtLauncher {
     }
     leave();
     fw.behind.away = false;
-    fw.behind.locked = false;
+    fw.behind.unlock();
     fw.tick();
     return null;
   }
@@ -1341,15 +1341,16 @@ final class ArtLauncher {
   private void openNotificationIntent(NotifEntry n) {
     if (n.contentIntent == null) return;
     if (n.autoCancel) dismissNotification(n);
+    if (fw.behind.locked) fw.behind.back(); // whatever it starts; a button only for an activity
     PendingIntents.of(vm).send(n.contentIntent, 0, null, null, null, false);
-    fw.tick();
+    fw.behind.open();
   }
 
   private void openOngoingIntent(NotifEntry n) {
     Obj touch = n.ongoingTouch();
     if (touch == null) return;
     PendingIntents.of(vm).send(touch, 0, null, null, null, false);
-    fw.tick();
+    fw.behind.open();
   }
 
   private void fireAction(NotifEntry n, NotifAction act, String remoteKey, String replyText) {
@@ -1368,7 +1369,7 @@ final class ArtLauncher {
       }
     }
     PendingIntents.of(vm).send(act.pendingIntent, 0, fill, null, null, false);
-    fw.tick();
+    fw.behind.open();
   }
 
   private void dismissNotification(NotifEntry n) {

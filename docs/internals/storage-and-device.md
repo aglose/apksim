@@ -537,7 +537,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   As AOSP 16's `ActivityStarter` does it: the task with an activity that is not finishing; else, without `NEW_TASK`, the finishing caller's own
   (`finish(); startActivity(next)`); else a new one. Once `finishAndRemoveTask`, either kind, has left no activity, it is a new one: with `NEW_TASK` that is
   AOSP's rule, without it not compared with a device. A start asked for before the removal and made after it gets a new id too, where a device removes that activity with the task. A finishing caller's start of a `singleTask` activity, which the system treats as `NEW_TASK`, stays in the
-  caller's task here. `StartActivityTest` has the hand-offs (`--start-activities`). One started while another is alive joins its task, so `FLAG_ACTIVITY_MULTIPLE_TASK`, `NEW_DOCUMENT` and `documentLaunchMode` get a
+  caller's task here. `StartActivityTest` has the hand-offs (`--start-activities`). The task keeps the intent it was started with and its excluded flag when that activity has gone, as `Task.getBaseIntent` does (`AppTasks.startedWith`). ART settles all of it in the call too (`AppTask.asked`). One started while another is alive joins its task, so `FLAG_ACTIVITY_MULTIPLE_TASK`, `NEW_DOCUMENT` and `documentLaunchMode` get a
   new id only when no task is left; over a live activity they share its id, where a device makes a second task (one task, one stack: two would
   need a stack per task). An activity keeps its task's id while it finishes (an AppTask handle for a removed task then throws, "Unable to find task
   ID n"), -1 once destroyed; a recreated one keeps it (the same `ActivityController`, `ShadowSimActivity.attachController`), and so do those the

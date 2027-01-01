@@ -25,5 +25,11 @@
     <activity android:name=".Client$Waiting" />
     <activity android:name=".Client$Outside" />
     <activity android:name=".Client$Forward" android:exported="true" />
+    <receiver android:name=".Client$Counter" android:exported="false" android:label="Counter">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/counter" />
+    </receiver>
   </application>
 </manifest>

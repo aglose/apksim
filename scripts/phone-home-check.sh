@@ -293,6 +293,14 @@ expect 'no, and the user is still there' 'launcher -> home' 'widget pin reject' 
 expect 'leaving that screen, which asks again' ok 'launcher open 1' 'settle 10000 300' back
 shown 'Add to home screen?'
 expect 'no again' 'launcher -> app' 'widget pin reject' 'settle 10000 300' launcher
+# Nor does a widget that the app deletes while its settings are open behind the lock screen: they stay, and lead home.
+expect 'settings that delete it' ok home 'settle 10000 300' 'widget add CounterWidget'
+shown 'Delete the widget'
+expect 'the lock screen over them' 'launcher -> lock' 'tap-text Delete the widget' 'settle 1000 100' lock 'wait 4000' 'settle 10000 300' launcher
+if drive widget | grep -q CounterWidget; then echo 'phone-home-check: a widget is there that the app deleted' >&2; exit 1; fi
+expect 'the lock screen, still' 'launcher -> lock' 'settle 10000 300' launcher
+expect 'the settings behind it' 'CounterWidgetSettings=resumed' unlock 'settle 10000 300' stack
+expect 'home from there' 'launcher -> home' back 'settle 10000 300' launcher
 # Settings that end together with the app's screen below them, over another of its screens: they lead home all the same. That
 # one asks to pin when it is in front for the second time, which it is not in between.
 expect 'a screen that asks as it comes back' 'pin-widget?when=resume -> o' 'open apksim://pin-widget?when=resume' 'settle 10000 300'

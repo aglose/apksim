@@ -65,7 +65,7 @@ final class Processes {
     if (top != null) {
       Beans.set(info, "topActivity", Component.peer(new Component(vm.framework.context.pkg, top.info.name())));
       Beans.set(info, "baseActivity", Component.peer(new Component(vm.framework.context.pkg, base.info.name())));
-      Beans.set(info, "baseIntent", Intents.copy(top.task.intent));
+      Beans.set(info, "baseIntent", Intents.copy(top.task.base));
       Beans.set(info, "isRunning", 1);
       Beans.set(info, "isVisible", 1);
       Beans.set(info, "numActivities", screens.size());
@@ -133,7 +133,7 @@ final class Processes {
       case "getRunningServices(I)" + LIST -> { return Services.of(vm).infos((int) a[0]); }
       case "moveTaskToFront(II)V", "moveTaskToFront(IILandroid/os/Bundle;)V" -> {
         AppTask task = AppTask.current(vm.framework);
-        if (task != null && (int) a[0] == task.id) vm.framework.loopers.postMain(vm.framework.behind::back); // the app's one task
+        if (task != null && (int) a[0] == task.id) vm.framework.loopers.postMain(vm.framework.behind::front); // the app's one task
         return null;
       }
       case "getRunningTasks(I)" + LIST -> { return new ArrayList<>(List.of(tasks(vm, "Landroid/app/ActivityManager$RunningTaskInfo;"))); }
@@ -338,7 +338,7 @@ final class Processes {
         switch (method) {
           case "finishAndRemoveTask()V" -> { task.remove(vm.framework); return null; }
           case "getTaskInfo()Landroid/app/ActivityManager$RecentTaskInfo;" -> { return tasks(vm, "Landroid/app/ActivityManager$RecentTaskInfo;"); }
-          case "moveToFront()V" -> { vm.framework.loopers.postMain(vm.framework.behind::back); return null; }
+          case "moveToFront()V" -> { vm.framework.loopers.postMain(vm.framework.behind::front); return null; }
           case "setExcludeFromRecents(Z)V" -> { task.exclude((int) a[0] != 0); return null; }
           case "startActivity(Landroid/content/Context;Landroid/content/Intent;Landroid/os/Bundle;)V" -> {
             return vm.call(a[0], "startActivity", "(Landroid/content/Intent;Landroid/os/Bundle;)V", a[1], a[2]);

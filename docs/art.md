@@ -429,7 +429,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `android:enabled="@bool/..."`. The `recreate` command rebuilds the whole stack, including stopped activities. A call to
   `Activity.recreate()` from the app rebuilds only that activity.
   The control command `home` puts the app behind the home screen, stopped with its state saved, `resume`
-  brings it back, and `process-death` makes the activity again as after Android ended the process. While the app is
+  brings it back, and `process-death` makes the activity again as after Android ended the process. An activity that the app starts
+  behind the lock screen (`lock`) waits there, stopped, until `unlock`. While the app is
   behind the home screen, commands that need it on the screen answer `error`. The platform's own fragments
   (`android.app.Fragment`), their dialogs, lists, back stack and loaders work, without transitions between them. So do the
   platform's preferences (`android.preference`: settings activities with headers, fragments, dialogs, nested screens).

@@ -712,7 +712,7 @@ final class ArtWearWidgets {
       Object pi = vm.call(pendingIntentsBundle, "getParcelable", "(Ljava/lang/String;)Landroid/os/Parcelable;", pendingIntentKey);
       if (pi instanceof Obj o) {
         PendingIntents.of(vm).send(o, 0, null, null, null, false);
-        fw.tick();
+        fw.behind.open();
       }
     }
 

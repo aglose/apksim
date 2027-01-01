@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks what a push finds and what tapping its notification does (issue 1358), on testapks/push-fixture. The app's
 process is FOREGROUND only while the app is in front, which a push library asks before it shows a notification itself;
-a tap brings the app back from behind the home or lock screen when it starts an activity, and leaves it there when it
-starts a broadcast, a service or another app's activity; a singleTask activity
+a tap brings the app back from behind the home or lock screen when it starts an activity, and leaves it behind the home
+screen when it starts a broadcast, a service or another app's activity (the lock screen goes for any); a singleTask activity
 that runs gets the tap's intent and is not made again; a notification posted without POST_NOTIFICATIONS is dropped.
 
     scripts/push-check.py        on this checkout, two launches; exits 1 if any check fails"""
@@ -32,6 +32,8 @@ RUNNING = [
     ("tap: the running main activity", ["home", "push kind=main", "wait 500", "notifications open last"], ["push main importance 400", "main again main"], "none"),
     ("behind the lock screen", ["notifications clear", "lock", "push kind=activity"], ["push activity importance 325"], "lock"),
     ("tap there", ["notifications open last"], ["opened tap importance 100"], "none"),
+    ("tap there: broadcast", ["lock", "push kind=broadcast", "wait 500", "notifications open last"],
+     ["push broadcast importance 325", "tap broadcast"], "none"),
 ]
 NO_ACTIVITY = [
     ("no activity yet", [GRANT, "push kind=activity"], ["push activity importance 400"], "none"),

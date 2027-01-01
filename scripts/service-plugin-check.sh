@@ -136,6 +136,14 @@ python3 scripts/drive.py "$port" quit > /dev/null
 wait $!
 grep -q 'mixed fragment 31' "$out/run.log"
 grep -q 'mixed out of turn 0$' "$out/run.log"
+# The settings of a widget that hand on their answer, as they end: the home screen is in front, and hears it.
+run --plugin "$out/screens.jar" --control "$port" --launcher --activity 'dev.apksim.resultfixture.Client$Waiting' &
+for _ in $(seq 200); do python3 scripts/drive.py "$port" ping 2>/dev/null | grep -q pong && break; sleep 0.1; done
+python3 scripts/drive.py "$port" 'settle 10000 300' home 'settle 10000 300' 'widget add .Client$Counter' 'wait 2000' 'settle 10000 300' launcher widget quit > "$out/forwarded"
+wait $!
+grep -q 'launcher -> home' "$out/forwarded"
+grep -q 'Counter' <(sed -n 's/^widget -> //p' "$out/forwarded")
+if grep -q configuring "$out/forwarded"; then cat "$out/forwarded" >&2; exit 1; fi
 run --plugin "$out/screens.jar" --instrument testapks/result-fixture/result-fixture-test.apk
 grep -q '^OK (6 tests)' "$out/run.log"
 # 12 starts in each of the two whole runs, 1 before the recreation, 1 in the onCreate that sleeps, 1 beside the monitor,

@@ -143,6 +143,13 @@ class CounterWidgetSettings : Activity() {
         }
       })
       addView(Button(context).apply {
+        text = "Delete the widget"
+        isAllCaps = false
+        setOnClickListener {
+          android.os.Handler(mainLooper).postDelayed({ AppWidgetHost(applicationContext, 1).deleteAppWidgetId(id) }, 3000)
+        }
+      })
+      addView(Button(context).apply {
         text = "Sign in on Home"
         isAllCaps = false
         setOnClickListener { signInLate = true }

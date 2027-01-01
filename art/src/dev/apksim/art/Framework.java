@@ -32,9 +32,10 @@ final class Framework {
   static final String COMPONENT = "Landroid/content/ComponentName;";
   static final String FRAME = "Landroid/widget/FrameLayout;";
 
-  /** What to start: null info for a system screen, or without a manifest. */
-  record Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken) {
-    Start(Obj intent, ArtManifest.Info info, int request, Screen from) { this(intent, info, request, from, 0); }
+  /** What to start: null info for a system screen, or without a manifest. TASK: {@link AppTask#asked}. */
+  record Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken, AppTask task) {
+    Start(Obj intent, ArtManifest.Info info, int request, Screen from) { this(intent, info, request, from, 0, null); }
+    Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken) { this(intent, info, request, from, peerToken, null); }
   }
   PeerApps peers;
   int lastTaskId;
@@ -280,7 +281,7 @@ final class Framework {
     Obj activity = remote ? new Obj(target) : Factory.make(vm, ArtManifest.Kind.ACTIVITY, name, launch.intent);
     if (!vm.isInstance(activity, ACTIVITY)) throw new IllegalArgumentException("Not an Activity: " + target);
     Screen screen = new Screen(this, activity, launch.intent);
-    screen.task = replaced == null ? AppTask.join(this, screen) : replaced.task;
+    screen.task = replaced == null ? AppTask.join(this, screen, launch.task) : replaced.task;
     screen.info = info;
     screen.request = launch.request;
     screen.caller = launch.from;
@@ -328,7 +329,7 @@ final class Framework {
     }
     for (int i = pending.size(); i > 0; i--) {
       Start entry = pending.removeFirst();
-      pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next) : entry);
+      pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next, entry.peerToken, entry.task) : entry);
     }
     next.resultKey = old.resultKey;
     next.noHistory = old.noHistory;
@@ -393,6 +394,7 @@ final class Framework {
   record Result(int request, int code, Obj data) {}
 
   void destroy(Screen screen) {
+    closing.remove(screen); // one that had finished itself goes here with others
     if (vm.bundles != null) vm.bundles.finishing(vm, screen);
     boolean foreground = stack.peek() == screen;
     pause(screen);
@@ -436,7 +438,7 @@ final class Framework {
     }
     if (peers != null) peers.finished(screen);
     prompts.finished(screen);
-    if (stack.isEmpty() && launcher.enabled()) launcher.showDefault();
+    if (stack.isEmpty() && launcher.enabled() && !behind.locked) launcher.showDefault(); // else once it is unlocked
   }
 
   Screen lastStarted;
@@ -499,7 +501,8 @@ final class Framework {
 
   private void leaveLauncher() {
     launcher.leave();
-    behind.away = behind.locked = false;
+    behind.away = false;
+    behind.unlock();
   }
 
   void closeAll() {

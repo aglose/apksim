@@ -186,8 +186,10 @@ final class ActivityResults {
 
   /** The token of another app's request that CHILD forwards (FLAG_ACTIVITY_FORWARD_RESULT) and no longer answers, or null. */
   Integer handOn(ActivityController<?> child) {
+    boolean home = fromHome(child);
     Integer token = forOther.remove(child);
     if (token != null) handedOn.add(token);
+    if (home) forOther.put(child, forHome(code -> {}));  // its end still leads there
     return token;
   }
 

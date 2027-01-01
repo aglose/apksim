@@ -338,6 +338,7 @@ final class Notifications {
     }
     PendingIntent intent = n.contentIntent;
     if (intent == null) return Answers.failed("the notification has no action: " + title(n));
+    if ("lock".equals(Host.hiddenBy())) toFront.run();  // whatever it starts; a button only for an activity of the app
     try {
       send(intent, null);
     } catch (PendingIntent.CanceledException e) {
@@ -349,7 +350,7 @@ final class Notifications {
   /**
    * A tap's intent. One that starts an activity of the app brings it back from the home or lock screen, as the started
    * activity's task comes to the front on a device; a broadcast's or a service's, or another app's activity (a web page
-   * in the browser), leaves the app where it is. {@code fillIn}: what a reply adds to it, or null.
+   * in the browser), leaves the app where it is ({@link #open} unlocks first). {@code fillIn}: what a reply adds to it, or null.
    */
   private void send(PendingIntent intent, Intent fillIn) throws PendingIntent.CanceledException {
     if (!shadowOf(intent).isActivity()) {

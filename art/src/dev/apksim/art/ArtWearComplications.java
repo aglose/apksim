@@ -455,7 +455,7 @@ final class ArtWearComplications {
       Object tapObj = vm.call(shown.fields, "getParcelable", "(Ljava/lang/String;)Landroid/os/Parcelable;", "TAP_ACTION");
       if (!(tapObj instanceof Obj pi)) return "error: its data has no tap action";
       PendingIntents.of(vm).send(pi, 0, null, null, null, false);
-      fw.tick();
+      fw.behind.open();
       return "ok";
     }
 

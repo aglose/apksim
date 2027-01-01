@@ -31,7 +31,7 @@ final class ArtWidgets {
     Screen top = fw.stack.peek();
     String answer = (String) vm.callStatic(SYSTEM, "command", "(Landroid/app/Application;Landroid/app/Activity;[Ljava/lang/String;)Ljava/lang/String;",
         fw.app, top == null ? null : top.activity, all);
-    fw.tick(); // the home screen starts now, so that a `settle` after this waits for it
+    fw.behind.open(); // the home screen starts now, so that a `settle` after this waits for it
     return answer;
   }
 
@@ -64,7 +64,7 @@ final class ArtWidgets {
 
   /** SCREEN comes into TASK. The first of the app's in it, over the home screen, says what it was started with (one that hands over and ends is there until then). */
   static void joined(Framework fw, AppTask task, Screen screen) {
-    if (launchers(Intents.of(screen.launched))) return;
+    if (fw.stack.isEmpty() || launchers(Intents.of(screen.launched))) return;
     for (Screen s : fw.stack) if (!launchers(Intents.of(s.launched))) return;
     task.base = Intents.copy(screen.launched);
   }

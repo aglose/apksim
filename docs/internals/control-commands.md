@@ -112,7 +112,8 @@ PendingIntent is FLAG_IMMUTABLE gets no text, and the answer says so; `ongoing` 
 `last` is the newest of those shown: not one taken back, nor a group's summary beside its group, and none without the notification permission;
 `notification-reply-check.sh`. `open`, `action`, `reply`, `ongoing N` and a click on the banner bring the app back
 from the home or lock screen when the intent starts an activity of the app, as its task comes to the front on a device, and
-leave it there for a broadcast, a service or another app's activity (issue 1358). The start is for no
+leave it there for a broadcast, a service or another app's activity (issue 1358). But `open` unlocks a locked phone whatever it starts, on both engines, as AOSP 16's
+`StatusBarNotificationActivityStarter` does, while a button with a broadcast or a service does not (`StatusBarRemoteInputCallback`). The start is for no
 result, so a running `singleTask` activity gets it as onNewIntent (Robolectric's `PendingIntent.send` gives request code 0). One posted without POST_NOTIFICATIONS (target 33 and up) is dropped once the log
 has said so, unless it is a foreground service's: `getActiveNotifications()` no longer lists it. `scripts/push-check.py` on
 `testapks/push-fixture`), `backgesture start X Y left|right | progress X Y P | cancel

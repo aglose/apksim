@@ -74,7 +74,6 @@ final class Pickers {
   private void open(Screen screen, Framework.Start start) {
     if (asked != start) { vm.framework.prompts.returned(screen); return; }
     over = screen;
-    if (screen != vm.framework.stack.peek() || screen.finishing) { answered(null, 0, null); return; }
     Obj mine = request = vm.construct(REQUEST, "(" + ACTIVITY + Intents.TYPE + ")V", screen.activity, start.intent());
     Object[] about = (Object[]) vm.call(mine, "about", "()[" + S);
     System.err.println("[apksim] " + about[0]);

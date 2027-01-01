@@ -45,6 +45,8 @@ and none of its classes is loaded.
 - `requestPinAppWidget` shows the home screen with the question, and the answer brings the app to the front again, without the
   settings of a widget that has them. A question that has no answer yet is asked again whenever the home screen comes up; Home answers no.
   One made behind the lock screen does not unlock it, and is asked at the next visit to the home screen. (`widget show` and `widget add` are the user's, and do.)
+- A widget that the app deletes while its settings are open behind the lock screen does not unlock it either: the settings stay, and lead home
+  (`WidgetScreen.deleted`). So do settings that hand their answer on to a service plugin's activity (`FLAG_ACTIVITY_FORWARD_RESULT`, `ActivityResults.handOn`).
 - The last 124 dp are the icons', so the grid has fewer rows than without the option.
 
 ## Why a window
@@ -59,12 +61,14 @@ same on both engines (`launcher list|open` on a watch too), and so is which shor
   A pinned one that the app has disabled is only in `launcher info`.
 - **Widgets are not on it.** It is drawn by the host, with no views, and a widget is the app's views. "Widgets" on it (`launcher widgets`) lists the
   app's, and adding one leads to the home screen that `widget` has without the option, over the app. The answer to a pin request stays there too.
-  A pin request unlocks a locked phone there, as any start of an activity does (#1792).
+  What the app starts behind the lock screen, a pin request's home screen too, is stopped behind it and comes up with the unlocking (`Behind.cover`), as AOSP 16's
+  `KeyguardController` has it. So do the system's own screens over the app (a picker, a notice: `Behind.unlocked`), also when the activity is made again meanwhile. One that is under another activity by then is cancelled (`AccessPrompts.leave`). And `moveTaskToFront` and `AppTask.moveToFront` leave the
+  lock screen alone (`Behind.front`), as on the default engine. The user's taps and commands unlock (`Behind.open`). `showWhenLocked` is not read, on neither engine.
 - A launch with `--launcher` starts at the home screen, where the default engine starts with the app in front.
 
 ## Checked
 `scripts/phone-home-check.sh APK OUT [IMAGE]`, part `app` of `ci-smoke.sh`: the icons, the list and its commands, the order and kinds of shortcuts, widgets (placed, tapped, configured, removed and pinned),
-a watch's debug broadcast (with adb), and a turned screen. The last activity's end, `--no-activity` and KEYCODE_HOME were tried by hand; `wear-home-check.sh` has a change from a watch to a phone with an app open. ART: `LauncherTest` (`art-check.py`), and `widget-check.sh` for its list of widgets. Test app:
+a watch's debug broadcast (with adb), and a turned screen. The last activity's end, `--no-activity` and KEYCODE_HOME were tried by hand; `wear-home-check.sh` has a change from a watch to a phone with an app open. `service-plugin-check.sh` has the settings that hand on. ART: `LauncherTest` (`art-check.py`), also for the lock screen, and `widget-check.sh` for its list of widgets. Test app:
 `res/xml/shortcuts.xml` and `ShortcutsActivity`. No phone or emulator was compared.
 
 ## Not done

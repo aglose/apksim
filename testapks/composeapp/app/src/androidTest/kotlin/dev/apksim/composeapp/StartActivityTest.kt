@@ -2,8 +2,10 @@ package dev.apksim.composeapp
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -79,15 +81,29 @@ class StartActivityTest {
     instrumentation.runOnMainSync {
       val second = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
       after = second.taskId
-      val tasks = second.getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo!!.taskId }
-      assertTrue("$after in $tasks", after in tasks)
+      val tasks = second.getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo!! }
+      assertTrue("$after in ${tasks.map { it.taskId }}", after in tasks.map { it.taskId })
+      baseIntent = tasks.single { it.taskId == after }.baseIntent
       second.finish()
     }
     instrumentation.waitForIdleSync()
     return before to after
   }
 
+  /** The task's intent when the last [taskIdsAcross] was over. */
+  private var baseIntent: Intent? = null
+
   private fun second(from: Activity) = Intent(from, SecondActivity::class.java)
+
+  private open class Callbacks : Application.ActivityLifecycleCallbacks {
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+    override fun onActivityStarted(activity: Activity) {}
+    override fun onActivityResumed(activity: Activity) {}
+    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivityStopped(activity: Activity) {}
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+    override fun onActivityDestroyed(activity: Activity) {}
+  }
 
   /** A splash screen's hand-off: the next activity starts in the task of the one that finishes behind it. */
   @Test
@@ -97,6 +113,67 @@ class StartActivityTest {
       it.finish()
     }
     assertEquals(before, after)
+  }
+
+  /** From no activity: a task that had one left when this was asked for is reused, as the launcher's would be. */
+  @Test
+  fun aHandOffFromTheApplicationStaysInTheTask() {
+    val (before, after) = taskIdsAcross {
+      it.applicationContext.startActivity(second(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      it.finish()
+    }
+    assertEquals(before, after)
+  }
+
+  /** The same while the one on top finishes: the task has another activity below it, which goes only after the start. */
+  @Test
+  fun aHandOffFromTheApplicationBelowAFinishingActivityStaysInTheTask() {
+    val (before, after) = taskIdsAcross { first ->
+      val app = first.application
+      app.registerActivityLifecycleCallbacks(object : Callbacks() {
+        override fun onActivityResumed(activity: Activity) {
+          if (activity !is SecondActivity) return
+          app.unregisterActivityLifecycleCallbacks(this)
+          activity.finish()
+          app.startActivity(second(activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          first.finish()
+        }
+      })
+      first.startActivity(second(first))
+    }
+    assertEquals(before, after)
+  }
+
+  /** The task keeps the intent that started it, and what was said about it, when that one's activity has gone. */
+  @Test
+  fun aHandOffKeepsTheTasksIntent() {
+    taskIdsAcross {
+      it.getSystemService(ActivityManager::class.java).appTasks.single { task -> task.taskInfo!!.taskId == it.taskId }.setExcludeFromRecents(true)
+      it.startActivity(second(it))
+      it.finish()
+    }
+    assertEquals(MainActivity::class.java.name, baseIntent!!.component!!.className)
+    assertTrue("excluded", baseIntent!!.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS != 0)
+  }
+
+  /** Finished by the app and cleared with the task: the activity goes once. */
+  @Test
+  fun aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce() {
+    val destroyed = mutableListOf<Activity>()
+    val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+    val callbacks = object : Callbacks() {
+      override fun onActivityDestroyed(activity: Activity) { destroyed += activity }
+    }
+    app.registerActivityLifecycleCallbacks(callbacks)
+    try {
+      taskIdsAcross {
+        it.finish()
+        it.startActivity(second(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+      }
+    } finally {
+      app.unregisterActivityLifecycleCallbacks(callbacks)
+    }
+    assertEquals(destroyed.toString(), 1, destroyed.count { it is MainActivity })
   }
 
   /** The other order: the finishing activity is still there, and starts the next one in its own task. */

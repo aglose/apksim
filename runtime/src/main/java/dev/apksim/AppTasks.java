@@ -14,7 +14,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.IRemoteCallback;
 import android.os.Looper;
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -269,6 +268,7 @@ final class AppTasks {
     started = false;
     base = null;
     baseClass = null;
+    excluded = 0;
     BY_RECORD.clear();
     REQUESTED.clear();
     REMOVED.clear();
@@ -284,8 +284,13 @@ final class AppTasks {
     }
   }
 
-  /** The root activity whose task setExcludeFromRecents(true) was called for: the flag shows in taskInfo's baseIntent. */
-  private static volatile WeakReference<Activity> excluded;
+  /** The task that setExcludeFromRecents(true) was called for, or 0: the flag shows in taskInfo's baseIntent. */
+  private static volatile int excluded;
+
+  /** What task ID, with ROOT at its bottom, was started with (Task.getBaseIntent), or about that: {@link #base} is not kept for each desktop task. */
+  private static synchronized Intent startedWith(int id, Activity root) {
+    return base != null && id == current && !DesktopIpc.active ? base : root.getIntent();
+  }
 
   /** The task's activities that are not finishing, bottom first. Any thread. */
   static List<Activity> activities() {
@@ -443,12 +448,11 @@ final class AppTasks {
     t.numActivities = all.size();
     t.baseActivity = root.getComponentName();
     t.topActivity = top.getComponentName();
-    Intent started = root.getIntent();
+    Intent started = startedWith(id, root);
     t.baseIntent = started == null ? new Intent() : started.cloneFilter();  // without its extras, as the system's
     if (started != null) t.baseIntent.setFlags(started.getFlags());
     if (t.baseIntent.getComponent() == null) t.baseIntent.setComponent(root.getComponentName());
-    WeakReference<Activity> ex = excluded;
-    if (ex != null && ex.get() == root) t.baseIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+    if (excluded == id) t.baseIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
     ActivityManager.TaskDescription d = ReflectionHelpers.getField(top, "mTaskDescription");
     t.taskDescription = d == null ? new ActivityManager.TaskDescription() : new ActivityManager.TaskDescription(d);
     t.isVisible = t.isVisibleRequested = !Host.isStopped(top);
@@ -544,8 +548,7 @@ final class AppTasks {
         }
         return;
       }
-      List<Activity> all = activities();
-      excluded = exclude && !all.isEmpty() ? new WeakReference<>(all.get(0)) : null;
+      excluded = exclude ? id : 0;
     }
 
     // Not simulated: the request is dropped, its callback never called.

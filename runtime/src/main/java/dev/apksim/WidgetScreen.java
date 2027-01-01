@@ -198,7 +198,7 @@ final class WidgetScreen {
     for (Placed p : List.copyOf(PLACED.values())) {
       AppWidgetProviderInfo now = manager.getAppWidgetInfo(p.id);
       if (now != null) p.info = now;
-      else if (PLACED.containsKey(p.id)) remove(p);
+      else if (PLACED.containsKey(p.id)) deleted(p);
     }
   }
 
@@ -487,7 +487,7 @@ final class WidgetScreen {
         @Override
         public void onAppWidgetRemoved(int id) {
           Placed p = PLACED.get(id);
-          if (p != null) remove(p);  // the app did it: a provider may delete its own
+          if (p != null) deleted(p);
         }
       };
     }
@@ -564,6 +564,13 @@ final class WidgetScreen {
     toConfigure = p;
     show(app, start);
     return "ok";
+  }
+
+  /** By the app: a provider may delete its own. That does not unlock the phone: settings behind the lock screen stay until the user leaves them. */
+  private static void deleted(Placed p) {
+    Launcher launcher = WidgetSystem.launcher();
+    if (configuring == p && launcher != null && launcher.locked()) configuring = null;
+    remove(p);
   }
 
   private static void remove(Placed p) {

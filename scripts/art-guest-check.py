@@ -394,6 +394,9 @@ def suite(args, check):
                             "aTopThatHidItselfStillUncoversTheOneBelow aStoppedActivitysDialogIsHiddenWithIt "
                             "secondaryWindowFollowsActivityOnItsOwnLooper aFloatingActivityLeavesTheOneBelowVisible "
                             "aRotationKeepsTheStackOrder aStoppedActivityFollowsARotation",
+        "StartActivityTest": "aHandOffStaysInTheTask aFinishingActivityStartsTheNextInItsTask aHandOffFromTheApplicationStaysInTheTask "
+                             "aHandOffKeepsTheTasksIntent aNewTaskStartFromTheLastFinishingActivityIsANewTask "
+                             "aStartAfterTheTaskWasRemovedIsANewTask aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce",
     }, flags=("-e", "startActivities", "true"))
     check("UI Automator app journeys", {
         "upgrade.AppUiAutomatorUpgradeTest": (

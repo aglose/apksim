@@ -70,11 +70,22 @@ final class AccessPrompts {
   }
 
   /** The front activity goes to a system screen. A permission it asks for in the same breath is answered after that. */
-  void leave(java.util.function.Consumer<Screen> open) { leave(open, () -> {}); }
-  /** gone: when that activity ended or was made again first. */
+  void leave(Framework.Start start, java.util.function.Consumer<Screen> open) {
+    Object key = fw.stack.element().resultKey;
+    leave(open, () -> {
+      Screen top = fw.stack.peek();
+      if (top != null && top.resultKey == key && !top.finishing) leave(start, open); // made again before the system's screen was up
+      else if (start.from() != null && start.request() >= 0) fw.postAnswer(start.from(), new Framework.Result(start.request(), 0, null));
+    });
+  }
+  /** Behind the lock screen it waits for the unlocking. gone: when that activity ended, was made again or is under another by then. */
   void leave(java.util.function.Consumer<Screen> open, Runnable gone) {
     Screen screen = away = fw.stack.element();
-    fw.loopers.postMain(() -> { if (away == screen) open.accept(screen); else gone.run(); });
+    fw.loopers.postMain(() -> fw.behind.unlocked(() -> {
+      if (away == screen && screen == fw.stack.peek() && !screen.finishing) { open.accept(screen); return; }
+      returned(screen);
+      gone.run();
+    }));
   }
 
   /** The system screen over an activity closed, or went with the activity. What was asked for meanwhile goes on. */
@@ -175,7 +186,6 @@ final class AccessPrompts {
 
   /** A system screen this device does not have. The notice is the whole screen: leaving it cancels the request. */
   void absent(Screen screen, String action, int request) {
-    if (screen != fw.stack.peek() || screen.finishing) { returned(screen); return; }
     Runnable close = () -> {
       returned(screen);
       if (request >= 0)
@@ -187,7 +197,6 @@ final class AccessPrompts {
   }
 
   void specialAccess(Screen screen, String permission, int request) {
-    if (screen != fw.stack.peek() || screen.finishing) { returned(screen); return; }
     java.util.function.Consumer<Boolean> answer = allow -> {
       fw.context.specialAccess(permission, allow);
       if (vm.processes != null) vm.processes.permissionsChanged();

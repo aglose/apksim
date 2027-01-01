@@ -677,7 +677,7 @@ final class ArtWearTiles {
         if (piObj instanceof Obj pi) {
           startedFrom = serviceName;
           PendingIntents.of(vm).send(pi, 0, null, null, null, false);
-          fw.tick();
+          fw.behind.open();
           return;
         }
       }
@@ -687,7 +687,7 @@ final class ArtWearTiles {
         String pkg = node.launchPkg != null && !node.launchPkg.isEmpty() ? node.launchPkg : fw.manifest.packageName();
         fw.launcher.leave();
         fw.behind.away = false;
-        fw.behind.locked = false;
+        fw.behind.unlock();
         Obj intent = vm.allocate(Intents.TYPE);
         vm.call(intent, "<init>", "()V");
         Intents.of(intent).component = new Component(pkg, node.launchActivity);

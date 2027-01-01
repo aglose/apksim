@@ -13,7 +13,8 @@ import java.util.List;
  * open a notice that says this device has none.
  */
 final class Launches {
-  private static final int SINGLE_TOP = 0x20000000, MULTIPLE_TASK = 0x08000000, NEW_DOCUMENT = 0x00080000, NEW_TASK = 0x10000000, CLEAR_TOP = 0x04000000, FORWARD = 0x02000000;
+  static final int NEW_TASK = 0x10000000;
+  private static final int SINGLE_TOP = 0x20000000, MULTIPLE_TASK = 0x08000000, NEW_DOCUMENT = 0x00080000, CLEAR_TOP = 0x04000000, FORWARD = 0x02000000;
   private static final int REORDER = 0x00020000, CLEAR_TASK = 0x00008000, NO_HISTORY = 0x40000000, NO_USER_ACTION = 0x00040000;
 
   private Launches() {}
@@ -30,8 +31,7 @@ final class Launches {
     if (picks) intent = Intents.copy(inner);
     Intents i = Intents.of(intent);
     if (picks || AccessPrompts.permission(vm, i) != null || system(i)) { // to the picker also where the app could be chosen itself
-      vm.framework.pending.add(new Framework.Start(intent, null, request, from));
-      vm.wakeMain();
+      queue(vm, intent, null, request, from);
       return;
     }
     var found = Packages.resolve(vm, intent, Kind.ACTIVITY, i.component == null ? 0x10000 : 0);
@@ -51,8 +51,7 @@ final class Launches {
     if (found.isEmpty() && Camera.capture(vm, i) && Pickers.denied(vm, i))
       throw new Vm.Thrown(new SecurityException("Permission Denial: starting " + i + " with revoked permission " + Pickers.CAMERA));
     if (found.isEmpty() && (page(i) || SystemApps.activity(vm, i) != null)) { // every phone has a browser: the app goes on, and the prompt says that there is none here
-      vm.framework.pending.add(new Framework.Start(intent, null, request, from));
-      vm.wakeMain();
+      queue(vm, intent, null, request, from);
       return;
     }
     if (found.isEmpty()) throw Platform.error(vm, "Landroid/content/ActivityNotFoundException;", i.component != null
@@ -66,7 +65,11 @@ final class Launches {
       vm.processes.startActivityInHub(intent, from, request);
       return;
     }
-    vm.framework.pending.add(new Framework.Start(intent, found.get(0).info(), request, from));
+    queue(vm, intent, found.get(0).info(), request, from);
+  }
+
+  private static void queue(Vm vm, Obj intent, Info info, int request, Screen from) {
+    vm.framework.pending.add(new Framework.Start(intent, info, request, from, 0, AppTask.asked(vm.framework, from, Intents.of(intent).flags)));
     vm.wakeMain();
   }
 
@@ -175,19 +178,26 @@ final class Launches {
 
   /** On the main thread, outside any guest call. */
   static void run(Framework fw, Framework.Start start) {
+    // Its task comes to the front, but the app itself does not unlock the phone (Behind.open).
+    boolean locked = fw.behind.locked;
+    if (!locked) fw.behind.back();
+    run(fw, start, locked);
+    if (locked) fw.behind.cover();
+  }
+
+  private static void run(Framework fw, Framework.Start start, boolean locked) {
     Vm vm = fw.vm;
-    fw.behind.back(); // its task comes to the front
     Intents i = Intents.of(start.intent());
     String access = AccessPrompts.permission(vm, i);
     boolean picks = start.info() == null && access == null && SystemApps.activity(vm, i) != null;
     if (start.info() == null && access == null && !picks && handedOver(vm, i)) return; // the app goes on, as beside a browser's window, and so does the launcher
-    if (fw.behind.away) { // it has no activity yet, and the launcher was all there is
+    if (fw.behind.away && !locked) { // it has no activity yet, and the launcher was all there is
       fw.launcher.leave();
-      fw.behind.away = fw.behind.locked = false;
+      fw.behind.away = false;
     }
-    if (access != null) { fw.prompts.leave(screen -> fw.prompts.specialAccess(screen, access, start.request())); return; }
+    if (access != null) { fw.prompts.leave(start, screen -> fw.prompts.specialAccess(screen, access, start.request())); return; }
     if (picks) { Pickers.of(vm).ask(start); return; }
-    if (start.info() == null) { fw.prompts.leave(screen -> fw.prompts.absent(screen, i.action, start.request())); return; }
+    if (start.info() == null) { fw.prompts.leave(start, screen -> fw.prompts.absent(screen, i.action, start.request())); return; }
     Info info = start.info();
     Info declared = info.target() == null ? info : fw.manifest.component(Kind.ACTIVITY, info.target());
     String name = declared == null ? info.target() : declared.name();
