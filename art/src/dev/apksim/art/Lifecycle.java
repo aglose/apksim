@@ -59,15 +59,26 @@ final class Lifecycle {
     notify("Pre" + suffix, state, leaving);
     if (leaving) fragments(event, event.equals("Destroy") ? 0 : event.equals("Stop") ? 2 : 3);
     else if (event.equals("Start") && manager != null) vm.call(manager, "executePendingTransactions", "()Z");
-    if (event.equals("Create") || event.equals("SaveInstanceState"))
-      vm.call(activity, "on" + event, "(Landroid/os/Bundle;)V", state);
-    else vm.call(activity, "on" + event, "()V");
+    call(event, state);
     notify(suffix, state, leaving);
     if (event.equals("Create")) fragments("Created", 2);
     if (event.equals("Start") || event.equals("Resume")) fragments(event, event.equals("Start") ? 3 : 4);
     notify("Post" + suffix, state, leaving);
     if (vm.instrumentation != null && !event.equals("SaveInstanceState")) vm.instrumentation.activity(vm, activity, suffix);
   }
+
+  /** The activity's own callback. */
+  void call(String event, Obj state) {
+    boolean bundle = event.endsWith("Create") || event.endsWith("InstanceState");
+    Object[] args = bundle ? new Object[] {activity, state} : new Object[] {activity};
+    if (vm.instrumentation != null
+        && vm.instrumentation.calls(vm, "callActivityOn" + event, bundle ? "(Landroid/app/Activity;Landroid/os/Bundle;)V" : "(Landroid/app/Activity;)V", args)) return;
+    if (bundle) vm.call(activity, "on" + event, "(Landroid/os/Bundle;)V", state);
+    else vm.call(activity, callback(event), "()V");
+  }
+
+  /** The activity's method for Instrumentation.callActivityOn[event]. */
+  static String callback(String event) { return event.equals("UserLeaving") ? "onUserLeaveHint" : "on" + event; }
 
   private void fragments(String event, int now) {
     state = now;

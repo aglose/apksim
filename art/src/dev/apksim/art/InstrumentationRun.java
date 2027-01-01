@@ -326,7 +326,7 @@ final class InstrumentationRun {
     }
   }
 
-  private static String trace(Vm vm, Throwable failure) {
+  static String trace(Vm vm, Throwable failure) {
     StringWriter text = new StringWriter();
     PrintWriter out = new PrintWriter(text);
     if (failure instanceof Vm.Thrown e) {
@@ -533,14 +533,16 @@ final class InstrumentationRun {
 
   /** Ends a guest between two tests. How many listeners of its run broke. */
   private static int retire(Vm guest, TestListeners listeners) {
+    int broken = 0;
     try (Database databases = guest.framework.database; GuestThreads threads = guest.threads) {
       if (listeners != null) finishCallbacks(guest, listeners, listeners::runFinished);
+      broken = guest.instrumentation.finished(guest);
     } catch (RuntimeException | AssertionError e) {
       System.err.println("[apksim] after the last test of an app: " + trace(guest, e));
     }
     guest.net.flush();
     if (guest.nativeWebView) dev.apksim.webview.Mac.reset();
-    return listeners == null ? 0 : listeners.failures;
+    return broken + (listeners == null ? 0 : listeners.failures);
   }
 
   private static Outcome runOnce(Path apk, Path testApk, Apk archive, Apk tests, ArtManifest manifest, String runner,
@@ -558,7 +560,12 @@ final class InstrumentationRun {
       environment.initialize(scanner, profile);
       scanner.framework.manifest = manifest;
       scanner.instrumentation = new InstrumentationApi(scanner, testApk, locale, tests.manifest(), args, options.testOutputs);
-      scanner.instrumentation.publish(scanner);
+      // A @Parameters method may ask the runner for its tests. One that cannot be made fails each test below.
+      try { scanner.instrumentation.make(scanner, runner); }
+      catch (RuntimeException | AssertionError e) {
+        System.err.println("[apksim] making " + runner + " failed: " + trace(scanner, e));
+        scanner.instrumentation.publish(scanner);
+      }
       suites = discover(scanner, tests, args);
     }
     if (deps != null) deps.finish("*", null);
@@ -681,6 +688,7 @@ final class InstrumentationRun {
             vm.instrumentation.grants = app.context.permissions.keep();
             for (String b : environment.broadcasts()) Broadcasts.sendShell(vm, b);
             InstrumentationApi.idle(vm);
+            vm.instrumentation.started(vm);
             TestListeners[] made = new TestListeners[1];
             InstrumentationApi.test(guest, () -> made[0] = TestListeners.create(guest));
             listeners = made[0];
@@ -782,6 +790,7 @@ final class InstrumentationRun {
                 }
               });
             }
+            if (last && ready) brokenListeners += guest.instrumentation.finished(guest);
           } catch (RuntimeException | AssertionError e) {
             if (last && guest.processes != null) checkTeardown(e);
             code = -2;

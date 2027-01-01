@@ -348,7 +348,7 @@ public class SimRunner extends RobolectricTestRunner {
       }
     }
 
-    private static boolean isLoaded(ClassLoader loader, String name) {
+    static boolean isLoaded(ClassLoader loader, String name) {
       try {
         return FIND_LOADED.invoke(loader, name) != null;
       } catch (ReflectiveOperationException e) {
@@ -496,6 +496,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (Bundles.ON) AdbLog.install();
       TestRunnerSetup.registerArguments();  // (Robolectric registers its instrumentation with none)
       useTestApkContext();
+      SuiteRunner.refreshDevice(RuntimeEnvironment.getApplication());
       SimTestStorage.install();
       TestRunnerSetup.beforeFirstTest();
       TestRunnerSetup.LISTENERS.environmentReady();  // this test's start, now that its environment is set up
@@ -565,7 +566,7 @@ public class SimRunner extends RobolectricTestRunner {
      * FileNotFoundException. A context over the test APK (as LiveInstrumentation gives an adb-started one), which test
      * code's Instrumentation.getContext() returns (MethodTranslator; RoboMonitoringInstrumentation's returns the app).
      */
-    private static void useTestApkContext() {
+    static void useTestApkContext() {
       String apk = System.getProperty("apksim.testApk");
       if (apk == null) return;
       try {
@@ -577,6 +578,13 @@ public class SimRunner extends RobolectricTestRunner {
       } catch (Exception e) {
         System.err.println("[apksim] test APK context: " + e);
       }
+    }
+
+    /** Robolectric finishes the test's instrumentation here: its own, not the suite's runner, which the next test has too. */
+    @Override
+    public void tearDownApplication() {
+      SuiteRunner.release();
+      super.tearDownApplication();
     }
 
     /** As AndroidTestEnvironment.resetState, but with a tracker this process can answer. */

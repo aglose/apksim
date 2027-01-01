@@ -341,7 +341,8 @@ final class Vm {
     if (HostApi.boot(target) && Core.assignable(actual, target)) return true;
     if (GuestLoaders.handles(actual)) return GuestLoaders.assignable(actual, target);
     if (HostApi.boot(actual)) return false;
-    if (instrumentation != null && InstrumentationApi.isRunner(actual)) return assignable("Landroid/app/Instrumentation;", target);
+    if (instrumentation != null && InstrumentationApi.isRunner(actual))
+      return InstrumentationApi.aboveRunner(target) || assignable("Landroid/app/Instrumentation;", target);
     for (String iface : Hierarchy.interfaces(actual)) if (assignable(iface, target)) return true;
     String parent = Hierarchy.parent(actual);
     return parent != null && assignable(parent, target);

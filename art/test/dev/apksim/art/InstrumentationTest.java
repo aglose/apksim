@@ -121,6 +121,10 @@ public final class InstrumentationTest {
     // A real ActivityScenario needs a physical instrumentation thread, the main looper and lifecycle callbacks.
     String executed = run(0, app, tests, Map.of("class", pkg + "RunnerApplicationTest," + pkg +
         "ParameterizedSkipTest," + pkg + "ParameterizedTest#eachParameterSetRunsInTheTestEnvironment[phone]"));
+    // The tests, a @Parameters method among them, get the runner the manifest names, and it hears what it overrides.
+    results(run(0, app, tests, Map.of("class", pkg + "RunnerInstanceTest," + pkg + "RunnerParametersTest")), 0, 5);
+    results(run(1, app, tests, Map.of("class", pkg + "RunnerApplicationTest", "failRunner", "onStart")), -2, 1);
+    run(1, app, tests, Map.of("class", pkg + "RunnerApplicationTest", "failRunner", "finish"), InstrumentationRun.Options.NONE, 0);
     // Run through Espresso's managed queue and UiAutomator's accessible virtual nodes,
     // with the actual app and AndroidX runner shipped in the two APKs.
     String ui = run(0, app, tests, Map.of("class", pkg + "HomeScreenTest#searchNarrowsTheList," + pkg +

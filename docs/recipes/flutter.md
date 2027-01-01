@@ -1,7 +1,7 @@
 # CI recipe: Flutter apps
 
 Use this recipe to onboard a Flutter Android app onto apksim in CI for fast headless smoke checks,
-scripted UI journeys, Maestro E2E flows, golden screenshot tests, and Patrol / native plugin `androidTest` suites.
+scripted UI journeys, Maestro E2E flows, golden screenshot tests, and native plugin `androidTest` suites.
 
 Pair this guide with your CI platform recipe:
 [GitHub Actions](github-actions.md) · [GitLab CI](gitlab-ci.md) · [CircleCI](circleci.md) ·
@@ -39,7 +39,7 @@ Pair this guide with your CI platform recipe:
    - Always start with a fast first-frame smoke test (`--headless --exit-after-first-frame --shot ... --timeout 120 --anr-timeout 10`).
    - Add `journey.py` (built into apksim, zero extra dependencies, JUnit XML) or `apksim maestro` for E2E UI flows.
    - Add `snapshot.py` for visual regression goldens (recorded and checked in the same Linux image).
-   - If the project uses Patrol or native Android plugin `androidTest` APKs, run them with `instrument.py`.
+   - If the project has native Android plugin `androidTest` APKs, run them with `instrument.py`. Patrol tests do not run (Option D).
 
 ## 1. Build the right Flutter APK for your runner
 
@@ -215,9 +215,9 @@ docker run --rm --init --network none -v "$PWD:/work" \
 
 Always record (`--update`) and verify goldens in the **same Linux image and architecture**.
 
-### Option D — Patrol or native Android plugin tests (`instrument.py`)
+### Option D — native Android plugin tests (`instrument.py`)
 
-If your Flutter app builds an AndroidX `androidTest` APK (for example with Patrol or custom Kotlin/Java
+If your Flutter app builds an AndroidX `androidTest` APK (for example custom Kotlin/Java
 MethodChannel plugin tests), run it with `instrument.py` exactly like a native Android suite (see
 [compose.md](compose.md#3-run-instrumented-tests-instrumentpy)):
 
@@ -226,6 +226,11 @@ docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=/work/timings \
   --entrypoint instrument.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
   app-x86_64.apk app-androidTest.apk --workers auto --xml results/junit.xml --bundles results/bundles
 ```
+
+**Patrol tests do not run on apksim.** Patrol's `@Parameters` method starts the app and waits until the Dart side answers
+with its list of tests. That method runs before apksim has started the app, and on the default engine the tests run on
+the app's main thread, so waiting there stops the app. Drive such flows with `journey.py` or Maestro (Options A and B), or
+keep the Patrol job on an emulator.
 
 ## 5. Flutter caveats to check before migrating
 

@@ -30,7 +30,7 @@ Replace `main` with a release tag (for example `v0.112.0`) to pin the instructio
 | Framework | Recipe | Primary test workflows | Build requirements for CI |
 |---|---|---|---|
 | **Jetpack Compose, Android Views & KMP** | [compose.md](compose.md) | `instrument.py` (`androidTest` / `androidDeviceTest`), `snapshot.py`, `apksim maestro`, `journey.py` | Standard debug + `androidTest` APKs (`assembleDebug`, `assembleDebugAndroidTest`). Self-instrumenting KMP/library APKs are passed twice. |
-| **Flutter** | [flutter.md](flutter.md) | Smoke launch (`--exit-after-first-frame`), `journey.py`, `apksim maestro`, `snapshot.py`, Patrol/`androidTest` (`instrument.py`) | Release AOT APK matching runner CPU: `flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64`. macOS runners also need `apksim gles install --accept-licence`. |
+| **Flutter** | [flutter.md](flutter.md) | Smoke launch (`--exit-after-first-frame`), `journey.py`, `apksim maestro`, `snapshot.py`, `androidTest` (`instrument.py`) | Release AOT APK matching runner CPU: `flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64`. macOS runners also need `apksim gles install --accept-licence`. |
 | **React Native & Expo** | [react-native.md](react-native.md) | `apksim maestro`, `journey.py`, smoke launch, `snapshot.py`, native-module `instrument.py` | Hermes APK with the JS bundle embedded (release build or debug with `bundleInDebug=true`, no Metro server) matching runner CPU ABI. |
 
 ### By CI platform

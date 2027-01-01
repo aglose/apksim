@@ -15,6 +15,10 @@ class RecordingListener : RunListener() {
   // one that instrument.py --workers hands the suite a part at a time (scripts/workers-check.py).
   private val runFile = "listener-runs/${java.util.UUID.randomUUID()}.txt"
 
+  init {
+    made++
+  }
+
   override fun testRunStarted(description: Description) = writeRun("started")
 
   override fun testRunFinished(result: org.junit.runner.Result) = writeRun("finished")
@@ -39,6 +43,8 @@ class RecordingListener : RunListener() {
   }
 
   companion object {
+    /** How many this process made (RunnerInstanceTest). */
+    @Volatile var made = 0
     val started: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
     val applicationAtStart: MutableMap<String, Int> = java.util.concurrent.ConcurrentHashMap()
   }

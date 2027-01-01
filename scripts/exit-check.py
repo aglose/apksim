@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = "dev.apksim.composeapp."
 PASSES = ["-e", "class", PKG + "FailureBundleTest#a_passes"]
 FAILS = ["-e", "class", PKG + "FailureBundleTest#b_composeAssertionFails", "-e", "failOnPurpose", "true"]
+RUNNER = "[apksim] %s" + PKG + "HarnessRunner%s failed: java.lang.IllegalStateException: on purpose, in the runner's %s\n"
 MARK = "[apksim] leaving with "
 QUICK, SLOW = MARK + "_exit", MARK + "the JVM's exit (apksim.quickExit=false)"
 HEAP = "-Xlog:gc+heap+exit"
@@ -65,6 +66,19 @@ def main():
             ("a class whose fixtures fail in the first test's environment, then another", [],
              ["-e", "failFixtures", "true", "-e", "class", PKG + "ClassFixtureArgumentsTest," + PKG + "RunnerListenersTest"], b"", {},
              1, QUICK, ("Failures: 1\n", "java.lang.IllegalStateException: on purpose\n")),
+            # What the suite's own runner throws crashes the instrumentation on a device: the tests run, and the run fails.
+            ("a runner whose constructor throws", ["--jvm", "-Dharness.failRunner=constructor"], PASSES, b"", {}, 1, QUICK,
+             RUNNER % ("making ", "", "constructor")),
+            *((f"a runner whose {m} throws", [], PASSES + ["-e", "failRunner", m], b"", {}, 1, QUICK, RUNNER % ("", "." + m, m))
+              for m in ("onCreate", "onStart", "finish")),
+            # It is called after the results, with the app started once more: not the runner's fault when the app cannot.
+            ("a runner with a finish of its own, and an app that starts once in a process", ["--jvm", "-Dharness.startsOnce=true"],
+             PASSES, b"", {}, 0, QUICK, ("OK (1 test)", "HarnessRunner.finish was not called: the app did not start once more: "
+                                         "java.lang.IllegalStateException: the app has started before")),
+            ("a runner's finish left out", ["--jvm", "-Dapksim.runnerFinish=false"], PASSES + ["-e", "failRunner", "finish"], b"", {},
+             0, QUICK, None),
+            ("a runner whose onCreate selects tests", [], PASSES + ["-e", "lateFilter", "a.Filter"], b"", {}, 0, QUICK,
+             "HarnessRunner.onCreate set the argument filter, after the tests were selected: it selects nothing"),
             ("a worker after two units", ["--test-worker"], [], units, {}, 0, QUICK, "APKSIM_UNIT: exitcheck 2 "),
             ("a worker given no unit", ["--test-worker"], [], b"", {}, 0, QUICK, None),
             ("a pooled process given no test", ["--pooled"], [], b"", {}, 0, QUICK, None),

@@ -1,14 +1,10 @@
 package dev.apksim;
 
-import android.app.ActivityThread;
 import android.app.IInstrumentationWatcher;
 import android.app.Instrumentation;
 import android.content.ComponentName;
-import android.content.Context;
 import android.os.Bundle;
 import androidx.test.platform.app.InstrumentationRegistry;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -19,22 +15,21 @@ import org.junit.runner.Description;
 import org.junit.runner.Result;
 import org.junit.runner.notification.Failure;
 import org.junit.runner.notification.RunListener;
-import org.robolectric.RuntimeEnvironment;
 
 /**
- * What a suite's instrumentation runner sets up before its tests, in a test run. apksim does not run the runner (the
- * test body runs under SimRunner), but a runner's onCreate often prepares the run: allure-kotlin's sets the Allure
- * lifecycle and adds its JUnit listener to the "listener" argument, then calls AndroidJUnitRunner.onCreate, which
- * starts the tests on a thread of its own. So, once per process at the first test's setup (which comes ahead of its
- * class's fixtures, if it has any: {@link #wantedByFixtures}), the runner is created and its onCreate runs with the
- * run's arguments up to that super call (MethodTranslator sends it to {@link #superOnCreate}, which keeps the
- * arguments it was given instead). The listeners those arguments name, and any `-e listener`, then hear the run
- * through {@link #LISTENERS}, as AndroidJUnitRunner registers them, and the arguments the runner passed on are the
- * run's from then on ({@link #registerArguments}), as AndroidJUnitRunner registers them. A suite whose every test is
- * ignored reaches no test setup, so its runner and listeners are not set up.
+ * What a suite's instrumentation runner sets up before its tests, in a test run. The tests run under SimRunner, not in
+ * the runner's onStart, but a runner's onCreate often prepares the run: allure-kotlin's sets the Allure lifecycle and
+ * adds its JUnit listener to the "listener" argument, then calls AndroidJUnitRunner.onCreate, which starts the tests on a
+ * thread of its own. So, once per process at the first test's setup (which comes ahead of its class's fixtures, if it
+ * has any: {@link #wantedByFixtures}), onCreate of the run's runner ({@link SuiteRunner}) runs with the run's arguments,
+ * and AndroidJUnitRunner's only keeps the arguments it was given ({@link #superOnCreate}), and then its onStart up to
+ * AndroidJUnitRunner's ({@link SuiteRunner#superOnStart}), in which a device runs the tests. The listeners those arguments
+ * name, and any `-e listener`, then hear the run through {@link #LISTENERS}, and the arguments the runner passed on are
+ * the run's from then on ({@link #registerArguments}), both as AndroidJUnitRunner registers them. A suite whose every test
+ * is ignored reaches no test setup, so its runner and listeners are not set up.
  */
 public final class TestRunnerSetup {
-  private static final String ANDROID_JUNIT_RUNNER = "androidx.test.runner.AndroidJUnitRunner";
+  static final String ANDROID_JUNIT_RUNNER = "androidx.test.runner.AndroidJUnitRunner";
 
   /** Registered with JUnitCore by Instrument before the run; the runner's listeners join it at the first test. */
   static final Deferred LISTENERS = new Deferred();
@@ -54,25 +49,21 @@ public final class TestRunnerSetup {
   }
 
   private static final ThreadLocal<Bundle[]> CAPTURE = new ThreadLocal<>();
-  private static boolean done;
+  /** The runner's onCreate has run; the first test is set up. */
+  private static boolean created, done;
   private static volatile Bundle effective;
 
   private TestRunnerSetup() {}
 
   /**
-   * AndroidJUnitRunner.onCreate as a subclass calls it (super.onCreate(arguments)). While apksim runs the runner's
-   * onCreate, it records the arguments and returns; otherwise (an instrumentation started over adb) the real one runs.
+   * At the start of AndroidJUnitRunner.onCreate (MethodTranslator), and of MonitoringInstrumentation's for a runner that
+   * extends that one. While apksim runs the runner's own onCreate, whose super call it is, it records the arguments and the
+   * method returns; otherwise (false: an instrumentation started over adb) it goes on.
    */
-  public static void superOnCreate(Object self, Bundle arguments, Class<?> caller) throws Throwable {
+  public static boolean superOnCreate(Bundle arguments) {
     Bundle[] capture = CAPTURE.get();
-    if (capture != null) {
-      capture[0] = arguments;
-      return;
-    }
-    Class<?> runner = Class.forName(ANDROID_JUNIT_RUNNER, false, caller.getClassLoader());
-    MethodHandles.privateLookupIn(caller, MethodHandles.lookup())
-        .findSpecial(runner, "onCreate", MethodType.methodType(void.class, Bundle.class), caller)
-        .invoke(self, arguments);
+    if (capture != null) capture[0] = arguments;
+    return capture != null;
   }
 
   /**
@@ -101,54 +92,61 @@ public final class TestRunnerSetup {
    */
   static boolean wantedByFixtures(Class<?> c) {
     if (done || !TestActivities.testRun() || RunnerApplication.probing || !SimRunnerBuilder.hasClassFixtures(c)) return false;
+    String runner = System.getProperty("apksim.runner");
+    if (runner == null || runner.equals(ANDROID_JUNIT_RUNNER)) return false;
     try {
-      return runnerWithOnCreate() != null;
+      Class<?> own = Class.forName(runner, false, ClassLoader.getSystemClassLoader());
+      return !own.getMethod("onCreate", Bundle.class).getDeclaringClass().getName().startsWith("androidx.test.runner.")
+          || !own.getMethod("onStart").getDeclaringClass().getName().startsWith("androidx.test.runner.");
     } catch (ReflectiveOperationException | LinkageError e) {
       return true;  // beforeFirstTest reports it
     }
   }
 
-  /** The suite's runner if it has an onCreate of its own, else null: AndroidJUnitRunner's would start a run of its own. */
-  private static Class<?> runnerWithOnCreate() throws ReflectiveOperationException {
-    String runner = System.getProperty("apksim.runner");
-    if (runner == null || runner.equals(ANDROID_JUNIT_RUNNER)) return null;
-    Class<?> c = Class.forName(runner, false, ClassLoader.getSystemClassLoader());
-    Class<?> base = Class.forName(ANDROID_JUNIT_RUNNER, false, ClassLoader.getSystemClassLoader());
-    return base.isAssignableFrom(c) && c.getMethod("onCreate", Bundle.class).getDeclaringClass() != base ? c : null;
+  /**
+   * As the first test's app starts in a process, after its providers and before its onCreate ({@link
+   * SuiteRunner#startApplication}): the runner's onCreate.
+   */
+  static synchronized void createRunner() {
+    if (created) return;
+    created = true;
+    if (!SuiteRunner.overrides("onCreate", Bundle.class)) return;
+    SimTestStorage.ensureInstalled();
+    Bundle arguments = new Bundle(InstrumentationRegistry.getArguments());
+    Bundle given = new Bundle(arguments);
+    Bundle[] capture = new Bundle[1];
+    CAPTURE.set(capture);
+    try {
+      SuiteRunner.instance().onCreate(arguments);
+    } catch (Throwable e) {
+      LISTENERS.fail(SuiteRunner.named() + ".onCreate", e);  // on a device the instrumentation crashes
+    } finally {
+      CAPTURE.remove();
+    }
+    if (capture[0] == null) return;
+    effective = new Bundle(capture[0]);
+    registerArguments();
+    for (String key : Instrument.SELECTORS) {
+      if (java.util.Objects.equals(effective.getString(key), given.getString(key))) continue;
+      System.err.println("[apksim] " + SuiteRunner.named() + ".onCreate set the argument " + key
+          + ", after the tests were selected: it selects nothing (give it with -e)");
+    }
+  }
+
+  /** Whether a test has been set up in this process, and the runner with it. */
+  static boolean ready() {
+    return done;
   }
 
   /**
-   * At the first test's setup in a process, in the test environment: the runner's onCreate, then its listeners. Not in
+   * At the first test's setup in a process, in the test environment: the runner's onStart, then its listeners. Not in
    * RunnerApplication's probe, which runs before the suite (and before Instrument names the runner).
    */
   static synchronized void beforeFirstTest() {
     if (done || !TestActivities.testRun() || RunnerApplication.probing) return;
     done = true;
-    Bundle arguments = new Bundle(InstrumentationRegistry.getArguments());
-    String runner = System.getProperty("apksim.runner");
-    try {
-      Class<?> c = runnerWithOnCreate();
-      if (c != null) {
-        Instrumentation instance = (Instrumentation) c.getDeclaredConstructor().newInstance();
-        init(instance, runner);
-        Bundle[] capture = new Bundle[1];
-        CAPTURE.set(capture);
-        try {
-          c.getMethod("onCreate", Bundle.class).invoke(instance, arguments);
-        } finally {
-          CAPTURE.remove();
-        }
-        if (capture[0] != null) {
-          arguments = capture[0];
-          effective = new Bundle(arguments);
-          registerArguments();
-        }
-      }
-    } catch (InvocationTargetException e) {
-      LISTENERS.fail(runner + ".onCreate", e.getCause());  // on a device the instrumentation crashes
-    } catch (ReflectiveOperationException | LinkageError e) {
-      LISTENERS.fail(runner, e);
-    }
+    Bundle arguments = InstrumentationRegistry.getArguments();
+    SuiteRunner.start();
     List<RunListener> listeners = new ArrayList<>();
     CharSequence names = arguments.getCharSequence("listener");
     if (names != null) {
@@ -166,21 +164,6 @@ public final class TestRunnerSetup {
     }
     if (!listeners.isEmpty()) System.err.println("[apksim] listeners: " + names);
     LISTENERS.install(listeners);
-  }
-
-  /**
-   * As ActivityThread does before a runner's onCreate: its own context (the test APK's) and the target's, so a runner
-   * that reads getContext or getTargetContext there sees them.
-   */
-  private static void init(Instrumentation instance, String runner) throws ReflectiveOperationException {
-    Context target = RuntimeEnvironment.getApplication();
-    Context own = TestActivities.testApkContext != null ? TestActivities.testApkContext : target;
-    String pkg = System.getProperty("apksim.testPackage", target.getPackageName());
-    Method init = Instrumentation.class.getDeclaredMethod("init", ActivityThread.class, Context.class, Context.class,
-        ComponentName.class, Class.forName("android.app.IInstrumentationWatcher"),
-        Class.forName("android.app.IUiAutomationConnection"));
-    init.setAccessible(true);
-    init.invoke(instance, RuntimeEnvironment.getActivityThread(), own, target, new ComponentName(pkg, runner), watcher(), null);
   }
 
   /** Forwards the run to listeners that join late, replaying the run's start and the current test's start to them. */

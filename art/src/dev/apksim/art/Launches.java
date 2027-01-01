@@ -277,7 +277,7 @@ final class Launches {
       return;
     }
     if (!screen.started) {
-      fw.vm.call(screen.activity, "onRestart", "()V");
+      screen.lifecycle.call("Restart", null);
       screen.lifecycle.run("Start", null);
       screen.started = true;
     }

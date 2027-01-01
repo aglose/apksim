@@ -27,7 +27,13 @@ final class Factory {
 
   private static String descriptor(String name) { return "L" + name.replace('.', '/') + ";"; }
 
+  /** As a device does it: a test run's own runner makes the activities, and its super.newActivity asks the factory. */
   static Obj make(Vm vm, Kind kind, String name, Obj intent) {
+    return kind == Kind.ACTIVITY && vm.instrumentation != null && vm.instrumentation.own()
+        ? vm.instrumentation.newActivity(vm, name, intent) : byFactory(vm, kind, name, intent);
+  }
+
+  static Obj byFactory(Vm vm, Kind kind, String name, Obj intent) {
     Obj factory = vm.state(Factory.class, v -> new Factory()).factory(vm);
     if (factory == null) return vm.construct(descriptor(name));
     Object loader = vm.loaders.app();

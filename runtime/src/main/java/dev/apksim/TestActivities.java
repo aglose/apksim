@@ -1967,10 +1967,9 @@ public final class TestActivities {
 
     /**
      * Who the device is (DeviceIdentity: serial, features, --build) and what a device has before the app starts
-     * (InstallState), in running instances and test runs alike; then the app's onCreate.
+     * (InstallState), in running instances and test runs alike.
      */
-    @Implementation
-    protected void callApplicationOnCreate(android.app.Application app) {
+    private static void prepare(android.app.Application app) {
       initJniConstants();
       // A running instance takes its data slot first (not a standby's warm-up, which has no APK yet), and with
       // APKSIM_LOGCAT the app's log reaches stderr from onCreate on, not from Host.run (after it).
@@ -2013,6 +2012,15 @@ public final class TestActivities {
           throw crash;
         }
         Timing.detail("install-state");
+      }
+    }
+
+    /** The above, then the app's onCreate: in a test run through the suite's runner, whose super call comes back here. */
+    @Implementation
+    protected void callApplicationOnCreate(android.app.Application app) {
+      if (!SuiteRunner.standsIn(self)) {
+        prepare(app);
+        if (SuiteRunner.startApplication(self, app)) return;
       }
       try {
         java.lang.reflect.Method m = Instrumentation.class.getDeclaredMethod(

@@ -31,6 +31,9 @@ import org.robolectric.util.reflector.Static;
  *       {@code ActivityThread.getProcessName()} match a device from the first line of app code without overwriting
  *       later {@code ShadowApplication.setProcessName} calls in tests.
  * </ul>
+ *
+ * <p>In a test run the suite's runner is registered there too, before the Application's class is asked for
+ * ({@link SuiteRunner#take}).
  */
 @Implements(value = ActivityThread.class, isInAndroidSdk = false)
 public class ShadowSimActivityThread extends ShadowActivityThread {
@@ -63,6 +66,7 @@ public class ShadowSimActivityThread extends ShadowActivityThread {
     if (initialProcessNamed || aInfo == null || "android".equals(aInfo.packageName)) return;
     if (reflector(ActivityThreadReflector.class, realActivityThread).getBoundApplication() == null) return;
     initialProcessNamed = true;
+    if (TestActivities.testRun()) SuiteRunner.take();
     String process = aInfo.processName != null && !aInfo.processName.isEmpty() ? aInfo.processName : aInfo.packageName;
     if (process != null && process.startsWith(":") && aInfo.packageName != null) process = aInfo.packageName + process;
     if (AppProcesses.on && process != null) process = AppProcesses.name(process);

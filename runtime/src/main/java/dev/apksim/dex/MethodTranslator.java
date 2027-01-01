@@ -1790,6 +1790,7 @@ final class MethodTranslator implements Opcodes {
         if (counted == null) mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
       }
     }
+    if ("androidx/test/runner/AndroidJUnitRunner".equals(owner)) enterRunner();
     copyParams();
     int[] s = new int[regs];
     covLines = cov != null ? new HashMap<>() : null;
@@ -2430,6 +2431,23 @@ final class MethodTranslator implements Opcodes {
     @Override public void visitLocalVariable(String name, String desc, String sig, Label start, Label end, int index) { flush(); super.visitLocalVariable(name, desc, sig, start, end, index); }
     @Override public void visitMaxs(int maxStack, int maxLocals) { flush(); super.visitMaxs(maxStack, maxLocals); }
     @Override public void visitEnd() { flush(); super.visitEnd(); }
+  }
+
+  /**
+   * AndroidJUnitRunner.onCreate and onStart as the suite's runner calls them, also through a class between the two: apksim
+   * runs the runner's own up to here (TestRunnerSetup). Ahead of the method's first instruction, so outside its try blocks.
+   */
+  private void enterRunner() {
+    if ("onCreate".equals(methodName) && params.length == 1 && "Landroid/os/Bundle;".equals(params[0])) {
+      Label on = new Label();
+      mv.visitVarInsn(ALOAD, 1);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestRunnerSetup", "superOnCreate", "(Landroid/os/Bundle;)Z", false);
+      mv.visitJumpInsn(IFEQ, on);
+      mv.visitInsn(RETURN);
+      mv.visitLabel(on);
+    } else if ("onStart".equals(methodName) && params.length == 0) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/SuiteRunner", "superOnStart", "()V", false);
+    }
   }
 
   private void copyParams() {
@@ -3655,14 +3673,6 @@ final class MethodTranslator implements Opcodes {
         && "androidx/compose/foundation/text/input/internal/CursorAnimationState".equals(ownerName)) {
       // Compose's caret blinks unless made with animate=false; --snapshot holds it (dev.apksim.Snapshot).
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Snapshot", "cursorBlink", "(Z)Z", false);
-    }
-    if (opcode == INVOKESPECIAL && "androidx/test/runner/AndroidJUnitRunner".equals(ownerName) && "onCreate".equals(m.name())
-        && "(Landroid/os/Bundle;)V".equals(m.descriptor())) {
-      // A runner's super.onCreate(arguments): apksim runs the runner's own onCreate up to here (TestRunnerSetup).
-      mv.visitLdcInsn(org.objectweb.asm.Type.getObjectType(owner));
-      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestRunnerSetup", "superOnCreate",
-          "(Ljava/lang/Object;Landroid/os/Bundle;Ljava/lang/Class;)V", false);
-      return;
     }
     if (opcode == INVOKEVIRTUAL && "android/app/Instrumentation".equals(ownerName) && "getContext".equals(m.name())
         && "()Landroid/content/Context;".equals(m.descriptor())) {

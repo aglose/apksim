@@ -38,7 +38,7 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [javax.annotation-api](https://github.com/javaee/javax.annotation) | Robolectric dependency. Source: https://github.com/javaee/javax.annotation | CDDL-1.1 (the jar's own copy of it is 1.0) or GPL-2.0 with Classpath Exception | [javax-annotation.txt](licenses/javax-annotation.txt) |
 | [JUnit 4](https://junit.org/junit4/) | Test runner. `apksim.jar` has a `FailOnTimeout` of apksim's own under JUnit's name. Source: https://github.com/junit-team/junit4 | EPL-1.0 | [junit4.txt](licenses/junit4.txt) |
 | [Hamcrest 1.3](https://github.com/hamcrest/JavaHamcrest) | Test runner | BSD-3-Clause | [hamcrest.txt](licenses/hamcrest.txt) |
-| [AndroidX Test](https://developer.android.com/jetpack/androidx/releases/test) | `monitor`, `espresso-idling-resource`: instrumentation tests | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [AndroidX Test](https://developer.android.com/jetpack/androidx/releases/test) | `monitor`, `espresso-idling-resource`: instrumentation tests. `apksim.jar` has apksim's own versions of three of `monitor`'s classes under their names | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [SnakeYAML](https://bitbucket.org/snakeyaml/snakeyaml) | Robolectric dependency, with a few classes of the Google Data client | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [sqlite4java](https://bitbucket.org/almworks/sqlite4java) | The jar, and its natives in `shadows-framework` | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [Javolution](http://javolution.org/) | `javolution.util.stripped` in the sqlite4java jar | Permissive, notice kept | [javolution.txt](licenses/javolution.txt) |
