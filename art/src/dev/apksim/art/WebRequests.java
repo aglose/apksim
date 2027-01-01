@@ -95,11 +95,12 @@ final class WebRequests {
               if (first || !answerMissingFile(v, key, url, range, main)) throw e;
               failed = 0;
             } catch (Vm.Thrown t) {
-              Throwable cause = t.getCause();
-              if (cause instanceof FileNotFoundException || cause instanceof SecurityException) {
-                if (first || !answerMissingFile(v, key, url, range, main)) throw (Exception) cause;
-                failed = 0;
-              } else throw t;
+              // Whatever a provider throws is nothing there (AndroidProtocolHandler).
+              if (first || !answerMissingFile(v, key, url, range, main)) {
+                Throwable cause = t.getCause();
+                throw cause instanceof FileNotFoundException || cause instanceof SecurityException ? (Exception) cause : t;
+              }
+              failed = 0;
             }
           }
         }

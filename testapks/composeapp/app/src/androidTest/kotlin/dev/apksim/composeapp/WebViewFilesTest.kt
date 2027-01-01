@@ -128,6 +128,8 @@ class WebViewFilesTest {
       it.loadDataWithBaseURL("$ASSETS/", "<img id=dot src=sub/dot.png><script src=sub/page.js></script><a id=a href=next.html>next</a>", "text/html", "utf-8", null)
     }
     assertEquals("\"ran 3\"", evaluate(web, "window.fromAssets + ' ' + document.getElementById('dot').naturalWidth"))
+    loads(web, "$ASSETS/") { it.reload() }
+    assertTrue("$heard", heard.contains("visited $ASSETS/ again"))
     loads(web, "$ASSETS/next.html") { it.evaluateJavascript("document.getElementById('a').click()", null) }
     assertEquals("\"Next\"", evaluate(web, "document.title"))
   }
@@ -139,6 +141,10 @@ class WebViewFilesTest {
       assertEquals(listOf("started $url", "error $url -1 net::ERR_FILE_NOT_FOUND main", "finished $url", "visited $url"), heard.filter { !it.startsWith("resource") })
       assertEquals("before the page", "resource $url", heard.first())
     }
+    val refused = "content://${context.packageName}.documents/x"  // its provider throws that it knows no such address
+    loads(web, refused)
+    assertEquals("$heard", listOf("resource $refused", "started $refused"), heard.take(2))
+    assertEquals("$heard", 1, heard.count { it.startsWith("error $refused") && it.endsWith("main") })
   }
 
   @Test fun filesAreForAnAppThatAllowsThem() {
@@ -158,6 +164,7 @@ class WebViewFilesTest {
       loads(web, url) { it.reload() }
       evaluate(web, "document.body.textContent")
     })
+    assertEquals("without a title it has its file's name", "web page.html", onMain { web.title })
     val asks = "var x = new XMLHttpRequest(), said = ''; try { x.open('GET', 'file://${other.path}', false); x.send(); said = x.responseText } catch (e) { said = 'refused' } said"
     assertEquals("\"refused\"", evaluate(web, asks))
     evaluate(web, "var said2 = '-'; fetch('web-other.txt').then(r => r.text()).then(t => said2 = t, () => said2 = 'refused'); 0")

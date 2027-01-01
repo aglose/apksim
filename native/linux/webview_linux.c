@@ -3544,13 +3544,6 @@ static void run_load_now(void *arg) {
       webkit_web_view_reload(v->web);
     }
   } else if (a->base) {
-    if (starts_ci(a->base, "javascript:")) {
-      emit1(EV_STARTED, v->ident, 0, a->token, 0, a->base);
-      emit3(EV_ERROR, v->ident, -1, 0, 1, a->base, "NSURLErrorDomain", "Unsupported base URL");
-      v->app_undecided = FALSE;
-      free_load_arg(a);
-      return;
-    }
     v->starting = TRUE;
     v->begun = FALSE;
     free(v->address); v->address = strdup(a->base);

@@ -56,7 +56,7 @@ final class PageFiles {
         else {
           try {
             failed = answer(v, key, uri, range);
-          } catch (FileNotFoundException | SecurityException e) {
+          } catch (FileNotFoundException | RuntimeException e) {  // whatever a provider throws is nothing there (AndroidProtocolHandler)
             if (first) throw e;
             if (!v.asks()) v.leaves(url);  // heard of only now that there is nothing, as on a device
             if (!theApps(v, key, url, range, main)) throw e;

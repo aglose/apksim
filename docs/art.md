@@ -672,9 +672,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   keyboard and input method editing, virtual page accessibility nodes, script evaluation,
   `shouldInterceptRequest` and public guest methods annotated with `@JavascriptInterface`.
   Use trusted APKs and trusted page content. Any script in the document can call those methods.
-  For `loadDataWithBaseURL`, `doUpdateVisitedHistory` receives the history URL (normally
-  `about:blank`), while `onPageCommitVisible` receives the base URL. Resources served from
-  APK assets still produce `onLoadResource` callbacks. Page favicons are delivered
+  For `loadDataWithBaseURL`, `doUpdateVisitedHistory` and `onPageCommitVisible` both receive the
+  base URL. An APK asset or resource produces an `onLoadResource` callback only where there is none. Page favicons are delivered
   to `WebChromeClient.onReceivedIcon` and `getFavicon()`. One on the web is requested only if the app has an
   `onReceivedIcon` of its own, while a device asks every site for `/favicon.ico`. `WebChromeClient.onJsAlert`, `onJsConfirm` and
   `onJsPrompt` receive JS dialog callbacks with `JsResult`/`JsPromptResult` and can leave them

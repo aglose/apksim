@@ -99,8 +99,7 @@ routes HTTP/HTTPS navigations through `WebRequests`/`WebTransport` (which immedi
 delivering the error page callbacks expected by `WebViewNavigationTest`.
 
 The guest main looper handles input replies, client callbacks and pictures. At `EV_COMMITTED` the
-client gets `doUpdateVisitedHistory` with the history address and `onPageCommitVisible` with the
-base address. A replacement load in the first callback suppresses the second. The initial empty
+client gets `doUpdateVisitedHistory` and `onPageCommitVisible`, both with the base address. A replacement load in the first callback suppresses the second. The initial empty
 script document sends neither. `WebViewTest` checks the order and addresses, port callbacks
 on the main looper and a supplied Handler, JS `postWebMessage` / `WebMessagePort` transfer,
 `addWebMessageListener`, and `createPrintDocumentAdapter`. Settle tracks loads,
@@ -123,7 +122,7 @@ page and of a title after `reload()` (`untitled`), of a text with a `javascript:
 own assets, resources and `content:` (only where there is nothing, `WebRequests.unasked`). `WebViewTest` and
 `scripts/art-guest-check.py --webview-callbacks-only` check this. Its icons are `WebIcons`, with the same discovery and cache rules, but
 they are asked for over http only where the app overrides `onReceivedIcon`, where `PageIcons` asks for any app once pages have the web.
-Which of the two a phone does has not been compared.
+ART also asks a text's site, where the default runtime does so only if something else has wanted the web (`Mac.wanted`). Issue 1871.
 
 `BrowserProviderTest` checks frame ownership and bridge filtering without native code. `WebViewTest`
 runs with `APKSIM_TEST_ART_WEBVIEW=1` in scripts/art-check.py. On Mac the guest page, input, script

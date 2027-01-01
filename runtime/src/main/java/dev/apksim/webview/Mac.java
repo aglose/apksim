@@ -273,6 +273,11 @@ public final class Mac {
 
   /** Whether pages have the web by now, or will before what is asked of them next. */
   static synchronized boolean opened() {
+    return opening;
+  }
+
+  /** Whether something but an icon has wanted the web since the last test began: an icon alone does not open it. */
+  static synchronized boolean wanted() {
     return openedSinceReset;
   }
 

@@ -1159,7 +1159,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
           else if (committed) untitled();
           int load = loads;
           finished(s[0]);
-          if (page != null && load == loads && Mac.opened()) icons.finished(page, settings);  // where the web is closed no icon opens it
+          if (page != null && load == loads && Mac.wanted()) icons.finished(page, settings);  // where the web is closed no icon opens it
         }
         busy();
       }
