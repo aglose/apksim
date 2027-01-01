@@ -286,8 +286,8 @@ belong to the default engine (its JNI bridge, windows, GL, assets, audio). `artb
 - **A stub may be on a stack the JVM does not know:** a coroutine's, one the app gave a thread, or the small one a raw `svc`
   runs on. HotSpot checks sp against the thread's stack, so `on_java_stack` moves to the thread's own: below the sp
   the `svc` came from, or else half way down. Threads that a library starts get 512 KB more than it asked for.
-- **Threads** attach as daemons at their first call and detach in a key destructor. Thread ids are `0x3fffffff - id` in both ways:
-  a PI futex keeps its owner in 30 bits.
+- **Threads** attach as daemons at their first call and detach in a key destructor. Thread ids count down from 2^22, Linux's
+  limit, in both ways (`GuestThreads.tidOf`; on Linux they are the kernel's): a PI futex keeps its owner in 30 bits.
 - **Signals:** `bionic_signals.c` remembers handlers and answers `sigaction`, as in the default engine. HotSpot's own are the ones installed.
   Native ARM64 uses that same library for `sigpending`, `sigwait`, `sigwaitinfo`, `sigtimedwait` and their 64 forms. The
   interpreter has its own queue and cannot see a signal that native `raise` or `pthread_kill` left pending.

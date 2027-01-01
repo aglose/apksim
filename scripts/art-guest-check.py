@@ -75,8 +75,8 @@ LOADER = {
         "theMachinesMemoryAndProcessorsCanBeRead nothingThereCanBeWritten aCopyHoldsWhatAReadDoes "
         "sysconfTellsOfTheSameMemory aFileThatNoDeviceHasIsNotFound theLimitsAreATable "
         "theBytesReadAndWrittenAreCounted anOpenFileIsListedWithItsPath "
-        "lookingAtTheOpenFilesChangesNothing theThreadsAreListedByTheirIds thereIsNoThreadZero "
-        "aThreadsPriorityIsFoundByItsId aPriorityOutOfRangeIsTheNearest aThreadsFolderIsInProcToo "
+        "lookingAtTheOpenFilesChangesNothing theThreadsAreListedByTheirIds threadNumbersAreWithinLinuxsRange "
+        "thereIsNoThreadZero aThreadsPriorityIsFoundByItsId aPriorityOutOfRangeIsTheNearest aThreadsFolderIsInProcToo "
         "osStatTellsALinkFromWhatItLeadsTo mapsAndSmapsDescribeTheLoadedLibrary"),
     "CaFolderTest": (
         "theConscryptModulesFolderHasTheRoots theSystemsFolderHasTheRoots neitherFolderCanBeChanged"),
@@ -526,7 +526,8 @@ def suite(args, check):
             "theMachinesMemoryAndProcessorsCanBeRead nothingThereCanBeWritten aCopyHoldsWhatAReadDoes "
             "sysconfTellsOfTheSameMemory aFileThatNoDeviceHasIsNotFound theLimitsAreATable "
             "theBytesReadAndWrittenAreCounted anOpenFileIsListedWithItsPath lookingAtTheOpenFilesChangesNothing "
-            "theThreadsAreListedByTheirIds thereIsNoThreadZero aThreadsPriorityIsFoundByItsId "
+            "theThreadsAreListedByTheirIds threadNumbersAreWithinLinuxsRange thereIsNoThreadZero "
+            "aThreadsPriorityIsFoundByItsId "
             "aPriorityOutOfRangeIsTheNearest aThreadsFolderIsInProcToo osStatTellsALinkFromWhatItLeadsTo"),
     })
     check("Simulated location", {

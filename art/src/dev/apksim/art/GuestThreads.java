@@ -81,8 +81,10 @@ final class GuestThreads implements AutoCloseable {
   boolean isMain() { return Thread.currentThread() == primary; }
   // Android starts the app looper on the process leader. HotSpot starts Java main on a
   // separate thread. Keep the kernel TID of each Linux worker for native interoperability.
+  private static final boolean HOST_TIDS = System.getProperty("os.name").equals("Linux");
+
   static int kernelTid() {
-    if (System.getProperty("os.name").equals("Linux")) {
+    if (HOST_TIDS) {
       try {
         return Integer.parseInt(java.nio.file.Files.readSymbolicLink(java.nio.file.Path.of("/proc/thread-self"))
             .getFileName().toString());
@@ -102,9 +104,11 @@ final class GuestThreads implements AutoCloseable {
     if (state.tid == 0) synchronized (state) {
       if (state.tid == 0 && thread == current.get()) state.tid = kernelTid();
       if (state.tid == 0) {
-        // Portable guest IDs above Linux's PID range, leaving space for a CPU clock's
-        // low three bits and sign bit. A futex owner has room for these IDs too.
-        int id = 0x0fffffff - Math.toIntExact(state.id);
+        // A Mac's guest IDs count down from Linux's PID_MAX_LIMIT (obfuscated code writes a zero as
+        // myTid() >> 22), far above macOS's process IDs. On Linux a thread nobody has an ID of yet gets
+        // one above that range, as the kernel may give any in it to another. Both leave space for a CPU
+        // clock's low three bits and sign bit, and a futex owner has room for them.
+        int id = (HOST_TIDS ? 0x0fffffff : (1 << 22) - 1) - Math.toIntExact(state.id);
         state.tid = id <= pid ? id - 1 : id;
       }
     }
@@ -349,6 +353,14 @@ final class GuestThreads implements AutoCloseable {
   private Runnable body(Obj self, State state, Runnable task) {
     return () -> {
       current.set(self);
+      Thread host = Thread.currentThread();
+      boolean pooled;
+      synchronized (live) { pooled = host instanceof Worker && !live.contains(host); }
+      // A library pool starts its threads without Worker.start(). They have a number and a /proc folder too.
+      if (pooled) {
+        tidOf(self);  // its own, before anybody lists it: on Linux only the thread itself can ask for the kernel's
+        synchronized (attached) { attached.put(host, self); }
+      }
       try { task.run(); }
       catch (Throwable t) { report(self, t); }
       finally {
@@ -364,6 +376,7 @@ final class GuestThreads implements AutoCloseable {
             if (Thread.currentThread() instanceof Worker) live.remove(Thread.currentThread());
             else virtual.remove(Thread.currentThread());
           }
+          if (pooled) synchronized (attached) { attached.remove(host); }
           ended(self, state);
         }
       }
@@ -633,6 +646,9 @@ final class GuestThreads implements AutoCloseable {
     synchronized (live) {
       for (Thread t : live) if (t instanceof Worker w && (wanted == null || groupOf((State) w.self.data) == wanted)) found.add(w.self);
       for (Obj self : virtual.values()) if (wanted == null || groupOf((State) self.data) == wanted) found.add(self);
+    }
+    synchronized (attached) {  // a pool's (body)
+      for (Thread t : attached.keySet()) if (t instanceof Worker w && (wanted == null || groupOf((State) w.self.data) == wanted)) found.add(w.self);
     }
     return found;
   }

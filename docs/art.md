@@ -398,7 +398,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `NoClassDefFoundError`, and `ClassLoader.loadClass` a `ClassNotFoundException`, so an app's fallback for an optional
   library runs.
 - The app looper reports the process ID through `Process.myTid()` and `Os.gettid()`. Workers
-  use Linux thread IDs when available and distinct guest IDs elsewhere.
+  use Linux thread IDs when available and distinct guest IDs on a Mac, below Linux's limit of 2^22. `/proc/self/task` lists a pool's threads too.
 - `Parcel` carries Parcelable classes, bundles, binders and descriptors. The local buffer holds up to 64 MiB.
   A Binder transaction between processes can carry up to 16 MiB including encoded attachments.
   The cursor counts bytes. A short read leaves it in place. A read across a live binder

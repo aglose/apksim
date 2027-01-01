@@ -76,9 +76,9 @@ public final class DevicePaths {
   private static volatile boolean threadIds;
 
   /**
-   * The calling thread's id as native code's gettid and /proc/self/task have it: the host's own, and the process's
-   * for the Android main thread, as on a device (once {@link #processStarts} has named it, with libdevicepaths
-   * preloaded). 0 before the library is loaded, or without one.
+   * The calling thread's id as native code's gettid and /proc/self/task have it: the host's own, within Linux's
+   * range, and the process's for the Android main thread, as on a device (once {@link #processStarts} has named it,
+   * with libdevicepaths preloaded). 0 before the library is loaded, or without one.
    */
   static int threadId() {
     if (!threadIds) return 0;

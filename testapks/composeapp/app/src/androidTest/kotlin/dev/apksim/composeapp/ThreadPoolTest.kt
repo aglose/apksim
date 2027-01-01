@@ -54,4 +54,21 @@ class ThreadPoolTest {
       pool.shutdown()
     }
   }
+
+  /** Crash reporters and leak checks look for an app's threads there. */
+  @Test
+  fun aPoolsThreadsAreAmongTheProcesssThreads() {
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(1)
+    try {
+      pool.submit {
+        val me = Thread.currentThread()
+        assertTrue("$me is not in the stack traces", me in Thread.getAllStackTraces().keys)
+        val group = arrayOfNulls<Thread>(Thread.activeCount() + 16)
+        assertTrue("$me is not in its group", me in group.take(me.threadGroup!!.enumerate(group)))
+      }.get(10, TimeUnit.SECONDS)
+    } finally {
+      pool.shutdown()
+    }
+    assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+  }
 }

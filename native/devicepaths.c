@@ -463,12 +463,25 @@ __attribute__((visibility("default"))) int apksim_name_thread(pthread_t t, const
 }
 #endif
 
+#ifdef __APPLE__
+// A thread's number on Linux is below PID_MAX_LIMIT, 2^22, and protected code counts on it: obfuscators write a zero as
+// Process.myTid() >> 22. macOS counts every thread since it started, past that within days, so a higher id wraps to a
+// number from TID_WRAP up, which macOS gives no process: no thread has the main one's number by it. Two threads have the
+// same one only if some 4 million others were started between them.
+enum { TID_END = 1 << 22, TID_WRAP = 100000 };
+/** The number the app has for the thread with macOS's [id]. */
+static long app_tid(uint64_t id) {
+  if (id == main_thread) return (long)getpid();
+  return id < TID_END ? (long)id : (long)(TID_WRAP + (id - TID_WRAP) % (TID_END - TID_WRAP));
+}
+#endif
+
 /** The number the calling thread has for the app, in gettid, Process.myTid and /proc/self/task. */
 __attribute__((visibility("default"))) long apksim_thread_id(void) {
 #ifdef __APPLE__
   uint64_t id = 0;
   pthread_threadid_np(NULL, &id);
-  return id == main_thread ? (long)getpid() : (long)id;
+  return app_tid(id);
 #else
   return swap_tid(syscall(SYS_gettid));
 #endif
@@ -478,7 +491,7 @@ __attribute__((visibility("default"))) long apksim_thread_id(void) {
 __attribute__((visibility("default"))) long apksim_thread_id_of(pthread_t t) {
   uint64_t id = 0;
   if (pthread_threadid_np(t, &id)) return -1;
-  return id == main_thread ? (long)getpid() : (long)id;
+  return app_tid(id);
 }
 #endif
 
@@ -517,21 +530,43 @@ static const char *proc_own(const char *f) {
 
 // Threads. /proc/self/task has a folder for each of the process's threads, the JVM's and apksim's own among them, as a
 // device's has ART's: their CPU time is the process's. A folder's name is the thread's id as gettid and Process.myTid
-// say it (apksim_thread_id): macOS's, but for the main thread, whose is the process's.
+// say it (apksim_thread_id): macOS's, within Linux's range (app_tid), but for the main thread, whose is the process's.
 
-/** What macOS says of the thread with the id [tid]; 0 when there is none. */
-static int thread_info_of(long long tid, struct proc_threadinfo *t) {
-  uint64_t id = tid == getpid() ? main_thread : (uint64_t)tid;
-  if (!id || (id == main_thread && tid != getpid())) return 0;
-  return proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, id, t, sizeof *t) == (int)sizeof *t;
+/** What macOS says of the thread with its own [id]; 0 when there is none. */
+static int thread_info_at(uint64_t id, struct proc_threadinfo *t) {
+  return id && proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, id, t, sizeof *t) == (int)sizeof *t;
 }
-/** The name of thread [tid] ([out]: 16 bytes). One without a name has the process's, as a new thread does on Linux. */
-static void thread_comm(long long tid, const struct proc_threadinfo *t, char *out) {
+/**
+ * What macOS says of the thread the app knows as [tid], and macOS's id of it; 0 when there is none. Only calls that a
+ * signal handler may make: the ids app_tid gives this number for are tried, from the newest a thread can have. That is
+ * about the caller's own, and some millions past it for the threads started since.
+ */
+static uint64_t thread_info_of(long long tid, struct proc_threadinfo *t) {
+  if (tid == getpid()) return thread_info_at(main_thread, t) ? main_thread : 0;
+  if (tid <= 0 || tid >= TID_END) return 0;
+  if (tid >= TID_WRAP) {
+    const uint64_t turn = TID_END - TID_WRAP;
+    uint64_t me = 0;
+    pthread_threadid_np(NULL, &me);
+    for (uint64_t k = me / turn + 1; k; k--) {
+      uint64_t id = (uint64_t)tid + k * turn;
+      if (id != main_thread && thread_info_at(id, t)) return id;
+    }
+  }
+  return (uint64_t)tid != main_thread && thread_info_at((uint64_t)tid, t) ? (uint64_t)tid : 0;
+}
+/** Whether a thread of the process has the number [tid] for the app. */
+__attribute__((visibility("default"))) int apksim_has_thread(long tid) {
+  struct proc_threadinfo t;
+  return thread_info_of(tid, &t) != 0;
+}
+/** The name of the thread with macOS's [id] ([out]: 16 bytes). One without a name has the process's, as a new thread does on Linux. */
+static void thread_comm(uint64_t id, const struct proc_threadinfo *t, char *out) {
   char name[MAXTHREADNAMESIZE + 1];
   snprintf(name, sizeof name, "%.*s", MAXTHREADNAMESIZE, t->pth_name);
   const char *n = strncmp(name, "Java: ", 6) ? name : name + 6;  // HotSpot's, for a debugger
-  for (const struct named *k = named; k; k = k->next) if (k->id == (uint64_t)tid && !strncmp(k->host, t->pth_name, sizeof k->host)) n = k->name;
-  if (tid == getpid() || !*n) snprintf(out, 16, "%s", app_comm);
+  for (const struct named *k = named; k; k = k->next) if (k->id == id && !strncmp(k->host, t->pth_name, sizeof k->host)) n = k->name;
+  if (id == main_thread || !*n) snprintf(out, 16, "%s", app_comm);
   else comm_of(n, out);
 }
 /** The name of thread [t] of the process, as its comm has it, in [out] (16 bytes). An errno. */
@@ -541,8 +576,7 @@ __attribute__((visibility("default"))) int apksim_thread_name(pthread_t t, char 
   if (bad) return bad;
   struct proc_threadinfo i = {0};
   pthread_mutex_lock(&proc_lock);
-  long long tid = id == main_thread ? getpid() : (long long)id;
-  if (thread_info_of(tid, &i)) thread_comm(tid, &i, out);
+  if (thread_info_at(id, &i)) thread_comm(id, &i, out);
   else bad = ESRCH;
   pthread_mutex_unlock(&proc_lock);
   return bad;
@@ -626,7 +660,8 @@ static size_t proc_text(int file, long long tid, int java, char *o) {
   struct proc_taskinfo t = {0};
   struct rusage u = {0};
   struct proc_threadinfo th = {0};
-  if (tid && !thread_info_of(tid, &th)) return 0;
+  uint64_t id = tid ? thread_info_of(tid, &th) : 0;
+  if (tid && !id) return 0;
   int threads = 1;
   if (file == P_STAT || file == P_OWN_STAT || file == P_STATUS || file == P_STATM) {
     if (proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &t, sizeof t) == sizeof t && t.pti_threadnum > 0) threads = t.pti_threadnum;
@@ -636,7 +671,7 @@ static size_t proc_text(int file, long long tid, int java, char *o) {
   unsigned long long vsize = t.pti_virtual_size, rss = t.pti_resident_size;
   int pid = (int)getpid(), ppid = (int)getppid(), n = 0;
   char comm[16];
-  if (tid) thread_comm(tid, &th, comm);
+  if (tid) thread_comm(id, &th, comm);
   else snprintf(comm, sizeof comm, "%s", app_comm);
   int run = tid ? th.pth_run_state : TH_STATE_RUNNING;
   const char *state = run == TH_STATE_RUNNING ? "R (running)" : run == TH_STATE_STOPPED ? "T (stopped)" : run == TH_STATE_UNINTERRUPTIBLE ? "D (disk sleep)" : "S (sleeping)";
@@ -901,7 +936,7 @@ static void list_threads(int deep) {
     thread_identifier_info_data_t id;
     mach_msg_type_number_t count = THREAD_IDENTIFIER_INFO_COUNT;
     if (ids && thread_info(threads[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&id, &count) == KERN_SUCCESS && id.thread_id) {
-      ids[live++] = id.thread_id == main_thread ? getpid() : (long long)id.thread_id;
+      ids[live++] = app_tid(id.thread_id);
     }
     mach_port_deallocate(mach_task_self(), threads[i]);
   }

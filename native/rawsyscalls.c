@@ -776,6 +776,9 @@ static int thread_lives(uint32_t tid) {
   extern int art_tid_lives(long tid);
   return tid == (uint32_t)getpid() || art_tid_lives(tid);
 #endif
+  static _Atomic(void *) known;  // devicepaths.c's, which gave the thread its number
+  if (!known) known = dlsym(RTLD_DEFAULT, "apksim_has_thread");
+  if (known) return ((int (*)(long))known)(tid);
   struct proc_threadinfo t;
   uint64_t me = 0;
   pthread_threadid_np(NULL, &me);

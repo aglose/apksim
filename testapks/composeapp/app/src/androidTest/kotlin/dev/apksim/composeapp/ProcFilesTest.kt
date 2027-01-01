@@ -325,6 +325,32 @@ class ProcFilesTest {
     }
   }
 
+  /**
+   * Linux numbers no thread past PID_MAX_LIMIT, and obfuscated code writes a zero as myTid() >> 22. macOS counts the
+   * threads it has started since it booted, so only a Mac that has been up for days has threads past it.
+   */
+  @Test fun threadNumbersAreWithinLinuxsRange() {
+    fun look(): Int {
+      val tid = Process.myTid()
+      assertEquals(tid, Os.gettid())
+      assertEquals("$tid >> 22", 0, tid shr 22)
+      assertTrue("$tid", tid > 0)
+      val stat = File("/proc/self/task/$tid/stat").readText()
+      assertTrue("$tid: $stat", stat.startsWith("$tid ("))
+      return tid
+    }
+    look()
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { look() }
+    val all = java.util.concurrent.CyclicBarrier(8)  // none ends before each has its number
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+    try {
+      val tids = List(8) { pool.submit<Int> { look().also { all.await(10, java.util.concurrent.TimeUnit.SECONDS) } } }.map { it.get() }
+      assertEquals("$tids", 8, tids.distinct().size)
+    } finally {
+      pool.shutdown()
+    }
+  }
+
   /** Thread monitors list the threads and read each one's name and CPU time, by the number Process.myTid gives. */
   @Test
   fun theThreadsAreListedByTheirIds() {
