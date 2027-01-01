@@ -8,7 +8,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Set `APKSIM_TEST_ART_FFMPEG` to an FFmpeg executable with the libopus decoder to require
   the portable Opus path in an isolated copy of the jar. The Mac job does this when its runner has
   that decoder. `MediaCodecParityTest` also requires the portable AAC and H.264 paths when FFmpeg
-  lists both AAC codecs and libx264, respectively. `MediaSamplesTest` checks codec discovery.
+  lists both AAC codecs and libx264, respectively. `MediaSamplesTest` checks codec discovery and
+  `AudioMediaParityTest` runs playback and recording against the same portable jar.
 - The ART job runs `scripts/art-guest-check.py --offline-child-only` after the sample suite.
   The default launch refuses child JNI. The separate run requires all seven method names to pass with
   `--translate-arm64 --no-network`. The installed release uses the same group under `--descriptors`.

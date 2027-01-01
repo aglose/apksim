@@ -62,7 +62,9 @@ MediaCodec retains the latest queued AAC configuration for flush. AudioMixer als
 the first packet's format after a seek. This assumes one 1024-sample LC core per packet, mono
 or stereo, with any in-band extension present from the first packet. A new configuration starts
 a new stream. Input access units are limited to 8184 bytes and configurations to 64 bytes.
-The encoder sets the PCM rate with asetrate, strips the ADTS headers and drains one frame of
+The encoder buffers up to 16 MiB of undrained packets including estimated overhead while
+waiting for the recorder to start its video track. It sets the PCM rate with asetrate, strips the
+ADTS headers and drains one frame of
 encoder delay at EOS. MediaCodecParityTest covers the process limit, silent first packet,
 HE-AAC format changes, seeking, timestamps and round trips.
 

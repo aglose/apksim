@@ -16,9 +16,12 @@ final class PipeAac extends MacCodecs {
   private static final Semaphore SLOTS = new Semaphore(8);
   @Override public boolean helper() { return true; }
 
-  private static final class Decode { static final boolean OK = probe(false); }
-  private static final class Encode { static final boolean OK = probe(true); }
-  static boolean available(boolean encoder) { return encoder ? Encode.OK : Decode.OK; }
+  // Finish both probes before any client can take a slot. A full decoder pool
+  // must not permanently disable the encoder (or vice versa).
+  private static final class Support {
+    static final boolean DECODE = probe(false), ENCODE = probe(true);
+  }
+  static boolean available(boolean encoder) { return encoder ? Support.ENCODE : Support.DECODE; }
 
   private static boolean probe(boolean encoder) {
     try {
@@ -42,7 +45,7 @@ final class PipeAac extends MacCodecs {
   private final boolean encoder, floats;
   private final int bitrate;
   private final ByteBuffer pcm;
-  private int core, skip;
+  private int core, skip, backlog;
   private byte[] asc;
   private long first, submitted, emitted;
   private boolean started;
@@ -149,11 +152,17 @@ final class PipeAac extends MacCodecs {
     }
   }
 
+  private void ensureStarted() {
+    if (child != null) return;
+    try { start(); }
+    catch (IOException failure) { throw new IllegalStateException("AAC pipe failed to start", failure); }
+  }
+
   private interface Operation { void run() throws IOException; }
   private void transfer(Operation op) {
     CompletableFuture<Void> done = new CompletableFuture<>();
     try {
-      if (child == null) start();
+      ensureStarted();
       ProcessHandle target = child.toHandle();
       done.orTimeout(5, TimeUnit.SECONDS).exceptionally(e -> { target.destroyForcibly(); return null; });
       op.run();
@@ -191,16 +200,17 @@ final class PipeAac extends MacCodecs {
       if (!encoder) configure(data);
       return;
     }
-    // MediaCodec normally stops at 16 ready packets, but MediaRecorder can catch
-    // up on a long interval in one call. Bound its backlog and each input separately.
     if (data.length > 2 << 20) throw new IllegalArgumentException("AAC input too large");
-    if (ready.size() >= 2048) throw new IllegalStateException("AAC output not drained");
     if (!encoder) {
+      if (ready.size() >= 2048) throw new IllegalStateException("AAC output not drained");
       if (data.length > 8184) throw new IllegalArgumentException("AAC packet too large");
       transfer(() -> decode(data, pts));
       return;
     }
     if (data.length % (channels * (floats ? 4 : 2)) != 0) throw new IllegalArgumentException("Partial PCM sample");
+    // Reserve the slot before accepting any part of a buffer that completes a frame.
+    // A failed queue can then be retried with the same data and timestamp.
+    if (data.length >= pcm.remaining() * (floats ? 2 : 1)) ensureStarted();
     if (!started) { started = true; first = pts; }
     ByteBuffer src = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
     while (src.hasRemaining()) {
@@ -256,9 +266,19 @@ final class PipeAac extends MacCodecs {
     if (h[0] != -1 || (h[1] & 247) != 241 || (h[2] & 0xc0) != 64 || index >= 12 || MediaProbe.ADTS_RATES[index] != rate
         || ((h[2] & 1) << 2 | (h[3] & 255) >> 6) != channels || (h[6] & 3) != 0 || length <= 0)
       throw new IOException("Unexpected ADTS packet");
+    // The recorder can catch up a long interval before the first video frame.
+    // Bound encoded bytes plus packet overhead, not seconds of recorded sound.
+    if (backlog + length + 64 > 16 << 20) throw new IOException("AAC output not drained");
     byte[] packet = new byte[length];
     from.readFully(packet);
+    backlog += length + 64;
     ready.add(new Packet(first + emitted++ * 1024000000L / rate, 1, packet, null));
+  }
+
+  @Override public synchronized Packet poll(long timeoutUs) {
+    Packet p = super.poll(timeoutUs);
+    if (encoder && p != null && p.flags() == 1) backlog -= p.bytes().length + 64;
+    return p;
   }
 
   @Override void finish() {

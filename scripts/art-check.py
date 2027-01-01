@@ -171,7 +171,7 @@ def test_jar(tmp):
             required.append("-Dapksim.test.requirePipeAac=true")
         if "libx264" in encoders:
             required.append("-Dapksim.test.requirePipeAvc=true")
-        for test in ("MediaCodecParityTest", "MediaSamplesTest"):
+        for test in ("MediaCodecParityTest", "MediaSamplesTest", "AudioMediaParityTest"):
             subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", *required,
                             "-cp", os.pathsep.join(map(str, [standalone, tmp])), "dev.apksim.art." + test],
                            env=dict(os.environ, APKSIM_ART_FFMPEG=ffmpeg), check=True, timeout=90)

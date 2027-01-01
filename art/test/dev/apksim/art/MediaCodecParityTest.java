@@ -682,6 +682,22 @@ public final class MediaCodecParityTest {
         codec.queue(silence, i, 0);
         expect(2048, codec.poll().bytes().length);
       }
+      try (var mic = MacCodecs.open(mime, true, 0, 0, 64000, 0, 0, 0, 0, 48000, 1, true, null, null, 0, false)) {
+        mic.poll(); // configuration
+        byte[] samples = new byte[4096];
+        try {
+          mic.queue(samples, 10, 0);
+          throw new AssertionError("Accepted PCM at the AAC session limit");
+        } catch (IllegalStateException expected) {}
+        sessions.get(1).close();
+        mic.queue(samples, 20, 0);
+        expect(null, mic.poll());
+        // A recorder waiting for video can queue more than 2048 packets before draining.
+        for (int i = 0; i < 2050; i++) mic.queue(samples, 0, 0);
+        expect(20L, mic.poll().time());
+        for (int i = 1; i < 2050; i++) check(mic.poll() != null, "lost queued AAC packet");
+        expect(null, mic.poll());
+      }
       var codec = sessions.get(8);
       try {
         codec.queue(new byte[8185], 0, 0);
