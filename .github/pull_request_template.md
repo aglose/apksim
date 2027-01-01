@@ -21,7 +21,9 @@ the section otherwise. The same fault usually has siblings: #799 came back as #8
 - The check that fails for the next one of its kind (or why there is none):
 
 <!-- The default runtime (Robolectric) and ART (`--engine art`): what changed and was checked on each. Without a change
-in art/, write "ART: shared: WHY" or "ART: not needed: WHY"; putting ART off takes a maintainer's `art-later` label. Delete the section for a change to neither (docs, CI). -->
+in art/, write "ART: shared: WHY" or "ART: not needed: WHY"; putting ART off takes a maintainer's `art-later` label.
+To reuse an issue instead of opening another, put ART follow-up: #123 on its own line outside this comment.
+Delete the section for a change to neither (docs, CI). -->
 **Both engines**
 - Default:
 - ART:

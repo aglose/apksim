@@ -25,7 +25,7 @@ read an area's file before changing or debugging it. The short rules that apply 
 - **Both engines:** a feature or fix of app or device behaviour covers the default runtime (Robolectric, `runtime/`) and
   ART (`--engine art`, `art/`) in the same pull request, checked on both. The `art-support` status holds a PR to ART's half:
   without a change in `art/`, its "Both engines" section says `ART: shared: WHY` or `ART: not needed: WHY`. Only the owner
-  puts ART off (label `art-later`, an issue linked): ask, never set it yourself. An issue says which engines it is about.
+  puts ART off (label `art-later`, reuse an issue with `ART follow-up: #123` on its own line): ask, never set it yourself. An issue says which engines it is about.
 - Think for yourself about what other agents and reviewers report: check a finding against the code before acting on it.
 - When a test passes on the emulator and fails here, find the mechanism with a trace before changing behaviour: two
   guesses broke hundreds of tests, and every fix in docs/ci-testbed.md came from a trace. `scripts/jdi/Trace.java` and
