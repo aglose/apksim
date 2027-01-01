@@ -187,6 +187,22 @@ class MediaPlayerParamsTest {
     assertSpeed(2f)
   }
 
+  /** Issue 1749: an app that resumes with a speed, and never calls start(), plays on and hears of the end. */
+  @Test fun aSpeedResumesAPausedPlayer() {
+    val done = CountDownLatch(1)
+    prepared(2000)
+    player.setOnCompletionListener { done.countDown() }
+    player.start()
+    pass(300)
+    player.pause()
+    val at = player.currentPosition
+    player.playbackParams = speed(2f)
+    assertTrue(player.isPlaying)
+    assertSpeed(2f)
+    assertTrue("from $at to ${player.currentPosition}", player.currentPosition in at - 100..at + 800)
+    assertTrue("no completion", done.await(5, TimeUnit.SECONDS))
+  }
+
   @Test fun fieldsNotSetKeepTheirValue() {
     player.setDataSource(source(5000))
     val original = speed(1.5f)

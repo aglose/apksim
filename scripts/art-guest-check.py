@@ -676,6 +676,7 @@ def suite(args, check):
             "anAppReadsAndSetsTheSpeedInOnPrepared theSpeedMovesThePositionAndTheEnd "
             "aNewSpeedGoesOnFromThePositionReached seekAndReprepareKeepTheRate "
             "startingAgainWhilePlayingChangesNothing speedZeroPausesAndStartResumesAtTheSpeedBefore "
+            "aSpeedResumesAPausedPlayer "
             "fieldsNotSetKeepTheirValue statesWithoutAPlayerThrowAndResetForgets "
             "unsupportedValuesThrowAndChangeNothing anAudioTrackKeepsItsParams "
             "aMediaSyncHasParams aShortLoopKeepsPlaying syncParamsAreKeptUntilPlaybackStarts"),

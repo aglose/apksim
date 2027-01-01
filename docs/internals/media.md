@@ -341,6 +341,8 @@ It has run on apksim only.
 - Before preparation the player stores the params. Once prepared, a nonzero speed starts playback, even when
   only pitch changed and the current speed is nonzero. Zero pauses. The speed reads 0 while paused or at the end.
   `start()` resumes at the previous speed.
+  ART used to store the speed and start nothing, so an app that resumed this way got no `onCompletion` (issue 1749).
+  Since #1683 it starts a prepared, paused or completed player as the default engine does.
 - Nonzero speeds and pitches outside 0.01 to 20 throw IllegalArgumentException. A device's audio track can impose
   tighter limits (speed / pitch of 0.1 to 6 in the default fallback mode, and its buffer size). The simulator
   accepts 8 even when a device would refuse it.
