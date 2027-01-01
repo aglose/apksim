@@ -773,8 +773,13 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   `Class.getClassLoader()` in the APK's code answers it too for the app's own classes (`AppLoader.of`, a rewritten call),
   as a device's does: SoLoader's `SysUtil.getClassLoaderLdLoadLibrary` threw for the JVM's, which ended a React Native app
   in `Application.onCreate`. `Proxy.newProxyInstance` is rewritten with it, since the JVM takes an interface that is not
-  public only with the loader that defines it. Byte Buddy and Mockito are left the JVM's. Not done: reflection on
-  `getClassLoader` itself, and a class asked before anything asked the Context for its loader.
+  public only with the loader that defines it. Byte Buddy and Mockito are left the JVM's. By reflection the
+  answer is the same: `JniNames.method`, which app code's `Method.invoke` passes through, puts `AppLoader.of` in place of
+  `Class.getClassLoader`. An obfuscated SDK asked that way for its class's loader and then, by reflection again, for
+  `findLibrary`: the JVM's loader answers null, and `System.load(null)` ended the app
+  (`DexLoadingTest.anAppClassHasTheContextsLoaderByReflection`). Not done: a method handle on `getClassLoader`, the other
+  calls the translator rewrites when they are made by reflection (`System.loadLibrary`, `mapLibraryName`, `exit`,
+  `KeyStore.getDefaultType` and more: issue 1863), and a class asked before anything asked the Context for its loader.
 - **Hot fixes at the next launch** (`ReplacedClasses`): load-ahead and the per-APK AOT cache give the JVM the classes
   an app used last time before the app's code runs, so a fix installed in `attachBaseContext` would come too late from
   the second launch on. The names a file ahead of the APK replaces are written to

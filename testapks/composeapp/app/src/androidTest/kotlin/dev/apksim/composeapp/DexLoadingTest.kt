@@ -503,6 +503,27 @@ class DexLoadingTest {
     assertTrue(hidden.isInstance(proxy))
   }
 
+  // An obfuscated SDK asks everything by reflection: where its native library is, of the loader its own class has.
+  @Test
+  fun anAppClassHasTheContextsLoaderByReflection() {
+    val getClassLoader = Class::class.java.getMethod("getClassLoader")
+    val app = MainActivity::class.java
+    assertSame(appLoader, getClassLoader.invoke(app))
+    assertSame("null arguments", appLoader, ReflectiveCalls.withNullArguments(getClassLoader, app))
+    val findLibrary = ClassLoader::class.java.getDeclaredMethod("findLibrary", String::class.java).apply { isAccessible = true }
+    val library = findLibrary.invoke(getClassLoader.invoke(app), "loaderfixture") as String?
+    assertEquals((appLoader as PathClassLoader).findLibrary("loaderfixture"), library)
+    assertNotNull(library)
+    assertNull(findLibrary.invoke(getClassLoader.invoke(app), "nosuchlibrary"))
+    for (other in listOf(android.app.Activity::class.java, Int::class.javaPrimitiveType!!, DexClassLoader(pluginApk().path, null, null, host).loadClass(GREETER))) {
+      assertSame("$other", other.classLoader, getClassLoader.invoke(other))
+    }
+    // What Method.invoke refuses stays refused.
+    assertThrows(IllegalArgumentException::class.java) { getClassLoader.invoke(app, "one too many") }
+    assertThrows(IllegalArgumentException::class.java) { getClassLoader.invoke("not a class") }
+    assertThrows(NullPointerException::class.java) { getClassLoader.invoke(null) }
+  }
+
   @Test
   fun resourcesOfSharedLibrariesAreListed() {
     // A loader with shared libraries (<uses-library>) lists theirs, its own and those of the libraries after it. Only

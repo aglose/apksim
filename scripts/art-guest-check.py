@@ -88,7 +88,7 @@ LOADER = {
         "delegateLastAsksItsOwnFilesFirst withoutAParentOnlyThePlatformIsSeen aMissingClassIsNotFound "
         "aPluginExceptionKeepsItsClass theApksJavaResourcesAreFound dexFileListsItsClasses "
         "theAppsOwnApkListsItsClasses aWritableFileIsRefused loadersTakeNamesWithSlashes "
-        "theAppsLoaderIsAPathClassLoader anAppClassHasTheContextsLoader filesPutOnTheAppsPathAreFound "
+        "theAppsLoaderIsAPathClassLoader anAppClassHasTheContextsLoader anAppClassHasTheContextsLoaderByReflection filesPutOnTheAppsPathAreFound "
         "multiDexHasNothingToInstall filesPutFirstReplaceClasses theSystemLoaderHasNothingOfTheApp "
         "aPluginsOwnCopyOfALibrary aDamagedFileIsRefused aContainerHoldsSeveralFiles aClosedFile"),
 }

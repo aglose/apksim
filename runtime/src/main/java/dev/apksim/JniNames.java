@@ -93,7 +93,7 @@ public final class JniNames {
    * The method app code's {@code m.invoke(receiver, args)} runs: the one {@link ArtAccess} answers, or for a class
    * loader's {@code loadClass} with a JNI name the method here, which gets {@link #arguments}. The call itself stays
    * the app's, so what is thrown comes in an InvocationTargetException as ever. For javax.xml's parser factories it is
-   * {@link AndroidXml}'s, as for a call.
+   * {@link AndroidXml}'s, as for a call; so is {@code Class.getClassLoader}, {@link AppLoader#of}'s.
    */
   public static Method method(Method m, Object receiver, Object[] args, Class<?> caller) {
     Method open = ArtAccess.method(m, receiver, caller);
@@ -101,11 +101,24 @@ public final class JniNames {
     if (open != null && open.getName().startsWith("new") && java.lang.reflect.Modifier.isStatic(open.getModifiers())) {
       return AndroidXml.reflected(open);
     }
+    if (receiver instanceof Class && Reflected.GET_CLASS_LOADER.equals(open) && (args == null || args.length == 0)
+        && !keepsJvmLoaders(caller)) {
+      return Reflected.LOADER_OF;
+    }
     return receiver instanceof ClassLoader && open != null ? reflected(open, receiver, args) : open;
   }
 
-  /** What {@code m}, from {@link #method}, takes for the app's {@code args}: {@code args}, or with the loader before them. */
+  /** Byte Buddy and Mockito run as on a JVM: the translator leaves their own calls of {@code getClassLoader} too. */
+  private static boolean keepsJvmLoaders(Class<?> caller) {
+    return caller.getName().startsWith("net.bytebuddy.") || caller.getName().startsWith("org.mockito.");
+  }
+
+  /**
+   * What {@code m}, from {@link #method}, takes for the app's {@code args}: {@code args}, or with the loader before
+   * them, or the class whose loader is asked for.
+   */
   public static Object[] arguments(Method m, Object receiver, Object[] args) {
+    if (receiver instanceof Class && m == Reflected.LOADER_OF) return new Object[] {receiver};
     if (!(receiver instanceof ClassLoader) || m == null || m.getDeclaringClass() != JniNames.class) return args;
     return args.length == 1 ? new Object[] {receiver, args[0]} : new Object[] {receiver, args[0], args[1]};
   }
@@ -125,12 +138,14 @@ public final class JniNames {
   }
 
   private static final class Reflected {
-    static final Method LOAD, LOAD_PROTECTED;
+    static final Method LOAD, LOAD_PROTECTED, GET_CLASS_LOADER, LOADER_OF;
 
     static {
       try {
         LOAD = JniNames.class.getMethod("load", ClassLoader.class, String.class);
         LOAD_PROTECTED = JniNames.class.getMethod("loadProtected", ClassLoader.class, String.class, boolean.class);
+        GET_CLASS_LOADER = Class.class.getMethod("getClassLoader");
+        LOADER_OF = AppLoader.class.getMethod("of", Class.class);
       } catch (ReflectiveOperationException e) {
         throw new ExceptionInInitializerError(e);
       }
