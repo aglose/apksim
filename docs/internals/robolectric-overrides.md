@@ -406,6 +406,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ZipFile` for >2 GB archives or 64-bit per-entry fields (`-Dapksim.mappedZip=false` disables). `ZipFileRO` drops the
   throwing `finalize()`; `FileMap.createFromHandle` reads entries directly from `ZipArchiveHandle.readEntryBytes`, and
   `MappedResources.table` slices stored `resources.arsc` or inflates deflated ones straight from the mapped archive.
+  The ZipFile fallback reads the standard EOCD central-directory offset as an unsigned value and uses the actual file
+  length, keeping valid offsets above 2 GB addressable.
   Re-copy and re-apply on Robolectric upgrades.
 - `MappedResources`, `org.robolectric.res.android.CppApkAssets` and `ResourceString` (apksim's copies of
   Robolectric 4.18.1's, ahead of them on the class path): a `resources.arsc` is a mapped file, not a `byte[]` on the

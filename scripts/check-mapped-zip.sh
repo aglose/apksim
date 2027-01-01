@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks MappedClassPath (multi-release JARs, merged group precedence, non-ASCII percent-encoded URLs, META-INF/services
-# scanning, live AppClassLoader install) and ZipArchiveHandle (standard EOCD and ZIP64 EOCD >65,535 entries).
+# scanning, live AppClassLoader install) and ZipArchiveHandle (standard EOCD, large offsets, and ZIP64 EOCD >65,535 entries).
 # Needs work/apksim.jar (scripts/build.sh).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
