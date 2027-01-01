@@ -58,12 +58,12 @@ public class ShadowSimCameraDevice extends ShadowCameraDeviceImpl {
     super.createCaptureSession(c);
   }
 
-  /** The configuration's output Surfaces, or null when one is deferred (added later) and they cannot all be known. */
+  /** The configuration's output Surfaces, with a null among them when one is deferred (added later). */
   private static Set<Surface> surfaces(SessionConfiguration config) {
     Set<Surface> all = new HashSet<>();
     for (OutputConfiguration o : config.getOutputConfigurations()) {
       List<Surface> s = o.getSurfaces();
-      if (s.isEmpty() || s.contains(null)) return null;
+      if (s.isEmpty()) all.add(null);
       all.addAll(s);
     }
     return all;

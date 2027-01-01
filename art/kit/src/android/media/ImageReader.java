@@ -28,7 +28,7 @@ public class ImageReader implements AutoCloseable {
 
   private final int width, height, format, max, space, buffers;
   private final long usage;
-  private final Surface surface;
+  private final Surface surface, producer; // the app may release the first
   private final ArrayDeque<Pixels> waiting = new ArrayDeque<>();
   private int taken;
   private volatile boolean closed;
@@ -47,11 +47,14 @@ public class ImageReader implements AutoCloseable {
     this.space = space;
     this.buffers = buffers;
     surface = open(width, height);
+    producer = ImageWriter.producer(surface);
   }
   public static ImageReader newInstance(int width, int height, int format, int max) { return newInstance(width, height, format, max, format == ImageFormat.PRIVATE ? 0 : 3); }
   public static ImageReader newInstance(int width, int height, int format, int max, long usage) { return new ImageReader(width, height, format, max, usage, 0, format == PixelFormat.RGBA_8888 ? 1 : 0); }
 
   private native Surface open(int width, int height);
+  /** Ends the producer for whoever still has it. */
+  private static native void end(Surface producer);
 
   /** A phone makes who draws wait when nobody takes the frames. Here the oldest that waits is lost. */
   void posted(byte[] pixels, int width, int height, long timestamp) {
@@ -111,6 +114,7 @@ public class ImageReader implements AutoCloseable {
       waiting.clear();
     }
     surface.release();
+    end(producer);
   }
   @Override protected void finalize() throws Throwable { try { close(); } finally { super.finalize(); } }
 

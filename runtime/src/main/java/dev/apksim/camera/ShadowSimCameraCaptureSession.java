@@ -44,11 +44,12 @@ public class ShadowSimCameraCaptureSession extends ShadowCameraCaptureSessionImp
     if (request.getTargets().isEmpty()) throw new IllegalArgumentException("Each request must have at least one Surface target");
     if (ReflectionHelpers.<Boolean>getField(session, "mClosed")) throw new IllegalStateException("Session has been closed; further changes are illegal.");
     FakeCamera.SessionInfo info = FakeCamera.info(session);
-    if (info != null && info.outputs() != null) {
+    if (info != null) {
       for (android.view.Surface target : request.getTargets()) {
-        if (!info.outputs().contains(target)) {
+        if (info.outputs() != null && !info.outputs().contains(target)) {
           throw new IllegalArgumentException("CaptureRequest contains unconfigured Input/Output Surface!");
         }
+        info.producer(target);  // one of a deferred configuration is new
       }
     }
     java.util.concurrent.atomic.AtomicBoolean closing = ReflectionHelpers.getField(device(), "mClosing");

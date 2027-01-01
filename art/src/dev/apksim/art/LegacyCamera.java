@@ -13,9 +13,7 @@ final class LegacyCamera {
   private final boolean front;
   private CameraParameters parameters;
   private int orientation;
-  private Obj target;
-  private GuestSurface producer; // the target's. The app may let go of its Surface meanwhile
-  private boolean owned;
+  private GuestSurface producer; // of the preview's Surface, which the app may release meanwhile
   volatile boolean previewing;
   private final ArrayDeque<byte[]> buffers = new ArrayDeque<>();
   private Object preview, error;
@@ -66,9 +64,9 @@ final class LegacyCamera {
       case "setDisplayOrientation" -> orientation = CameraParameters.degrees((int) a[0]);
       case "setPreviewTexture" -> {
         Obj surface = a[0] == null ? null : vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", a[0]);
-        target(surface, true);
+        target(surface);
       }
-      case "setPreviewSurface" -> target((Obj) a[0], false);
+      case "setPreviewSurface" -> target((Obj) a[0]);
       case "setPreviewCallback", "setOneShotPreviewCallback", "setPreviewCallbackWithBuffer" -> {
         preview = a[0];
         oneShot = name.equals("setOneShotPreviewCallback");
@@ -110,11 +108,8 @@ final class LegacyCamera {
     return null;
   }
 
-  private void target(Obj surface, boolean own) {
-    if (owned && target != null) vm.call(target, "release", "()V");
-    target = surface;
+  private void target(Obj surface) {
     producer = surface != null && surface.data instanceof GuestSurface s ? s : null;
-    owned = own;
   }
 
   private void invalidatePreview() {
@@ -138,7 +133,7 @@ final class LegacyCamera {
     if (disconnected) error(100); // CAMERA_ERROR_SERVER_DIED
     preview = error = picture = null;
     buffers.clear();
-    target(null, false);
+    target(null);
   }
 
   enum Frame { IDLE, PREVIEW, JPEG }

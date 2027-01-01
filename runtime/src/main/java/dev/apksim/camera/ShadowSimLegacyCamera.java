@@ -29,7 +29,7 @@ public class ShadowSimLegacyCamera extends ShadowCamera {
   private Parameters parameters;
   private boolean released = true, previewing;
   private int orientation;
-  private Surface surface;
+  private SurfaceTarget.Producer surface;
   private SurfaceTarget texture;
   private ErrorCallback error;
   private PreviewCallback preview;
@@ -130,7 +130,7 @@ public class ShadowSimLegacyCamera extends ShadowCamera {
 
   @Implementation protected synchronized void setPreviewSurface(Surface target) {
     checkOpen();
-    surface = target;
+    surface = target == null ? null : new SurfaceTarget.Producer(target);
     texture = null;
   }
 
@@ -244,7 +244,7 @@ public class ShadowSimLegacyCamera extends ShadowCamera {
     }
     Size size = parameters.getPreviewSize();
     int w = size.width, h = size.height;
-    SurfaceTarget target = texture != null ? texture : SurfaceTarget.of(surface);
+    SurfaceTarget target = texture != null ? texture : surface == null ? null : surface.target();
     if (target != null && target.texture() != null && target.open()) {
       int turn = Math.floorMod((id.equals("1") ? -orientation : orientation) - rotation, 360);
       timestamp = Math.max(now, timestamp + 1);

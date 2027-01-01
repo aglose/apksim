@@ -27,7 +27,7 @@ import org.robolectric.util.reflector.Reflector;
 public class ShadowSimMediaSync {
   @RealObject private MediaSync real;
   private AudioTrack track;
-  private Surface output;
+  private SurfaceTarget.Producer output;
   private Input input;
   private float speed;
   private long originUs, startNs, queued, head;
@@ -130,7 +130,7 @@ public class ShadowSimMediaSync {
   @Implementation protected synchronized SyncParams getSyncParams() { return sync; }
 
   @Implementation protected synchronized void native_setSurface(Surface surface) {
-    output = surface;
+    output = surface == null ? null : new SurfaceTarget.Producer(surface);
   }
 
   @Implementation protected synchronized Surface createInputSurface() {
@@ -150,7 +150,8 @@ public class ShadowSimMediaSync {
 
   /** Whether a view shows what comes out: MediaSync hands each buffer on with its transform. */
   synchronized boolean shown() {
-    return VideoSurfaces.viewOf(VideoSurfaces.textureOf(output)) != null;
+    SurfaceTarget t = output == null ? null : output.target();
+    return t != null && t.view() != null;
   }
 
   /** The decoder reuses its buffers straight away. Keep at most four independent pending pictures. */
@@ -182,7 +183,7 @@ public class ShadowSimMediaSync {
       return;
     }
     Bitmap b = pictures.removeFirst().bitmap;
-    SurfaceTarget t = SurfaceTarget.of(output);
+    SurfaceTarget t = output == null ? null : output.target();
     if (t != null) t.post(b, InputSurface.NOW);
     if (t == null || !t.keeps()) b.recycle();
     schedule();

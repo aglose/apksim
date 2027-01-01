@@ -28,10 +28,6 @@ final class GuestSurface {
   interface FrameSink { void accept(BufferedImage frame, long timestamp); }
   private volatile FrameSink sink;
   private volatile Obj texture;
-  private Runnable unregister;
-  private boolean released;
-  private Obj owner; // the Surface whose release ends this producer. Any other one of it only lets go
-  private boolean shared; // a parcel took it to another Surface, so no release ends it
   private final boolean persistent;
   enum ConsumerType { TEXTURE, IMAGE_READER, ACTIVITY, ENCODER }
   private final ConsumerType consumer;
@@ -64,7 +60,7 @@ final class GuestSurface {
   }
 
   synchronized void follow(int w, int h) {
-    if (released || w == width && h == height) return;
+    if (w == width && h == height) return;
     image = back = null;
     width = w;
     height = h;
@@ -84,7 +80,7 @@ final class GuestSurface {
     this.vm = vm;
     this.watched = watched;
     holder = vm.allocate(HOLDER);
-    owner = surface = vm.allocate(SURFACE);
+    surface = vm.allocate(SURFACE);
     holder.data = surface.data = this;
   }
 
@@ -99,7 +95,7 @@ final class GuestSurface {
   boolean isEncoder() { return consumer == ConsumerType.ENCODER; }
 
   synchronized void attach(int w, int h, FrameSink next) {
-    if (released || !valid) throw new IllegalArgumentException("Surface has already been released");
+    if (!valid) throw new IllegalArgumentException("Surface has already been released");
     sink = next;
     follow(w, h);
   }
@@ -220,7 +216,10 @@ final class GuestSurface {
 
   /** The next frame to draw on, which starts as the last one, or empty for a canvas that records. Null without a surface. */
   private synchronized Object lock(Obj by, Obj dirty, boolean hardware) {
-    if (by.data != this) throw new Vm.Thrown(new IllegalStateException("Surface has already been released.")); // on another thread, just now
+    if (letGo(by)) {
+      if (by == holder) return null; // as SurfaceView's holder, which only logs what its Surface throws
+      throw new Vm.Thrown(new IllegalStateException("Surface has already been released.")); // on another thread, just now
+    }
     if (!valid && activityWindow()) throw new Vm.Thrown(new IllegalArgumentException("Window disconnected"));
     if (!valid) return null;
     if (locked != null) throw new Vm.Thrown(new IllegalArgumentException("Surface was already locked"));
@@ -233,6 +232,8 @@ final class GuestSurface {
     }
     return locked.peer;
   }
+  private boolean letGo(Obj by) { return (by == holder ? surface : by).data != this; }
+
   private static int[] pixels(BufferedImage i) { return ((java.awt.image.DataBufferInt) i.getRaster().getDataBuffer()).getData(); }
 
   private void prepareBack(boolean hardware) {
@@ -252,11 +253,11 @@ final class GuestSurface {
     return true;
   }
 
-  private synchronized void unlock(Object canvas) {
+  private synchronized void unlock(Obj by, Object canvas) {
     if (locked == null || locked.peer != canvas)
       throw new Vm.Thrown(new IllegalArgumentException("canvas object must be the same instance that was previously returned by lockCanvas"));
     if (!close()) return;
-    if (released) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
+    if (letGo(by)) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
     // follow() retires both buffers on resize, even if a canvas is still locked.
     if (!valid || back == null || back.getWidth() != width || back.getHeight() != height) return;
     swap();
@@ -267,6 +268,10 @@ final class GuestSurface {
     GuestCanvas canvas = locked;
     locked = null;
     lockedBy = null;
+    return close(canvas);
+  }
+
+  static boolean close(GuestCanvas canvas) {
     try {
       canvas.close();
       return true;
@@ -339,28 +344,26 @@ final class GuestSurface {
     try {
       for (Object o : List.copyOf(callbacks)) vm.call(o, "surfaceDestroyed", "(" + HOLDER + ")V", holder);
     } finally {
-      release();
+      end();
     }
   }
 
-  private synchronized void release() {
+  /** The consumer takes no more: who draws finds no Surface, and the buffers are free. */
+  synchronized void end() {
     valid = false;
     image = back = null;
     width = height = 0;
   }
 
-  /** A Surface constructed from a texture owns its producer, even when the framework
-   * allocated its Java peer separately. */
-  void producer(Obj peer, Obj texture, Runnable unregister) {
+  /** For a Surface constructed from a texture, even when the framework allocated its Java peer separately. */
+  void producer(Obj peer, Obj texture) {
     this.texture = texture;
-    this.unregister = unregister;
-    owner = peer;
     peer.data = this;
   }
 
   Obj texture() { return texture; }
 
-  /** Another Surface of the same producer: for ANativeWindow_toSurface, and for a consumer that keeps the producer
+  /** Another Surface of the same producer: for ANativeWindow_toSurface, and for what draws into it, which keeps the producer
    * when the app's own Surface lets go of it. */
   Obj wrapper() {
     Obj peer = vm.allocate(SURFACE);
@@ -368,26 +371,16 @@ final class GuestSurface {
     return peer;
   }
 
-  /** Written to a parcel: the Surfaces read from it outlive this one. */
-  synchronized void share() { shared = true; }
-
-  void release(Obj peer) {
-    Runnable remove;
-    synchronized (this) {
-      if (shared || peer != owner) {
-        peer.data = null;
-        if (locked != null && lockedBy == peer) close(); // it cannot unlock any more, and the others share the lock
-        return;
-      }
-      released = true;
-      release();
-      remove = unregister;
-      unregister = null;
-      texture = null;
-      sink = null;
-    }
-    // A texture resize takes the queue lock before the producer lock.
-    if (remove != null) remove.run();
+  /** A Surface only lets go: as with a device's buffer queue, whatever else has this producer draws on. Once nothing has it,
+   * it goes with the collector, so what the consumer keeps of its producers is weak. */
+  synchronized void release(Obj peer) {
+    peer.data = null;
+    if (locked == null || lockedBy != peer) return;
+    // The others share the lock. Who draws may not know yet, and keeps the canvas and its buffer until its unlock, which throws.
+    locked.letGo();
+    locked = null;
+    lockedBy = null;
+    back = null;
   }
 
   Object invoke(Obj self, String method, Object[] a) {
@@ -403,7 +396,7 @@ final class GuestSurface {
         if (canvas == null && self != holder) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
         return canvas;
       }
-      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> unlock(a[0]);
+      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> unlock(self, a[0]);
       // The app's say in the display's rate and its frame queue: this display keeps its own rate.
       case "setFrameRate(FI)V", "setFrameRate(FII)V", "clearFrameRate()V", "setProducerThrottlingEnabled(Z)V" -> {}
       case "setKeepScreenOn(Z)V", "setType(I)V" -> {} // the screen never sleeps, and a type has meant nothing since Android 3

@@ -297,8 +297,19 @@ public final class FakeCamera {
    * and their onClosed called, as the camera service replaces a session (Robolectric's left them streaming). Returns
    * this creation's number, which its configuration must still match.
    */
-  /** What a session was configured with: its output Surfaces (null if any was deferred) and its callback's executor. */
-  record SessionInfo(java.util.Set<Surface> outputs, Executor stateExecutor, CameraCaptureSession.StateCallback callback) {}
+  /** What a session was configured with: its output Surfaces (null if any was deferred: they cannot all be known) and its callback's executor. */
+  record SessionInfo(java.util.Set<Surface> outputs, Executor stateExecutor, CameraCaptureSession.StateCallback callback,
+      Map<Surface, SurfaceTarget.Producer> producers) {
+    SessionInfo(java.util.Set<Surface> outputs, Executor stateExecutor, CameraCaptureSession.StateCallback callback) {
+      this(outputs.contains(null) ? null : outputs, stateExecutor, callback, new ConcurrentHashMap<>());
+      for (Surface s : outputs) if (s != null) producer(s);
+    }
+
+    /** What an output draws into, kept from when the session had it: a request names one that the app has released since. */
+    SurfaceTarget.Producer producer(Surface output) {
+      return producers.computeIfAbsent(output, SurfaceTarget.Producer::new);
+    }
+  }
 
   private static final Map<CameraCaptureSession, SessionInfo> SESSIONS =
       java.util.Collections.synchronizedMap(new WeakHashMap<>());
@@ -593,11 +604,14 @@ public final class FakeCamera {
     frames.incrementAndGet();
     CameraCaptureSession session = seq.session;
     seq.tell(cb -> cb.onCaptureStarted(session, request, timestamp, frameNumber));
+    SessionInfo info = SESSIONS.get(session);
     for (Surface target : request.getTargets()) {
       if (stale(gen)) return;
+      SurfaceTarget consumer = info == null ? SurfaceTarget.of(target) : info.producer(target).target();
+      if (consumer == null) continue;
       try {
         Integer jpeg = request.get(CaptureRequest.JPEG_ORIENTATION);
-        deliver(target, device.getId(), n, wall, timestamp, monotonic, jpeg == null ? 0 : jpeg);
+        deliver(target, consumer, device.getId(), n, wall, timestamp, monotonic, jpeg == null ? 0 : jpeg);
       } catch (RuntimeException ex) {
         System.err.println("[apksim] camera: a frame for " + target + ": " + ex);
       }
@@ -629,8 +643,8 @@ public final class FakeCamera {
    * [monotonic] instead, the same moment on System.nanoTime, as AOSP's Camera3OutputStream turns the times of a video
    * encoder's stream into CLOCK_MONOTONIC's (mTimestampOffset): an app times its sound by that.
    */
-  private static void deliver(Surface target, String cameraId, long n, long wall, long timestamp, long monotonic, int jpegOrientation) {
-    dev.apksim.video.InputSurface input = dev.apksim.video.InputSurface.of(target);
+  private static void deliver(Surface target, SurfaceTarget consumer, String cameraId, long n, long wall, long timestamp, long monotonic, int jpegOrientation) {
+    dev.apksim.video.InputSurface input = dev.apksim.video.InputSurface.of(consumer.texture());
     if (input != null) {
       int w = input.width(), h = input.height();
       outputs.put("encoder@" + Integer.toHexString(System.identityHashCode(target)), w + "x" + h);
@@ -638,7 +652,7 @@ public final class FakeCamera {
       else dropped.incrementAndGet();
       return;
     }
-    ImageReader reader = ShadowSimImageReader.readerOf(target);
+    ImageReader reader = consumer.reader();
     if (reader != null) {
       int w = reader.getWidth(), h = reader.getHeight(), format = reader.getImageFormat();
       outputs.put("reader@" + Integer.toHexString(System.identityHashCode(reader)), ShadowSimImageReader.formatName(format) + " " + w + "x" + h);
@@ -654,8 +668,7 @@ public final class FakeCamera {
       }
       return;
     }
-    SurfaceTarget consumer = SurfaceTarget.of(target);
-    if (consumer == null || !consumer.open()) return;
+    if (!consumer.open()) return;
     SurfaceTexture texture = consumer.texture();
     // What the view shows, in the window's coordinates. A TextureView shows the buffer as the camera's transform turns
     // it (by the sensor orientation into the display's natural orientation, mirrored for a front camera), and CameraX's

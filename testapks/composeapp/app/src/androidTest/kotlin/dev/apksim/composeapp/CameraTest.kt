@@ -31,10 +31,12 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.Surface
+import android.view.SurfaceHolder
 import androidx.test.core.app.ActivityScenario
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -576,6 +578,107 @@ class CameraTest {
       drained.await(5, java.util.concurrent.TimeUnit.SECONDS)
       reader.close()
       surface.release()
+      texture.release()
+    }
+  }
+
+  // A device's camera has a reference of its own to each output's buffer queue: the app may let go of its Surface.
+  @Test
+  fun aPreviewGoesOnWhenTheAppReleasesItsSurfaces() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val device = open(context.getSystemService(Context.CAMERA_SERVICE) as CameraManager)
+    val reader = ImageReader.newInstance(640, 480, Formats.YUV_420_888, 4)
+    val textures = List(2) { SurfaceTexture(false).apply { setDefaultBufferSize(640, 480) } }
+    val surfaces = listOf(reader.surface) + textures.map { Surface(it) }
+    val frames = List(3) { AtomicInteger() }
+    reader.setOnImageAvailableListener({ it.acquireLatestImage()?.close(); frames[0].incrementAndGet() }, handler)
+    textures.forEachIndexed { i, t -> t.setOnFrameAvailableListener({ it.updateTexImage(); frames[i + 1].incrementAndGet() }, handler) }
+    fun more(what: String, of: List<AtomicInteger> = frames) {
+      val before = of.map { it.get() }
+      waitFor("frames $what: $frames") { of.indices.all { of[it].get() >= before[it] + 3 } }
+    }
+    var session: CameraCaptureSession? = null
+    try {
+      device.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, surfaces.map { OutputConfiguration(it) },
+        { handler.post(it) }, object : CameraCaptureSession.StateCallback() {
+          override fun onConfigured(s: CameraCaptureSession) { session = s }
+          override fun onConfigureFailed(s: CameraCaptureSession) { fail("session configure failed") }
+        }))
+      waitFor("camera session") { session != null }
+      val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { surfaces.forEach { addTarget(it) } }.build()
+      session!!.setRepeatingRequest(request, null, handler)
+      more("before the release")
+      surfaces[0].release()
+      surfaces[1].release()
+      android.os.Parcel.obtain().apply { surfaces[2].writeToParcel(this, android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) }.recycle()
+      assertTrue(surfaces.none { it.isValid })
+      SystemClock.sleep(100)  // the frame in flight
+      more("after the release")
+      session!!.setRepeatingRequest(request, null, handler)  // the session still knows its outputs
+      SystemClock.sleep(100)
+      more("of a later request")
+      textures[0].release()  // the consumer's end is the end
+      SystemClock.sleep(100)
+      val ended = frames[1].get()
+      more("for the others", listOf(frames[0], frames[2]))
+      assertEquals("frames for a released SurfaceTexture", ended, frames[1].get())
+    } finally {
+      session?.close()
+      device.close()
+      reader.close()
+      textures.forEach { it.release() }
+    }
+  }
+
+  // The outputs that a session has are its own from its creation on, also beside one that is still to come.
+  @Test
+  fun aSessionWithADeferredOutputKeepsItsOthers() {
+    assumeTrue(mode == "fake")
+    assumeTrue(Build.FINGERPRINT == "robolectric")  // ART's OutputConfiguration cannot be deferred
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val device = open(context.getSystemService(Context.CAMERA_SERVICE) as CameraManager)
+    val reader = ImageReader.newInstance(640, 480, Formats.YUV_420_888, 4)
+    val images = AtomicInteger()
+    reader.setOnImageAvailableListener({ it.acquireLatestImage()?.close(); images.incrementAndGet() }, handler)
+    val outputs = listOf(OutputConfiguration(android.util.Size(640, 480), SurfaceTexture::class.java), OutputConfiguration(reader.surface))
+    var session: CameraCaptureSession? = null
+    try {
+      device.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, { handler.post(it) },
+        object : CameraCaptureSession.StateCallback() {
+          override fun onConfigured(s: CameraCaptureSession) { session = s }
+          override fun onConfigureFailed(s: CameraCaptureSession) { fail("session configure failed") }
+        }))
+      waitFor("camera session") { session != null }
+      reader.surface.release()
+      session!!.setRepeatingRequest(device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(reader.surface) }.build(), null, handler)
+      waitFor("the reader's frames") { images.get() >= 3 }
+    } finally {
+      session?.close()
+      device.close()
+      reader.close()
+    }
+  }
+
+  @Test
+  fun aLegacyPreviewGoesOnWhenTheAppReleasesItsSurface() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val camera = Camera.open()
+    val texture = SurfaceTexture(false)
+    val surface = Surface(texture)
+    val frames = AtomicInteger()
+    texture.setOnFrameAvailableListener({ it.updateTexImage(); frames.incrementAndGet() }, handler)
+    try {
+      val holder = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SurfaceHolder::class.java)) { _, m, _ ->
+        if (m.name == "getSurface") surface else null
+      } as SurfaceHolder
+      camera.setPreviewDisplay(holder)
+      surface.release()
+      camera.startPreview()
+      waitFor("the preview's frames") { frames.get() >= 3 }
+    } finally {
+      camera.release()
       texture.release()
     }
   }

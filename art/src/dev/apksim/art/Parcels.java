@@ -605,7 +605,6 @@ final class Parcels implements AutoCloseable {
         GuestSurface surface = (GuestSurface) self.data;
         Obj texture = surface == null ? null : surface.texture();
         p.writeObject(texture != null ? texture : own(vm, owner, self));
-        if (surface != null && texture == null) surface.share();
         if (surface != null && (flags & 1) != 0) surface.release(self); // PARCELABLE_WRITE_RETURN_VALUE
       }
       case Descriptors.PFD, Descriptors.ASSET -> {

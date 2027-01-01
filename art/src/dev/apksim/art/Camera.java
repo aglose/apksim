@@ -564,7 +564,7 @@ final class Camera {
     final Device device;
     final Obj peer;
     final Set<Obj> outputs;
-    /** What each output draws into: the app may release its Surface, or return it through a Parcel, while the session runs. */
+    /** What each output draws into: the app may release its Surface, or return it through a Parcel, while the session runs. Until it closes. */
     private final Map<Obj, GuestSurface> producers = Collections.synchronizedMap(new java.util.IdentityHashMap<>());
     final Object callback;
     final Dispatcher dispatcher;
@@ -727,6 +727,7 @@ final class Camera {
     }
     abortSession(s);
     awaitCameraThread();
+    s.producers.clear();
     safeDispatch(s.dispatcher, () -> vm.call(s.callback, "onClosed", "(" + SESSION + ")V", s.peer));
   }
 

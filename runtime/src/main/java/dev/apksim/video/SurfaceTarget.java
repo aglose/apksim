@@ -8,6 +8,7 @@ import android.view.Surface;
 import android.view.SurfaceView;
 import android.view.View;
 import dev.apksim.camera.ShadowSimImageReader;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 
 /**
@@ -26,6 +27,34 @@ public record SurfaceTarget(ImageReader reader, SurfaceTexture texture) {
     SurfaceTexture texture = ShadowSimSurface.textureOf(surface);
     if (texture == null) texture = VideoSurfaces.textureOf(surface);
     return texture == null ? null : new SurfaceTarget(null, texture);
+  }
+
+  /**
+   * What a codec, a MediaSync or a camera keeps of the Surface it was given. The app may release that, or return it through a
+   * Parcel, and on a device they draw on, with a reference of their own to the buffer queue. It is none to the consumer, which
+   * ends the queue when it is closed or garbage.
+   */
+  public static final class Producer {
+    private final Surface surface;
+    private WeakReference<ImageReader> reader;
+    private WeakReference<SurfaceTexture> texture;
+
+    /** [surface] may have no consumer yet, such as a SurfaceView's before it is laid out: it has the first one found. */
+    public Producer(Surface surface) {
+      this.surface = surface;
+      target();
+    }
+
+    /** The consumer, or null while there is none and when it is garbage. */
+    public synchronized SurfaceTarget target() {
+      if (reader != null) return reader.get() instanceof ImageReader r ? new SurfaceTarget(r, null) : null;
+      if (texture != null) return texture.get() instanceof SurfaceTexture t ? new SurfaceTarget(null, t) : null;
+      SurfaceTarget found = of(surface);
+      if (found == null) return null;
+      if (found.reader != null) reader = new WeakReference<>(found.reader);
+      else texture = new WeakReference<>(found.texture);
+      return found;
+    }
   }
 
   /** The view that shows what is drawn, or null. */

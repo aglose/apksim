@@ -3,6 +3,7 @@ package dev.apksim.art;
 import java.awt.Rectangle;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
+import java.lang.ref.Cleaner;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -389,7 +390,17 @@ final class GpuFrame {
     if (failure != null) throw failure;
   }
 
-  void close() {
+  private static final class Cleaners {
+    static final Cleaner ALL = Cleaner.create(r -> {
+      Thread t = new Thread(null, r, "apksim-art-gpu-frames", 0, false);
+      t.setDaemon(true);
+      return t;
+    });
+  }
+  /** Closes this at the latest when nothing has the canvas any more, which nothing here refers to. */
+  void endWith(GuestCanvas canvas) { Cleaners.ALL.register(canvas, this::close); }
+
+  synchronized void close() {
     if (!open) return;
     open = false;
     for (Layer l : layers) free(l);

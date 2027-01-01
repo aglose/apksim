@@ -290,10 +290,11 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     StringBuilder b = new StringBuilder();
     for (Decoder d : LIVE) {
       Surface s = d.surface;
-      SurfaceTexture t = VideoSurfaces.textureOf(s);
+      SurfaceTarget target = d.target();
+      SurfaceTexture t = target == null || target.view() == null ? null : target.texture();
       int[] view = VideoSurfaces.viewSize(t);
       b.append(" [").append(d.kind == VideoToolbox.CODEC_VP9 ? "vp9" : d.kind == VideoToolbox.CODEC_HEVC ? "hevc" : "avc").append(d.blank ? " blank" : "").append(" -> ")
-          .append(s == null || !s.isValid() ? "no surface" : t == null ? "untracked " + ReflectionHelpers.getField(s, "mName")
+          .append(s == null || target == null && !s.isValid() ? "no surface" : t == null ? "untracked " + ReflectionHelpers.getField(s, "mName")
               : view == null ? "view not laid out" : view[0] + "x" + view[1]).append(']');
     }
     return b.toString();
@@ -417,7 +418,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
 
   @Implementation
   protected void native_setSurface(Surface surface) {
-    if (decoder != null) decoder.surface = surface;
+    if (decoder != null) decoder.output(surface);
     VideoSurfaces.codecMoved(surface);
   }
 
@@ -698,7 +699,8 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     private final int kind;
     private final String name;
     private long handle;
-    volatile Surface surface;
+    private volatile Surface surface;
+    private volatile SurfaceTarget.Producer producer;
     /** KEY_ROTATION: how many degrees clockwise a view showing the Surface turns the pictures (0, 90, 180 or 270). */
     private volatile int rotation;
     /** A picture before it is turned. */
@@ -730,11 +732,21 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       name = kind == VideoToolbox.CODEC_VP9 ? VP9_DECODER : kind == VideoToolbox.CODEC_HEVC ? HEVC_DECODER : AVC_DECODER;
     }
 
+    void output(Surface surface) {
+      producer = surface == null ? null : new SurfaceTarget.Producer(surface);
+      this.surface = surface;
+    }
+
+    SurfaceTarget target() {
+      SurfaceTarget.Producer p = producer;
+      return p == null ? null : p.target();
+    }
+
     @Override
     public void onConfigured(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
       System.err.println("[apksim] MediaCodec " + name + " configured: " + format + (surface == null ? ", no surface" : ""));
       codec.sizeInputs(format);
-      this.surface = surface;
+      output(surface);
       int degrees = format.getInteger(MediaFormat.KEY_ROTATION, 0);
       rotation = degrees % 90 == 0 ? Math.floorMod(degrees, 360) : 0;  // as AOSP's setNativeWindowRotation takes them
       VideoSurfaces.codecConfigured(surface);
@@ -967,7 +979,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
 
     private void draw(long picture, long timestampNs) {
       Surface s = surface;
-      SurfaceTarget target = SurfaceTarget.of(s);
+      SurfaceTarget target = target();
       if (target == null && !(s instanceof ShadowSimMediaSync.Input)) {
         STATS.incrementAndGet(5);
         if (!drewOne) System.err.println("[apksim] MediaCodec output surface " + s + " has no consumer");

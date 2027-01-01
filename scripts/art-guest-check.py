@@ -578,10 +578,10 @@ def suite(args, check):
             "recordingProfilesMatchTheFakeCameras theCameraFeaturesFollowTheOption "
             "aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone "
             "legacyCamerasFollowTheOptionAndNeedPermission camera2TakesOverALegacyCameraWithoutAFreeInterval "
-            "legacyPreviewUsesTheSuppliedBufferAndRestartsAfterTheJpeg "
+            "legacyPreviewUsesTheSuppliedBufferAndRestartsAfterTheJpeg aLegacyPreviewGoesOnWhenTheAppReleasesItsSurface "
             "switchingCameraOffAndBackToPatternRecoversInSameSession "
             "availabilityCallbacksReportEveryCameraThenOpenAndClose openingTheCameraNeedsThePermission "
-            "aPreviewFillsAnOpaqueReaderAndASurfaceTexture "
+            "aPreviewFillsAnOpaqueReaderAndASurfaceTexture aPreviewGoesOnWhenTheAppReleasesItsSurfaces "
             "aRepeatingRequestFillsAnImageReaderWithChangingFrames "
             "cameraXBindsAPreviewAndAnAnalysisAndGetsFrames "
             "cameraXBindsAPreviewThatRequiresAFourByThreeSize "
@@ -733,6 +733,8 @@ def suite(args, check):
                 "aWindowMadeBeforeAnEncoderHasItsSurfaceDrawsWholePictures "
                 "whatOpenGlDrawsForAMediaRecorderIsInItsMovie"),
             "MediaCaptureTest": "surfaceFramesMakeADecodableMovie",
+            "SurfaceProducerTest": "aCodecDrawsOnWhenTheAppReleasesItsSurface aMediaSyncDrawsOnWhenTheAppReleasesItsSurface "
+                                   "aReleasedCodecKeepsNoConsumer",
             "MediaFilesTest": (
                 "indexedPicturesAreInPresentationOrder indexedPicturesAcrossAKeyFrameMatchSeparateReads "
                 "aRetrieverReadsAMoviesFactsAndAPicture"),

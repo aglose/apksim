@@ -584,13 +584,14 @@ public final class GraphicsTest {
     GuestSurface copy = (GuestSurface) wrapper.data;
     check(copy != buffer && copy.valid(), "a parcel gives a wrapper its own producer");
     vm.call(wrapper, "release", "()V");
-    check(!copy.valid() && buffer.valid(), "the wrapper releases only its new producer");
+    check((int) vm.call(wrapper, "isValid", "()Z") == 0 && producer.data == buffer && buffer.valid(), "the wrapper releases only its new producer");
     vm.call(producer, "release", "()V");
-    check(!buffer.valid() && !buffer.painted(), "release frees texture producer pixels");
     vm.call(texture, "setDefaultBufferSize", "(II)V", 17, 9);
-    check(!buffer.valid(), "texture resize cannot revive a released producer");
-    // The APK can count retained producers only on the default engine. Here keep each
-    // replaced producer long enough to check that readFromParcel released it.
+    check((int) vm.call(producer, "isValid", "()Z") == 0, "texture resize cannot revive a released Surface");
+    // The APK can count retained producers only on the default engine. Here each one that
+    // release or readFromParcel let go of is to go with the collector.
+    var left = new java.util.ArrayList<>(java.util.List.of(new java.lang.ref.WeakReference<>(buffer), new java.lang.ref.WeakReference<>(copy)));
+    buffer = copy = null;
     Vm.Obj other = vm.construct(Textures.TYPE, "(Z)V", 0);
     Vm.Obj receiver = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", other);
     Vm.Obj sender = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", texture);
@@ -599,12 +600,14 @@ public final class GraphicsTest {
       vm.call(sender, "writeToParcel", "(" + Parcels.TYPE + "I)V", peer, 1); // PARCELABLE_WRITE_RETURN_VALUE
       check((int) vm.call(sender, "isValid", "()Z") == 0, "returning a Surface releases the sender");
       for (int i = 0; i < 2; i++) {
-        GuestSurface previous = (GuestSurface) receiver.data;
+        left.add(new java.lang.ref.WeakReference<>((GuestSurface) receiver.data));
         parcel.setPosition(0);
         vm.call(receiver, "readFromParcel", "(" + Parcels.TYPE + ")V", peer);
-        check(!previous.valid() && previous.texture() == null, "readFromParcel retires the previous producer");
+        check(((GuestSurface) receiver.data).texture() == texture, "readFromParcel replaces the previous producer");
       }
     }
+    for (int i = 0; i < 100 && left.stream().anyMatch(r -> r.get() != null); i++) { System.gc(); Thread.sleep(20); }
+    check(left.stream().allMatch(r -> r.get() == null), "a producer stays after its Surface let go");
     GuestSurface received = (GuestSurface) receiver.data;
     check(received.valid() && received.texture() == texture, "the received producer survives parcel recycling");
     vm.call(receiver, "release", "()V");

@@ -64,21 +64,28 @@ final class Surfaces {
     private int w, h, bufferW, bufferH;
     private boolean opaque = true, own;
     private GuestSurface eglWindow;
-    private final java.util.List<GuestSurface> producers = new java.util.concurrent.CopyOnWriteArrayList<>(); // the Surfaces made of the texture
+    /** Of the Surfaces made of the texture. Kept by what draws into them. */
+    private final java.util.Set<GuestSurface> producers = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private void follow(int w, int h) {
+      java.util.List<GuestSurface> all;
+      synchronized (producers) { all = java.util.List.copyOf(producers); }
+      for (GuestSurface s : all) s.follow(w, h);
+    }
+    private void add(GuestSurface s) { synchronized (producers) { producers.add(s); } }
     /** EGL can reconnect to the same texture many times. Keep one producer until that texture goes away. */
     synchronized GuestSurface eglWindow(Obj target) {
       if (target != texture) return null;
       if (eglWindow == null) {
         eglWindow = new GuestSurface(vm, bufferW, bufferH, this);
-        producers.add(eglWindow);
+        add(eglWindow);
       }
       return eglWindow;
     }
     /** A Surface whose frames this view shows. */
     void produce(Obj peer) {
       GuestSurface s = new GuestSurface(vm, bufferW, bufferH, this);
-      s.producer(peer, texture, () -> producers.remove(s));
-      producers.add(s);
+      s.producer(peer, texture);
+      add(s);
     }
     @Override public void accept(BufferedImage frame, long timestamp) { posted(frame, null); }
     void posted(BufferedImage frame, SoftwareEgl.Pictures pictures) {
@@ -98,8 +105,8 @@ final class Surfaces {
         changed.set(false);
         synchronized (this) { texture = null; eglWindow = null; }
         w = h = 0;
-        for (GuestSurface s : producers) s.follow(0, 0);
-        producers.clear();
+        follow(0, 0);
+        synchronized (producers) { producers.clear(); }
         if (release) publish(null, null);
       }
       super.onDetachedFromWindow();
@@ -111,7 +118,7 @@ final class Surfaces {
         if (fresh) { texture = vm.allocate(TEXTURE); texture.data = this; }
         w = bufferW = width;
         h = bufferH = height;
-        for (GuestSurface s : producers) s.follow(w, h);
+        follow(w, h);
         if (listener != null) vm.call(listener, fresh ? "onSurfaceTextureAvailable" : "onSurfaceTextureSizeChanged", "(" + TEXTURE + "II)V", texture, w, h);
       }
       // A listener sees the buffer consumed by this traversal. A producer may have swapped dozens of
@@ -131,7 +138,7 @@ final class Surfaces {
         invalidate();
       }
     }
-    void setDefaultBufferSize(int width, int height) { bufferW = width; bufferH = height; for (GuestSurface s : producers) s.follow(width, height); }
+    void setDefaultBufferSize(int width, int height) { bufferW = width; bufferH = height; follow(width, height); }
     void setTransform(Obj m) { matrixPeer = m; matrix = m == null ? null : new AffineTransform((AffineTransform) m.data); invalidate(); }
     Obj getTransform(Obj into) {
       Obj out = into != null ? into : vm.construct("Landroid/graphics/Matrix;");

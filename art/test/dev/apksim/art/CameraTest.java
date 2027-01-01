@@ -390,7 +390,17 @@ public final class CameraTest {
         check((yOff.get(0) & 0xff) <= 20, "black luma when off");
         vm.call(offImg, "close", "()V");
 
-        // The running session draws on into a Surface that the app returned through a Parcel.
+        // The running session draws on into a Surface that the app released.
+        var preview = new java.lang.ref.WeakReference<>((GuestSurface) texSurface.data);
+        vm.call(texSurface, "release", "()V");
+        Thread.sleep(150); // the frame in flight
+        vm.call(texture, "updateTexImage", "()V");
+        long shown = (long) vm.call(texture, "getTimestamp", "()J");
+        Thread.sleep(300);
+        vm.call(texture, "updateTexImage", "()V");
+        check((long) vm.call(texture, "getTimestamp", "()J") > shown, "no frame after the app released the Surface");
+
+        // So it does into one that the app returned through a Parcel.
         returned(vm, yuvSurface);
         for (Obj late; (late = (Obj) vm.call(yuvReader, "acquireNextImage", "()" + IMAGE)) != null;) vm.call(late, "close", "()V");
         Thread.sleep(300);
@@ -436,6 +446,8 @@ public final class CameraTest {
         check(sessionStates.contains("active") && sessionStates.contains("ready"), "session states: " + sessionStates);
         vm.call(session, "close", "()V");
         check(sessionStates.contains("closed"), "session closed: " + sessionStates);
+        for (int i = 0; i < 100 && preview.get() != null; i++) { System.gc(); Thread.sleep(20); }
+        check(preview.get() == null, "a closed session keeps its outputs");
       } finally {
         Files.deleteIfExists(png);
         vm.call(yuvReader, "close", "()V");

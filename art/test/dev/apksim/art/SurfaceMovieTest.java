@@ -3,6 +3,7 @@ package dev.apksim.art;
 import dev.apksim.art.Vm.Obj;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -155,6 +156,116 @@ public final class SurfaceMovieTest {
     vm.call(write, "queueInputImage", "(" + image + ")V", vm.call(write, "dequeueInputImage", "()" + image));
   }
 
+  /** The ways an app lets go of a Surface. */
+  private static void letGo(Vm vm, Obj surface, boolean parcel) {
+    if (parcel) parceled(vm, surface, 1);
+    else vm.call(surface, "release", "()V");
+    check((int) vm.call(surface, "isValid", "()Z") == 0, "the Surface is not released");
+    refused(IllegalStateException.class, () -> vm.call(surface, "lockCanvas", LOCK, (Object) null), "a canvas of a released Surface");
+  }
+
+  /** A player draws on after the app's Surface is released, until its consumer goes. Returns the producers, for which only garbage is left. */
+  private static List<WeakReference<GuestSurface>> players(Vm vm, boolean parcel) throws InterruptedException {
+    String surface = GuestSurface.SURFACE, player = "Landroid/media/MediaPlayer;", none = "()V";
+    Obj texture = vm.construct(Textures.TYPE, "(Z)V", 0);
+    vm.call(texture, "setDefaultBufferSize", "(II)V", 4, 3);
+    Obj play = vm.construct(player), synced = vm.construct("Landroid/media/MediaSync;"), held = vm.construct(player);
+    var producers = new ArrayList<WeakReference<GuestSurface>>();
+    for (Obj to : List.of(synced, held, play)) {
+      Obj own = vm.construct(surface, "(" + Textures.TYPE + ")V", texture);
+      producers.add(new WeakReference<>((GuestSurface) own.data));
+      if (to == held) { // by a SurfaceHolder of the app's
+        Obj holder = new Obj(GuestSurface.HOLDER);
+        holder.data = new Dynamic.Target() {
+          public boolean matches(String key) { return key.startsWith("getSurface("); }
+          public Object call(Vm guest, String key, Object[] words) { return own; }
+        };
+        vm.call(to, "setDisplay", "(" + GuestSurface.HOLDER + ")V", holder);
+      } else vm.call(to, "setSurface", "(" + surface + ")V", own);
+      letGo(vm, own, parcel);
+    }
+    drawn(vm, texture, play, synced, held);
+    vm.call(texture, "setDefaultBufferSize", "(II)V", 6, 5); // the texture still knows who draws into it
+    check(producers.get(2).get().width() == 6, "the player's buffers have the old size");
+    vm.call(synced, "release", none);
+    vm.call(held, "release", none);
+    gone(producers.subList(0, 2), "a released player keeps its producer");
+    vm.call(texture, "release", none);
+    check(vm.call(play, "activeSurface", "()" + surface) == null, "the player draws into a released texture");
+    return producers;
+  }
+
+  private static void released(Vm vm) throws InterruptedException {
+    String surface = GuestSurface.SURFACE;
+    for (boolean parcel : new boolean[] {false, true}) gone(players(vm, parcel), "the producer of a player that is garbage stays");
+
+    // A closed reader ends its producer, whoever has let go or still has it.
+    String reader = "Landroid/media/ImageReader;";
+    Object from = vm.callStatic(reader, "newInstance", "(IIII)" + reader, 4, 3, 1, 4);
+    Obj own = (Obj) vm.call(from, "getSurface", "()" + surface), play = vm.construct("Landroid/media/MediaPlayer;");
+    vm.call(play, "setSurface", "(" + surface + ")V", own);
+    letGo(vm, own, false);
+    check(vm.call(play, "activeSurface", "()" + surface) != null, "the player lost the reader");
+    vm.call(from, "close", "()V");
+    check(vm.call(play, "activeSurface", "()" + surface) == null, "the player draws into a closed reader");
+  }
+
+  /** The frame that each draws with a canvas, as a player does, reaches the texture. */
+  private static void drawn(Vm vm, Obj texture, Obj play, Obj synced, Obj held) {
+    String surface = "()" + GuestSurface.SURFACE;
+    long shown = 0;
+    for (Obj on : List.of((Obj) vm.call(play, "activeSurface", surface), (Obj) vm.call(synced, "createInputSurface", surface),
+        (Obj) vm.call(held, "activeSurface", surface))) {
+      vm.call(on, "unlockCanvasAndPost", UNLOCK, vm.call(on, "lockCanvas", LOCK, (Object) null));
+      vm.call(texture, "updateTexImage", "()V");
+      long time = (long) vm.call(texture, "getTimestamp", "()J");
+      check(time > shown, "no frame for the texture after the release");
+      shown = time;
+    }
+  }
+
+  private static void gone(List<WeakReference<GuestSurface>> producers, String what) throws InterruptedException {
+    for (int i = 0; i < 100 && producers.stream().anyMatch(p -> p.get() != null); i++) { System.gc(); Thread.sleep(20); }
+    check(producers.stream().allMatch(p -> p.get() == null), what);
+  }
+
+  /** A canvas that is locked when its Surface is released is drawn on still, and its unlock throws and leaves no lock behind. */
+  private static void releasedWhileLocked(Vm vm) {
+    Obj texture = vm.construct(Textures.TYPE, "(Z)V", 0), play = vm.construct("Landroid/media/MediaPlayer;");
+    vm.call(texture, "setDefaultBufferSize", "(II)V", 4, 3);
+    for (String lock : List.of("lockCanvas", "lockHardwareCanvas")) {
+      Obj own = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", texture);
+      vm.call(play, "setSurface", "(" + GuestSurface.SURFACE + ")V", own);
+      Object canvas = lock.equals("lockCanvas") ? vm.call(own, lock, LOCK, (Object) null) : vm.call(own, lock, "()Landroid/graphics/Canvas;");
+      vm.call(own, "release", "()V");
+      vm.call(canvas, "drawColor", "(I)V", -1);
+      refused(IllegalStateException.class, () -> vm.call(own, "unlockCanvasAndPost", UNLOCK, canvas), lock + " posted after the release");
+      Obj on = (Obj) vm.call(play, "activeSurface", "()" + GuestSurface.SURFACE);
+      vm.call(on, "unlockCanvasAndPost", UNLOCK, vm.call(on, "lockCanvas", LOCK, (Object) null));
+    }
+  }
+
+  /** What has a view's Surface draws on when the app releases it, and stops when the view has none. */
+  private static void releasedByTheApp(Vm vm, Windows windows, Surfaces.Surface view) {
+    Obj own = view.surface.surface, holder = view.getHolder(), play = vm.construct("Landroid/media/MediaPlayer;");
+    String lock = "()Landroid/graphics/Canvas;", active = "()" + GuestSurface.SURFACE;
+    vm.call(play, "setDisplay", "(" + GuestSurface.HOLDER + ")V", holder);
+    Object canvas = vm.call(holder, "lockCanvas", lock);
+    letGo(vm, own, false);
+    refused(IllegalStateException.class, () -> vm.call(holder, "unlockCanvasAndPost", UNLOCK, canvas), "the holder's unlock of a released Surface");
+    check(vm.call(holder, "lockCanvas", lock) == null, "the holder of a released Surface has a canvas");
+    windows.frame();
+    Obj on = (Obj) vm.call(play, "activeSurface", active);
+    check(on != null, "the player lost the view");
+    vm.call(on, "unlockCanvasAndPost", UNLOCK, vm.call(on, "lockCanvas", LOCK, (Object) null));
+    view.setVisibility(4);
+    windows.frame();
+    check(vm.call(play, "activeSurface", active) == null, "the player draws into a view that is hidden");
+    view.setVisibility(0);
+    windows.frame();
+    check((int) vm.call(own, "isValid", "()Z") == 1, "the view has no Surface when it is back");
+  }
+
   /** A view's Surface returned through a Parcel is released, and is the view's again at its next size. */
   private static void parcel(Vm vm, Windows windows, Surfaces.Surface view) {
     Obj own = view.surface.surface, copy = parceled(vm, own, 1); // PARCELABLE_WRITE_RETURN_VALUE
@@ -170,13 +281,15 @@ public final class SurfaceMovieTest {
     check((int) vm.call(own, "isValid", "()Z") == 1, "the copy's release ended the view's Surface");
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws InterruptedException {
     Vm vm = new Vm(List.of(), "fixture");
     vm.networkAllowed = vm.network = false;
     video(vm);
     renderer(vm);
     locked(vm);
     consumers(vm);
+    released(vm);
+    releasedWhileLocked(vm);
     Windows windows = vm.framework.windows;
     vm.framework.launch(Framework.ACTIVITY);
     Screen screen = vm.framework.stack.element();
@@ -248,6 +361,7 @@ public final class SurfaceMovieTest {
     windows.frame();
     pixel(windows.movieFrame(), x + 7, y, GREEN);
     parcel(vm, windows, surface);
+    releasedByTheApp(vm, windows, surface);
     vm.movies.finish(false);
     System.out.println("surface movie pixels and texture updates passed");
   }

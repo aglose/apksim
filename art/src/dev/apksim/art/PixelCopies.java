@@ -86,7 +86,8 @@ final class PixelCopies implements Hosts.Peer {
     if (from.data instanceof Widget v && !(v instanceof Surfaces.Surface)) return v.attachedWin();
     return null;
   }
-  private static GuestSurface surface(Obj from) { return from.data instanceof GuestSurface s ? s : from.data instanceof Surfaces.Surface v ? v.surface : null; }
+  /** A SurfaceView's is its holder's Surface, which the app may have released. */
+  private static GuestSurface surface(Obj from) { return (from.data instanceof Surfaces.Surface v ? v.surface.surface : from).data instanceof GuestSurface s ? s : null; }
   private static int[] size(Vm vm, Obj from) {
     Win win = window(vm, from);
     if (win != null) return new int[] {win.width, win.height};

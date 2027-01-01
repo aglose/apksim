@@ -256,7 +256,52 @@ public final class GpuTest {
     catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
   }
 
-  public static void main(String[] args) {
+  /** Memory and no drawing: for what becomes of a frame, which needs no Metal. */
+  private static final class Idle extends Gpu {
+    String name() { return "idle"; }
+    int compile(String source, boolean kernel, boolean fast) { return 1; }
+    Memory allocate(int words) {
+      return new Memory(1, words, java.nio.IntBuffer.allocate(words)) {
+        void free() {}
+        java.nio.ByteBuffer bytes() { throw new UnsupportedOperationException(); }
+      };
+    }
+    double submit(int[] commands, int length) { return 0; }
+    int alignment() { return 1; }
+  }
+
+  /** A hardware canvas whose Surface is released while it is locked: its frame ends with the unlock, or with the canvas. */
+  private static void released() throws ReflectiveOperationException, InterruptedException {
+    Vm vm = new Vm(java.util.List.of(), "gpu");
+    Gpu.choose(Gpu.Renderer.METAL);
+    Gpu idle = new Idle();
+    for (var e : Map.of("looked", true, "found", idle).entrySet()) {
+      var field = Gpu.class.getDeclaredField(e.getKey());
+      field.setAccessible(true);
+      field.set(null, e.getValue());
+    }
+    Vm.Obj texture = vm.construct(Textures.TYPE, "(Z)V", 0);
+    vm.call(texture, "setDefaultBufferSize", "(II)V", 4, 3);
+    locked(vm, texture, idle, true);
+    check(idle.open == 0, "the unlock leaves the frame open");
+    locked(vm, texture, idle, false);
+    for (int i = 0; i < 100 && idle.open > 0; i++) { System.gc(); Thread.sleep(20); }
+    check(idle.open == 0, "the frame of a canvas that is garbage stays open");
+  }
+  private static void locked(Vm vm, Vm.Obj texture, Gpu idle, boolean unlock) {
+    Vm.Obj surface = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", texture);
+    Object canvas = vm.call(surface, "lockHardwareCanvas", "()Landroid/graphics/Canvas;");
+    vm.call(surface, "release", "()V");
+    check(idle.open == 1, "the release ended the frame that is drawn");
+    vm.call(canvas, "drawColor", "(I)V", -1);
+    if (unlock) try {
+      vm.call(surface, "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", canvas);
+      throw new AssertionError("a canvas was posted after the release");
+    } catch (Vm.Thrown expected) {}
+  }
+
+  public static void main(String[] args) throws ReflectiveOperationException, InterruptedException {
+    released();
     Consumer<GuestCanvas> some = scenes().get("layers");
     int[] plain = picture(Gpu.Renderer.SOFTWARE, some);
     for (String step : new String[]{"open", "memory", "compile", "submit"}) {

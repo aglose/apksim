@@ -17,6 +17,8 @@ import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaSync
+import android.media.PlaybackParams
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -531,7 +533,7 @@ class SurfaceProducerTest {
   }
 
   /** Decodes frames of res/raw/video1080.mp4 (H.264, as the Linux image has no decoder for clip.mp4's HEVC) into [surface] until [done]; the video's size. [rendered]: their times, in ns. */
-  private fun decodeInto(surface: Surface, rendered: MutableList<Long> = ArrayList(), done: () -> Boolean): String {
+  private fun decodeInto(surface: Surface, rendered: MutableList<Long> = ArrayList(), started: (MediaCodec) -> Unit = {}, done: () -> Boolean): String {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val extractor = MediaExtractor()
     context.resources.openRawResourceFd(R.raw.video1080).use { extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
@@ -542,6 +544,7 @@ class SurfaceProducerTest {
     try {
       codec.configure(format, surface, null, 0)
       codec.start()
+      started(codec)
       val info = MediaCodec.BufferInfo()
       var ended = false
       waitFor("decoded frames") {
@@ -591,6 +594,114 @@ class SurfaceProducerTest {
     decodeInto(surface) { events.get() >= 3 }
     surface.release()
     texture.release()
+  }
+
+  /** The ways an app lets go of a Surface it has given away. */
+  private val letGo = listOf<(Surface) -> Unit>({ it.release() }, { parceled(it, android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE).release() })
+
+  /** A SurfaceTexture, its Surface and the count of its frames. */
+  private fun texture(body: (SurfaceTexture, Surface, AtomicInteger) -> Unit) {
+    val texture = SurfaceTexture(false).apply { setDefaultBufferSize(W, H) }
+    val events = AtomicInteger()
+    texture.setOnFrameAvailableListener({ events.incrementAndGet() }, handler)
+    val surface = Surface(texture)
+    try {
+      body(texture, surface, events)
+    } finally {
+      surface.release()
+      texture.release()
+    }
+  }
+
+  // A device's codec has a reference of its own to the buffer queue (android_media_MediaCodec.cpp, native_configure).
+  @Test fun aCodecDrawsOnWhenTheAppReleasesItsSurface() = letGo.forEach { release ->
+    ImageReader.newInstance(W, H, ImageFormat.PRIVATE, 4, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE).use { r ->
+      var images = 0
+      decodeInto(r.surface, started = { release(r.surface) }) {
+        r.acquireLatestImage()?.use { images++ }
+        images >= 3
+      }
+      assertFalse(r.surface.isValid)
+      assertThrows(IllegalStateException::class.java) { r.surface.lockCanvas(null) }
+    }
+    texture { _, first, before ->
+      decodeInto(first, started = { release(first) }) { before.get() >= 3 }
+      assertThrows(IllegalStateException::class.java) { first.lockCanvas(null) }
+    }
+    texture { _, first, _ ->
+      texture { _, second, after ->
+        decodeInto(first, started = { codec ->
+          codec.setOutputSurface(second)
+          release(second)
+        }) { after.get() >= 3 }
+      }
+    }
+  }
+
+  @Test fun aMediaSyncDrawsOnWhenTheAppReleasesItsSurface() = letGo.forEach { release ->
+    texture { _, surface, events ->
+      val sync = MediaSync()
+      try {
+        sync.setSurface(surface)
+        val input = sync.createInputSurface()
+        release(surface)
+        sync.playbackParams = PlaybackParams().setSpeed(1f)
+        decodeInto(input, started = { release(input) }) { events.get() >= 2 }
+      } finally {
+        sync.release()
+      }
+    }
+  }
+
+  // The codec's own reference ends with it, and is none to the consumer.
+  @Test fun aReleasedCodecKeepsNoConsumer() {
+    fun leave(): List<WeakReference<out Any>> {
+      val r = ImageReader.newInstance(W, H, ImageFormat.PRIVATE, 4, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
+      var images = 0
+      decodeInto(r.surface, started = { r.surface.release() }) {
+        r.acquireLatestImage()?.use { images++ }
+        images >= 2
+      }
+      val texture = SurfaceTexture(false)
+      val events = AtomicInteger()
+      texture.setOnFrameAvailableListener({ events.incrementAndGet() }, handler)
+      val surface = Surface(texture)
+      decodeInto(surface, started = { surface.release() }) { events.get() >= 2 }
+      texture.setOnFrameAvailableListener(null)
+      return listOf(WeakReference(r), WeakReference(texture))
+    }
+    val left = leave()
+    waitFor("the consumers to go") {
+      System.gc()
+      left.all { it.get() == null }
+    }
+  }
+
+  // Nor does one that is still configured.
+  @Test fun aConfiguredCodecKeepsNoConsumer() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")  // ART's producers have a reference to theirs
+    val codecs = ArrayList<MediaCodec>()
+    fun configure(surface: Surface) {
+      val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H)
+      codecs += MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply { configure(format, surface, null, 0) }
+      surface.release()
+    }
+    fun leave(): List<WeakReference<out Any>> {
+      val r = ImageReader.newInstance(W, H, ImageFormat.PRIVATE, 4, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
+      val texture = SurfaceTexture(false)
+      configure(r.surface)
+      configure(Surface(texture))
+      return listOf(WeakReference(r), WeakReference(texture))
+    }
+    val left = leave()
+    try {
+      waitFor("the consumers to go") {
+        System.gc()
+        left.all { it.get() == null }
+      }
+    } finally {
+      codecs.forEach { it.release() }
+    }
   }
 
   @Test fun aDecodedPictureHasItsOwnTime() {

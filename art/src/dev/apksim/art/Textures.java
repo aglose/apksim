@@ -2,8 +2,9 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.awt.image.BufferedImage;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /** SurfaceTexture and the Surfaces an app makes itself. A standalone texture latches the latest
  * posted frame when its consumer calls updateTexImage with the attached GL context current. */
@@ -21,7 +22,7 @@ final class Textures {
     volatile Frame latest, current;
     Gles.Target context;
     int texture;
-    final List<GuestSurface> producers = new ArrayList<>();
+    final Set<GuestSurface> producers = Collections.newSetFromMap(new WeakHashMap<>()); // kept by what draws into them
   }
 
   private Textures() {}
@@ -36,6 +37,7 @@ final class Textures {
       if (self != null && self.data == null) {
         if (method.equals("isValid()Z")) return 0;
         if (method.equals("release()V")) return null;
+        if (method.startsWith("unlockCanvasAndPost(") && a[0] instanceof Obj c && c.data instanceof GuestCanvas canvas && canvas.letGo) GuestSurface.close(canvas);
         if (method.startsWith("lock") || method.startsWith("unlockCanvasAndPost(") || method.startsWith("setFrameRate(") || method.startsWith("clearFrameRate("))
           throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
       }
@@ -140,7 +142,7 @@ final class Textures {
       GuestSurface made = new GuestSurface(vm, q.released ? 0 : q.width, q.released ? 0 : q.height,
           GuestSurface.ConsumerType.TEXTURE, (frame, time) -> arrived(vm, texture, q, frame, time));
       made.standaloneTexture = true;
-      made.producer(self, texture, () -> { synchronized (q) { q.producers.remove(made); } });
+      made.producer(self, texture);
       if (!q.released) q.producers.add(made);
     } else throw new UnsupportedOperationException(GuestSurface.SURFACE + ".<init>(" + TYPE + ")V of a texture without a queue");
     return null;

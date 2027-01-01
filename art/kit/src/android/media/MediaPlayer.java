@@ -691,7 +691,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     if (next != null && next.state != PREPARED) throw new IllegalStateException();
     nextPlayer = next;
   }
-  public void setDisplay(SurfaceHolder sh) { alive(); holder = sh; surface = null; lastRenderedFrame = -1; }
+  public void setDisplay(SurfaceHolder sh) { alive(); holder = sh; surface = sh == null ? null : ImageWriter.producer(sh.getSurface()); lastRenderedFrame = -1; }
   public void setSurface(Surface surface) { alive(); this.surface = ImageWriter.producer(surface); holder = null; lastRenderedFrame = -1; }
   public void setScreenOnWhilePlaying(boolean screenOn) {}
   public void setWakeMode(Context context, int mode) {}

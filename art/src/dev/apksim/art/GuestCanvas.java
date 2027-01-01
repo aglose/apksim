@@ -95,6 +95,7 @@ final class GuestCanvas implements AutoCloseable {
   private BufferedImage target;
   /** Set when the GPU draws: target is then one of its layers, and there is no Graphics2D. */
   private GpuFrame frame;
+  boolean letGo; // its Surface was released while it was locked
   private BufferedImage result; // where the finished frame goes, null for a canvas on a layer of another's frame
   /** Headless traversal runs callbacks only on dirty views, even when keeping their commands for a movie. */
   boolean dry;
@@ -322,7 +323,14 @@ final class GuestCanvas implements AutoCloseable {
     g = null;
     movie = null;
     state = null;
-    if (frame != null && result != null) frame.finish(result);
+    try { if (frame != null && result != null) frame.finish(result); }
+    finally { java.lang.ref.Reference.reachabilityFence(this); } // see letGo
+  }
+
+  /** The app may never unlock it: then its frame on the GPU ends when the canvas is garbage. */
+  void letGo() {
+    letGo = true;
+    if (frame != null) frame.endWith(this);
   }
 
   // ---- state ----

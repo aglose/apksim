@@ -156,6 +156,12 @@ to start (NoClassDefFoundError). `VideoToolbox` holds the natives for both paths
 
 A Surface leads to one of two consumers, whoever draws into it (`SurfaceTarget`: a Canvas, HWUI, native EGL, a codec, the
 fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`VideoSurfaces`) or read by the app.
+- *A released Surface*: a codec, a MediaSync and both camera APIs look its consumer up when they are given the Surface and keep that
+  (`SurfaceTarget.Producer`), as a device's have a reference of their own to the buffer queue (android-16.0.0_r1: `native_configure` in
+  android_media_MediaCodec.cpp, `setPreviewSurface` in android_hardware_Camera.cpp). They looked it up for every frame, and a Surface that is released
+  or returned through a Parcel leads to none, so the picture stopped (issue 1786). HWUI, native windows and EGL kept it before. What a `Producer` has is weak: a
+  closed or released consumer takes no more frames, and one that is garbage goes. A camera request made later can still name the
+  released Surface, and a session looks up the outputs it has at its creation, also when another one is deferred. ART: rendering.md, "Software ES 2 and 3". Not done: a codec whose consumer has gone runs on and its frames go nowhere, where a device's reports a fatal error.
 - *ImageReader* (`ShadowSimImageReader`): an app's reader hands out the frames queued in it, and null when there is none.
   Robolectric's gave an Image whenever it was asked, so `acquireLatestImage`, which acquires until there is no more, never
   returned. Each RGB or PRIVATE image is a `GraphicFrame`, a direct buffer that a `HardwareBuffer` (`ShadowSimHardwareBuffer`),
@@ -783,8 +789,8 @@ until the surface comes up, valid while it is up, invalid again once the view le
 Flutter's video_player in a platform view, which asks for it in onVisibilityChanged while the view is attached, ended the app
 with a NullPointerException. A new surface's name and handle move into the kept object (`Surface.transferFrom`), so `tell` and
 the rest go by the SurfaceTexture, which is a new one each time. In a test run Robolectric's holder has such a Surface too
-(`TestHolder`), always invalid. Not done: a producer that kept the Surface over the view's leaving and coming back (a codec
-nobody released) goes on into the new surface, where a device's has lost its queue.
+(`TestHolder`), always invalid. On this engine a codec, a MediaSync or a camera that has the Surface from before the view left and came back
+does not draw into the new surface, as a device's has lost its queue (no test covers it). On ART it still does: rendering.md, "Software ES 2 and 3".
 When a SurfaceView's callbacks are told (running instances; issue 1079): from an OnPreDrawListener, as SurfaceView's own,
 so in the traversal, after the layout, before the draw and before any message the frame posted. They were told in `draw()`
 and by the message `addCallback` posts: once windows were recorded in their traversals, both told a callback added

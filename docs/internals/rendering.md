@@ -139,27 +139,36 @@ The recordable window config matches even when the app omits the surface type. J
 Swaps deliver outside the display lock. `Textures` converts reader planes to RGBA, opaque RGBX,
 RGB565 or NV21 for YUV_420_888 and snapshots the latest standalone texture frame. `updateTexImage` latches that
 frame and timestamp on the attached context, with a vertical flip in the texture matrix.
-Releasing a Surface created from a texture removes its producer from the resize list and frees its
-buffers. Releasing a borrowed `ANativeWindow_toSurface` wrapper leaves the producer alive.
+Releasing a Surface, whatever it was made of, only lets go of its producer (issues 1768 and 1786, below). A texture ends
+its producers when it is released, a view when it loses its surface and an ImageReader when it is closed.
 A resize retires a locked canvas's buffer. Unlock discards that frame and the next lock uses the new size.
 Unlock after the app released the Surface throws IllegalStateException. A local Parcel holds the
 SurfaceTexture in its object table so each read can make an independent producer. A returned Surface
-can be released on write. Reading into an existing Surface unregisters its previous producer.
+can be released on write. Reading into an existing Surface lets go of its previous producer.
 Any other Surface (an ImageReader's, a SurfaceView's, a codec's input) has no texture to make a producer of: its copies
-share the `GuestSurface`, and `release` on any of them, or on the written one from then on, only lets go of it
-(issue #1768: it ended the producer for all). A Surface that has let go has no producer: `lockCanvas`,
-`unlockCanvasAndPost`, `setFrameRate` and `clearFrameRate` throw IllegalStateException. One whose own release ended the
-producer refuses a canvas too, but its `setFrameRate` still does nothing.
-- *A view's*: a SurfaceView whose Surface the app returned through a Parcel gets it back when the surface's size or format
-  next changes or the surface is made again, not with the next frame.
+share the `GuestSurface`, and `release` on any of them only lets go of it (issue #1768: it ended the producer for all).
+So does the release of a Surface no parcel has carried (issue 1786: that ended its producer, and with it a player's, a
+codec's or a camera's picture). On a device it drops the Java object's reference to the native Surface, and who draws has
+one of its own to the buffer queue (android-16.0.0_r1: `nativeRelease` in android_view_Surface.cpp,
+`setVideoSurface` in android_media_MediaPlayer.cpp). A Surface that has let go has no producer: `lockCanvas`,
+`unlockCanvasAndPost`, `setFrameRate` and `clearFrameRate` throw IllegalStateException.
+- *A view's*: a SurfaceView whose Surface the app released gets it back when the surface's size or format
+  next changes or the surface is made again, not with the next frame. Until then its holder's `lockCanvas` gives null.
+  Not done: the view has one `GuestSurface` for all its surfaces, so what kept it while the view left its window or was hidden draws into the
+  new surface when the view is back. A device's has lost its queue, and the default engine's codecs, MediaSync and cameras stop too (media.md).
 - *A canvas*: the lock is the `GuestSurface`'s, so a Surface that lets go while it holds a canvas drops that frame and
-  the lock, and the others can draw. Not compared with a device, where the queue may stay connected.
+  the lock, and the others can draw. Not compared with a device, where the queue may stay connected. The app can draw on that canvas
+  still; its unlock throws. With Metal its frame ends then, or when the canvas is garbage (`GpuFrame.endWith`): an open frame keeps its memory and
+  the kept coverage of all the others (`GpuTest`, with a stand-in for the GPU).
+- *Lifetime*: nothing counts references. What draws holds the `GuestSurface`, and a texture's list of its producers, for
+  resizes and its end, is weak: one that nothing holds goes with the collector. A camera session lets go of its outputs when it closes.
+  The `GuestSurface` has its consumer, so a codec that is still configured keeps an ImageReader that the app dropped; the default engine's does not.
 - *What draws into one*: `ImageWriter`, `HardwareRenderer`, `MediaCodec`, `MediaPlayer`, `MediaSync`, `MediaRecorder`'s
   input, both camera APIs, EGL and `ANativeWindow` keep the producer they were given, so they go on when the app's own Surface lets go.
-  Not done: a release that ends the producer (a SurfaceTexture's Surface, or one that no parcel has carried) still stops what draws into it; on a device that goes on (issue 1786).
+  Not done: when the consumer ends, a codec's frames go nowhere and it runs on, where a device's reports a fatal error (`queueToOutputSurface` in CCodecBufferChannel.cpp).
   New code that keeps a Surface does the same (`ImageWriter.producer` in the kit, else the `GuestSurface`), and does not
   read the `data` of the app's Surface again later: that is null by then.
-- *Checks*: `SurfaceMovieTest` (the view, the lock, the writer, the renderer, the players, `PixelCopy`) and `CameraTest`.
+- *Checks*: `SurfaceMovieTest` (the view, the lock, the writer, the renderer, the players, `PixelCopy`, and that no producer stays) and `CameraTest`.
 This does not transfer a buffer queue to another process. `SurfaceProducerTest` covers these lifetimes.
 An opaque TextureView reads the raw RGB channels even when the producer wrote zero alpha.
 

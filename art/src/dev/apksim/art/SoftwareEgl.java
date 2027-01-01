@@ -30,8 +30,8 @@ final class SoftwareEgl {
   private final WeakHashMap<Thread, Binding> bindings = new WeakHashMap<>();
   // A Java context can own native mappings without ever exporting its EGL handle.
   private final Set<Context> contexts = new HashSet<>(), pending = new HashSet<>();
-  // A standalone SurfaceTexture owns its producers. Keep only weak references here so that an
-  // app can release both after eglDestroySurface, and reuse the producer across repeated binds.
+  // An EGL surface keeps its producer. Keep only weak references here so that it goes with the
+  // surface, and reuse the producer across repeated binds.
   private final WeakHashMap<Obj, java.lang.ref.WeakReference<GuestSurface>> textures = new WeakHashMap<>();
 
   private GuestSurface window(Vm vm, Obj target) {
