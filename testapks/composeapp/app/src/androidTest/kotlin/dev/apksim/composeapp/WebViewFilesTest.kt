@@ -291,6 +291,35 @@ class WebViewFilesTest {
   }
 
   /** What is of the web has nothing of the app's: a page, also of a text's own site after it, and a frame in a text. */
+  /** What a provider says to a page of the app's own is not there for somebody else's frame beside it. */
+  @Test fun whatAProviderSaidIsNotAnothersToHave() {
+    val shared = "content://${context.packageName}.shared/mark.js"
+    val tags = "<script>addEventListener('message', e => window.heard = e.data)</script><script src='$shared'></script>"
+    val page = file("web-shared.html", tags)
+    val web = web()
+    onMain {
+      web.settings.allowFileAccess = true
+      web.webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+          if (request.url.host == "web.invalid") WebResourceResponse("text/html", "utf-8",
+            "<!doctype html><script src='$shared'></script><script>parent.postMessage(typeof window.shared, '*')</script>".byteInputStream()) else null
+      }
+    }
+    fun framed(what: String) {
+      assertEquals(what, "\"read\"", evaluate(web, "window.shared"))
+      evaluate(web, "document.body.append(Object.assign(document.createElement('iframe'), {src: 'https://web.invalid/frame'})); 0")
+      waitFor("the frame in $what") { evaluate(web, "window.heard") != "null" }
+      assertEquals("a frame in $what", "\"undefined\"", evaluate(web, "window.heard"))
+    }
+    loads(web, "file://${page.path}")
+    framed("a file")
+    text(web, "$ASSETS/", tags)
+    framed("a text of a file's")
+    text(web, "content://${context.packageName}.shared/", tags)
+    framed("a text of a provider's")
+  }
+
   @Test fun otherPagesHaveNoFiles() {
     file("web-secret.js", "window.secret = 'read'")
     val shared = "content://${context.packageName}.shared/mark.js"

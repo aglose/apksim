@@ -161,7 +161,7 @@ def webview_files(check):
     }, flags=("--webview", "offline", "-e", "webview", "true"))
     # Offline a page of the web has nothing in it that could ask for a file.
     check("WebView files (pages of the web)", {
-        "WebViewFilesTest": "otherPagesHaveNoFiles aTextOfAnyAddressShowsFiles",
+        "WebViewFilesTest": "otherPagesHaveNoFiles whatAProviderSaidIsNotAnothersToHave aTextOfAnyAddressShowsFiles",
     }, flags=("--webview", "on", "-e", "webview", "true"))
 
 
