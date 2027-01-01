@@ -2933,7 +2933,7 @@ final class AdbShell {
         return Sensors.command(a);  // until the next test's setup
       }
       case "whs" -> {
-        return Device.current().watch() ? dev.apksim.wear.HealthServices.command(a) : "error: whs: the device is not a watch";
+        return Device.current().watch() ? dev.apksim.wear.HealthServices.command(a) : Answers.failed("error: whs: the device is not a watch");
       }
       case "watch" -> {
         return dev.apksim.wear.WatchState.command(a);  // until the next test's setup
@@ -2955,7 +2955,7 @@ final class AdbShell {
       }
       case "permission" -> {
         // `pm grant|revoke PKG NAME` in a test run: Robolectric's granted set, which the next test's setup resets.
-        if (a.length < 3 || !a[1].matches("grant|revoke")) return "error: permission grant|revoke NAME... in a test run";
+        if (a.length < 3 || !a[1].matches("grant|revoke")) return Answers.failed("error: permission grant|revoke NAME... in a test run");
         for (int i = 2; i < a.length; i++) {
           String p = a[i].contains(".") ? a[i] : "android.permission." + a[i];
           if (a[1].equals("grant")) {
@@ -2969,7 +2969,7 @@ final class AdbShell {
       }
       default -> {
         if (Main.HAS_PLUGINS && a[0].equals("plugin")) return onMain(() -> ServicePlugins.command(a));
-        return "error: " + a[0] + " is not available in a test run";
+        return Answers.failed("error: " + a[0] + " is not available in a test run");
       }
     }
   }

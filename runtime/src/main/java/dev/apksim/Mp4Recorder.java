@@ -96,10 +96,24 @@ final class Mp4Recorder {
   }
 
   /** The process ends: a movie `record` is writing is finished first, as its file is no movie until then. */
-  static void finishScreen() {
+  static synchronized void finishScreen() {
     if (!SimWindow.screenMp4) return;
     SimWindow.screenMp4 = false;
-    stop();
+    try {
+      stop();
+    } catch (Throwable e) {  // out of memory, say: what else an exit has to save still is
+      System.err.println("[apksim] could not finish the recording: " + e);
+    }
+  }
+
+  private static boolean hooked;
+
+  /** For the exits that pass no other call: Ctrl-C and SIGTERM, of a cold launch (the JVM's hook) and a warm one (Standby's). */
+  private static synchronized void hookExits() {
+    if (hooked) return;
+    hooked = true;
+    Standby.onHalt(Mp4Recorder::finishScreen);
+    Runtime.getRuntime().addShutdownHook(new Thread(Mp4Recorder::finishScreen, "apksim-recorder-stop"));
   }
 
   /**
@@ -108,6 +122,7 @@ final class Mp4Recorder {
    */
   static void announce(String file) throws IOException {
     Files.write(Paths.get(file), ftyp());
+    hookExits();
   }
 
   /** From the capture: the frame just drawn (BGRA, w x h). */
