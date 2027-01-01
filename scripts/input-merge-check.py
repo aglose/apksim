@@ -111,7 +111,9 @@ def main():
         check(all(r == "ok" for r in replies), "every command of two fingers answered ok")
         received = until("\tUP 1:310,710")
         n = merged() - before
-        check(100 <= n <= 299, f"two fingers' queued moves merged ({n} of 300)")
+        # With all of them queued the app gets one before the finger lifts and one after: 299 of 300 merged, and 1 of 2
+        # (the lifted finger's, which counts when it waited behind the other's).
+        check(100 <= n <= 300, f"two fingers' queued moves merged ({n} of 302)")
         moves = [line for line in received if line.startswith("MOVE") and " 0:" in line]
         check(moves[-1:] == ["MOVE 0:300,500 1:300,700"], f"both fingers reached their last places ({moves[-1:]})")
         check(received[-3:] == ["POINTER_UP 0:300,500 1:300,700", "MOVE 1:310,710", "UP 1:310,710"],
