@@ -154,6 +154,12 @@ public final class RecoveryTest {
     return listener;
   }
 
+  /** From 0 to 100. A slow machine hears of some in between, 100 among them, as 500 ms are over (issue 1793). */
+  private static void reported(List<Integer> heard) {
+    if (heard.size() < 2 || heard.get(0) != 0 || heard.get(heard.size() - 1) != 100 || !heard.equals(heard.stream().sorted().toList()))
+      throw new AssertionError("expected progress from 0 to 100, got " + heard);
+  }
+
   private static void verify(Object pkg, Object listener, Object certs) {
     vm.callStatic(Recovery.TYPE, "verifyPackage", SIGNATURE, pkg, listener, certs);
     if (Thread.currentThread().isInterrupted()) throw new AssertionError("still interrupted");
@@ -181,7 +187,7 @@ public final class RecoveryTest {
     Object rsaCert = trusted(fixture("RSA_CERT")), ecCert = trusted(fixture("EC_CERT"));
     List<Integer> heard = new ArrayList<>();
     verify(pkg(signed(zip, rsa)), listener(heard::add), trusted(fixture("EC_CERT"), fixture("RSA_CERT")));
-    expect(List.of(0, 100), heard);
+    reported(heard);
     verify(pkg(signed(zip, ec)), null, ecCert);
     verify(pkg(signed(zip, fixture("EXPIRED_CMS"))), null, trusted(fixture("EXPIRED_CERT")));
     refused(SignatureException.class, "Key usage restricted: cannot be used for digital signatures",
@@ -194,7 +200,7 @@ public final class RecoveryTest {
     changed[new String(zip, StandardCharsets.ISO_8859_1).indexOf("an update")] ^= 1;
     heard.clear();
     refused(SignatureException.class, CHANGED, pkg(signed(changed, rsa)), listener(heard::add), rsaCert);
-    expect(List.of(0, 100), heard); // told before the answer, as on a device
+    reported(heard); // told before the answer, as on a device
     refused(SignatureException.class, CHANGED, pkg(signed(changed, ec)), ecCert);
     byte[] signature = rsa.clone();
     signature[signature.length - 1]++;
