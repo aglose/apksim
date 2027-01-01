@@ -53,6 +53,11 @@ public final class ClassicBluetooth {
 
   static final ClassicDevices DEVICES = new ClassicDevices(new Told());
 
+  /** Whether a command paired a device at [address]. */
+  public static boolean paired(String address) {
+    return DEVICES.remote(address) != null;
+  }
+
   /** AudioManager's object for each output: the same one for as long as it is there. */
   private static final Map<Integer, AudioDeviceInfo> infos = new ConcurrentHashMap<>();
 
@@ -85,7 +90,8 @@ public final class ClassicBluetooth {
       s.setUuids(DEVICES.uuids(r).stream().map(ParcelUuid::new).toArray(ParcelUuid[]::new));
       s.setBatteryLevel(r.battery());  // -1 is BATTERY_LEVEL_UNKNOWN
       s.setConnected(r.connected());
-      s.setShouldThrowSecurityExceptions(true);  // its getters without BLUETOOTH_CONNECT
+      // Its getters without BLUETOOTH_CONNECT. The shadow looks at the device's API level; what counts is the app's target.
+      s.setShouldThrowSecurityExceptions(app().getApplicationInfo().targetSdkVersion >= 31);
       s.setBondState(BluetoothDevice.BOND_BONDED);
     }
 

@@ -1169,6 +1169,7 @@ public final class Ble {
   static boolean createBond(BluetoothDevice device) {
     enforceConnect("AdapterService createBond", app().getAttributionSource());
     String address = device.getAddress();
+    if (dev.apksim.ClassicBluetooth.paired(address)) return false;  // as for any bonded device
     synchronized (LOCK) {
       if (!adapterOn) return false;
       if (bonded.contains(address) || pairing.containsKey(address)) return false;

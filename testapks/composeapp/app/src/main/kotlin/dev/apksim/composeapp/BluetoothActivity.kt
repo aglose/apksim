@@ -2,7 +2,6 @@ package dev.apksim.composeapp
 
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
@@ -122,17 +121,5 @@ class BluetoothActivity : Activity() {
       BluetoothAdapter.STATE_TURNING_OFF -> "TURNING_OFF"
       else -> "state$state"
     }
-  }
-}
-
-/** In the manifest, as an app that starts something when headphones connect has one (ClassicBluetoothTest). */
-class HeadphonesReceiver : BroadcastReceiver() {
-  override fun onReceive(context: Context, intent: Intent) {
-    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-    seen += "${intent.action!!.substringAfterLast('.')} ${device?.address}"
-  }
-
-  companion object {
-    val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
   }
 }

@@ -319,6 +319,7 @@ class ClassicBluetoothTest {
 
   @Test
   fun aDeviceSaysNothingWithoutBluetoothConnect() {
+    assumeTrue(context.applicationInfo.targetSdkVersion >= 31)
     bluetooth("connect $buds name=Buds")
     val device = adapter.getRemoteDevice(buds)
     assertEquals("Buds", device.name)
@@ -327,6 +328,36 @@ class ClassicBluetoothTest {
     assertThrows(SecurityException::class.java) { device.bluetoothClass }
     assertThrows(SecurityException::class.java) { device.uuids }
     assertThrows(SecurityException::class.java) { device.createRfcommSocketToServiceRecord(serial).connect() }
+  }
+
+  /** An app that targets Android 11 or older has BLUETOOTH, and does not know of BLUETOOTH_CONNECT. */
+  @Test
+  fun anOlderTargetReadsADeviceWithoutBluetoothConnect() {
+    assumeTrue(context.applicationInfo.targetSdkVersion < 31)
+    shell("pm revoke ${context.packageName} ${Manifest.permission.BLUETOOTH_CONNECT}")
+    bluetooth("connect $buds uuids=1101 name=Buds")
+    val device = adapter.bondedDevices.single()
+    assertEquals("Buds", device.name)
+    assertEquals(BluetoothDevice.BOND_BONDED, device.bondState)
+    assertTrue(device.uuids.any { it.uuid == serial })
+    assertEquals(BluetoothClass.Device.Major.AUDIO_VIDEO, device.bluetoothClass.majorDeviceClass)
+    device.createRfcommSocketToServiceRecord(serial).use { it.connect() }
+  }
+
+  @Test
+  fun aPairedDeviceIsNotPairedAgain() {
+    val (seen, receiver) = broadcasts(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+    try {
+      bluetooth("pair $buds")
+      waitFor("the pairing") { seen.size == 2 }
+      assertFalse(adapter.getRemoteDevice(buds).createBond())
+      Thread.sleep(300)  // an attempt would have ended by now
+      instrumentation.waitForIdleSync()
+      assertEquals(2, seen.size)
+      assertEquals(BluetoothDevice.BOND_BONDED, adapter.getRemoteDevice(buds).bondState)
+    } finally {
+      context.unregisterReceiver(receiver)
+    }
   }
 
   @Test
