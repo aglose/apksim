@@ -286,7 +286,7 @@ class Device(grpc.GenericRpcHandler if grpc else object):
         return reader, writer
 
     async def shell(self, line):
-        """Runs a shell line, as it is, to its end. Not `adb shell`, which says no exit status here."""
+        """Runs a shell line, as it is, to its end. The same protocol as `adb shell`'s, without its process."""
         async def run():
             output = b""
             while True:

@@ -16,7 +16,7 @@ until the framework is ready (`AdbServer.frameworkReady`, from `Host.run`, or `S
 the sandbox and the app died with exit 10 (issue 189). Checked with adb 36 against the test app:
 `adb shell input tap 733 1533` (FAB count goes up), `input swipe|text|keyevent` (BACK/HOME/POWER/MENU map to
 back/home/lock/unlock; key codes by number too), `input tap|swipe` return once the Host has dispatched them, a swipe
-after its duration, as on a device (they returned at once, and a 1.5 s hold lifted seconds later on a slow screen), `adb shell screenrecord [--time-limit N] FILE` (the control channel's `record`, run until the limit (180 s default and cap) or until the client goes; FILE is a device path such as /sdcard/x.mp4 for `adb pull`; the movie is the recorder's own format, AVI headless and QuickTime in a window, whatever the name says, at the display's size: `--size` and `--bit-rate` are accepted and not applied; checked by `adb-check.py`), `adb shell perfetto [-t DURATION] [-c CONFIG [--txt]] [-o FILE|-] [--samples [MS]]` and `adb shell atrace` (captures into `PerfettoTracer` and writes `.perfetto-trace` to `/data/misc/perfetto-traces/`, `/data/local/tmp/`, or stdout `-`; checked by `perfetto-check.py`), `adb exec-out screencap -p > shot.png` (the display: `shot --display`, the app's pixels with the drawn soft keyboard, bars and banner over them when there is a window; headless it is the unmasked app pixels, as `shot --raw`, so `screencap` stays rectangular on round watches; without `-p` raw RGBA),
+after its duration, as on a device (they returned at once, and a 1.5 s hold lifted seconds later on a slow screen), `adb shell screenrecord [--time-limit N] FILE` (the control channel's `record`, run until the limit (180 s default and cap) or until the client goes; FILE is a device path such as /sdcard/x.mp4 for `adb pull`; the movie is the recorder's own format, QuickTime in a window and, without one, H.264 in an MP4 for a `.mp4` and AVI for any other name, at the display's size: `--size` and `--bit-rate` are accepted and not applied; checked by `adb-check.py`), `adb shell perfetto [-t DURATION] [-c CONFIG [--txt]] [-o FILE|-] [--samples [MS]]` and `adb shell atrace` (captures into `PerfettoTracer` and writes `.perfetto-trace` to `/data/misc/perfetto-traces/`, `/data/local/tmp/`, or stdout `-`; checked by `perfetto-check.py`), `adb exec-out screencap -p > shot.png` (the display: `shot --display`, the app's pixels with the drawn soft keyboard, bars and banner over them when there is a window; headless it is the unmasked app pixels, as `shot --raw`, so `screencap` stays rectangular on round watches; without `-p` raw RGBA),
 `adb shell uiautomator dump [--compressed] [--windows] [FILE]` (`UiDump`: the stock tool's XML and its "UI hierchary
 dumped to: FILE" line, AOSP's AccessibilityNodeInfoDumper attribute for attribute, NAF included, from the active
 window's tree as UiAutomation reads it here (`--windows`: every window it reports, so none a dialog covers), so
@@ -182,8 +182,9 @@ command, which is `adb shell < FILE`, runs the lines it reads (`AdbShell.script`
 get the old stream. A status must mean what the device's does: a command that failed here and answers 0 on a device
 now stops scripts (`resolve-activity` without a match was one). A client's Ctrl-C under `-t` is a byte (0x03) of the input,
 which `V2Input` watches for, as a command that waits does not read it: it ends the command with 130. A line of
-`adb shell < FILE` that throws is an error and the next one runs. Only a prompt is handed to the next instance
-(`Stream.at`), not a file's lines.
+`adb shell < FILE` that throws is an error and the next one runs. After a Ctrl-C, or once the client has left, the rest
+of a line does not run. A prompt and a script go on in the next instance (`Stream.at`), with the input `V2Input` had read
+ahead (`unread`, as packets again). `apksim CMD` fails when the command says so (`Answers`), never by its wording.
 
 **Background recordings and small tools** (`ShellJobs`, `ShellTools`; found with agent-device's `record`). Tools run
 `screenrecord FILE >/dev/null 2>LOG & echo $!`, look for the process in `/proc/PID/cmdline` and `stat`, and end it with
@@ -250,7 +251,7 @@ starts one. The command returns once that process has loaded the app, and the re
   `am force-stop` do nothing. A build with no launcher activity (launched with `--activity`) stops too. Its process is there all the same, and Application.onCreate has run.
 - An instrumentation that runs beside the app ends too (a device has it in a process of its own): its `am instrument`
   hears so first, it stays installed, and the tool starts it again.
-- Where it cannot be done it says why, with status 1 (which `adb shell` does not show, for want of shell_v2), and leaves the app as it is: serve and beam sessions and the other
+- Where it cannot be done it says why, with status 1, and leaves the app as it is: serve and beam sessions and the other
   launches that refuse an install (above), a shell that is not adb's, and a launched APK, archive or folder of splits that has changed or gone since,
   as the new process would run that (an install that follows still starts over). The key its cache entry was made for says so
   (`ApkCache.launchedIsThere`): an archive's covers every APK in it, a folder's every APK there. A URL's is the downloaded file's. While Maestro's driver runs it says so

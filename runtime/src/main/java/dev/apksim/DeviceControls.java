@@ -914,7 +914,14 @@ final class DeviceControls {
             }
             String err = null;
             SimWindow.screenMp4 = avi && path.endsWith(".mp4") && (Mp4Recorder.start(path, w, h, 30) == null);
-            if (SimWindow.screenMp4) Mp4Recorder.announce(path);
+            if (SimWindow.screenMp4) {
+              try {
+                Mp4Recorder.announce(path);
+              } catch (java.io.IOException e) {
+                Mp4Recorder.finishScreen();
+                return Answers.failed("error: cannot write the recording: " + e);
+              }
+            }
             else err = avi ? MjpegRecorder.start(path, w, h) : SimWindow.recordStart(path);
             if (err != null && made) java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(path));
             // Frames reach the AVI only as they are drawn: draw one now, so a still screen is recorded too.

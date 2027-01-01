@@ -159,25 +159,42 @@ final class AdbShell {
       out.flush();
       last = status;
       if (exited) return status;
+      // Ctrl-C, or the client has left: the rest of the line does not run either. Not for a tab's deadline.
+      if (stream != null && gone.getAsBoolean()) return last = 130;
     }
     return status;
   }
 
   /** Commands from standard input, as a device's `sh` reads them for `adb shell < FILE`: no prompt and no echo. */
-  int script(InputStream in) throws Exception {
-    java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
-    String line;
-    while (!exited && (line = r.readLine()) != null) {
-      try {
-        run(line);
-      } catch (Exception e) {
-        if (gone.getAsBoolean()) throw e;
-        print("error: " + e + "\n");  // one line's failure does not end a device's shell either
-        last = 1;
+  int script(InputStream in, AdbServer.At at) throws Exception {
+    if (at != null && at.line() == null) cwd = at.cwd();  // the last instance's, waiting for its next line
+    else if (at != null) line(at.line(), at);
+    java.io.ByteArrayOutputStream line = new java.io.ByteArrayOutputStream();
+    while (!exited) {
+      if (line.size() == 0) stream.at = new AdbServer.At(null, 0, cwd, null);
+      int b = in.read();
+      if (b != -1 && b != '\n') {
+        line.write(b);
+        continue;
       }
+      if (gone.getAsBoolean()) break;
+      if (line.size() > 0) line(line.toString(StandardCharsets.UTF_8), null);
+      if (b == -1) break;
+      line.reset();
     }
-    out.flush();
     return last;
+  }
+
+  /** One line of several. Its failure does not end a device's shell either. */
+  private void line(String line, AdbServer.At at) throws Exception {
+    try {
+      run(line, at);
+    } catch (Exception e) {
+      if (gone.getAsBoolean()) throw e;
+      print("error: " + e + "\n");
+      last = 1;
+      out.flush();
+    }
   }
 
   /**
@@ -283,13 +300,27 @@ final class AdbShell {
     return 0;
   }
 
+  private static final byte[] CRLF = {'\r', '\n'};
+
   /** Output for a terminal in raw mode, which moves down a line at \n without going back to its start. */
   static OutputStream terminal(OutputStream out) {
     return new FilterOutputStream(out) {
       @Override
       public void write(int b) throws IOException {
-        if (b == '\n') super.write('\r');
-        super.write(b);
+        if (b == '\n') out.write('\r');
+        out.write(b);
+      }
+
+      @Override
+      public void write(byte[] b, int off, int len) throws IOException {
+        int from = off, end = off + len;
+        for (int i = off; i < end; i++) {
+          if (b[i] != '\n') continue;
+          if (i > from) out.write(b, from, i - from);
+          out.write(CRLF, 0, 2);
+          from = i + 1;
+        }
+        if (end > from) out.write(b, from, end - from);
       }
     };
   }
@@ -313,6 +344,7 @@ final class AdbShell {
         print("\n");
         String cmd = line.toString();
         line.setLength(0);
+        if (in instanceof AdbServer.V2Input v2) v2.interrupted = false;
         try {
           run(cmd);
         } catch (IOException e) {
@@ -603,6 +635,12 @@ final class AdbShell {
         }
       }
       case "pidof" -> {
+        if (args.contains("screenrecord")) {
+          List<String> pids = new ArrayList<>();
+          for (ShellJobs.Job j : ShellJobs.all()) pids.add(String.valueOf(j.pid));
+          if (!pids.isEmpty()) print(String.join(" ", pids) + "\n");
+          return pids.isEmpty() ? 1 : 0;
+        }
         if (args.contains(pkg()) && !stopped()) {
           print(ProcessHandle.current().pid() + "\n");
           return 0;
@@ -615,8 +653,10 @@ final class AdbShell {
         return 0;
       }
       case "ps" -> {
-        int o = args.indexOf("-o");
-        if (o >= 0 && o + 1 < args.size()) return ps(args.get(o + 1).split(","));
+        int o = args.indexOf("-o"), only = args.indexOf("-p");
+        String pids = only >= 0 && only + 1 < args.size() ? args.get(only + 1) : null;
+        if (o >= 0 && o + 1 < args.size()) return ps(args.get(o + 1).split(","), pids);
+        if (pids != null) return ps(new String[] {"USER", "PID", "PPID", "VSZ", "RSS", "S", "NAME"}, pids);
         print("USER            PID   PPID     VSZ    RSS WCHAN            ADDR S NAME\n");
         for (ShellJobs.Job j : ShellJobs.all()) {
           print(String.format("root         %6d      1       0      0 0                   0 S screenrecord%n", j.pid));
@@ -707,8 +747,8 @@ final class AdbShell {
     }
   }
 
-  /** ps -o FIELD[=],...: no header when every field ends in =. */
-  private int ps(String[] fields) throws Exception {
+  /** ps -o FIELD[=],... [-p PID,...]: no header when every field ends in =; 1 when it lists none. */
+  private int ps(String[] fields, String pids) throws Exception {
     List<String> names = new ArrayList<>();
     boolean header = false;
     for (String f : fields) {
@@ -716,15 +756,25 @@ final class AdbShell {
       header |= !f.endsWith("=");
     }
     for (String n : names) {
-      if (!n.matches("PID|PPID|USER|NAME|ARGS|CMD|CMDLINE|COMM|S")) {
+      if (!n.matches("PID|PPID|USER|UID|NAME|ARGS|CMD|CMDLINE|COMM|S|STAT|RSS|VSZ")) {
         print("ps: bad -o field '" + n + "'\n");
         return 1;
       }
     }
     if (header) print(String.join(" ", names) + "\n");
-    for (ShellJobs.Job j : ShellJobs.all()) print(row(names, j.pid, "root", "screenrecord", String.join(" ", j.args)));
-    if (!stopped()) print(row(names, ProcessHandle.current().pid(), "u0_a100", pkg(), pkg()));
-    return 0;
+    List<String> wanted = pids == null ? null : List.of(pids.split(","));
+    boolean any = false;
+    for (ShellJobs.Job j : ShellJobs.all()) {
+      if (wanted != null && !wanted.contains(String.valueOf(j.pid))) continue;
+      any = true;
+      print(row(names, j.pid, "root", "screenrecord", String.join(" ", j.args)));
+    }
+    long own = ProcessHandle.current().pid();
+    if (!stopped() && (wanted == null || wanted.contains(String.valueOf(own)))) {
+      any = true;
+      print(row(names, own, "u0_a100", pkg(), pkg()));
+    }
+    return any ? 0 : 1;
   }
 
   private static String row(List<String> names, long pid, String user, String name, String args) {
@@ -734,7 +784,10 @@ final class AdbShell {
         case "PID" -> String.valueOf(pid);
         case "PPID" -> "1";
         case "USER" -> user;
-        case "S" -> "S";
+        case "UID" -> user.equals("root") ? "0" : String.valueOf(appUid());
+        case "S", "STAT" -> "S";
+        case "VSZ" -> "0";
+        case "RSS" -> user.equals("root") ? "0" : String.valueOf(Runtime.getRuntime().totalMemory() >> 10);
         case "ARGS", "CMDLINE" -> args;
         default -> name;
       });
@@ -2292,6 +2345,7 @@ final class AdbShell {
       print("screenrecord: " + r + "\n");
       return 1;
     }
+    int status = 0;
     long end = System.nanoTime() + limit * 1_000_000_000L;
     try {
       boolean interrupted = false;
@@ -2305,9 +2359,12 @@ final class AdbShell {
     } finally {
       // "not recording": a rotation or resize ended the movie (a movie keeps one frame size), which is not an error
       String s = control("record", "stop", owner);
-      if (!s.startsWith("saved ") && !s.equals("not recording")) print("screenrecord: " + s + "\n");
+      if (!s.startsWith("saved ") && !s.equals("not recording")) {
+        print("screenrecord: " + s + "\n");
+        status = 1;
+      }
     }
-    return 0;
+    return status;
   }
 
   /**
@@ -2796,7 +2853,8 @@ final class AdbShell {
 
   /** Prints a control command's answer unless it is a plain "ok" (device tools print nothing on success). */
   private int reply(String r, boolean always) throws IOException {
-    boolean failed = r.startsWith("error") || r.startsWith("unknown") || r.startsWith("usage") || r.startsWith("no ");
+    // The command says whether it failed. Of `apksim CMD` (always) nothing else counts: "no issues in 9 nodes" is a success.
+    boolean failed = Answers.isFailed(r) || !always && (r.startsWith("error") || r.startsWith("unknown") || r.startsWith("usage"));
     if (always || failed || !r.equals("ok")) {
       if (!always && !failed && (r.startsWith("ok") || r.startsWith("opening"))) return 0;
       print(r + "\n");
@@ -2829,10 +2887,11 @@ final class AdbShell {
     } catch (InterruptedException | Crashes.AppCrash e) {
       throw e;  // a crash of the app's code (on the main thread here) goes to Host's crash path
     } catch (Exception e) {
-      return "error: " + e;
+      return Answers.failed("error: " + e);
     }
     Control.submit(p);
-    return p.await();
+    String r = p.await();
+    return p.failed() ? Answers.failed(r) : r;  // Answers knows it on the command's thread only
   }
 
   /** Control commands in a test run, where there is no Host or device controls: what a test's shell calls reach. */

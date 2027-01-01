@@ -250,6 +250,7 @@ final class Restarts {
     state.append("times=");
     for (int i = 0; i < times.size(); i++) state.append(i == 0 ? "" : ":").append(times.get(i));
     try {
+      Mp4Recorder.finishScreen();
       SlotDevice.flush();  // what a device has already written to disk survives the restart
       ClassCache.flush();
     } catch (Throwable ignored) {

@@ -126,7 +126,7 @@ class Instance:
 
 
 def adb_shell(port, line):
-    """(output, exit status) of a shell line on an instance's adb device: `adb shell` says no status here."""
+    """(output, exit status) of a shell line on an instance's adb device: without an adb client."""
     with socket.create_connection(("127.0.0.1", port), timeout=30) as s, s.makefile("rb") as f:
         def send(tag, a, b, data):
             s.sendall(struct.pack("<4s5I", tag, a, b, len(data), sum(data), int.from_bytes(tag, "little") ^ 0xffffffff) + data)

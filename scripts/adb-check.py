@@ -854,6 +854,8 @@ def background_record(serial, run):
         fail(f"/proc/{pid}/cmdline is {out!r}")
     if f"{pid} screenrecord" not in run("ps -A -o pid=,name=")[1]:
         fail("ps does not list the recorder")
+    if run("pidof screenrecord") != (0, pid + "\n"):
+        fail("pidof does not find the recorder")
     time.sleep(1)
     if run(f"kill -2 {pid}")[0]:
         fail("kill -2 of the recorder failed")
@@ -901,6 +903,8 @@ def exit_statuses(serial):
             (1, f"test -e {tmp}", ""), (0, f"test -e {tmp}.2", ""), (0, f"[ -s {tmp}.2 ]", ""), (1, f"[ -d {tmp}.2 ]", ""),
             (2, "[ a", "missing ]"), (0, "test 3 -gt 2", ""), (0, "test ! -e /nosuch", ""),
             (0, f"stat -c %s {tmp}.2", "3\n"), (0, f"head -c 1 {tmp}.2", "a"), (1, f"grep -q zzz {tmp}.2", ""),
+            (0, f"grep -c 'zzz\\|a' {tmp}.2", "1\n"), (1, "ps -p 999999999 -o pid=", ""), (0, "ps -A -o PID,RSS,NAME", APP),
+            (1, "apksim nosuchcommand", "unknown command"), (0, "apksim ping", ""),
             (0, "grep -c ' /storage/emulated ' /proc/mounts", "1\n"), (0, "cat /proc/uptime", "."),
             (1, "kill -2 999999999", "No such process"), (1, "test -d /proc/999999999", ""), (0, f"rm -f {tmp}.2", "")):
         code, out = run(command)
@@ -919,13 +923,16 @@ def exit_statuses(serial):
         fail(f"adb shell false with 2 MB of unread input exited {code}: {out[:300]!r}")
     # A terminal's Ctrl-C ends a command that waits.
     began = time.time()
-    p = subprocess.Popen([ADB, "-s", serial, "shell", "-t", "-t", "sleep 20"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p = subprocess.Popen([ADB, "-s", serial, "shell", "-t", "-t", "sleep 20; touch /data/local/tmp/not-after-ctrl-c"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     time.sleep(1)
     p.stdin.write(b"\x03")
     p.stdin.flush()
     code = p.wait(30)
     if code != 130 or time.time() - began > 15:
         fail(f"Ctrl-C on adb shell -t sleep: exited {code} after {time.time() - began:.1f} s")
+    mark = "/data/local/tmp/not-after-ctrl-c"
+    if run(f"ls {mark}")[0] != 1:
+        fail("the rest of a line ran after Ctrl-C")
     if run("-x", "false")[0] != 0 or run("-x", "echo", "old")[1] != "old\n":
         fail("adb shell -x (the protocol without exit statuses) changed")
 
@@ -1552,7 +1559,7 @@ def update(serial, apk, uiserver):
                 fail(f"after {how} ps still lists the app, on {build}: {out.strip()}")
 
         now, replaced = path(), sum("MY_PACKAGE_REPLACED" in l for l in lines)
-        adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://trips")
+        adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://composeapp")
         server, said = follow("shell", "am", "instrument", "-w", "-r", f"{PKG}/{PKG}.UiServer")
         heard("the server", said, "INSTRUMENTATION_STATUS_CODE: 200")
         silent("am force-stop of the app", "am", "force-stop", APP)
@@ -1607,7 +1614,7 @@ def update(serial, apk, uiserver):
             if "Success" not in adb(serial, "install", "-r", new) or path() != now:
                 fail(f"the build that runs, installed again after {args[0]} started it, did not stay")
         # `flutter run` stops the app as it quits, too: started again, it is not started over.
-        for args in (("apksim", "restart"), ("am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://trips")):
+        for args in (("apksim", "restart"), ("am", "start", "-a", "android.intent.action.VIEW", "-d", "apksim://composeapp")):
             adb(serial, "shell", "am", "force-stop", APP)
             adb(serial, "shell", *args)
             time.sleep(0.5)
@@ -1860,7 +1867,7 @@ def own_instances(apk, uiserver):
         os.rename(java + ".gone", java)
         version("6", "the same update, once it can restart", "-r", six)
         out = shell.communicate("echo still here\nexit\n", timeout=30)[0]
-        if "\nstill here" not in out:
+        if "still here" not in out.splitlines():
             fail(f"a shell from before both: {out}")
         quit(p, control, serial)
         print("ok   an update whose restart fails: the client hears why, and the instance goes on")

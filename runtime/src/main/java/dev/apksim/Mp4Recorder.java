@@ -95,8 +95,11 @@ final class Mp4Recorder {
     return r.finish();
   }
 
-  static boolean recording() {
-    return active != null;
+  /** The process ends: a movie `record` is writing is finished first, as its file is no movie until then. */
+  static void finishScreen() {
+    if (!SimWindow.screenMp4) return;
+    SimWindow.screenMp4 = false;
+    stop();
   }
 
   /**

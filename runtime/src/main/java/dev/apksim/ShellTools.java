@@ -197,9 +197,10 @@ final class ShellTools {
     if (a.size() != 2) return say(2, "apksim shell: grep [-cqivFE] PATTERN FILE; or pipe on the Mac (adb shell CMD | grep ...)");
     byte[] data = read(a.get(1));
     if (data == null) return say(2, "grep: " + a.get(1) + ": No such file or directory");
+    String pattern = flags.contains("F") || flags.contains("E") ? a.get(0) : extended(a.get(0));
     Pattern p;
     try {
-      p = Pattern.compile(a.get(0), (flags.contains("F") ? Pattern.LITERAL : 0) | (flags.contains("i") ? Pattern.CASE_INSENSITIVE : 0));
+      p = Pattern.compile(pattern, (flags.contains("F") ? Pattern.LITERAL : 0) | (flags.contains("i") ? Pattern.CASE_INSENSITIVE : 0));
     } catch (PatternSyntaxException e) {
       return say(2, "grep: bad pattern '" + a.get(0) + "'");
     }
@@ -211,6 +212,28 @@ final class ShellTools {
     }
     if (flags.contains("c") && !flags.contains("q")) say(0, String.valueOf(found));
     return found > 0 ? 0 : 1;
+  }
+
+  /** A basic regular expression as an extended one: \\| \\+ \\? \\( \\) \\{ \\} are the operators there, and bare they are text. */
+  private static String extended(String basic) {
+    StringBuilder b = new StringBuilder();
+    boolean set = false;  // within [...], where all are text
+    for (int i = 0; i < basic.length(); i++) {
+      char c = basic.charAt(i);
+      if (set) {
+        set = c != ']';
+        b.append(c);
+      } else if (c == '\\' && i + 1 < basic.length()) {
+        char then = basic.charAt(++i);
+        if ("|+?(){}".indexOf(then) < 0) b.append('\\');
+        b.append(then);
+      } else {
+        if ("|+?(){}".indexOf(c) >= 0) b.append('\\');
+        set = c == '[';
+        b.append(c);
+      }
+    }
+    return b.toString();
   }
 
   // printf FORMAT [ARG...]: %s, %d, %% and the escapes \n \t \\, the format again while arguments are left.

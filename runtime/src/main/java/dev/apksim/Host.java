@@ -2565,6 +2565,7 @@ public class Host {
 
   private static void exit(int code, String reason) {
     Exits.log(code, reason);
+    Mp4Recorder.finishScreen();
     SlotDevice.flush();
     ClassCache.flush();
     if (code == 0 && System.getProperty("apksim.prewarmShaders") != null) dev.apksim.gpu.ShaderProfile.finish();

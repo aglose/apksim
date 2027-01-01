@@ -166,6 +166,7 @@ final class Crashes {
       // Translated again next launch.
     }
     try {
+      Mp4Recorder.finishScreen();
       SlotDevice.flush();  // halt skips the shutdown hook: what the app wrote before crashing (onCreate) is kept
     } catch (Throwable ignored) {
       // Lost, as a device loses a write its settings provider had not saved yet.
