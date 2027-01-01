@@ -201,18 +201,41 @@ final class AdbTools {
     } catch (PatternSyntaxException e) { throw new Exit(2, "grep: bad pattern"); }
     StringBuilder out = new StringBuilder();
     int found = 0;
+    long end = System.nanoTime() + 20_000_000_000L;
     try (var lines = new BufferedReader(new InputStreamReader(read(a.get(1), 2), UTF_8))) {
       for (String line; (line = lines.readLine()) != null; ) {
-        if (pattern.matcher(line).find() == invert) continue;
+        if (pattern.matcher(new Watched(line, end)).find() == invert) continue;
         found++;
         if (quiet) break;
         if (total) continue;
         if (out.length() + line.length() >= MAX) throw new Exit(2, "grep prints up to 8 MiB");
         out.append(line).append('\n');
       }
-    }
+    } catch (IllegalStateException e) {
+      throw new Exit(2, "grep: the pattern takes too long");
+    } catch (StackOverflowError e) { throw new Exit(2, "grep: the pattern is too deep for a line of the file"); }
     if (found == 0) throw Exit.answer(1, total && !quiet ? "0\n" : "");
     return total && !quiet ? found + "\n" : out.toString();
+  }
+
+  /** A line that stops a match without an end in sight: Java's matcher tries every way, and nothing else interrupts it. */
+  private final class Watched implements CharSequence {
+    private final CharSequence line;
+    private final long end;
+    private int reads;
+
+    Watched(CharSequence line, long end) {
+      this.line = line;
+      this.end = end;
+    }
+
+    @Override public int length() { return line.length(); }
+    @Override public CharSequence subSequence(int from, int to) { return line.subSequence(from, to); }
+    @Override public char charAt(int i) {
+      if ((++reads & 0xffff) == 0 && (shell.closed || System.nanoTime() > end))
+        throw new IllegalStateException();
+      return line.charAt(i);
+    }
   }
 
   /** In a basic expression | + ? ( ) { } are text, and the operators with a backslash. Java has it the other way round. */
@@ -239,7 +262,7 @@ final class AdbTools {
 
   private void mv(List<String> args) throws IOException {
     List<String> a = new ArrayList<>(args);
-    a.remove("-f");
+    a.removeIf(word -> word.equals("-f") || word.equals("--"));
     if (a.size() != 2 || a.get(0).startsWith("-")) throw new IOException("usage: mv [-f] FROM TO");
     AdbSync.Location from = shell.location(a.get(0)), to = shell.location(a.get(1));
     GuestFiles.Info source = from.info(), target = to.info();
@@ -284,7 +307,7 @@ final class AdbTools {
   }
 
   private String ps(List<String> args) throws IOException {
-    List<String> columns = new ArrayList<>(List.of("USER", "PID", "PPID", "VSZ", "RSS", "S", "NAME"));
+    List<String> columns = new ArrayList<>(List.of("USER", "PID", "PPID", "VSZ", "RSS", "WCHAN", "ADDR", "S", "NAME"));
     boolean header = true, chosen = false;
     Set<String> only = null;
     for (int i = 0; i < args.size(); i++) {
@@ -308,7 +331,7 @@ final class AdbTools {
     }
     List<String> titles = columns;
     for (String title : titles)
-      if (!Set.of("USER", "UID", "PID", "PPID", "VSZ", "RSS", "S", "NAME", "ARGS", "CMD", "CMDLINE", "COMM").contains(title))
+      if (!Set.of("USER", "UID", "PID", "PPID", "VSZ", "RSS", "WCHAN", "ADDR", "S", "NAME", "ARGS", "CMD", "CMDLINE", "COMM").contains(title))
         throw new IOException("unsupported ps field: " + title.toLowerCase(Locale.ROOT));
     List<List<String>> rows = new ArrayList<>();
     if (header) rows.add(titles);
@@ -322,7 +345,7 @@ final class AdbTools {
         case "UID" -> Integer.toString(uid);
         case "PID" -> pid;
         case "PPID" -> "1";
-        case "VSZ" -> "0";
+        case "VSZ", "WCHAN", "ADDR" -> "0";
         case "RSS" -> process.getKey() == Processes.pid() ? Long.toString(Runtime.getRuntime().totalMemory() >> 10) : "0";
         case "S" -> "S";
         default -> process.getValue();

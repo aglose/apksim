@@ -504,7 +504,9 @@ public final class AdbTest {
     expect(say(shell, "grep '(2)' /sdcard/tools/a").equals("two (2)\n") && say(shell, "grep -E '^(one|two)' /sdcard/tools/a").equals("one\ntwo (2)\n"));
     expect(say(shell, "grep -ci 't' /sdcard/tools/a").equals("2\n") && say(shell, "grep -vF '(2)' /sdcard/tools/a").equals("one\nThree\n"));
     shell.run("mv /sdcard/tools/a /sdcard/tools/folder");
-    shell.run("mv -f /sdcard/tools/folder/a /data/local/tmp/b");
+    try (OutputStream out = vm.storage.create("/sdcard/tools/deep")) { out.write("ab".repeat(100_000).getBytes(UTF_8)); }
+    exits(shell, "grep -E '(a|b)*c' /sdcard/tools/deep", 2, null);
+    shell.run("mv -f -- /sdcard/tools/folder/a /data/local/tmp/b");
     expect(vm.storage.info("/sdcard/tools/folder/a") == null && say(shell, "stat -c %s /data/local/tmp/b").equals("18\n"));
     expect(say(shell, "ls /data/local/tmp").equals("b\n"));
     exits(shell, "stat -c %F /sdcard/tools /sdcard/none /data/local/tmp/b", 1,
@@ -522,7 +524,7 @@ public final class AdbTest {
       catch (IOException expected) { }
     }
     expect(say(shell, "pidof " + pkg).equals(pid + "\n") && say(shell, "ps -A -o pid=,name=").equals(pid + " " + pkg + "\n"));
-    expect(say(shell, "ps").startsWith("USER ") && say(shell, "ps -p " + pid + "," + pid + " -o PID -o ARGS").endsWith("\n" + pid + " " + pkg + "\n"));
+    expect(say(shell, "ps").lines().allMatch(line -> line.split(" +").length == 9) && say(shell, "ps -p " + pid + "," + pid + " -o PID -o ARGS").endsWith("\n" + pid + " " + pkg + "\n"));
     exits(shell, "ps -p 1 -o pid=", 1, "");
     String launcher = pkg + "/.Main", query = "cmd package query-activities ";
     expect(say(shell, query + "--brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER").matches(
@@ -540,7 +542,7 @@ public final class AdbTest {
     app.pace.turn(0, 4_000_000, true);
     app.pace.turn(8_000_000, 18_000_000, true);
     for (int i = 0; i < 2; i++) // a look leaves the frames for the next one
-      expect(say(shell, "dumpsys gfxinfo " + pkg + " framestats").contains("Total frames rendered: 1\nJanky frames: 1 (100.00%)\n50th percentile: 10ms\n"));
+      expect(say(shell, "dumpsys gfxinfo " + pkg + " framestats").contains("Total frames rendered: 2\nJanky frames: 1 (50.00%)\n50th percentile: 10ms\n"));
     shell.run("dumpsys gfxinfo " + pkg + " reset");
     expect(say(shell, "dumpsys gfxinfo").contains("Total frames rendered: 0\n"));
     storage.close();
@@ -604,6 +606,11 @@ public final class AdbTest {
         expect(AdbShell.dump(app).contains("<hierarchy rotation=\"" + turn + "\">"));
         expect(app.rotation == turn && app.width == (turn % 2 == 0 ? width : height) && app.height == (turn % 2 == 0 ? height : width));
       }
+      say(shell, "settings put system accelerometer_rotation 0"); // a served tab's shell
+      say(shell, "settings put system user_rotation 1");
+      expect(app.rotation == 1);
+      say(shell, "settings put system user_rotation 0");
+      expect(app.rotation == 0);
       expect(DisplayControls.command(app, "rotate", "45").startsWith("error:"));
       links(app, shell);
     }

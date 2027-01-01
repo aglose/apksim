@@ -197,9 +197,14 @@ final class AdbShell {
       try (InputStream in = path.open()) { return in.readNBytes(8 << 20); }
     }
     if (cmd.equals("settings")) {
-      if (control == null) return DeviceSettings.shell(app.vm, a).getBytes(UTF_8);
+      boolean rotates = n >= 4 && a.get(2).equals("system") && a.get(3).matches("user_rotation|accelerometer_rotation") && !a.get(1).equals("get");
+      if (control == null) {
+        String result = DeviceSettings.shell(app.vm, a);
+        if (rotates && app.vm.instrumentation == null) turn(); // a served tab's shell, not a test's
+        return result.getBytes(UTF_8);
+      }
       String result = command("settings " + line.stripLeading().substring("settings".length()).stripLeading());
-      if (n >= 4 && a.get(2).equals("system") && a.get(3).matches("user_rotation|accelerometer_rotation") && !a.get(1).equals("get")) turn();
+      if (rotates) turn();
       return (a.size() > 1 && a.get(1).equals("get") ? result + "\n" : result).getBytes(UTF_8);
     }
     if (cmd.equals("perfetto")) return perfetto(a.subList(1, n), stdin);
@@ -211,9 +216,13 @@ final class AdbShell {
   // With auto-rotate off, user_rotation is how the display stands. With it on the sensor says, and nothing turns here.
   // A test's own shell only writes the row: UiAutomation's setRotation is how a test turns the display.
   private void turn() throws IOException {
-    if (!command("settings get system accelerometer_rotation").equals("0")) return;
-    String to = command("settings get system user_rotation");
+    if (!setting("accelerometer_rotation").equals("0")) return;
+    String to = setting("user_rotation");
     if (to.matches("[0-3]")) command("rotate " + Integer.parseInt(to) * 90);
+  }
+
+  private String setting(String name) throws IOException {
+    return control == null ? DeviceSettings.shell(app.vm, List.of("settings", "get", "system", name)).strip() : command("settings get system " + name);
   }
 
   // Same 16-byte header as the default engine. Decode only the PNG rendered by this VM.

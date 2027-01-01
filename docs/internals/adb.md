@@ -522,10 +522,11 @@ the guest's two adb stores, and `ps` lists the app's own processes only, never t
   `test` or `grep`. `AdbServer` puts what such a command printed on standard output and the status in the exit packet.
   UiAutomation's shell has no status to give, so a test reads only the output there.
 - `rotate 0|90|180|270` sets the display's rotation. `settings put system user_rotation 0-3` does the same over adb once
-  `accelerometer_rotation` is 0, as on a device. UiAutomation's shell only writes the row.
-- `dumpsys gfxinfo` counts the frames since `frames` was last read (up to 8192) by the main thread's work. It leaves them
-  for `frames`; `gfxinfo PKG reset` clears them for both.
-- Not done: shell operators (`;`, `|`, `&`, redirects), `screenrecord`, `am force-stop`, `printf` and `kill`. An
+  `accelerometer_rotation` is 0, as on a device. So does a served tab's shell. UiAutomation's only writes the row.
+- `dumpsys gfxinfo` counts every frame since the launch or `gfxinfo PKG reset`, with the main thread's work of the last
+  8192. The `frames` command keeps its own count.
+- `grep` gives up after 20 s, or when adb has gone: Java's matcher can try a bad pattern for hours.
+- Not done: shell operators (`;`, `|`, `&`, redirects), `screenrecord`, `am force-stop`, `printf`, `kill` and `/proc` files. An
   instrumentation with a package of its own, such as an automation tool's helper, is refused: `AdbTests` runs only tests
   that target the app and share its signers.
 `am broadcast` waits up to ten seconds for the local ordered result, including asynchronous completion.

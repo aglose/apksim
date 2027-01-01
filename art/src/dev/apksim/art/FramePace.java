@@ -9,7 +9,9 @@ import java.util.Locale;
  */
 final class FramePace {
   private final long[] intervals = new long[8192], work = new long[8192];
+  private final long[] drawn = new long[8192]; // every frame's work, the last of them, for gfxinfo
   private int count;
+  private long total;
   private long last = Long.MIN_VALUE, busy;
   private boolean idle = true;
 
@@ -20,6 +22,8 @@ final class FramePace {
   void turn(long start, long end, boolean drew) {
     busy += end - start;
     if (!drew) return;
+    // After a pause the work since the last frame is not this frame's.
+    drawn[(int) (total++ % drawn.length)] = idle ? end - start : busy;
     if (!idle && last != Long.MIN_VALUE && count < intervals.length) {
       intervals[count] = start - last;
       work[count++] = busy;
@@ -31,17 +35,18 @@ final class FramePace {
 
   private static double at(long[] sorted, int percent) { return sorted[Math.min(sorted.length - 1, sorted.length * percent / 100)] / 1e6; }
 
-  void reset() { count = 0; }
+  void reset() { total = 0; }
 
-  /** The same frames for {@code dumpsys gfxinfo}. It leaves them for the next {@link #read}. */
+  /** Every frame since {@link #reset}, for {@code dumpsys gfxinfo}, with times of the last 8192. Apart from what {@link #read} takes. */
   String summary(long period) {
-    long[] did = Arrays.copyOf(work, count);
+    int kept = (int) Math.min(total, drawn.length);
+    long[] did = Arrays.copyOf(drawn, kept);
     Arrays.sort(did);
     long janky = Arrays.stream(did).filter(v -> v > period).count();
-    StringBuilder out = new StringBuilder("Total frames rendered: " + count + "\n");
-    out.append(String.format(Locale.ROOT, "Janky frames: %d (%.2f%%)\n", janky, count == 0 ? 0 : 100.0 * janky / count));
+    StringBuilder out = new StringBuilder("Total frames rendered: " + total + "\n");
+    out.append(String.format(Locale.ROOT, "Janky frames: %d (%.2f%%)\n", janky, kept == 0 ? 0 : 100.0 * janky / kept));
     for (int percent : new int[]{50, 90, 95, 99})
-      out.append(percent).append("th percentile: ").append(count == 0 ? 0 : Math.round(at(did, percent))).append("ms\n");
+      out.append(percent).append("th percentile: ").append(kept == 0 ? 0 : Math.round(at(did, percent))).append("ms\n");
     return out.toString();
   }
 
