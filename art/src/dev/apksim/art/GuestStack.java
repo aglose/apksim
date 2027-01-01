@@ -47,7 +47,7 @@ final class GuestStack {
     }
   }
 
-  private static final DexMethod[] NONE = {}, ENGINE = {};
+  private static final DexMethod[] NONE = {}, ENGINE = {}, SET = {};
   private static final String INTERPRETER = Interpreter.class.getName(), HOST_CODE = HostCode.class.getName();
   private static final Set<String> REFLECTION = Set.of("java.lang.reflect.Method", "java.lang.reflect.Constructor");
   private final Map<Thread, Frames> threads = Collections.synchronizedMap(new WeakHashMap<>());
@@ -139,9 +139,10 @@ final class GuestStack {
     return false;
   }
 
-  void forget(Object thrown) {
-    if (thrown instanceof Obj o) keep(o, NONE);
-    else noted.put((Throwable) thrown, NONE);
+  /** A trace that the app set (SET), or had filled in again, takes the place of the one that was noted. */
+  private void renew(Object thrown, DexMethod[] frames) {
+    if (thrown instanceof Obj o) keep(o, frames);
+    else noted.put((Throwable) thrown, frames);
   }
 
   private static StackTraceElement element(DexMethod m) {
@@ -212,14 +213,15 @@ final class GuestStack {
     if (host == null) return new StackTraceElement[0];
     DexMethod[] interpreted = thrown instanceof Obj o ? o.fields == null ? null : (DexMethod[]) o.fields.get(FRAMES) : noted.get(host);
     StackTraceElement[] all = host.getStackTrace();
-    // The constructors of the exception itself are not part of a trace.
+    if (interpreted == SET) return all; // in the app's terms already, and its package may be one of ours
+    // The exception's own methods (its constructors, fillInStackTrace) are not part of a trace, as in ART's FetchStackTraceVisitor.
     StackTraceElement[] own = merge(all, interpreted == null ? NONE : interpreted);
     int from = 0;
-    while (from < own.length && own[from].getMethodName().equals("<init>") && constructs(thrown, host, own[from].getClassName())) from++;
+    while (from < own.length && own(thrown, host, own[from].getClassName())) from++;
     return from == 0 ? own : Arrays.copyOfRange(own, from, own.length);
   }
-  private static boolean constructs(Object thrown, Throwable host, String name) {
-    for (Class<?> c = host.getClass(); c != null; c = c.getSuperclass()) if (c.getName().equals(name)) return true;
+  private static boolean own(Object thrown, Throwable host, String name) {
+    for (Class<?> c = host.getClass(); c != Object.class; c = c.getSuperclass()) if (c.getName().equals(name)) return true;
     DexClass c = thrown instanceof Inst i ? i.cls : null;
     for (; c != null; c = c.superclass()) if (binary(c.type).equals(name)) return true;
     return false;
@@ -282,7 +284,9 @@ final class GuestStack {
     String throwable = "Ljava/lang/Throwable;", trace = "[Ljava/lang/StackTraceElement;";
     t.on(throwable, "getStackTrace()" + trace, (vm, self, a) -> vm.stack.trace(self));
     Core.Op set = Core.library(Throwable.class, throwable, "setStackTrace", "(" + trace + ")V");
-    t.on(throwable, "setStackTrace(" + trace + ")V", (vm, self, a) -> { vm.stack.forget(self); return set.call(vm, self, a); });
+    Core.Op fill = Core.library(Throwable.class, throwable, "fillInStackTrace", "()" + throwable);
+    t.on(throwable, "setStackTrace(" + trace + ")V", (vm, self, a) -> { set.call(vm, self, a); vm.stack.renew(self, SET); return null; });
+    t.on(throwable, "fillInStackTrace()" + throwable, (vm, self, a) -> { Object same = fill.call(vm, self, a); vm.stack.renew(self, vm.stack.now()); return same; });
     t.on(throwable, "printStackTrace()V", (vm, self, a) -> { vm.stack.print(vm, self, new PrintWriter(vm.system.err)); return null; });
     t.on(throwable, "printStackTrace(Ljava/io/PrintStream;)V", (vm, self, a) -> {
       vm.stack.print(vm, self, new PrintWriter((java.io.PrintStream) vm.bridge.toHost(a[0], java.io.PrintStream.class))); return null; });
