@@ -2,7 +2,14 @@
 import runpy
 from pathlib import Path
 
-track = runpy.run_path(str(Path(__file__).with_name("art-followups.py")))["track"]
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+module = runpy.run_path(str(Path(__file__).with_name("art-followups.py")))
+track = module["track"]
+for status in (404, 410):
+    with patch("subprocess.run", return_value=CompletedProcess([], 1, "", f"gh: unavailable (HTTP {status})")):
+        assert module["api"]("repos/test/repo/issues/99") is None
 
 
 def pull(n, ref="", state="open", merged=None):

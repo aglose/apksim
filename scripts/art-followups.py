@@ -8,7 +8,7 @@ import sys
 def api(path, *args):
     result = subprocess.run(["gh", "api", path, *args], capture_output=True, text=True)
     if result.returncode:
-        if not args and "(HTTP 404)" in result.stderr:
+        if not args and re.search(r"\(HTTP (404|410)\)", result.stderr):
             return None
         sys.exit(result.stderr)
     return json.loads(result.stdout)

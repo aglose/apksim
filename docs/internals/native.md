@@ -1228,7 +1228,7 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   Apple silicon processor execution. `ArmAssets` assigns each manager its own handle. `ArtConfiguration.snapshot`
   packs its resource scope into the same 28 words as the default engine, including on a native worker thread.
   The optional Linux ELF loader uses `aconfig.c` and a loader-local AssetManager peer for this query. Test with
-  `scripts/build-art-elf.sh` and `python3 scripts/art-jni-check.py --compose` on Linux with the debug APK built.
+  `scripts/build-art-elf.sh` and `python3 scripts/art-jni-check.py --compose` on Linux with the debug APK built. This is a manual check outside CI.
   `aconfigfixture.c` / `NativeConfigurationTest` cover the exports, overrides, locale and color precedence.
 - `atrace.c` (Mac and Linux): libandroid's `<android/trace.h>` (`ATrace_isEnabled`, `ATrace_beginSection`, `ATrace_endSection`, `ATrace_beginAsyncSection`, `ATrace_endAsyncSection`, `ATrace_setCounter`), through `NativeTrace` into `PerfettoTracer`; `ATrace_isEnabled` is a single atomic load when tracing is off.
 - `sharedmem.c` (Mac and Linux), "Shared memory" (issue 1173): the NDK's `ASharedMemory_create`, `getSize`, `setProt` and

@@ -13,6 +13,8 @@ final class NativeActivity {
   private final ArmRuntime arm;
   private final ArmMemory mem;
   private final Screen screen;
+  // A guest may return a temporary override context's manager. Keep it alive for the native handle.
+  private final Object manager;
   private final long activity, global;
   private int width, height;
   private GuestSurface surface;
@@ -75,7 +77,7 @@ final class NativeActivity {
     int frame = state.refs.push();
     long assets;
     try {
-      Object manager = screen.vm.call(screen.activity, "getAssets", "()Landroid/content/res/AssetManager;");
+      manager = screen.vm.call(screen.activity, "getAssets", "()Landroid/content/res/AssetManager;");
       assets = arm.libc.assets.call("AAssetManager_fromJava", new long[]{state.env, state.refs.local(manager)}, state);
     } finally { state.refs.pop(frame); }
     activity = mem.allocate(SIZE + CALLBACKS + strings.length);
