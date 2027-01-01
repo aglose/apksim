@@ -554,8 +554,6 @@ waiting on the permission prompt (Chrome draws it, a script cannot see it).
 
 ## The beam sandbox (2026-11-08)
 
-A beamed app cannot open a picture or PDF in a viewer on the host Mac. Its hidden window still runs inside Beam.
-
 A beamed APK is a web site's code on the visitor's Mac. apksim's ordinary sandbox (the launcher's `sandbox-exec`
 profile) keeps an app out of credentials and lets it write only the state folder, which was not enough here: that
 folder holds the agent's `trust.json` (an app allowed once could allow its site for good), other apps' data slots and
@@ -623,8 +621,8 @@ sandbox of their own (`APKSIM_BEAM_SANDBOX`, set by the agent; standbys named wi
   (`com.apple.lsd.*` and `com.apple.coreservices.quarantine-resolver`) and the browser authentication agents
   (`com.apple.SafariLaunchAgent*` and `com.apple.AuthenticationServices*`). The separate
   `com.apple.coreservices.launchservicesd` service stays available for window registration when a session detaches.
-  In the runtime, `BeamSandbox.ON` disables the Mac share menu, browser authentication session and Finder's `reveal`
-  command even when the instance has a window. Web links go to the tab (see "Browser sign-in").
+  In the runtime, `BeamSandbox.ON` disables the Mac share menu, the viewer that opens an app's pictures and PDFs, the
+  browser authentication session and Finder's `reveal` command even when the instance has a window. Web links go to the tab (see "Browser sign-in").
 - **Signals and other systems**. A process may signal only itself, so it cannot end another site's session or the
   agent. Beam requires the macOS sandbox and the launcher refuses a beamed instance without it.
 - **Caches without sharing**: a beamed instance starts from its build's caches the agent keeps
