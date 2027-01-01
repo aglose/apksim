@@ -1267,12 +1267,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `.github/workflows/ci.yml` (why it is cut up this way: "How long a pull request waits" below). `changes`
   (`scripts/ci-changes.sh`, which `release.yml` and `startup-gate.yml` ask too; `ci-changes-check.sh`, a quick check, holds
   its answer for a file of each kind) says what a change can affect and runs the personal-information check (of `main`'s commits:
-  `.github/workflows/main-commits.yml`). `engines` (`scripts/engines-gate.py`, `--self-test` in the quick checks) fails a
-  pull request that changes `runtime/src`, `runtime/stubs`, `native/` or the launcher and nothing in `art/` (its tests
-  aside), unless its description says `ART: shared: WHY` or `ART: not needed: WHY` under "Both engines" or a maintainer
-  gave it the label `art-later`. Whether the reason is true is the reviewer's to judge. It reads the description as it is
-  now, and is a job of its own, so a re-run after an edit runs little else. Pull requests opened before 2 January 2027
-  are left alone. `linux-smoke` holds its result. `build` does not wait
+  `.github/workflows/main-commits.yml`). `build` does not wait
   for it (it works out its own answer): the runtime, the test app with its target-28 build, and the Linux
   image with the GHCR BuildKit cache `ghcr.io/aglose/apksim-candidate:buildcache-amd64`. `quick-checks`
   (`scripts/run-quick-checks.py -j 4`) runs after it: add an image-free check to `CHECKS` there, not as a step in
@@ -1374,6 +1369,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   to be let start, a change of who may write); `gh workflow run outside-approval.yml` does not wait for that. A bot's pull request counts as outside. Two
   open pull requests with the same head commit share one status, which waits while either does. Not covered:
   whoever is on the ruleset's bypass list can still merge without it.
+
+  `.github/workflows/art-support.yml`: sets the `art-support` commit status the same way (`scripts/art-support.py`,
+  `--self-test` in the quick checks). A pull request that changes `runtime/src`, `runtime/stubs`, `native/`, the launcher or
+  `build.gradle.kts` has to change `art/` too (its tests aside), or say `ART: shared: WHY` or `ART: not needed: WHY` under
+  "Both engines", or have the label `art-later` from a maintainer. It sees only that a reason was given; whether it is
+  true is the reviewer's to judge. An edit of the description or a label starts it, as does a schedule. Pull requests
+  opened before 2 January 2027 pass. One that changes ART alone is not asked about the default engine.
 
   `.github/workflows/agent-review.yml`: sets the `agent-review` commit status (`scripts/agent-review.py`, `--self-test` in
   the quick checks): an agent reviewed the pull request's current change and left nothing serious open, so whoever
