@@ -11,6 +11,7 @@ import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.Signature;
+import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,6 +20,7 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.Parcel;
+import android.os.ResultReceiver;
 import android.os.RemoteException;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.PluginContext;
@@ -31,7 +33,7 @@ import java.util.ServiceLoader;
 /** One JAR for both engines: a package with a bound service, a screen, a command and a class that clients load by name. */
 public final class Service implements ApksimPlugin {
   static final String PKG = "example.guest";
-  private static Bundle kept;
+  private static Bundle kept, received;
 
   @Override public void onInstall(PluginContext context) {
     PackageInfo info = new PackageInfo();
@@ -49,6 +51,11 @@ public final class Service implements ApksimPlugin {
           Bundle request = data.readTypedObject(Bundle.CREATOR);
           request.setClassLoader(Service.class.getClassLoader());
           hear("request", request);
+          Bundle first = (Bundle) request.getParcelableArray("bundles")[0];
+          first.setClassLoader(Service.class.getClassLoader());
+          first.putString("changed", "yes");
+          hear("array", first);
+          System.err.println("guest service: a change " + ((Bundle) request.getParcelableArray("bundles")[0]).getString("changed"));
           reply.writeNoException();
           reply.writeTypedObject(notes("r"), 0);
           new Handler(Looper.getMainLooper()).post(() -> send(context.application(), request));
@@ -72,8 +79,12 @@ public final class Service implements ApksimPlugin {
     });
     context.application().registerReceiver(new BroadcastReceiver() {
       @Override public void onReceive(Context from, Intent intent) {
-        if (isOrderedBroadcast()) setResultExtras(notes("7"));
-        else if (intent.hasExtra("again")) hear("kept", kept); // which the app has read its own copy of
+        if (isOrderedBroadcast()) {
+          Bundle own = notes("7");
+          setResultExtras(own);
+          System.err.println("guest service: its own result " + (getResultExtras(false) == own));
+        }
+        else if (intent.hasExtra("again")) hear("kept", intent.hasExtra("receiver") ? received : kept); // which the app has read its own copy of
         else hear("registered", new Intent().putExtras(intent).getExtras());
       }
     }, new IntentFilter("example.guest.REGISTERED"), Context.RECEIVER_EXPORTED);
@@ -122,6 +133,13 @@ public final class Service implements ApksimPlugin {
           .putExtras(notes("4")));
       for (String kind : new String[] {"broadcast", "service", "activity"})
         ((PendingIntent) request.getParcelable("pending " + kind)).send(app, 0, new Intent().putExtras(notes("5")));
+      ((ResultReceiver) request.getParcelable("receiver")).send(0, received = notes("9"));
+      Uri notes = Uri.parse("content://example.app.notes");
+      Bundle asked = notes("c"), answer = app.getContentResolver().call(notes, "swap", null, asked);
+      answer.setClassLoader(Service.class.getClassLoader());
+      hear("answer", answer);
+      hear("asked", asked);
+      app.getContentResolver().call(notes, "again", null, null);
       Message message = Message.obtain();
       message.setData(kept = notes("6"));
       ((Messenger) request.getParcelable("messenger")).send(message);

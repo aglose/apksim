@@ -105,11 +105,11 @@ final class Extras {
     if (nested != null) nested.loader = loader; // for when it is asked itself
     if (nested != null || !foreign(vm, value, loader)) return value;
     Object own = Interpreter.identity(Parcels.again(vm, value, loader));
-    values.put(key, own);
+    synchronized (values) { if (values.get(key) == value) values.put(key, own); } // another thread may have put or removed one meanwhile
     return own;
   }
 
-  private static Extras nested(Obj o) { return o.data instanceof Extras e ? e : o.data instanceof Intents i ? i.extras : null; }
+  static Extras nested(Obj o) { return o.data instanceof Extras e ? e : o.data instanceof Intents i ? i.extras : null; }
 
   /** Whether VALUE has something in it that is another loader's. It changes nothing: a list and its items may still be the sender's too. */
   private static boolean foreign(Vm vm, Object value, Object loader) {
@@ -119,7 +119,7 @@ final class Extras {
     if (item instanceof Map<?, ?> map) return foreign(vm, Arrays.asList(map.values().toArray()), loader);
     if (!(item instanceof Obj o)) return false;
     Extras nested = nested(o);
-    if (nested != null) return foreign(vm, nested.values, loader);
+    if (nested != null) return nested.loader != loader && foreign(vm, nested.values, loader); // with this loader it makes its own when it is asked
     if (o.data instanceof AndroidSparse sparse) return foreign(vm, sparse.values, loader);
     return Parcels.foreign(vm, loader, o);
   }

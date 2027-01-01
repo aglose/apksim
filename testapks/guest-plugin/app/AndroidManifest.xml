@@ -13,6 +13,7 @@
         </activity>
         <activity android:name=".Second" android:exported="true" />
         <service android:name=".Worker" android:exported="true" />
+        <provider android:name=".Notes" android:authorities="example.app.notes" android:exported="true" />
         <receiver android:name=".Hearer" android:exported="true" />
     </application>
 </manifest>

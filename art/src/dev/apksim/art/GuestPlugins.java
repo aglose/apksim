@@ -196,6 +196,21 @@ final class GuestPlugins {
 
     Obj loader(String name) { return (Obj) ask("loader", "(" + S + ")" + LOADER, name); }
 
+    /** The loader of the code that is calling: a plugin's or the app's. */
+    Obj side() {
+      for (GuestStack.Frame f : vm.stack.walk()) {
+        String type = f.method() == null ? null : f.method().owner.type;
+        if (type != null && !Kit.has(type)) return vm.loaders.defining(type);
+      }
+      return vm.loaders.app();
+    }
+
+    /**
+     * BUNDLE for READER's side, where the two hand it over without a Parcel. Another side gets a copy, as its setClassLoader must not
+     * reach a Bundle that the sender has kept. Within one side it stays the same Bundle, as in one process on a phone.
+     */
+    Obj crossing(Obj bundle, Obj reader) { return bundle == null || side() == reader ? bundle : (Obj) Extras.copy(bundle); }
+
     /** The plugins' loaders that LOADER stands for, when it is that of a package which several of them added. */
     List<Obj> parts(Obj loader) {
       if (!loader.type.startsWith(GuestDex.PREFIX)) return List.of(); // the guest half's own class

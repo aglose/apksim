@@ -597,7 +597,10 @@ final class Parcels implements AutoCloseable {
   Object readParcelable(Vm vm, Object loader, String wanted) {
     String name = readString();
     if (name == null) return null;
-    return make(vm, required(vm, vm.framework.guestPlugins == null ? name : known(vm, loader, name), wanted), loader);
+    if (vm.framework.guestPlugins == null) return make(vm, required(vm, name, wanted), loader);
+    Object made = make(vm, required(vm, known(vm, loader, name), wanted), loader);
+    if (loader != null && made instanceof Obj o && Extras.nested(o) != null) Extras.nested(o).loader = loader; // a Bundle or an Intent, whose creator takes none
+    return made;
   }
 
   private void writeTyped(Vm vm, Object value, int flags) {

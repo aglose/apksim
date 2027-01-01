@@ -14,6 +14,7 @@ import android.os.IBinder;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.Parcel;
+import android.os.ResultReceiver;
 import example.library.Note;
 import example.library.Voice;
 import java.util.ArrayList;
@@ -67,6 +68,25 @@ public final class Main extends Activity {
         hear("sticky", registerReceiver(null, new IntentFilter("example.app.STICKY")).getExtras());
       }
     }));
+    request.putParcelableArray("bundles", new Bundle[] {notes("e")});
+    request.putParcelable("receiver", new ResultReceiver(new Handler(getMainLooper())) {
+      @Override protected void onReceiveResult(int code, Bundle data) {
+        data.setClassLoader(Main.class.getClassLoader());
+        hear("result receiver", data);
+        sendBroadcast(new Intent("example.guest.REGISTERED").putExtra("again", true).putExtra("receiver", true));
+      }
+    });
+    Message own = Message.obtain();
+    Bundle same = notes("f");
+    own.setData(same);
+    try {
+      new Messenger(new Handler(getMainLooper(), message -> {
+        System.err.println("guest app: its own message " + (message.getData() == same));
+        return true;
+      })).send(own);
+    } catch (android.os.RemoteException e) {
+      throw new AssertionError(e);
+    }
     Parcel data = Parcel.obtain(), reply = Parcel.obtain();
     try {
       data.writeTypedObject(request, 0);
@@ -80,7 +100,11 @@ public final class Main extends Activity {
     }
     sendBroadcast(new Intent("example.guest.REGISTERED").putExtras(notes("b")).putExtra((String) null, "a key may be null"));
     sendOrderedBroadcast(new Intent("example.guest.REGISTERED"), null, new BroadcastReceiver() {
-      @Override public void onReceive(Context context, Intent intent) { hear("ordered", getResultExtras(false)); }
+      @Override public void onReceive(Context context, Intent intent) {
+        PendingResult later = goAsync();
+        hear("ordered", later.getResultExtras(false));
+        later.finish();
+      }
     }, null, 0, null, null);
     startActivityForResult(new Intent("example.guest.SCREEN").putExtra("note", new Note("from the app")), 1);
   }

@@ -266,6 +266,7 @@ final class Broadcasts {
   private void deliver(Obj context, Obj receiver, Obj intent, Pending pending) {
     if (!(receiver.data instanceof Dynamic.Target)) receiver.data = pending;
     Intents.arrived(vm, intent, vm.loaders.defining(receiver.type));
+    if (vm.framework.guestPlugins != null && pending.extras != null) pending.extras = Extras.arrived(pending.extras, vm.loaders.defining(receiver.type));
     try { vm.call(receiver, "onReceive", "(" + CONTEXT + Intents.TYPE + ")V", context, intent); }
     finally { if (!pending.async) finish(pending); }
   }
@@ -538,7 +539,6 @@ final class Broadcasts {
       case "getResultExtras(Z)" + B -> {
         if (pending == null) return null;
         if (pending.extras == null && (int) a[0] != 0) pending.extras = Extras.peer(new Extras());
-        if (vm.framework.guestPlugins != null && pending.extras != null && !result) pending.extras = Extras.arrived(pending.extras, vm.loaders.defining(self.type));
         return pending.extras;
       }
     }

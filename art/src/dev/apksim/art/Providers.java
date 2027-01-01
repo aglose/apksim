@@ -249,6 +249,16 @@ final class Providers {
     return out;
   }
 
+  /** PROVIDER's call, whose Bundle and answer are not shared with a plugin in the guest. */
+  private static Object ask(Vm vm, Obj provider, String signature, Object... a) {
+    GuestPlugins.Installed plugins = vm.framework.guestPlugins;
+    if (plugins == null) return vm.call(provider, "call", signature, a);
+    Obj reader = vm.loaders.defining(provider.type);
+    Object[] own = a.clone();
+    own[a.length - 1] = plugins.crossing((Obj) a[a.length - 1], reader);
+    return plugins.crossing((Obj) vm.call(provider, "call", signature, own), reader);
+  }
+
   private static Object client(Vm vm, String method, Obj self, Object[] a) {
     boolean isRemote = vm.processes != null && self.data instanceof RemoteClient;
     switch (method) {
@@ -268,7 +278,8 @@ final class Providers {
     }
     return switch (name) {
       case "query", "insert", "update", "delete", "bulkInsert", "getType", "getStreamTypes", "canonicalize", "uncanonicalize", "refresh",
-          "openFile", "openAssetFile", "call", "applyBatch" -> vm.call(self.data, name, method.substring(open), a);
+          "openFile", "openAssetFile", "applyBatch" -> vm.call(self.data, name, method.substring(open), a);
+      case "call" -> ask(vm, (Obj) self.data, method.substring(open), a);
       case "openTypedAssetFile", "openTypedAssetFileDescriptor" -> vm.call(self.data, "openTypedAssetFile", method.substring(open), a);
       default -> Platform.MISSING;
     };
@@ -399,7 +410,7 @@ final class Providers {
           if ("media".equals(authority)) return GuestMedia.call(vm, (String) a[1], (String) a[2], (Obj) a[3]);
           throw new Vm.Thrown(new IllegalArgumentException("Unknown authority " + authority));
         }
-        return vm.call(provider, "call", "(" + S + S + S + B + ")" + B, authority, a[1], a[2], a[3]);
+        return ask(vm, provider, "(" + S + S + S + B + ")" + B, authority, a[1], a[2], a[3]);
       }
       case "applyBatch" -> {
         Obj remote = remote(vm, (String) a[0]);
