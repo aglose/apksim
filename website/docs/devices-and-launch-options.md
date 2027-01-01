@@ -424,7 +424,7 @@ a front one (`1`) in `CameraManager` and the older `android.hardware.Camera` API
     `off` gives black frames, as Android's camera privacy toggle does.
 - **Your webcam:** `python3 scripts/webcam.py`, while the app runs with `--camera fake --control auto`, puts this computer's
     camera in front of the app's cameras, or a video with `--file clip.mp4`. It needs FFmpeg (`brew install ffmpeg`), films only
-    while the app has a camera open (so not for an app that asks the camera app for a photo), and is a program of its own: apksim never opens your camera. Any other program can send pictures
+    while the app has a camera open (so not for an app that asks the camera app for a photo), and is a program of its own: apksim never opens your camera. So far it has been tried with video files and FFmpeg's test pictures, not with a real webcam. Any other program can send pictures
     the same way (`camerawatch` on the control port).
 
 **`--mic`** declares `android.hardware.microphone`, lists a built-in microphone in `AudioManager`, and gives `AudioRecord`

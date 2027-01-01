@@ -111,11 +111,14 @@ class Program:
             pass
         self.said.append("(the connection ended)")
 
-    def wait(self, line):
+    def wait(self, line, what=None):
+        """Until [line] is the last it was told, or with [what] the start of that."""
+        def told():
+            return bool(self.said) and (self.said[-1].startswith(line) if what else self.said[-1] == line)
         until = time.time() + 10
-        while (not self.said or self.said[-1] != line) and time.time() < until:
+        while not told() and time.time() < until:
             time.sleep(0.02)
-        self.d.check(f"it is told: {line}", self.said[-1:] == [line], self.said[-1:])
+        self.d.check(what or f"it is told: {line}", told(), self.said[-1:])
 
     def say(self, line):
         self.feed.write(line + "\n")
@@ -139,8 +142,7 @@ def live(d):
     d.check("`camera` says so", said.startswith("camera source pattern" + SENT), said)
     for wrong, why in (("frame AAAA", "not a JPEG or PNG picture"), ("frame ?", "not Base64"), ("hello", "it takes `frame BASE64` and `end`")):
         a.say(wrong)
-        time.sleep(0.3)
-        d.check(f"`{wrong}` is refused", a.said[-1].startswith("error: camerawatch: " + why), a.said[-1])
+        a.wait("error: camerawatch: " + why, f"`{wrong}` is refused")
     a.show(RED, width=5000, height=4000)
     a.wait("error: camerawatch: a picture of at most 16777216 pixels, not 5000x4000")
     a.say("frame " + "A" * (23 << 20))

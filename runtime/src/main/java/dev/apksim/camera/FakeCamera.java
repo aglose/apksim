@@ -142,7 +142,7 @@ public final class FakeCamera {
 
   static volatile Source source = new Source("pattern", null, null);
 
-  /** What a program sends over `camerawatch`. Apart, so that nothing loads it before an app opens a camera. */
+  /** What a program sends over `camerawatch`. Apart, so that a run without cameras never loads it (Cameras.install does, with them). */
   public static final class Live {
     private Live() {}
 
