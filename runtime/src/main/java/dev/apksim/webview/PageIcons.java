@@ -159,7 +159,7 @@ final class PageIcons {
         if (r != null) {
           if (r.getData() != null) try (InputStream in = r.getData()) {
             if (r.getStatusCode() >= 400) refused(of, url, r.getStatusCode(), r.getReasonPhrase(), r.getMimeType(), r.getResponseHeaders() == null ? new LinkedHashMap<>() : r.getResponseHeaders());
-            else show(of, in, key, r.getStatusCode() == 200 ? r.getResponseHeaders() : null);
+            else show(of, in, null, null);  // the app is asked again for the next page
           }
           return;
         }

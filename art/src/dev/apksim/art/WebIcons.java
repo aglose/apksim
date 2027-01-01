@@ -143,7 +143,7 @@ final class WebIcons {
               String mime = headerValue(a.headers, "Content-Type").split(";", 2)[0].strip();
               refused(of, url, a.status, a.reason, mime, a.headers);
             } else {
-              show(of, in, key, a.status == 200 ? a.headers : null);
+              show(of, in, null, null);  // the app is asked again for the next page
             }
           }
           return;

@@ -1,5 +1,6 @@
 package dev.apksim.composeapp
 
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Looper
 import android.util.Base64
@@ -9,6 +10,7 @@ import android.webkit.WebResourceError
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,11 +23,14 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -50,11 +55,16 @@ class WebViewInterceptTest {
   private val heard = CopyOnWriteArrayList<String>()
   private val requests = CopyOnWriteArrayList<WebResourceRequest>()
 
+  private val servers = mutableListOf<ServerSocket>()
+
   @get:Rule val timeout: Timeout = Timeout.seconds(60)
 
   @Before fun needsAWebView() = assumeTrue("no -e webview true", InstrumentationRegistry.getArguments().getString("webview") == "true")
 
-  @After fun destroy() = onMain { for (v in views) v.destroy() }
+  @After fun destroy() {
+    for (s in servers) s.close()
+    onMain { for (v in views) v.destroy() }
+  }
 
   private fun <T> onMain(block: () -> T): T {
     val result = AtomicReference<Result<T>>()
@@ -194,11 +204,27 @@ class WebViewInterceptTest {
   @Test fun aPublicIconLastsOnlyInItsViewAndWhileFresh() {
     assumeTrue(runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.isSuccess)
     val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    // Only what a server answers is kept, so the picture is one's: this Mac's own. The app is still asked about each request for it.
+    // Not where no server is reached: without the INTERNET permission, and under --no-network.
+    if (context.checkSelfPermission(android.Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED || System.getProperty("apksim.noNetwork") == "true") return
     val policy = AtomicReference(mapOf("Cache-Control" to "public, max-age=60"))
+    val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    servers += server
+    thread(isDaemon = true) {
+      while (!server.isClosed) runCatching {
+        server.accept().use { socket ->
+          val lines = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+          while (!lines.readLine().isNullOrEmpty()) Unit
+          val head = mapOf("Content-Type" to "image/png", "Content-Length" to "${png.size}", "Connection" to "close") + policy.get()
+          socket.getOutputStream().write(("HTTP/1.1 200 OK\r\n" + head.entries.joinToString("") { "${it.key}: ${it.value}\r\n" } + "\r\n").toByteArray() + png)
+        }
+      }
+    }
     fun site() = web { r ->
-      if (r.url.path == "/picture.png") WebResourceResponse("image/png", null, 200, "OK", policy.get(), ByteArrayInputStream(png))
-      else text("<title>site</title><link rel=icon href=/picture.png><p>page")
+      if (r.url.path == "/picture.png") null
+      else text("<title>site</title><link rel=icon href='http://127.0.0.1:${server.localPort}/picture.png'><p>page")
     }.also { w ->
+      onMain { w.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW }
       onMain { w.webChromeClient = object : WebChromeClient() {
         override fun onReceivedIcon(view: WebView, icon: Bitmap) { heard += "icon " + icon.width }
       } }
@@ -228,6 +254,21 @@ class WebViewInterceptTest {
     visit(first, true)
     Thread.sleep(1100)
     visit(first, true)
+  }
+
+  /** Also one the app lets be cached: what it answers itself is not kept, so it is asked again for the next page. */
+  @Test fun anIconTheAppAnswersIsAskedForAgain() {
+    val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    val web = web { r ->
+      if (r.url.path == "/own.png") WebResourceResponse("image/png", null, 200, "OK", mapOf("Cache-Control" to "public, max-age=60"), ByteArrayInputStream(png))
+      else text("<link rel=icon href=/own.png><p>x")
+    }
+    onMain { web.webChromeClient = object : WebChromeClient() { override fun onReceivedIcon(view: WebView, icon: Bitmap) { heard += "icon ${icon.width}" } } }
+    for (path in listOf("/one", "/two")) {
+      loads(web, "$HOST$path")
+      waitFor("the icon of $path") { heard.contains("icon 16") }
+      assertEquals(path, 1, of("/own.png").size)
+    }
   }
 
   @Test fun aPageAndItsPartsAreTheApps() {
