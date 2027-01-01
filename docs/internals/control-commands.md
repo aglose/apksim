@@ -294,10 +294,13 @@ ART's `Broadcasts.push` parses the payload with `PushPayload`, sets the sender, 
 resolves a manifest receiver. The app's own receiver handles delivery. The portable cloud messaging
 plugin answers Messenger acknowledgements offline. The fixture checks both simple and JSON data
 messages in the foreground, without obtaining a token.
-`ble [add FILE|PRESET[:ADDR]|remove ADDR|all|rssi ADDR N|notify|set ADDR CHAR HEX|disconnect ADDR]` and `--ble FILE|PRESET`
+`ble [add FILE|JSON|PRESET[:ADDR]|remove ADDR|all|rssi ADDR N|notify|set ADDR CHAR HEX|disconnect ADDR]` and `--ble FILE|PRESET`
 (`dev.apksim.ble`, docs/ble.md): scripted BLE peripherals that the framework's own BluetoothLeScanner and BluetoothGatt
 find and talk to (apksim answers their IBluetoothScan/IBluetoothGatt binders), in running instances and test runs
 (`BleTest`; `scripts/ble-check.py` drives `apksim://ble`).
+`blewatch` (`BleFeed`, docs/ble.md): this connection is told what the app does with the BLE peripherals, `ble ADDRESS EVENT...`, and is asked
+for what it reads, writes and subscribes to on those that it adds, `ask ID ADDRESS REQUEST...`, which it answers with `answer ID HEX` or `refuse ID STATUS`. ART has it too. The default
+engine's Control sends itself a `ble` first, so that Host's loop has the deferred Bluetooth up before the connection's thread touches it (`scripts/blewatch-check.py`, `scripts/ble-bridge.py`).
 In ART, BlePeripheralInput reads a launcher file or a guest file opened by UiAutomation
 (up to 1 MiB). The control socket accepts presets or inline JSON. BlePeripheral validates
 the entire batch before BleScanner installs it. Advertisement filters and ScanFilter.matches

@@ -33,6 +33,7 @@ final class BleGattTest {
       test.priorities();
       test.lifecycle();
       test.worker();
+      test.program();
     }
   }
 
@@ -288,5 +289,85 @@ final class BleGattTest {
     expect("onConnectionStateChange(" + GATT + "II)V", calls.poll(3, TimeUnit.SECONDS));
     vm.call(g, "close", "()V");
     vm.threads.checkFailure();
+  }
+
+  /** A program on `blewatch` answers for its own peripheral (BleFeed). */
+  private void program() throws Exception {
+    try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+         var client = new java.net.Socket(server.getInetAddress(), server.getLocalPort());
+         var socket = server.accept()) {
+      client.setSoTimeout(5000);
+      BleScanner le = Bluetooth.le(vm);
+      Thread served = new Thread(() -> {
+        try {
+          le.serve(socket, new java.io.InputStreamReader(socket.getInputStream()), new java.io.PrintWriter(socket.getOutputStream(), true));
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+      }, "apksim-test-blewatch");
+      served.start();
+      var told = new java.io.BufferedReader(new java.io.InputStreamReader(client.getInputStream()));
+      var say = new java.io.PrintWriter(client.getOutputStream(), true);
+      expect("ok blewatch", told.readLine());
+      ble(vm, "remove all");
+      expect("ble " + ADDRESS + " removed", told.readLine());
+      say.println("add {\"address\":\"" + ADDRESS + "\",\"services\":[{\"uuid\":\"FFF0\",\"characteristics\":[{\"uuid\":\"FFF1\",\"properties\":[\"read\",\"write\",\"notify\"]}]}]}");
+      expect("ble " + ADDRESS + " added", told.readLine());
+      events.clear();
+      Object g = connect(0);
+      expect("ble " + ADDRESS + " connected", told.readLine());
+      drain("onConnectionStateChange 0 2");
+      vm.call(g, "discoverServices", "()Z");
+      drain("onServicesDiscovered 0");
+      Obj made = new Obj(U);  // as an app's own `new UUID(...)` comes
+      made.data = uuid(0xFFF0);
+      Object ch = vm.call(vm.call(g, "getService", "(" + U + ")" + SERVICE, made), "getCharacteristic", "(" + U + ")" + CHAR, uuid(0xFFF1));
+      for (String[] answer : new String[][] {{"answer 1 CAFE", "0 cafe", " CAFE"}, {"refuse 2 5", "5 ", " refused 5"}}) {
+        expect(1, vm.call(g, "readCharacteristic", READ, ch));
+        expect("ask " + answer[0].charAt(7) + " " + ADDRESS + " read FFF1", told.readLine());
+        drain();
+        expect(0, vm.call(g, "readCharacteristic", READ, ch));  // one at a time
+        say.println(answer[0]);
+        expect("ble " + ADDRESS + " read FFF1" + answer[2], told.readLine());
+        drain("onCharacteristicRead " + answer[1]);
+      }
+      expect(0, vm.call(g, "writeCharacteristic", WRITE, ch, new byte[]{1}, 2));
+      expect("ask 3 " + ADDRESS + " write FFF1 01", told.readLine());
+      say.println("answer 3 -");
+      expect("ble " + ADDRESS + " write FFF1 01", told.readLine());
+      drain("onCharacteristicWrite 0");
+      Object ccc = vm.call(ch, "getDescriptor", "(" + U + ")" + DESCRIPTOR, uuid(0x2902));
+      expect(1, vm.call(g, "setCharacteristicNotification", REGISTER, ch, 1));
+      expect(0, vm.call(g, "writeDescriptor", CONFIGURE, ccc, new byte[]{1, 0}));
+      expect("ask 4 " + ADDRESS + " subscribe FFF1 notify", told.readLine());
+      say.println("answer 4 -");
+      expect("ble " + ADDRESS + " subscribe FFF1 notify", told.readLine());
+      drain("onDescriptorWrite 0");
+      say.println("notify " + ADDRESS + " FFF1 -");
+      say.println("nonsense");  // its answer: the line before is done
+      expect(true, told.readLine().startsWith("error: blewatch: it takes"));
+      drain("onCharacteristicChanged ");
+      expect(1, vm.call(g, "readCharacteristic", READ, ch));
+      expect("ask 5 " + ADDRESS + " read FFF1", told.readLine());
+      now += 30_000;
+      drain("onConnectionStateChange 8 0");
+      expect("ble " + ADDRESS + " disconnected", told.readLine());
+      // One in the background is back when the peripheral advertises next.
+      expect(1, vm.call(g, "connect", "()Z"));
+      expect("ble " + ADDRESS + " connected", told.readLine());
+      drain("onConnectionStateChange 0 2");
+      vm.call(g, "discoverServices", "()Z");
+      drain("onServicesDiscovered 0");
+      ch = characteristic(g, 0xFFF0, 0xFFF1);
+      expect(1, vm.call(g, "readCharacteristic", READ, ch));
+      expect("ask 6 " + ADDRESS + " read FFF1", told.readLine());
+      now += 30_000;
+      drain("onConnectionStateChange 8 0");
+      now += 1000;
+      drain("onConnectionStateChange 0 2");
+      le.hangUp();
+      served.join(3000);
+      expect(false, served.isAlive());
+      expect(true, ble(vm, "").startsWith("no peripherals"));
+      vm.call(g, "close", "()V");
+    }
   }
 }

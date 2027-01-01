@@ -187,6 +187,20 @@ final class Control {
           if (!Cameras.serve(in, out)) continue;  // refused: still a control connection
           return;
         }
+        if (args[0].equals("blewatch")) {
+          // blewatch: this connection hears what the app does with the BLE peripherals and can answer for its own (BleFeed).
+          // `ble` first, through Host's loop: it answers once the app is up and its deferred Bluetooth is there.
+          Pending ready = new Pending(new String[] {"ble"});
+          ready.client = client;
+          submit(ready);
+          String reply = ready.await();
+          if (!ready.failed) {
+            dev.apksim.ble.Ble.serve(in::readLine, out);
+            return;
+          }
+          out.println(answer(reply, true, checked));
+          continue;
+        }
         if (args[0].equals("tabshell")) {
           // tabshell: an adb shell line from a browser tab (TabShell), run here: its commands wait for Host's loop.
           String reply = TabShell.run(args);

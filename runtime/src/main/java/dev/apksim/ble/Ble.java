@@ -32,6 +32,7 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import android.os.WorkSource;
 import dev.apksim.Answers;
+import dev.apksim.BleFeed;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -78,6 +79,7 @@ public final class Ble {
   private static Object token = new Object();
   private static Handler clock;
   private static boolean adapterOn = true;
+  private static BleFeed feed;  // null until a program asks for `blewatch`
 
   private static final ExecutorService binder = Executors.newSingleThreadExecutor(r -> {
     Thread t = new Thread(r, "apksim-ble-binder");
@@ -106,6 +108,8 @@ public final class Ble {
   static final int GATT_CONN_TERMINATE_LOCAL_HOST = 0x16;
   static final int GATT_ERROR = 0x85;  // 133
   static final long DIRECT_CONNECT_TIMEOUT_MS = 30_000;
+  /** How long a request may go unanswered before the link is given up (the specification's ATT transaction timeout). */
+  static final long ATT_TIMEOUT_MS = 30_000;
 
   static final class Client {
     int id;
@@ -186,6 +190,7 @@ public final class Ble {
           c.connected = false;
           c.epoch++;
           c.pending = !c.direct;
+          if (wasConnected) unlinked(c.address);
           if (wasConnected || c.direct) answer(null, c, cb -> cb.onClientConnectionState(GATT_CONN_TERMINATE_LOCAL_HOST, false, Devices.device(c.address)));
         }
       }
@@ -264,14 +269,108 @@ public final class Ble {
     });
   }
 
-  /** [r] under LOCK on the main looper after [ms] of uptime, unless a reset came first. Under LOCK. */
-  private static void later(long ms, Runnable r) {
+  /** [r] under LOCK on the main looper after [ms] of uptime, unless a reset came first. Under LOCK. What is posted. */
+  private static Runnable later(long ms, Runnable r) {
     int gen = generation;
-    clock.postDelayed(() -> {
+    Runnable posted = () -> {
       synchronized (LOCK) {
         if (gen == generation) r.run();
       }
-    }, token, Math.max(0, ms));
+    };
+    clock.postDelayed(posted, token, Math.max(0, ms));
+    return posted;
+  }
+
+  // ---- programs (`blewatch`) ----
+
+  /** `blewatch`: the connection hears what the app does with the peripherals and answers for those it adds, until it ends. */
+  public static void serve(BleFeed.Lines in, java.io.PrintWriter out) {
+    BleFeed f;
+    synchronized (LOCK) {
+      if (feed == null) feed = new BleFeed(new Radio());
+      f = feed;
+    }
+    f.serve(in, out);
+  }
+
+  /** The peripherals as `blewatch` has them. */
+  private static final class Radio implements BleFeed.Radio {
+    @Override
+    public String command(String line, BleFeed.Program from) {
+      // JSON as it is, with the spaces in its names.
+      return Ble.command(line.startsWith("add ") ? new String[] {"ble", "add", line.substring(4)} : ("ble " + line).split("\\s+"), from);
+    }
+
+    @Override
+    public void gone(BleFeed.Program who) {
+      synchronized (LOCK) {
+        for (Peripheral p : new ArrayList<>(peripherals.values())) {
+          if (p.owner != who) continue;
+          peripherals.remove(p.address);
+          goneLocked(p, GATT_CONN_TIMEOUT);
+        }
+      }
+    }
+  }
+
+  private static void tell(Peripheral p, String event) {
+    if (feed != null) feed.tell(p.address, event);
+  }
+
+  /** A client left the link to [address]. */
+  private static void unlinked(String address) {
+    if (feed != null && !linked(address)) feed.tell(address, "disconnected");
+  }
+
+  interface Done {
+    void is(int status, byte[] value);
+  }
+
+  /**
+   * [c]'s request [what] to [p]: [then] with its answer, and everybody hears of it. A scripted one's is [own], at once. A
+   * program's own (so there is a [feed]; without one [what] is not looked at) answers when it likes, so the app's request is under way until then, on a link that has to last as long.
+   */
+  private static void request(Peripheral p, Client c, String what, byte[] own, Done then) {
+    if (p.owner == null) {
+      then.is(GATT_SUCCESS, own);
+      if (feed != null) tell(p, what + (what.startsWith("read ") ? " " + BleFeed.hex(own) : ""));
+      return;
+    }
+    int epoch = c.epoch;
+    int gen = generation;
+    Runnable[] timeout = {null};
+    int id = p.owner.ask(p.address, what, (status, value) -> {
+      synchronized (LOCK) {
+        if (gen != generation) return;
+        clock.removeCallbacks(timeout[0], token);
+        if (c.epoch != epoch || clients.get(c.cb.asBinder()) != c) return;
+        then.is(status, value);
+        tell(p, what + (status != GATT_SUCCESS ? " refused " + status : what.startsWith("read ") ? " " + BleFeed.hex(value) : ""));
+      }
+    });
+    timeout[0] = later(ATT_TIMEOUT_MS, () -> {
+      if (p.owner.forget(id) && c.epoch == epoch) drop(p, GATT_CONN_TIMEOUT);
+    });
+  }
+
+  /** Ends [p]'s connections with [status]; those in the background come back once it advertises again. How many. */
+  private static int drop(Peripheral p, int status) {
+    int n = 0;
+    for (Client c : clients.values()) {
+      if (!c.connected || !p.address.equals(c.address)) continue;
+      n++;
+      c.connected = false;
+      c.epoch++;
+      c.pending = !c.direct;
+      answer(null, c, cb -> cb.onClientConnectionState(status, false, Devices.device(c.address)));
+    }
+    if (n > 0) tell(p, "disconnected");
+    if (!bonded.contains(p.address)) linkCcc.remove(p.address);
+    later(p.intervalMs, () -> {
+      if (peripherals.get(p.address) != p) return;
+      for (Client c : clients.values()) if (c.pending && !c.direct && p.address.equals(c.address)) tryConnect(c);
+    });
+    return n;
   }
 
   // ---- permissions, as a device's Bluetooth service enforces them ----
@@ -344,6 +443,7 @@ public final class Ble {
     Peripheral old = peripherals.remove(p.address);
     if (old != null) goneLocked(old, GATT_CONN_TIMEOUT);
     peripherals.put(p.address, p);
+    tell(p, "added");
     for (Peripheral.Service s : p.services) {
       for (Peripheral.Characteristic c : s.characteristics) {
         if (c.timeline != null) {
@@ -363,8 +463,10 @@ public final class Ble {
       c.connected = false;
       c.epoch++;
       c.pending = !c.direct;  // a background (autoConnect) connection waits for it to come back
+      unlinked(p.address);
       answer(null, c, cb -> cb.onClientConnectionState(status, false, Devices.device(c.address)));
     }
+    tell(p, "removed");
     if (!bonded.contains(p.address)) linkCcc.remove(p.address);
     for (Scanner s : scanners.values()) {
       if (s.found.remove(p.address) && deliverable(s) && (s.settings.getCallbackType() & ScanSettings.CALLBACK_TYPE_MATCH_LOST) != 0) {
@@ -664,6 +766,10 @@ public final class Ble {
     Peripheral p = peripherals.get(c.address);
     if (p == null || !p.connectable || !adapterOn) return;
     c.pending = false;
+    if (c.connected) {  // connect() once more: the link, and what is under way on it, stay as they are
+      answer(p, c, cb -> cb.onClientConnectionState(GATT_SUCCESS, true, Devices.device(c.address)));
+      return;
+    }
     c.connected = true;
     c.epoch++;
     // MTU and PHY belong to the link: a client joining one already up gets what was negotiated on it.
@@ -672,6 +778,7 @@ public final class Ble {
     c.mtu = joined != null ? joined.mtu : 23;
     c.txPhy = joined != null ? joined.txPhy : BluetoothDevice.PHY_LE_1M;
     c.rxPhy = joined != null ? joined.rxPhy : BluetoothDevice.PHY_LE_1M;
+    if (joined == null) tell(p, "connected");
     timelines(p);  // a bonded link's CCC survives a reconnect
     answer(p, c, cb -> cb.onClientConnectionState(GATT_SUCCESS, true, Devices.device(c.address)));
   }
@@ -717,6 +824,7 @@ public final class Ble {
       synchronized (LOCK) {
         Client c = clients.remove(callback.asBinder());
         if (c != null) c.epoch++;
+        if (c != null && c.connected) unlinked(c.address);
         // close() without disconnect(): the link goes with the last client on it, and nobody is told.
         if (c != null && c.connected && !linked(c.address) && !bonded.contains(c.address)) linkCcc.remove(c.address);
       }
@@ -757,9 +865,11 @@ public final class Ble {
       synchronized (LOCK) {
         Client c = clients.get(callback.asBinder());
         if (c == null || !(c.connected || c.pending)) return;
+        boolean wasConnected = c.connected;
         c.connected = false;
         c.pending = false;
         c.epoch++;
+        if (wasConnected) unlinked(address);
         if (!linked(address) && !bonded.contains(address)) linkCcc.remove(address);
         answer(peripherals.get(address), c, cb -> cb.onClientConnectionState(GATT_SUCCESS, false, device));
       }
@@ -837,8 +947,7 @@ public final class Ble {
         } else if ((ch.properties & BluetoothGattCharacteristic.PROPERTY_READ) == 0) {
           answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_READ_NOT_PERMITTED, handle, new byte[0]));
         } else {
-          byte[] v = current(ch).clone();
-          answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_SUCCESS, handle, v));
+          read(p, c, device, ch);
         }
       }
     }
@@ -855,10 +964,16 @@ public final class Ble {
         if (ch == null || ch.handle < startHandle || ch.handle > endHandle) {
           answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_INVALID_HANDLE, 0, new byte[0]));
         } else {
-          byte[] v = current(ch).clone();
-          answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_SUCCESS, ch.handle, v));
+          read(p, c, device, ch);
         }
       }
+    }
+
+    private static void read(Peripheral p, Client c, BluetoothDevice device, Peripheral.Characteristic ch) {
+      request(p, c, feed == null ? "" : "read " + Peripheral.shortName(ch.uuid), current(ch).clone(), (status, v) -> {
+        if (p.owner != null && status == GATT_SUCCESS) setValue(ch, v);
+        answer(p, c, cb -> cb.onCharacteristicRead(device, status, ch.handle, v));
+      });
     }
 
     @Override
@@ -870,7 +985,10 @@ public final class Ble {
         Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return BluetoothStatusCodes.ERROR_DEVICE_NOT_CONNECTED;
         Peripheral.Characteristic ch = p.characteristic(handle);
-        int status;
+        byte[] v = value.clone();
+        // Write without response is answered too, once the packet is sent (Android's flow control).
+        Done done = (st, none) -> answer(p, c, cb -> cb.onCharacteristicWrite(device, st, handle, v));
+        int status = GATT_SUCCESS;
         if (ch == null) {
           status = GATT_INVALID_HANDLE;
         } else if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
@@ -879,15 +997,20 @@ public final class Ble {
           status = GATT_WRITE_NOT_PERMITTED;
         } else if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE && value.length > c.mtu - 3) {
           status = GATT_INVALID_ATTRIBUTE_LENGTH;  // one packet: no long write without a response
-        } else {
-          status = GATT_SUCCESS;
-          setValue(ch, value);
-          ch.writes++;
-          ch.lastWritten = value.clone();
         }
-        byte[] v = value.clone();
-        // Write without response is answered too, once the packet is sent (Android's flow control).
-        answer(p, c, cb -> cb.onCharacteristicWrite(device, status, handle, v));
+        if (status != GATT_SUCCESS) {
+          done.is(status, null);
+          return BluetoothStatusCodes.SUCCESS;
+        }
+        String verb = writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE ? "write-no-response " : "write ";
+        request(p, c, feed == null ? "" : verb + Peripheral.shortName(ch.uuid) + " " + BleFeed.hex(v), null, (st, none) -> {
+          if (st == GATT_SUCCESS) {
+            setValue(ch, v);
+            ch.writes++;
+            ch.lastWritten = v;
+          }
+          done.is(st, null);
+        });
         return BluetoothStatusCodes.SUCCESS;
       }
     }
@@ -923,6 +1046,8 @@ public final class Ble {
         if (c == null || p == null) return BluetoothStatusCodes.ERROR_DEVICE_NOT_CONNECTED;
         String address = device.getAddress();
         Object[] cd = p.descriptor(handle);
+        byte[] v = value.clone();
+        Done done = (st, none) -> answer(p, c, cb -> cb.onDescriptorWrite(device, st, handle, v));
         int status = GATT_SUCCESS;
         if (cd == null) {
           status = GATT_INVALID_HANDLE;
@@ -932,16 +1057,21 @@ public final class Ble {
             if (value.length != 2) {
               status = GATT_INVALID_ATTRIBUTE_LENGTH;
             } else {
-              linkCcc.computeIfAbsent(address, k -> new HashMap<>()).put(handle, value.clone());
-              timelines(p);
+              String what = feed == null ? "" : "subscribe " + Peripheral.shortName(((Peripheral.Characteristic) cd[0]).uuid) + " " + BleFeed.wanted(v);
+              request(p, c, what, null, (st, none) -> {
+                if (st == GATT_SUCCESS) {
+                  linkCcc.computeIfAbsent(address, k -> new HashMap<>()).put(handle, v);
+                  timelines(p);
+                }
+                done.is(st, null);
+              });
+              return BluetoothStatusCodes.SUCCESS;
             }
           } else {
             d.value = value.clone();
           }
         }
-        int st = status;
-        byte[] v = value.clone();
-        answer(p, c, cb -> cb.onDescriptorWrite(device, st, handle, v));
+        done.is(status, null);
         return BluetoothStatusCodes.SUCCESS;
       }
     }
@@ -1001,6 +1131,7 @@ public final class Ble {
         String address = device.getAddress();
         int agreed = Math.max(23, Math.min(Math.min(mtu, 517), p.mtu));
         for (Client o : clients.values()) if (o.connected && address.equals(o.address)) o.mtu = agreed;  // one link
+        tell(p, "mtu " + agreed);
         answer(p, c, cb -> cb.onConfigureMTU(device, agreed, GATT_SUCCESS));
       }
     }
@@ -1076,8 +1207,13 @@ public final class Ble {
 
   // ---- the `ble` command ----
 
-  /** ble | ble add FILE|PRESET[:ADDR] | remove ADDR|all | rssi ADDR N | notify ADDR CHAR HEX | set ADDR CHAR HEX | disconnect ADDR */
+  /** ble | ble add FILE|JSON|PRESET[:ADDR] | remove ADDR|all | rssi ADDR N | notify ADDR CHAR HEX | set ADDR CHAR HEX | disconnect ADDR */
   public static String command(String[] a) {
+    return command(a, null);
+  }
+
+  /** [from]: the program whose own the peripherals that it adds are (`blewatch`), or null. */
+  private static String command(String[] a, BleFeed.Program from) {
     String op = a.length > 1 ? a[1] : "";
     try {
       synchronized (LOCK) {
@@ -1087,9 +1223,10 @@ public final class Ble {
             return status();
           }
           case "add" -> {
-            if (a.length < 3) return Answers.failed("usage: ble add FILE|PRESET[:ADDRESS] (presets: " + Peripheral.PRESETS + ")");
+            if (a.length < 3) return Answers.failed("usage: ble add FILE|JSON|PRESET[:ADDRESS] (presets: " + Peripheral.PRESETS + ")");
             List<String> added = new ArrayList<>();
             for (Peripheral p : Peripheral.load(String.join(" ", Arrays.copyOfRange(a, 2, a.length)))) {
+              p.owner = from;
               addLocked(p);
               added.add(p.address);
             }
@@ -1129,25 +1266,10 @@ public final class Ble {
           case "disconnect" -> {
             if (a.length < 3) return Answers.failed("usage: ble disconnect ADDRESS");
             Peripheral p = need(a[2]);
-            int n = 0;
-            for (Client c : clients.values()) {
-              if (!c.connected || !p.address.equals(c.address)) continue;
-              n++;
-              c.connected = false;
-              c.epoch++;
-              c.pending = !c.direct;
-              answer(null, c, cb -> cb.onClientConnectionState(GATT_CONN_TERMINATE_PEER_USER, false, Devices.device(c.address)));
-            }
-            if (!bonded.contains(p.address)) linkCcc.remove(p.address);
-            // A background connection comes back once the peripheral advertises again.
-            later(p.intervalMs, () -> {
-              if (peripherals.get(p.address) != p) return;
-              for (Client c : clients.values()) if (c.pending && !c.direct && p.address.equals(c.address)) tryConnect(c);
-            });
-            return "ok (" + n + " disconnected)";
+            return "ok (" + drop(p, GATT_CONN_TERMINATE_PEER_USER) + " disconnected)";
           }
           default -> {
-            return Answers.failed("usage: ble [add FILE|PRESET[:ADDRESS] | remove ADDRESS|all | rssi ADDRESS DBM | notify|set ADDRESS CHAR HEX | disconnect ADDRESS]");
+            return Answers.failed("usage: ble [add FILE|JSON|PRESET[:ADDRESS] | remove ADDRESS|all | rssi ADDRESS DBM | notify|set ADDRESS CHAR HEX | disconnect ADDRESS]");
           }
         }
       }

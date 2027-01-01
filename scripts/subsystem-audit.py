@@ -34,7 +34,7 @@ STATUS = {
     'play-wearable': ('partial', '--experimental-gms-wearable', 'portable pilot has a local node and messages, no paired peer'),
     'wear-measure': ('partial', '--device watch --plugin', 'portable MeasureClient pilot reports heart rate capability only'),
     'firebase': ('partial', 'push', 'offline FCM data messages and optional Messenger acknowledgements, no token service'),
-    'ble': ('simulated', '--ble FILE|PRESET, ble', 'scripted peripherals through the framework scanner and GATT'),
+    'ble': ('simulated', '--ble FILE|PRESET, ble, blewatch', 'scripted peripherals through the framework scanner and GATT, or a real one with scripts/ble-bridge.py'),
     'bluetooth-classic': ('missing', '', 'adapter state only (`bluetooth on|off`); no sockets, A2DP or headset profiles'),
     'network-stats': ('partial', '', 'NetworkStatsManager returns empty usage records, TrafficStats thread tags work'),
     'vpn': ('partial', '--cap-add=NET_ADMIN --device /dev/net/tun', 'Linux Docker TUN VpnService with policy routing and protect(fd); macOS and unprivileged containers keep Robolectric\'s stand-in'),

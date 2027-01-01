@@ -506,7 +506,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   or `toggle`. Add [scripted peripherals](ble.md) with `--ble heart-rate`, `--ble battery`
   or `--ble FILE` (JSON, up to 1 MiB). Repeat the option for more devices.
   Use `ble add PRESET[:ADDRESS]` or `ble add JSON` during a run, then `ble remove ADDRESS|all`
-  or `ble rssi ADDRESS DBM`. The control socket accepts inline JSON only for custom devices.
+  or `ble rssi ADDRESS DBM`. A program can hear what the app does with them and answer for its own
+  ([`blewatch`](ble.md)), as `scripts/ble-bridge.py` does for a real one. The control socket accepts inline JSON only for custom devices.
   Simulated scans see legacy advertisements by default. Use `setLegacy(false)` to include
   extended advertising sets with service and manufacturer data. Five sets can be registered
   at once. Disabling a set keeps its slot until the app stops it.

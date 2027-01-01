@@ -126,6 +126,7 @@ final class Bluetooth {
   }
 
   static String ble(Vm vm, String arg) { return of(vm).le.command(arg); }
+  static BleScanner le(Vm vm) { return of(vm).le; }
 
   static boolean allowed(Vm vm, boolean scan) {
     return vm.framework.context.permission(permission(vm, scan)) == 0;

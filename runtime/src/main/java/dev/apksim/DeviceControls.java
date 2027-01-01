@@ -1077,6 +1077,7 @@ final class DeviceControls {
       }
       case "ble" -> {
         // ble [add|remove|rssi|notify|set|disconnect ...]: scripted BLE peripherals (dev.apksim.ble.Ble, docs/ble.md).
+        Bluetooth.ensureInitialized();  // else the app's first use of Bluetooth would take away what is added now
         return dev.apksim.ble.Ble.command(a);
       }
       case "health" -> {

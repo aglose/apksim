@@ -175,6 +175,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/sound-fixture`: a button for each way to play a sound with MediaPlayer (by format, a loop, seek, speed and next
   player), each format's tone of its own pitch; the `do` extra of an intent does the same. `make-sounds.sh` makes the
   tones with FFmpeg, `build.sh` the APK; both are committed. `scripts/sound-check.py`.
+- `testapks/ble-feed-fixture`: connects to the first BLE peripheral that a scan finds, with a button for each GATT request, and shows what it was told. `scripts/blewatch-check.py`.
 - `testapks/mic-fixture`: records three seconds, or a memo with MediaRecorder, and shows the pitch and peak of each. `scripts/mic-check.py`.
 - `testapks/camera-feed-fixture`: looks through Camera2, the old Camera or the camera app, and shows the mean colour it sees. `scripts/camera-check.py`.
 - `testapks/library-fixture`: an app that brings its own `com.google.common.base.Joiner`, with a `(String, int)`

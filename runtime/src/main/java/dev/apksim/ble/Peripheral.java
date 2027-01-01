@@ -37,6 +37,7 @@ final class Peripheral {
   final Map<UUID, byte[]> serviceData = new LinkedHashMap<>();
   boolean advName = true;
   final List<Service> services = new ArrayList<>();
+  dev.apksim.BleFeed.Program owner;  // the program that added it and answers for it (`blewatch`), or null
 
   static final class Service {
     UUID uuid;
@@ -82,9 +83,10 @@ final class Peripheral {
     return out;
   }
 
-  /** A file, or a preset name with an optional address after a colon ("heart-rate", "battery:C0:FF:EE:00:00:09"). */
+  /** JSON, a file, or a preset name with an optional address after a colon ("heart-rate", "battery:C0:FF:EE:00:00:09"). */
   static List<Peripheral> load(String spec) throws Exception {
     String s = spec.trim();
+    if (s.startsWith("{") || s.startsWith("[")) return parse(s);
     Path file = Path.of(System.getProperty("user.dir")).resolve(s);
     if (Files.isRegularFile(file)) return parse(Files.readString(file));  // a file first, whatever its name holds
     String preset = s.contains(":") ? s.substring(0, s.indexOf(':')) : s;

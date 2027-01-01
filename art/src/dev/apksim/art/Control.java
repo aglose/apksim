@@ -60,11 +60,19 @@ final class Control implements AutoCloseable {
   volatile Microphone microphone;  // null without --mic
   volatile Vm cameras;  // null without --camera
   private volatile Camera camera;  // once a program asked for it
+  volatile Vm radio;  // null before the app is there
   final ScreenStream stream = new ScreenStream(this);
+
+  private void hangUp() {
+    Vm vm = radio;
+    radio = null;
+    if (vm != null) Bluetooth.le(vm).hangUp();
+  }
 
   void restarted() {
     if (microphone != null) microphone.close();
     if (camera != null) camera.close();
+    hangUp();
     for (Request request : pending) {
       String prefix = request.line.startsWith("checked ") ? "failed " : "";
       request.answer.complete(prefix + "error: app restarted");
@@ -229,6 +237,15 @@ final class Control implements AutoCloseable {
           (camera = Camera.of(vm)).serve(s, in, out);
           return;
         }
+        if (line.equals("blewatch")) {
+          Vm vm = radio;
+          if (vm == null) {
+            out.println("error: the app has not started yet");
+            continue;
+          }
+          Bluetooth.le(vm).serve(s, in, out);
+          return;
+        }
         Request r = new Request(line, client);
         requests.put(r);
         try {
@@ -254,5 +271,6 @@ final class Control implements AutoCloseable {
     if (server != null) server.close();
     if (microphone != null) microphone.close();
     if (camera != null) camera.close();
+    hangUp();
   }
 }

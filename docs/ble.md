@@ -78,7 +78,7 @@ Over `--control`, the Mac menu's control socket, `adb shell apksim ble ...`, and
 | Command | |
 |---|---|
 | `ble` | each peripheral: address, name, RSSI, connections and MTU, bonded, characteristics with notifications on (the CCC written), the last value written to each; then the number of scans |
-| `ble add FILE\|PRESET[:ADDRESS]` | starts advertising (a running scan reports it; an autoConnect connection waiting for it connects). Same address: the old one goes first |
+| `ble add FILE\|JSON\|PRESET[:ADDRESS]` | starts advertising (a running scan reports it; an autoConnect connection waiting for it connects). Same address: the old one goes first |
 | `ble remove ADDRESS\|all` | out of range: connections drop with status 8 (GATT_CONN_TIMEOUT), FIRST_MATCH/MATCH_LOST scans hear it lost |
 | `ble rssi ADDRESS DBM` | the RSSI scans and `readRemoteRssi` report from now on |
 | `ble notify ADDRESS CHAR HEX` | sets the value and notifies it (to clients that asked, see below) |
@@ -87,6 +87,60 @@ Over `--control`, the Mac menu's control socket, `adb shell apksim ble ...`, and
 
 In a test run every test starts with the launch's `--ble` peripherals only, nothing connected or scanning, like the
 adapter itself (`Bluetooth.beforeApplicationOnCreate`).
+
+## A real peripheral
+
+`scripts/ble-bridge.py` puts a real peripheral in front of the app, through the computer's own Bluetooth:
+
+```bash
+pip install bleak
+./apksim --control 7400 app.apk
+python3 scripts/ble-bridge.py --list               # what is near: address, signal and name
+python3 scripts/ble-bridge.py 'Trail sensor' 7400  # by name or address; several may be named
+```
+
+It connects to the peripherals named on its command line and no others, and the app then finds them in a scan. The app's reads, writes
+and subscriptions go to the real one, and its answers, refusals and notifications come back. The bridge has to be started again when the app is restarted. It stays connected for as long as it runs, as it has to know the services
+before the app asks: a peripheral that takes one connection at a time is not free for a phone meanwhile. When the real one goes out of
+range the app's connection ends with status 8, and it is back once the bridge has it again. On a Mac the terminal asks for the Bluetooth permission
+the first time, and macOS hides real addresses, so the app sees a random static address that is always the same for that peripheral.
+Started from a program that may not ask for it (an agent's shell, for one), macOS ends the bridge without a word, with exit 134: start it in Terminal.
+
+Not bridged: pairing (`createBond` is apksim's own; where the computer has to be paired, pair it in its settings first), writes to
+descriptors other than the CCC, RSSI after the first scan, a second characteristic with the same UUID, and advertisements that change.
+
+## A program's own peripherals: `blewatch`
+
+The bridge is an ordinary client of the control port, and a test or another program can do the same. `blewatch` makes a connection hear
+what the app does with every peripheral, a line each:
+
+| Line | |
+|---|---|
+| `ble ADDRESS added`, `removed` | a peripheral came or went |
+| `ble ADDRESS connected`, `disconnected` | the app's first connection to it, or the end of its last |
+| `ble ADDRESS read CHAR HEX` | the app read a characteristic, and got this |
+| `ble ADDRESS write CHAR HEX`, `write-no-response CHAR HEX` | it wrote one |
+| `ble ADDRESS subscribe CHAR notify\|indicate\|off` | it wrote the CCC descriptor |
+| `ble ADDRESS mtu N` | the MTU agreed on |
+
+`-` stands for no bytes. CHAR is a UUID, of four digits where it is one of the Bluetooth base UUID. ` refused STATUS` at a line's end: the program said no (below).
+
+The connection takes the `ble` command's `add`, `remove`, `rssi`, `notify`, `set` and `disconnect`, without the word `ble`: `add {"address": ...}`. A peripheral
+that it adds is **its own**: the app's reads, writes and subscriptions come to it as questions, and the app waits for what it says:
+
+```
+ask 1 C0:FF:EE:00:00:01 read 2A19           answer 1 64
+ask 2 C0:FF:EE:00:00:01 write 2A39 01       answer 2 -
+ask 3 C0:FF:EE:00:00:01 subscribe 2A37 notify    refuse 3 3
+```
+
+Answer `subscribe` before sending `notify`: the app is notified of nothing until then. `refuse` takes a GATT status from 1 to 255. After 5 and 15 (not authenticated, not encrypted) the framework itself asks once more, as on a device, with the default
+engine. A question left open for 30 s of the app's time ends the connection with status 8, as the specification gives up the link then. A right line gets no answer, a wrong one
+`error: blewatch: ...`. When the connection ends, its peripherals are out of range. Other connections on `blewatch` hear of them too, and are asked nothing. Reads of descriptors, discovery, the
+MTU and bonding are answered from the JSON as for any other.
+
+Nothing of it runs until a program asks for `blewatch`. Both engines have it; a test run has no control port, so there it is out of reach. Checked by `scripts/blewatch-check.py`, on each engine, with a stand-in for
+bleak in the bridge's part.
 
 ## How it is built
 
@@ -181,7 +235,7 @@ No thread is started and nothing is posted until the app scans or connects; with
 - The app as a peripheral: `BluetoothGattServer` and advertising stay Robolectric's (`ShadowBluetoothGattServer`,
   `ShadowBluetoothLeAdvertiser`); nothing connects to them.
 - Scripted reactions to writes (a write to a control point that notifies an answer): a test can do it with
-  `ble notify` after the write shows in `ble`.
+  `ble notify` after the write shows in `ble`, and a program can over `blewatch`.
 - Errors a real link brings: authentication and encryption (status 5/15 and BluetoothGatt's retry), lost packets,
   `onServiceChanged`, MTU exchange refused, slower connection intervals unless `latencyMs` asks for them.
 - Reliable writes are applied at once; `executeReliableWrite` only answers `onExecuteWrite`.
@@ -192,6 +246,6 @@ No thread is started and nothing is posted until the app scans or connects; with
   check: `neverForLocation` (read from
   `PackageInfo.requestedPermissionsFlags`; the test app's BLUETOOTH_SCAN is not marked, to check the location rule).
   The stack's filtering of beacon results for `neverForLocation` scans is not done.
-- Classic Bluetooth (RFCOMM sockets, A2DP), L2CAP channels, periodic advertising, LE Audio, the Mac's own Bluetooth.
+- Classic Bluetooth (RFCOMM sockets, A2DP), L2CAP channels, periodic advertising, LE Audio, the computer's own Bluetooth other than through `scripts/ble-bridge.py`.
 - `serve` and `beam` do not accept `--ble` (it names a file); `ble add PRESET` from a tab is not allowed either.
 - The flight recorder records no BLE traffic.

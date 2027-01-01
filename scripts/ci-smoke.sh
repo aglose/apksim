@@ -1511,6 +1511,10 @@ device_net_cache_crossapp() {
   cp "$ROOT/testapks/camera-feed-fixture/camera-feed-fixture.apk" "$OUT/camera-feed-fixture.apk"
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
     /checks/camera-check.py --engine apksim apksim
+  # And one answers for a BLE peripheral of its own.
+  cp "$ROOT/testapks/ble-feed-fixture/ble-feed-fixture.apk" "$OUT/ble-feed-fixture.apk"
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+    /checks/blewatch-check.py --engine apksim apksim
   # Cross-app activities and services (docs/multi-app.md phases 3 and 4): the test app and the peer fixture, each in an
   # instance of its own, with crossapp-check.py as their system process: package visibility, a result across apps, a
   # refused activity, a pending result across a task switch that must arrive once; the peer's AIDL service bound and

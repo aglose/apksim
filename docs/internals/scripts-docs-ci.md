@@ -752,7 +752,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   it, none for a stream that did not ask; ci-smoke's app part), `still-page-check.py URL [--no-shot]` (the page's
   still frames in Chrome: the canvas equal to `shot`, the H.264 page's PSNR beside it; Mac, by hand),
   `sound-check.py [LAUNCHER]` (MediaPlayer's tones in every format and SoundPool's, heard through `audiowatch`: pitch, length and level;
-  media.md "Sound of MediaPlayer and SoundPool"; ci-smoke's app part), `mic-check.py [--engine apksim|art] [LAUNCHER]` (what a program sends over
+  media.md "Sound of MediaPlayer and SoundPool"; ci-smoke's app part), `blewatch-check.py [--engine apksim|art] [LAUNCHER]` (a program hears what an app does with BLE peripherals and
+  answers for its own, and `ble-bridge.py` with a stand-in for bleak; docs/ble.md; ci-smoke's app part, the default engine), `ble-bridge.py NAME [PORT]` (a real BLE peripheral, through the computer's Bluetooth, for an app),
+  `mic-check.py [--engine apksim|art] [LAUNCHER]` (what a program sends over
   `micwatch` is what an app's AudioRecord and MediaRecorder hear, on both engines unless one is named; media.md "Microphone"; ci-smoke's app part, the default engine),
   `camera-check.py [--engine apksim|art] [LAUNCHER]` (the same for pictures: what a program sends over `camerawatch` is what an
   app's cameras see, and `webcam.py`'s where there is an `ffmpeg`, which the image lacks; media.md "Camera"; ci-smoke's app part, the default engine), `webcam.py [PORT]` (the computer's camera, or a clip, for an app's cameras),

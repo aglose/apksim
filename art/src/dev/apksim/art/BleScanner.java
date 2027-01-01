@@ -1,7 +1,12 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import dev.apksim.BleFeed;
 import dev.apksim.net.BrowserJson;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.Reader;
+import java.net.Socket;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -11,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import static dev.apksim.art.Bluetooth.STRING;
 
 /** BLE advertisements from scripted peripherals and guest advertising sessions. All time is guest uptime.
@@ -290,13 +296,61 @@ final class BleScanner {
     BleGatt.Preset old = gatt.devices.remove(address);
     if (old == null) return;
     old.drop(8);
+    old.tell("removed");
     for (Scan scan : scans.values()) {
       scan.cancel(scan.pulses.remove(old));
       scan.report(old.packet, true);
     }
   }
 
-  synchronized String command(String arg) {
+  private final CopyOnWriteArrayList<Socket> programs = new CopyOnWriteArrayList<>();  // on `blewatch`
+  private volatile boolean closed;
+
+  /** `blewatch`: the connection hears what the app does with the peripherals and answers for those it adds, until it ends. */
+  void serve(Socket socket, Reader in, PrintWriter out) {
+    BleFeed feed;
+    synchronized (this) {
+      if (gatt.feed == null) gatt.feed = new BleFeed(new BleFeed.Radio() {
+        @Override public String command(String line, BleFeed.Program from) { return BleScanner.this.command(line, from); }
+        @Override public void gone(BleFeed.Program who) {
+          synchronized (BleScanner.this) {
+            for (var p : List.copyOf(gatt.devices.values())) if (p.owner == who) remove(p.script.address);
+          }
+        }
+      });
+      feed = gatt.feed;
+    }
+    programs.add(socket);
+    try {
+      if (closed) out.println("error: blewatch: the app is restarting");
+      else feed.serve(() -> line(in), out);
+    } finally {
+      programs.remove(socket);
+    }
+  }
+
+  /** A line that is too long comes cut off, as a wrong one, and not as the connection's end. */
+  private static String line(Reader in) throws IOException {
+    StringBuilder b = new StringBuilder();
+    for (int c; (c = in.read()) != -1; ) {
+      if (c == '\n') return b.toString();
+      if (b.length() <= BleFeed.LINE_MAX) b.append((char) c);
+    }
+    return null;
+  }
+
+  /** The app ends: the programs' connections with it. */
+  void hangUp() {
+    closed = true;
+    for (Socket program : programs) {
+      try { program.close(); } catch (IOException ignored) {}
+    }
+  }
+
+  String command(String arg) { return command(arg, null); }
+
+  /** [from]: the program whose own the peripherals that it adds are (`blewatch`), or null. */
+  private synchronized String command(String arg, BleFeed.Program from) {
     String command = arg.trim();
     if (command.startsWith("add ")) {
       String json = command.substring(4).stripLeading();
@@ -307,7 +361,7 @@ final class BleScanner {
         for (BlePeripheral script : scripts) {
           String address = script.address;
           remove(address);
-          gatt.add(script);
+          gatt.add(script, from);
           added(address);
         }
         return "ok";
@@ -336,7 +390,7 @@ final class BleScanner {
       if (!Bluetooth.address(address)) return "error: invalid Bluetooth address";
       Peripheral p = BleAdvertising.preset(address, hr);
       remove(address);
-      gatt.add(p, hr);
+      gatt.add(p, hr, from);
       added(address);
       return "ok";
     }
@@ -363,7 +417,7 @@ final class BleScanner {
       }
       return "ok";
     }
-    return "error: usage: ble [add PRESET[:ADDRESS]|remove ADDRESS|all|rssi ADDRESS DBM|notify|set ADDRESS CHAR HEX|disconnect ADDRESS]";
+    return "error: usage: ble [add JSON|PRESET[:ADDRESS]|remove ADDRESS|all|rssi ADDRESS DBM|notify|set ADDRESS CHAR HEX|disconnect ADDRESS]";
   }
 
   private static Vm.Thrown invalid(String what) { return new Vm.Thrown(new IllegalArgumentException(what)); }
