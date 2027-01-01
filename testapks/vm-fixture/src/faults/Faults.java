@@ -2,7 +2,11 @@ package faults;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 
 /**
  * What a phone does when something ends or is missing. FaultsTest compares each answer with faults.txt, which build.sh
@@ -166,6 +170,20 @@ public class Faults {
         invoke("Called", "length", none, "1"), invoke("Called", "length", none, (Object) null), invoke("Called", null, null, 1), // nor argument
         invoke("Called", "length", none), invoke("Called", "length", none, 1, 2), invoke("Called", null, null),
         invoke("Broken", "call", null), invoke("Broken", "call", null), invoke("BrokenToo", null, null), invoke("BrokenToo", null, null));
+  }
+
+  /** A call that Java code makes for the app, and may wrap or keep what it throws. Only FaultsTest asks, for a call of its own. */
+  static String inside(int how, Runnable call) {
+    try {
+      switch (how) {
+        case 0: Arrays.asList(1).forEach(one -> call.run()); break;
+        case 1: new TreeSet<Object>((a, b) -> { call.run(); return 0; }).add(1); break;
+        case 2: FutureTask<Object> task = new FutureTask<>(call, null); task.run(); task.get(); break;
+        case 3: CompletableFuture.runAsync(call).join(); break;
+        default: CompletableFuture.runAsync(call).handle((none, thrown) -> none).join();
+      }
+      return "kept";
+    } catch (Throwable t) { return t.getClass().getSimpleName() + (t.getCause() == null ? "" : " of " + t.getCause().getClass().getSimpleName()); }
   }
 
   public static String run(int part) throws Exception {

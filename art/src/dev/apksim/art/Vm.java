@@ -619,7 +619,7 @@ final class Vm {
 
   private int invoke(DexMethod m, long[] p, Object[] r) {
     try { m.invoke(this, p, r); }
-    catch (RuntimeException | StackOverflowError | OutOfMemoryError e) { throw thrown(e); }
+    catch (RuntimeException | Error e) { throw thrown(e); }
     return (int) p[0];
   }
 
@@ -630,6 +630,7 @@ final class Vm {
   Thrown thrown(Throwable e) {
     Object value = Interpreter.guest(e);
     if (value == null) {
+      stack.failed(e);
       if (e instanceof Error own) throw own;
       throw (RuntimeException) e;
     }
@@ -669,7 +670,7 @@ final class Vm {
   /** A call by name with boxed words: from the framework, reflection and natives, and every call the platform answers. */
   Object dispatch(String owner, MethodKey k, Object receiver, Object[] words, String caller) {
     try { return mocks.asks(k) ? mocked(owner, k, receiver, words, caller) : answer(owner, k, receiver, words, caller); }
-    catch (RuntimeException | StackOverflowError | OutOfMemoryError e) { throw thrown(e); }
+    catch (RuntimeException | Error e) { throw thrown(e); }
   }
 
   /** A platform method that a mocking library put its question ahead of. */

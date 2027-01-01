@@ -6,6 +6,7 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
@@ -35,7 +36,7 @@ public final class FaultsTest {
   }
 
   /** A JDK forEach must pass back the app's exception, even if the platform created it. */
-  private static void callbacks() {
+  private static void platformCallbacks() {
     Vm vm = new Vm(List.of(), "fixture");
     try (var threads = vm.threads) {
       String consumer = "Ljava/util/function/Consumer;", each = "(" + consumer + ")V";
@@ -74,6 +75,38 @@ public final class FaultsTest {
     }
   }
 
+  /** What a call throws inside Java code that the app called: the app's own can be caught, whatever its type and whoever made it. */
+  private static void callbacks(DexFile dex) throws Exception {
+    String[] through = {"", "", "ExecutionException of ", "CompletionException of ", null};
+    List<String> wrong = new ArrayList<>();
+    for (int kind = 0; kind < 3; kind++)
+      for (boolean app : new boolean[]{true, false})
+        for (int how = 0; how < through.length; how++) {
+          Throwable end = kind == 0 ? new UnsupportedOperationException() : kind == 1 ? new IllegalStateException() : new AssertionError();
+          Vm vm = new Vm(List.of(dex), "fixture");
+          Vm.Obj call = new Vm.Obj("Ljava/lang/Runnable;");
+          call.data = new Dynamic.Target() {
+            @Override public boolean matches(String key) { return key.equals("run()V"); }
+            @Override public Object call(Vm vm, String key, Object[] words) {
+              if (app) throw new Vm.Thrown(end);
+              if (end instanceof Error e) throw e;
+              throw (RuntimeException) end;
+            }
+          };
+          String got;
+          Throwable last = null;
+          try (var workers = vm.threads) {
+            got = (String) vm.callStatic(OWNER, "inside", "(ILjava/lang/Runnable;)" + TEXT, how, call);
+            workers.checkFailure();
+          } catch (Throwable t) { got = null; last = t; }
+          // What the engine cannot answer ends the run, also where the library keeps the exception.
+          boolean ends = !app && (how < 2 || end instanceof UnsupportedOperationException);
+          String caught = through[how] == null ? "kept" : through[how] + end.getClass().getSimpleName();
+          if (ends ? last != end : !caught.equals(got)) wrong.add((app ? "the app's " : "the engine's ") + end + " by way " + how + ": " + (got == null ? last : got));
+        }
+    if (!wrong.isEmpty()) throw new AssertionError(String.join("\n", wrong));
+  }
+
   /** What a run that ends leaves for a report: an app's exception as the app sees it, the engine's with the engine's frames. */
   private static void records() throws Exception {
     for (boolean app : new boolean[]{true, false}) {
@@ -101,10 +134,12 @@ public final class FaultsTest {
   public static void main(String[] args) throws Exception {
     Path folder = Path.of("testapks/vm-fixture");
     List<String> lines = Files.readAllLines(folder.resolve("faults.txt"));
-    Vm vm = new Vm(List.of(new DexFile(ByteBuffer.wrap(Files.readAllBytes(folder.resolve("faults.dex"))))), "fixture");
+    DexFile dex = new DexFile(ByteBuffer.wrap(Files.readAllBytes(folder.resolve("faults.dex"))));
+    Vm vm = new Vm(List.of(dex), "fixture");
     if (args.length != 0) end(vm, args[0].equals("app"));
-    callbacks();
+    platformCallbacks();
     records();
+    callbacks(dex);
     int wrong = 0;
     try (var workers = vm.threads) {
       for (int i = 0; i < lines.size(); i++) {

@@ -47,7 +47,7 @@ final class GuestStack {
     }
   }
 
-  private static final DexMethod[] NONE = {};
+  private static final DexMethod[] NONE = {}, ENGINE = {};
   private static final String INTERPRETER = Interpreter.class.getName(), HOST_CODE = HostCode.class.getName();
   private static final Set<String> REFLECTION = Set.of("java.lang.reflect.Method", "java.lang.reflect.Constructor");
   private final Map<Thread, Frames> threads = Collections.synchronizedMap(new WeakHashMap<>());
@@ -121,8 +121,15 @@ final class GuestStack {
     else if (thrown instanceof Throwable t && !(t instanceof Vm.Thrown)) noted.computeIfAbsent(t, k -> now());
   }
 
-  /** Even a platform exception with no interpreted frames can have crossed the guest boundary. */
-  boolean noted(Throwable t) { return noted.containsKey(t); }
+  /** Called where the engine's own failure leaves the guest: what calls it may pass on, wrap or keep any exception. */
+  void failed(Throwable own) { if (!(own instanceof HostPeer)) noted.putIfAbsent(own, ENGINE); }
+
+  /** Whether an exception that left the guest is the engine's own failure, or null for one that did not come from there. */
+  Boolean failure(Throwable t) {
+    if (t instanceof HostPeer) return false;
+    DexMethod[] frames = noted.get(t);
+    return frames == null ? null : frames == ENGINE;
+  }
 
   /** Whether guest code was running where it was noted. */
   boolean inApp(Throwable noted) {

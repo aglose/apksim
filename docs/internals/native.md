@@ -246,7 +246,7 @@ methods for supported primitive, string and array signatures. Guest app code sta
 uses a typed method handle to re-enter the interpreter, preserving return values and Java exceptions. What comes out of a
 native method or `JNI_OnLoad` is the app's exception, whatever its type: the library may have made it, and a platform method
 may throw `UnsupportedOperationException` as Android's does. Only a call back into Java that the engine cannot answer is not.
-`Callback` marks it (`Failed`), so it ends the run and the app cannot catch it, unless the native code clears it (`NativeTest`).
+It is marked (`GuestStack.failed`, launch.md), so it ends the run and the app cannot catch it, unless the native code clears it (`NativeTest`).
 `run_onload` clears it too, on the Linux ELF bridge: a `JNI_OnLoad` that returns `JNI_ERR` gives an `UnsatisfiedLinkError` in its place.
 Looking up a peer class leaves the guest's static initializer untouched. Native calls cache a method handle
 and marshal raw DEX words through the interpreter's primitive conversions. The receiver and its peer hold

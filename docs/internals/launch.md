@@ -177,11 +177,21 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   the app sees). An `ArrayIndexOutOfBoundsException` ends with status 2 and only its message in the log, as every
   `IndexOutOfBoundsException` of the engine does (`Main.die`). Its crash record has the frames. `FaultsTest` (a JVM's
   answers, and the records of two processes that end), `ArmJniTest`, and `ReflectedExceptionsTest` on both engines.
-- A JDK callback (`Bridge.fromHost`) unwraps a guest exception for the library's catch clauses.
-  On the return trip `Bridge.engine` checks the weak record in `GuestStack` before using the host
-  trace. An opaque URI queried inside `List.forEach` throws a catchable `UnsupportedOperationException`
-  even though its first frame is in the engine (issue 1823). A missing implementation has no
-  guest record and still ends the run. `FaultsTest.callbacks` checks both and an assertion.
+- The JDK may call the app's code (`List.forEach`, a `Comparator`, a `Callable`) and pass on, wrap or keep what it throws.
+  Behind it `Bridge.toGuest` must tell the app's exception from the engine's failure again. It went by the type and the top
+  of the trace, so an `UnsupportedOperationException` that a platform method throws on purpose, as Android's
+  `Uri.getQueryParameter` does, ended the run, and so did an `InternalError` of the app's own. An
+  `IllegalStateException` of the engine came to the app as its own (issue 1823). Now whatever leaves the guest is known by
+  identity: `Vm.thrown`, which every call into the guest ends with, notes the app's exceptions with their frames and the
+  engine's failures as such (`GuestStack.note`, `failed`). Host native methods go by the same mark (native.md). The
+  exception itself goes through the JDK, not a wrapper, as framework code also calls such Java code and would see one. An
+  exception without a mark has not come out of the guest. For it the type and trace still decide: the engine's are an
+  `UnsupportedOperationException` or `AssertionError` of an engine class, and a `VirtualMachineError` other than
+  `OutOfMemoryError` and `StackOverflowError`. What the engine cannot answer also ends the run where the JDK wraps it
+  (`ExecutionException`, `CompletionException`) or keeps it, as `Bridge.fromHost` reports it at once, by the same mark: framework code
+  that reads a list of the app's may pass on an `UnsupportedOperationException` of the app's as it is. The app's code may run
+  on until the main thread looks. Another failure of the engine that a future keeps is not reported. `FaultsTest` (five
+  ways through the JDK) and `CallbackExceptionsTest` on both engines.
 - `DexClass.Methods` indexes a class's declarations by signature hash in one flat table. A hit resolves
   the full per-VM key. The first thread to publish a target owns its shared execution counters and compiled
   code. Reading stats visits resolved entries only. Native and bridge enumeration still visits all matching

@@ -424,16 +424,11 @@ final class GuestNatives {
     }
   }
 
-  /** The engine's own failure in a call that native code made, on its way out through that code. */
-  private static final class Failed extends RuntimeException {
-    Failed(Throwable own) { super(own); }
-  }
-
-  /** All else that native code ends with is the app's, whoever made it: a type or a trace does not tell. */
+  /** All that native code ends with is the app's, whoever made it, but for the engine's own failure in a call that it made. */
   private static RuntimeException ended(Vm vm, Throwable t) {
-    if (!(t instanceof Failed)) return vm.bridge.app(t);
-    if (t.getCause() instanceof Error own) throw own;
-    return (RuntimeException) t.getCause();
+    if (!Boolean.TRUE.equals(vm.stack.failure(t))) return vm.bridge.app(t);
+    if (t instanceof Error own) throw own;
+    return (RuntimeException) t;
   }
 
   private record Callback(Vm vm, String owner, String name, String descriptor, MethodType type, boolean isStatic) {
@@ -462,7 +457,8 @@ final class GuestNatives {
         if (thrown.value instanceof Throwable error) throw error;
         throw thrown;
       } catch (RuntimeException | Error own) {
-        throw new Failed(own);
+        vm.stack.failed(own);
+        throw own;
       }
     }
   }

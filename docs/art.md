@@ -603,8 +603,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Vulkan are unavailable everywhere.
 - The public `java.*` and `javax.*` API of the JDK that Android has too is there for the app: its classes can extend
   and implement library types, and both sides see one object. A method called by reflection has its exception wrapped in
-  an `InvocationTargetException` as on a phone, a platform method too. Reflection, `Proxy`, method handles, `VarHandle`,
-  atomics, `Unsafe` fields and serialization work on the app's own classes. Each reflected field has its own
+  an `InvocationTargetException` as on a phone, a platform method too. An exception also keeps its type on its way
+  through a library method that calls the app's code, such as `List.forEach`. Reflection, `Proxy`, method handles,
+  `VarHandle`, atomics, `Unsafe` fields and serialization work on the app's own classes. Each reflected field has its own
   Android `accessFlags`. Apps targeting SDK 37 or newer cannot replace static final DEX fields through reflection.
   Private framework fields are available selectively, including those of `ClickableSpan` and `URLSpan`.
   A type Android lacks (`java.awt`, for one)

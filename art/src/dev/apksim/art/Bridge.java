@@ -221,11 +221,18 @@ final class Bridge {
 
   RuntimeException toGuest(Throwable t) {
     if (t instanceof AppRestarts.Restart restart) throw restart;
-    // The engine's own limits are not app exceptions, wherever they come from.
-    if (t instanceof UnsupportedOperationException e && engine(e)) return e;
-    if (t instanceof VirtualMachineError e && !(t instanceof OutOfMemoryError || t instanceof StackOverflowError)) throw e;
-    if (t instanceof AssertionError e && engine(e)) throw e;
-    return app(t);
+    if (!own(t)) return app(t);
+    if (t instanceof Error e) throw e;
+    return (RuntimeException) t;
+  }
+
+  /** The engine's own limits are not app exceptions. What came out of the guest is known, whatever it passed through since. */
+  private boolean own(Throwable t) {
+    if (t instanceof Vm.Thrown) return false;
+    Boolean failure = vm.stack.failure(t);
+    if (failure != null) return failure;
+    return t instanceof UnsupportedOperationException && engine(t) || t instanceof AssertionError && engine(t)
+        || t instanceof VirtualMachineError && !(t instanceof OutOfMemoryError || t instanceof StackOverflowError);
   }
 
   /** An exception that is known to be the app's. */
@@ -236,10 +243,9 @@ final class Bridge {
     return new Vm.Thrown(guest);
   }
 
-  /** A callback gives the JDK the original throwable, so its catch clauses match. Vm.thrown already
-   * noted it as the guest's, even when a platform method in this package created it. */
+  /** Raised by this engine's classes rather than by the JDK, e.g. for a call it does not implement, and not known to be the app's. */
   boolean engine(Throwable t) {
-    if (t instanceof HostPeer || vm.stack.noted(t)) return false;
+    if (Boolean.FALSE.equals(vm.stack.failure(t))) return false;
     StackTraceElement[] trace = t.getStackTrace();
     return trace.length != 0 && trace[0].getClassName().startsWith("dev.apksim.");
   }
@@ -268,7 +274,7 @@ final class Bridge {
         throw thrown(t);
       } catch (UnsupportedOperationException t) {
         // A pool or future would keep this one to itself. The app cannot go on without the call.
-        if (engine(t)) vm.threads.fail(t);
+        if (own(t)) vm.threads.fail(t);
         throw t;
       } finally {
         if (timer) vm.threads.leaveTimer();
