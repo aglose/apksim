@@ -342,6 +342,9 @@ the application's global ELF group. Native libraries stay mapped for the VM's li
 `ALooper_prepare`. Pipe, socket-pair, eventfd and timerfd callbacks run on the owning Java
 queue or in `ALooper_pollOnce`. Each registration checks readiness again at dispatch and a
 zero return removes only that registration. Closing or replacing an fd cancels queued work.
+When a worker exits, its Java queue stops receiving callbacks. An acquired native looper
+keeps its registrations until removal, close or final release. Flutter removes its timer
+after joining the worker during activity recreation (Sossoldi, checked by ArmLibcTest).
 Guest network sockets and inotify still need an explicit native poll. On a HandlerThread,
 `ALooper_pollOnce` can deliver them even though its Java queue cannot (`ArmLibcTest`).
 

@@ -552,9 +552,14 @@ final class ArmLooper {
     if (id != null) {
       wakes.remove(id);
       frames.detach(id);
-      var watching = listeners.remove(id);
-      if (watching != null) for (Listener l : watching.values()) l.cancel();
       queues.remove(id);
+      // Flutter can hold a reference and remove its timer after joining the worker.
+      // Drop the dead Java queue and invalidate queued tasks, keeping the native registrations.
+      var watching = listeners.get(id);
+      if (watching != null) watching.replaceAll((fd, l) -> {
+        l.cancel();
+        return l.queue == null ? l : new Listener(id, fd, l.ident, l.mask, l.callback, l.data);
+      });
       release(id);
     }
   }

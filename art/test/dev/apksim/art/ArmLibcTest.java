@@ -918,7 +918,7 @@ final class ArmLibcTest {
     long callback = mem.executable(new byte[]{0, 0, (byte) 0x80, 0x52, (byte) 0xc0, 3, 0x5f, (byte) 0xd6}); // return 0
     looperCallbacks(main, callback, out);
     // A worker with a Java queue can still pump a guest datagram socket with pollOnce.
-    var poller = new java.util.concurrent.FutureTask<Void>(() -> {
+    var poller = new java.util.concurrent.FutureTask<Long>(() -> {
       ArmLibcTest worker = new ArmLibcTest(rt);
       try {
         rt.vm.framework.loopers.invoke(Loopers.LOOPER, null, "prepare()V", new Object[0]);
@@ -932,13 +932,20 @@ final class ArmLibcTest {
           check(1, worker.call("ALooper_addFd", loop, socket, 17, 2, 0, 0));
           check(17, worker.call("ALooper_pollOnce", 0, 0, 0, 0));
         } finally { check(0, worker.call("close", socket)); }
-        return null;
+        // Flutter releases its timer from another thread after this one exits.
+        worker.call("ALooper_acquire", loop);
+        check(1, worker.call("ALooper_addFd", loop, fd, -1, 1, callback, 0));
+        return loop;
       } finally { rt.detach(); }
     });
     Thread worker = new Thread(poller, "apksim-arm-poll-test");
     worker.setDaemon(true);
     worker.start();
-    poller.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    long retained = poller.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    check(1, call("ALooper_removeFd", retained, fd));
+    check(0, call("ALooper_removeFd", retained, fd));
+    call("ALooper_release", retained);
+    check(-1, call("ALooper_removeFd", retained, fd));
     check(1, call("ALooper_addFd", main, fd, -1, 1, callback, 0));
     check(0, call("timerfd_settime", fd, 1, time, 0));
     if (!rt.vm.framework.loopers.dispatch(rt.vm.framework.now())) throw new AssertionError("timer not dispatched");
