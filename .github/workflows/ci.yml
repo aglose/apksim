@@ -650,7 +650,8 @@ jobs:
   # with the 1.5 GB Flutter SDK, which the cache does not keep. Every code change on `main` asks for them, which keeps
   # what pull requests read from being evicted; a fork's pull request reads `main`'s too. Restored and saved apart:
   # actions/cache would keep the folder of a build that did not finish, and every later run would take it for the APKs.
-  # A download that fails leaves `ready` false, and the checks out, rather than failing (scripts/ci-flutter-apk.sh).
+  # A download that fails leaves `ready` false, and the checks out, rather than failing (scripts/ci-flutter-apk.sh), except
+  # in a tag's run and a manual one (a release branch's).
   flutter-apk:
     needs: [changes, build, linux-smoke]
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.changes.outputs.code != 'false' && needs.changes.outputs.flutter != 'false' && (github.event_name != 'pull_request' || needs.linux-smoke.result == 'success') }}

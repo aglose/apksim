@@ -1701,7 +1701,7 @@ and in that queue they would wait for other pull requests' Flutter legs. A cache
 
 *A download that fails* (Google's storage, pub.dev, a Maven repository, Gradle's own; the host gone, or answering 408, 429 or 5xx) is tried again after 30 and 120 s. Then `ready` is false: a warning, no failure, and
 the checks that need the APKs are left out, on arm64 as well; the next run tries again. A pull request that changes the fixture fails instead,
-as nothing else checks it. A build that fails for any other reason, a wrong checksum or an archive that is not there (404)
+as nothing else checks it, and so does a tag's run or a manual one, since a release needs the check. A build that fails for any other reason, a wrong checksum or an archive that is not there (404)
 among them, fails at once. `ci-flutter-apk.sh --check` (a quick check) holds these against a stand-in build, and
 the real `build.sh` against a `curl` that fails, with the words the pinned SDK's tool, pub and Gradle's wrapper had for a local server that answered 503: look at them again when the SDK's version changes.
 

@@ -276,7 +276,7 @@ started at the merge, let alone its legs, can be much faster; a build started *b
     advisory (it no longer does), and the public tag was moved. In the
     last days of December 2026 about one finished `mac-native` in three failed on main and on tags, by at least seven different
     faults, several of them checks that a slow Mac was too late for. A docs commit can still fail the tag's quick checks that
-    read docs (`known-gaps-check.py --static`, `stub-census.sh`): the release skill runs those by hand.
+    read docs: the release skill runs `known-gaps-check.py --static` by hand and leaves `docs/stub-census*` alone.
   - `package` goes to the self-hosted Mac (`PACKAGE_RUNNER`) and `apks` to the Linux machine (`LINUX_RUNNER`), and the
     tag's `startup-gate` to the Mac (`STARTUP_GATE_RUNNER`) and its `minified`, `instrument-checks` and `quick-checks` to
     the Linux machine. Another attempt of each uses GitHub's.

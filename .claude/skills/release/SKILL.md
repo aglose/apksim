@@ -31,7 +31,7 @@ gh pr list --state open --limit 200 --json number,title,headRefName,isDraft,merg
 git tag --sort=-v:refname | head -3
 git ls-remote origin 'refs/heads/release/*'; gh release list --limit 3     # a release somebody has begun
 python3 scripts/main-triage.py         # which workflows fail on main now
-gh run list --workflow ci.yml --branch main --event push --status failure --limit 10   # and failed lately, though a later run passed
+gh run list --workflow ci.yml --branch main --event push --status failure --limit 50 --created ">=$(date -v-2d +%F)"   # and failed lately, though a later run passed
 ```
 **A release already begun:** a `release/VERSION` branch, or a version tag without a published release, is another session's
 work. Find out whether it is still at it (`ListAgents`, the thread list) before you touch the branch or tag, and
@@ -39,8 +39,8 @@ finish that release rather than start one beside it.
 
 **`main` must be green first, `mac-native` included.** No pull request waits for that job, but the tag cannot be released
 without it. 0.112.0 was tagged 13 minutes after the same test had failed on `main` again, and its tag had to be moved. For
-each failed `ci` of the last two days, read which job and test failed (`gh run view RUN`), and see that a commit since then
-fixes it. A later run that passed does not show that: see "When a check fails at random" below. Land what is missing
+each failed `ci` of the last two days, read which job failed (`gh run view RUN`) and which test (its log, as in "When a check fails at random" below), and see that a commit since then
+fixes it. A later run that passed does not show that. Land what is missing
 on `main` before step 3.
 
 Note the last tag and the open PRs. Skip drafts, and PRs whose `outside-approval` status has not passed (somebody
@@ -109,8 +109,8 @@ origin/release/VERSION`.
 3. Image tag and version references: `grep -rn "ghcr.io/aglose/apksim:" README.md website docs packaging` and update
    to the new version where they name the latest release.
 4. Check it: `python3 scripts/docs-site.py --strict` and `scripts/ci-recipes-check.py` (in a virtual environment with
-   `website/requirements.txt` and `pyyaml`), `python3 scripts/known-gaps-check.py --static` and `scripts/stub-census.sh` (the
-   tag's quick checks that read docs, which `--before-tag` cannot see), and the `pr-reviewer` agent on `git diff origin/release/VERSION`. Only docs
+   `website/requirements.txt` and `pyyaml`), `python3 scripts/known-gaps-check.py --static` (a quick check of
+   the tag's that reads `website/pages/limitations.md`, which `--before-tag` cannot see; leave `docs/stub-census*` alone, which another reads), and the `pr-reviewer` agent on `git diff origin/release/VERSION`. Only docs
    may change here: another path makes the tag build everything again.
 5. Run `scripts/hooks/check-private --staged` on the staged change, commit (no trailer) and
    `git push origin HEAD:release/VERSION`. No PR and no CI: step 3's runs count for a commit that changes only docs, and the
