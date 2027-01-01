@@ -221,11 +221,16 @@ final class Bridge {
 
   RuntimeException toGuest(Throwable t) {
     if (t instanceof AppRestarts.Restart restart) throw restart;
-    if (t instanceof Vm.Thrown e) return e;
     // The engine's own limits are not app exceptions, wherever they come from.
     if (t instanceof UnsupportedOperationException e && engine(e)) return e;
     if (t instanceof VirtualMachineError e && !(t instanceof OutOfMemoryError || t instanceof StackOverflowError)) throw e;
     if (t instanceof AssertionError && !(t instanceof HostPeer) && engine(t)) throw (AssertionError) t;
+    return app(t);
+  }
+
+  /** An exception that is known to be the app's. */
+  Vm.Thrown app(Throwable t) {
+    if (t instanceof Vm.Thrown e) return e;
     Object guest = t instanceof HostPeer p ? p.apksim$guest() : t;
     vm.stack.note(guest);
     return new Vm.Thrown(guest);

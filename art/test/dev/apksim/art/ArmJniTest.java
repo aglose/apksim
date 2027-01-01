@@ -83,6 +83,31 @@ public final class ArmJniTest {
     state.refs.pop(inner);
   }
 
+  /** What a platform method throws waits for ExceptionCheck, as an app method's does. */
+  private static void platformThrows(ArmRuntime rt) throws Exception {
+    ArmRuntime.State state = rt.new State();
+    rt.attach(state);
+    int outer = state.refs.push();
+    ArmCpu own = new ArmCpu(rt.mem);
+    long intent = state.refs.local(rt.vm.classObject("Landroid/content/Intent;")), none = rt.mem.allocate(8);
+    byte[] text = "<init>\0(Landroid/content/Intent;)V\0".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    long at = rt.mem.allocate(text.length);
+    rt.mem.put(at, text);
+    own.x[1] = intent;
+    own.x[2] = at;
+    own.x[3] = at + 7;
+    rt.answer(own, state, ArmRuntime.JNI + 33 * 4);
+    own.x[1] = intent;
+    own.x[2] = own.x[0];
+    own.x[3] = none;
+    rt.mem.write(none, 8, 0);
+    rt.answer(own, state, ArmRuntime.JNI + 30 * 4);
+    check(own.x[0] == 0 && state.refs.pending != null && state.refs.pending.value instanceof NullPointerException);
+    rt.mem.free(none);
+    rt.mem.free(at);
+    state.refs.pop(outer);
+  }
+
   public static void main(String[] args) throws Exception {
     if (NativeWay.NATIVE)
       throw new IllegalArgumentException("ArmJniTest uses interpreter-only executable fixtures. Use HostArmTest for native ARM64.");
@@ -171,6 +196,7 @@ public final class ArmJniTest {
     check(rt.mem.used() == before);
     ArmLibcTest.run(apk);
     strings(rt, refs, cpu);
+    platformThrows(rt);
     ArmCRuntimeTest.run(apk);
     ArmDnsTest.run(apk);
     ArmNativeLibsTest.run(apk);

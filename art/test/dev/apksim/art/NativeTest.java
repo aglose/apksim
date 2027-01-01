@@ -50,6 +50,32 @@ public final class NativeTest {
     }
   }
 
+  private static PrintStream console(RuntimeException end) {
+    return new PrintStream(OutputStream.nullOutputStream()) {
+      @Override public void println(String line) { throw end; }
+    };
+  }
+
+  /** The engine's own failure, in a call that native code makes, is no exception for the app to catch. */
+  private static void unanswered(Vm vm, String name, String descriptor) {
+    var gap = new UnsupportedOperationException("no console");
+    vm.system.err = console(gap);
+    try {
+      vm.callStatic(GAPS, name, descriptor);
+      throw new AssertionError("answered without a console");
+    } catch (UnsupportedOperationException e) { expect(gap, e); }
+  }
+
+  /** What JNI_OnLoad leaves is the app's, whoever made it: the platform in a call (as Uri does), or the library. */
+  private static void onLoad(Path gaps, Path lib, String entry) throws Exception {
+    unanswered(fixture(gaps, lib, entry, true), "missing", "()I");
+    for (RuntimeException end : new RuntimeException[]{new UnsupportedOperationException(), new IllegalStateException()}) {
+      Vm vm = fixture(gaps, lib, entry, true);
+      vm.system.err = console(new Vm.Thrown(end));
+      fails(UnsupportedOperationException.class, () -> vm.natives.load("gapsfixture"));
+    }
+  }
+
   private static void calls(Vm vm) {
     // DEX <clinit> calls System.loadLibrary. JNI_OnLoad registers one method by name and signature.
     expect(42, vm.callStatic(GAPS, "missing", "()I"));
@@ -58,6 +84,14 @@ public final class NativeTest {
     expect(2, vm.callStatic(GAPS, "syscall", "()I"));
     fails(IllegalArgumentException.class, () -> vm.callStatic(GAPS, "lookup", "()V"));
     fails(UnsatisfiedLinkError.class, () -> vm.callStatic(GAPS, "abort", "()V"));
+    // An exception is the app's where native code made it, whatever its type is.
+    fails(InternalError.class, () -> vm.callStatic(GAPS, "crash", "()V"));
+    // Also one that a call back into the app ended with, if a platform method threw it as Android's does (GuestUri).
+    PrintStream err = vm.system.err;
+    vm.system.err = console(new Vm.Thrown(new UnsupportedOperationException()));
+    fails(UnsupportedOperationException.class, () -> vm.callStatic(GAPS, "crash", "()V"));
+    unanswered(vm, "crash", "()V");
+    vm.system.err = err;
     fails(UnsatisfiedLinkError.class, () -> vm.natives.load("../gapsfixture"));
     fails(UnsatisfiedLinkError.class, () -> vm.natives.load("java")); // never java.library.path
   }
@@ -159,6 +193,7 @@ public final class NativeTest {
     String host = GuestNatives.hostEntry("gapsfixture");
     Vm disabled = fixture(gaps, lib, host, false);
     fails(UnsatisfiedLinkError.class, () -> disabled.callStatic(GAPS, "missing", "()I"));
+    onLoad(gaps, lib, host);
     // The native counter starts from zero in each VM even while both are alive.
     Vm first = fixture(gaps, lib, host, true);
     calls(first);
@@ -166,7 +201,9 @@ public final class NativeTest {
     for (int i = 3; i <= 1024; i++) expect(i, first.callStatic(GAPS, "syscall", "()I"));
     if (System.getProperty("os.name").equals("Linux")) {
       String abi = host.contains("-arm64/") ? "arm64-v8a" : "x86_64";
-      calls(fixture(gaps, lib, "lib/" + abi + "/libgapsfixture.so", true));
+      String elf = "lib/" + abi + "/libgapsfixture.so";
+      calls(fixture(gaps, lib, elf, true));
+      onLoad(gaps, lib, elf);
     }
     Path app = Path.of("testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk");
     if (args.length > 1) original(app, lib.getParent());

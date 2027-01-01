@@ -414,6 +414,9 @@ final class GuestMember implements Dynamic.Target {
       case "invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;":
       case "newInstance([Ljava/lang/Object;)Ljava/lang/Object;":
         boolean constructor = descriptor().equals(CONSTRUCTOR);
+        // As in ART's InvokeMethod, this is no part of the call: its failure is not wrapped.
+        DexClass declaring = Modifier.isStatic(flags) ? vm.definition(owner()) : null;
+        if (declaring != null) declaring.initialize();
         checkAccess(vm, caller, constructor ? null : w[1], false);
         Object[] inputs = (Object[]) Vm.ref(w[constructor ? 1 : 2]);
         Object[] args = new Object[inputs == null ? 0 : inputs.length];

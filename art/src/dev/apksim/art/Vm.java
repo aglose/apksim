@@ -78,6 +78,8 @@ final class Vm {
   /** An exception from the guest, distinct from a bug in the interpreter or an unsupported API. */
   static final class Thrown extends RuntimeException {
     final Object value;
+    /** Made of a plain Java exception that came out of a call ({@link Vm#thrown}). */
+    private boolean plain;
     Thrown(Object value) {
       // The exception itself has the trace that matters.
       super(null, value instanceof Throwable t ? t : value instanceof Obj o && o.data instanceof Throwable t ? t : null, true, TRACE);
@@ -616,18 +618,31 @@ final class Vm {
   }
 
   private int invoke(DexMethod m, long[] p, Object[] r) {
-    boundary(m, p, r);
+    try { m.invoke(this, p, r); }
+    catch (RuntimeException | StackOverflowError | OutOfMemoryError e) { throw thrown(e); }
     return (int) p[0];
   }
 
-  /** Enters guest code from the host, which sees every guest exception as a Thrown. */
-  private Object boundary(DexMethod m, long[] p, Object[] r) {
-    try {
-      return m.invoke(this, p, r);
-    } catch (RuntimeException | StackOverflowError | OutOfMemoryError e) {
-      if (e instanceof Thrown || Interpreter.guest(e) == null) throw e;
-      throw new Thrown(e);
+  /**
+   * What ended a call into the guest, for the host that made it: a guest exception is a Thrown, whether an app's method
+   * or the platform's threw it, and has the guest's frames. The engine's own failure is thrown again as it is.
+   */
+  Thrown thrown(Throwable e) {
+    Object value = Interpreter.guest(e);
+    if (value == null) {
+      if (e instanceof Error own) throw own;
+      throw (RuntimeException) e;
     }
+    stack.note(value);
+    if (e instanceof Thrown known) return known;
+    Thrown made = new Thrown(e);
+    made.plain = true;
+    return made;
+  }
+
+  /** What to report when nobody caught it: a plain exception with no app code around it is the engine's own failure. */
+  Throwable uncaught(Throwable t) {
+    return t instanceof Thrown e && e.plain && !stack.inApp(e.getCause()) ? e.getCause() : t;
   }
 
   Object invoke(int opcode, MethodRef m, Object[] words) {
@@ -653,7 +668,8 @@ final class Vm {
 
   /** A call by name with boxed words: from the framework, reflection and natives, and every call the platform answers. */
   Object dispatch(String owner, MethodKey k, Object receiver, Object[] words, String caller) {
-    return mocks.asks(k) ? mocked(owner, k, receiver, words, caller) : answer(owner, k, receiver, words, caller);
+    try { return mocks.asks(k) ? mocked(owner, k, receiver, words, caller) : answer(owner, k, receiver, words, caller); }
+    catch (RuntimeException | StackOverflowError | OutOfMemoryError e) { throw thrown(e); }
   }
 
   /** A platform method that a mocking library put its question ahead of. */
@@ -765,7 +781,7 @@ final class Vm {
       case MethodKey.UPPER -> {}
       default -> p[at] = Interpreter.bits(words[at], m);
     }
-    Object result = boundary(m, p, r);
+    Object result = m.invoke(this, p, r);
     return switch (m.key.returns) {
       case 'I' -> (Object) (int) p[0];
       case 'J' -> (Object) p[0];

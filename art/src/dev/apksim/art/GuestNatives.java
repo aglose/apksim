@@ -340,10 +340,10 @@ final class GuestNatives {
           if (!entry.getName().startsWith("lib/")) throw e;
           throw failure(entry.getName() + " needs a compatible host build or scripts/build-art-elf.sh: " + e);
         }
-      } catch (IOException | Vm.Thrown e) {
+      } catch (IOException e) {
         throw e;
       } catch (Throwable t) {
-        throw new Vm.Thrown(t);
+        throw ended(vm, t);
       }
     }
 
@@ -424,6 +424,18 @@ final class GuestNatives {
     }
   }
 
+  /** The engine's own failure in a call that native code made, on its way out through that code. */
+  private static final class Failed extends RuntimeException {
+    Failed(Throwable own) { super(own); }
+  }
+
+  /** All else that native code ends with is the app's, whoever made it: a type or a trace does not tell. */
+  private static RuntimeException ended(Vm vm, Throwable t) {
+    if (!(t instanceof Failed)) return vm.bridge.app(t);
+    if (t.getCause() instanceof Error own) throw own;
+    return (RuntimeException) t.getCause();
+  }
+
   private record Callback(Vm vm, String owner, String name, String descriptor, MethodType type, boolean isStatic) {
     MethodHandle handle() {
       try {
@@ -442,13 +454,15 @@ final class GuestNatives {
         Object result;
         if (isStatic) result = vm.callStatic(owner, name, descriptor, args);
         else if (receiver instanceof Vm.Obj peer) result = vm.call(peer, name, descriptor, args);
-        else throw new UnsatisfiedLinkError("JNI receiver was not created by the interpreter");
+        else throw failure("JNI receiver was not created by the interpreter");
         String ret = type.returnType().descriptorString();
         return Vm.reference(ret) ? Vm.ref(result) : ret.equals("V") ? null : Core.host(result, ret);
       } catch (Vm.Thrown thrown) {
         // Native code sees the actual platform exception and can use ExceptionCheck and clear it.
         if (thrown.value instanceof Throwable error) throw error;
         throw thrown;
+      } catch (RuntimeException | Error own) {
+        throw new Failed(own);
       }
     }
   }
@@ -467,10 +481,8 @@ final class GuestNatives {
       Object result;
       try {
         result = handle.invokeWithArguments(args);
-      } catch (Vm.Thrown thrown) {
-        throw thrown;
       } catch (Throwable t) {
-        throw new Vm.Thrown(t);
+        throw ended(l.vm, t);
       }
       return Core.guest(l.vm, result, signature.returnType().descriptorString());
     }

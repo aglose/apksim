@@ -536,7 +536,7 @@ final class TestBundles {
     if (t != null) {
       StringWriter w = new StringWriter();
       PrintWriter out = new PrintWriter(w);
-      if (t instanceof Vm.Thrown e) vm.stack.print(vm, e.value, out);
+      if (t instanceof Vm.Thrown e) vm.stack.report(vm, e, out);
       else t.printStackTrace(out);
       b.append('\n').append(w).append('\n');
     }

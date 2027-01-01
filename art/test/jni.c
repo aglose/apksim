@@ -20,7 +20,14 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *unused) {
   jmethodID say = (*env)->GetStaticMethodID(env, activity, "say", "(Ljava/lang/String;)V");
   if (!say) return JNI_ERR;
   (*env)->CallStaticVoidMethod(env, activity, say, (*env)->NewStringUTF(env, "JNI callback"));
-  if ((*env)->ExceptionCheck(env)) return JNI_ERR;
+  jthrowable failed = (*env)->ExceptionOccurred(env);
+  if (failed) {  // an IllegalStateException becomes one of the library's own, and the rest is thrown again
+    (*env)->ExceptionClear(env);
+    if ((*env)->IsInstanceOf(env, failed, (*env)->FindClass(env, "java/lang/IllegalStateException")))
+      (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsupportedOperationException"), "from JNI_OnLoad");
+    else (*env)->Throw(env, failed);
+    return JNI_VERSION_1_6;  // JNI_ERR would put an UnsatisfiedLinkError in its place, as on a phone
+  }
   JNINativeMethod method = {"missing", "()I", (void *)answer};
   return (*env)->RegisterNatives(env, type, &method, 1) == 0 ? JNI_VERSION_1_6 : JNI_ERR;
 }
@@ -32,6 +39,14 @@ JNIEXPORT jint JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_syscall(JNIE
 
 JNIEXPORT void JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_lookup(JNIEnv *env, jclass owner) {
   (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), "from JNI");
+}
+
+// Goes back into the app, and leaves what that throws to the caller. Where it throws nothing, this does.
+JNIEXPORT void JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_crash(JNIEnv *env, jclass owner) {
+  jclass activity = (*env)->FindClass(env, "dev/apksim/gapsfixture/Main");
+  jmethodID say = (*env)->GetStaticMethodID(env, activity, "say", "(Ljava/lang/String;)V");
+  (*env)->CallStaticVoidMethod(env, activity, say, (*env)->NewStringUTF(env, "from native code"));
+  if (!(*env)->ExceptionCheck(env)) (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/InternalError"), "from JNI");
 }
 
 static jobject opened;

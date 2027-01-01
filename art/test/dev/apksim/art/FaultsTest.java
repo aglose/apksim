@@ -1,20 +1,69 @@
 package dev.apksim.art;
 
 import dev.apksim.dex.DexFile;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 
-/** Initializers that wait for threads, allocations that fail, absent parents and ended threads, against a JVM's answers. */
+/** Initializers that wait for threads, allocations that fail, absent parents, ended threads and failed calls by reflection, against a JVM's answers. */
 public final class FaultsTest {
   private static final String OWNER = "Lfaults/Faults;", TEXT = "Ljava/lang/String;",
       LOAD = "(Ljava/lang/String;)Ljava/lang/Class;";
+
+  /** A platform method's own exception is as much the guest's as an app method's. What the engine cannot answer is not. */
+  private static void platformCalls(Vm vm) {
+    String intent = "Landroid/content/Intent;", array = "[Ljava/lang/Object;";
+    Object copy = vm.call(vm.classObject(intent), "getConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;",
+        (Object) new Object[]{vm.classObject(intent)});
+    try {
+      vm.call(copy, "newInstance", "(" + array + ")Ljava/lang/Object;", (Object) new Object[]{null});
+      throw new AssertionError("copied no Intent");
+    } catch (Vm.Thrown t) {
+      if (!(t.value instanceof InvocationTargetException e && e.getCause() instanceof NullPointerException)) throw t;
+    }
+    Object gap = new GuestMember(Modifier.PUBLIC | Modifier.STATIC, intent, "notAnswered", "V").peer(vm);
+    try {
+      vm.call(gap, "invoke", "(Ljava/lang/Object;" + array + ")Ljava/lang/Object;", null, null);
+      throw new AssertionError("answered a method that is not there");
+    } catch (UnsupportedOperationException engine) {
+      if (!engine.getMessage().equals(intent + ".notAnswered()V")) throw engine;
+    }
+  }
+
+  /** What a run that ends leaves for a report: an app's exception as the app sees it, the engine's with the engine's frames. */
+  private static void records() throws Exception {
+    for (boolean app : new boolean[]{true, false}) {
+      Path state = Files.createTempDirectory("apksim-faults-"), record = state.resolve("cache/crashes/art.txt");
+      Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+          "@art/jvm.options", "-Djava.awt.headless=true", "-Dapksim.state=" + state, "-cp", System.getProperty("java.class.path"),
+          FaultsTest.class.getName(), app ? "app" : "engine").redirectErrorStream(true).start();
+      String log = new String(child.getInputStream().readAllBytes());
+      int exit = child.waitFor();
+      String text = System.getProperty("os.name").startsWith("Windows") ? log : Files.readString(record);
+      try (var paths = Files.walk(state)) { for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path); }
+      if (exit != (app ? 10 : 1) || text.contains("at faults.Faults$Called.length") != app
+          || text.contains("at dev.apksim.art.Vm.construct") == app || text != log && !text.contains("\nlikely: " + (app ? "app\n" : "apksim\n")))
+        throw new AssertionError("exit " + exit + "\n" + text + "\n" + log);
+    }
+  }
+
+  private static void end(Vm vm, boolean app) {
+    try {
+      if (app) vm.call(vm.construct("Lfaults/Faults$Called;", "(" + TEXT + ")V", (Object) null), "length", "(I)I", 1);
+      else vm.construct("Landroid/content/Intent;", "(Landroid/content/Intent;)V", (Object) null);
+    } catch (Throwable t) { Main.die(vm, t); }
+  }
 
   public static void main(String[] args) throws Exception {
     Path folder = Path.of("testapks/vm-fixture");
     List<String> lines = Files.readAllLines(folder.resolve("faults.txt"));
     Vm vm = new Vm(List.of(new DexFile(ByteBuffer.wrap(Files.readAllBytes(folder.resolve("faults.dex"))))), "fixture");
+    if (args.length != 0) end(vm, args[0].equals("app"));
+    records();
     int wrong = 0;
     try (var workers = vm.threads) {
       for (int i = 0; i < lines.size(); i++) {
@@ -27,6 +76,7 @@ public final class FaultsTest {
         }
       }
       workers.checkFailure();
+      platformCalls(vm);
       // A loader says that a class without its superclass is not found, and keeps the reason. The same holds for code
       // the app loads itself.
       Object child = vm.construct("Ldalvik/system/InMemoryDexClassLoader;", "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",

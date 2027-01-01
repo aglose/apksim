@@ -60,7 +60,7 @@ final class TestListeners {
     failures++;
     java.io.StringWriter text = new java.io.StringWriter();
     java.io.PrintWriter out = new java.io.PrintWriter(text);
-    if (e instanceof Vm.Thrown t) vm.stack.print(vm, t.value, out);
+    if (e instanceof Vm.Thrown t) vm.stack.report(vm, t, out);
     else e.printStackTrace(out);
     System.err.println("[apksim] " + what + " failed: " + text.toString().stripTrailing());
   }

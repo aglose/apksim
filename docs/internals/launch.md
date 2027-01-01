@@ -164,6 +164,19 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   reference slots and raw numeric bits. `Arithmetic` and `Dynamic` implement arithmetic and a subset of method
   handles and invoke-custom. A guest exception has its own `Vm.Thrown` path. An unsupported host call stops
   execution even inside a guest catch-all.
+- `Interpreter.guest` decides which host exceptions are the guest's: a `Vm.Thrown`, and the few kinds that an
+  instruction raises (`NullPointerException`, `ArithmeticException` and others). A platform method answered in Java may
+  throw one of those as it is. `Vm.dispatch`, the way from the host into the guest by name, makes it a `Vm.Thrown` and
+  notes the guest's frames (`Vm.thrown`), so `Method.invoke`, JNI and callbacks all see one form, and the cause of an
+  `InvocationTargetException` keeps its trace. Before, `Method.invoke` gave a platform method's `NullPointerException`
+  without the wrapper, and JNI ended the run (issue 1815). What the engine cannot answer
+  (`UnsupportedOperationException`) still goes through all of them. Not wrapped, as in Android 16's `reflection.cc`: a
+  null or wrong receiver, a wrong argument or count, no access, and a class that fails to initialize. When nobody catches
+  an exception that was plain and no guest code was running, `Vm.uncaught` makes it the engine's failure again: exit
+  status 1, and the crash record, the log and a test's trace have the engine's frames (`GuestStack` drops those from what
+  the app sees). An `ArrayIndexOutOfBoundsException` ends with status 2 and only its message in the log, as every
+  `IndexOutOfBoundsException` of the engine does (`Main.die`). Its crash record has the frames. `FaultsTest` (a JVM's
+  answers, and the records of two processes that end), `ArmJniTest`, and `ReflectedExceptionsTest` on both engines.
 - `DexClass.Methods` indexes a class's declarations by signature hash in one flat table. A hit resolves
   the full per-VM key. The first thread to publish a target owns its shared execution counters and compiled
   code. Reading stats visits resolved entries only. Native and bridge enumeration still visits all matching

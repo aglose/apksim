@@ -330,11 +330,11 @@ final class InstrumentationRun {
     StringWriter text = new StringWriter();
     PrintWriter out = new PrintWriter(text);
     if (failure instanceof Vm.Thrown e) {
-      vm.stack.print(vm, e.value, out);
+      vm.stack.report(vm, e, out);
       // The VM wrapper owns suppressed hook failures, separate from the guest exception.
       for (Throwable other : e.getSuppressed()) {
         out.print("Suppressed: ");
-        if (other instanceof Vm.Thrown hook) vm.stack.print(vm, hook.value, out);
+        if (other instanceof Vm.Thrown hook) vm.stack.report(vm, hook, out);
         else other.printStackTrace(out);
       }
     } else failure.printStackTrace(out);

@@ -596,7 +596,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   per sample and supports separate front and back operations. General GLSL needs the GPU. ES 1 contexts and
   Vulkan are unavailable everywhere.
 - The public `java.*` and `javax.*` API of the JDK that Android has too is there for the app: its classes can extend
-  and implement library types, and both sides see one object. Reflection, `Proxy`, method handles, `VarHandle`,
+  and implement library types, and both sides see one object. A method called by reflection has its exception wrapped in
+  an `InvocationTargetException` as on a phone, a platform method too. Reflection, `Proxy`, method handles, `VarHandle`,
   atomics, `Unsafe` fields and serialization work on the app's own classes. Each reflected field has its own
   Android `accessFlags`. Apps targeting SDK 37 or newer cannot replace static final DEX fields through reflection.
   Private framework fields are available selectively, including those of `ClickableSpan` and `URLSpan`.

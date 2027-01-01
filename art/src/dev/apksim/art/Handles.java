@@ -345,10 +345,10 @@ final class Handles {
         return handle(new Made(fn.signature(), (v, values) -> {
           List<Object> kept = new ArrayList<>(values.subList(0, taken));
           try { return run(v, fn, values); }
-          catch (Vm.Thrown e) {
-            Object thrown = e.value;
-            if (!v.isInstance(thrown, type)) throw e;
-            kept.add(0, thrown);
+          catch (RuntimeException | StackOverflowError | OutOfMemoryError e) {
+            Vm.Thrown thrown = v.thrown(e);
+            if (!v.isInstance(thrown.value, type)) throw thrown;
+            kept.add(0, thrown.value);
             return run(v, handler, kept);
           }
         }));
@@ -362,7 +362,7 @@ final class Handles {
           Object result;
           Vm.Thrown thrown = null;
           try { result = run(v, fn, values); }
-          catch (Vm.Thrown e) { thrown = e; result = gives ? Vm.zero(fn.signature().ret()) : null; }
+          catch (RuntimeException | StackOverflowError | OutOfMemoryError e) { thrown = v.thrown(e); result = gives ? Vm.zero(fn.signature().ret()) : null; }
           if (gives) after.add(0, result);
           after.add(0, thrown == null ? null : thrown.value);
           result = run(v, cleanup, after);

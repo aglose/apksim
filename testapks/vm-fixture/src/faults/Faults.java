@@ -1,5 +1,6 @@
 package faults;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -122,14 +123,60 @@ public class Faults {
     return "ok " + t.getState() + t.isAlive() + (t.getThreadGroup() == null);
   }
 
+  static class Broken {
+    static { if (BIG > 0) throw new IllegalStateException("broken"); }
+    static int call() { return 1; }
+  }
+  static class BrokenToo extends Exception {
+    static final int n = Integer.parseInt("none");
+    BrokenToo() {}
+  }
+  static class Called {
+    final String text;
+    Called(String text) { this.text = text; if (text != null) text.charAt(9); }
+    int length(int add) { return text.length() + add; }
+    static int divide(int by) { return BIG / by; }
+  }
+
+  /** What a call by reflection throws, and the methods at the top of the traces. */
+  static String invoke(String type, String name, Object receiver, Object... args) {
+    try {
+      Class<?> c = Class.forName("faults.Faults$" + type, false, Faults.class.getClassLoader());
+      Class<?>[] params = type.equals("Called") ? new Class<?>[]{name == null ? String.class : int.class} : new Class<?>[0];
+      return "" + (name == null ? c.getDeclaredConstructor(params).newInstance(args) : c.getDeclaredMethod(name, params).invoke(receiver, args));
+    } catch (InvocationTargetException e) { return "wrapped " + e.getCause().getClass().getSimpleName() + traced(e.getCause()); }
+    catch (Throwable t) { return t.getClass().getSimpleName() + (t instanceof LinkageError ? " of " + t.getCause().getClass().getSimpleName() : "") + traced(t); }
+  }
+
+  private static String traced(Throwable t) {
+    StringBuilder s = new StringBuilder("(");
+    for (StackTraceElement e : t.getStackTrace()) if (e.getClassName().startsWith("faults.")) {
+      s.append(e.getMethodName());
+      if (e.getMethodName().equals("invoke")) break;
+      s.append(' ');
+    }
+    return s.append(')').toString();
+  }
+
+  static String reflection() {
+    Called none = new Called(null);
+    return String.join(" | ",
+        invoke("Called", "length", none, 1), invoke("Called", "divide", null, 0), invoke("Called", null, null, "short"), // its own
+        invoke("Called", "length", null, 1), invoke("Called", "length", "text", 1), // no such receiver
+        invoke("Called", "length", none, "1"), invoke("Called", "length", none, (Object) null), invoke("Called", null, null, 1), // nor argument
+        invoke("Called", "length", none), invoke("Called", "length", none, 1, 2), invoke("Called", null, null),
+        invoke("Broken", "call", null), invoke("Broken", "call", null), invoke("BrokenToo", null, null), invoke("BrokenToo", null, null));
+  }
+
   public static String run(int part) throws Exception {
     switch (part) {
       case 0: return initializers();
       case 1: return memory();
       case 2: return libraries();
-      default: return ended();
+      case 3: return ended();
+      default: return reflection();
     }
   }
 
-  public static void main(String[] args) throws Exception { for (int i = 0; i < 4; i++) System.out.println(run(i)); }
+  public static void main(String[] args) throws Exception { for (int i = 0; i < 5; i++) System.out.println(run(i)); }
 }

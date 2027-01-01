@@ -676,7 +676,7 @@ public final class Main {
 
   private static void saveCrashBundle(Vm vm, Throwable t) {
     if (vm == null || vm.recorder == null) return;
-    if (t instanceof Vm.Thrown e) {
+    if (vm.uncaught(t) instanceof Vm.Thrown e) {
       StringWriter sw = new StringWriter();
       sw.write(String.valueOf(e.getMessage()));
       sw.write('\n');
@@ -686,7 +686,8 @@ public final class Main {
   }
 
   /** Says why the app or the engine ended, and exits. */
-  private static void die(Vm vm, Throwable t) {
+  static void die(Vm vm, Throwable t) {
+    if (vm != null) t = vm.uncaught(t);
     try { ArtTracer.stopOnExit(); } catch (Throwable ignored) {}
     saveCrashBundle(vm, t);
     if (vm != null && vm.recorder != null) vm.recorder.awaitSaves();

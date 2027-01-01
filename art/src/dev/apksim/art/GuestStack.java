@@ -121,6 +121,14 @@ final class GuestStack {
     else if (thrown instanceof Throwable t && !(t instanceof Vm.Thrown)) noted.computeIfAbsent(t, k -> now());
   }
 
+  /** Whether guest code was running where it was noted. */
+  boolean inApp(Throwable noted) {
+    DexMethod[] interpreted = this.noted.get(noted);
+    if (interpreted != null && interpreted.length != 0) return true;
+    for (StackTraceElement e : noted.getStackTrace()) if (compiled(e.getClassName()) != null) return true;
+    return false;
+  }
+
   void forget(Object thrown) {
     if (thrown instanceof Obj o) keep(o, NONE);
     else noted.put((Throwable) thrown, NONE);
@@ -230,6 +238,13 @@ final class GuestStack {
 
   /** What a StackWalker shows: the calling thread's frames from the one that asked. */
   List<Frame> walk() { return frames(new Throwable().getStackTrace(), now()); }
+
+  /** What a test ended with: as the app sees it, or with the engine's frames where the failure is its own. */
+  void report(Vm vm, Vm.Thrown t, PrintWriter out) {
+    Throwable end = vm.uncaught(t);
+    if (end == t) print(vm, t.value, out);
+    else end.printStackTrace(out);
+  }
 
   /** Throwable.printStackTrace(). */
   void print(Vm vm, Object thrown, PrintWriter out) {

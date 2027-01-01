@@ -252,8 +252,7 @@ public final class RecoveryTest {
     refused(FileNotFoundException.class, null, pkg(good), null); // there is no device's own list
     refused(IOException.class, null, pkg(good), pkg(new byte[100]));
     refused(GeneralSecurityException.class, null, pkg(good), trusted(new byte[]{1, 2, 3}));
-    try { verify(null, null, certs); throw new AssertionError("accepted null"); }
-    catch (NullPointerException e) { /* the app's as it is, as from an instruction (Interpreter.guest) */ }
+    refused(NullPointerException.class, null, null, certs);
   }
 
   private static void blocks() throws Exception {
