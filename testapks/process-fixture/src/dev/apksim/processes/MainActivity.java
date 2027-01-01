@@ -298,7 +298,7 @@ public class MainActivity extends Activity {
       job("instead");
       becomes("the one scheduled in its place meanwhile runs after it", pkg + ":remote instead 3", () -> remote.ask("job"));
       becomes("once", "[]", () -> jobs.getAllPendingJobs().toString());
-      if (!getIntent().getBooleanExtra("activities_here", false)) {  // (the ART engine runs a job again for the work it left)
+      if (!getIntent().getBooleanExtra("art_engine", false)) {  // app-processes-check.sh: ART runs a job again for the work it left (issue 1851)
         afterItsEnd(jobs, remote, job("takes one", new android.app.job.JobInfo.Builder(9, new ComponentName(this, RemoteJob.class)).setMinimumLatency(1)));
         becomes("work enqueued as a job ends there is the next job's", " one after", () -> remote.ask("deliveries"));
         remote.ask("finish");

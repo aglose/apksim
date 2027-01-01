@@ -105,21 +105,22 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   @Implementation
   @Override
   public int enqueue(JobInfo job, JobWorkItem work) {
+    JobWorkItem copy;  // first: one that cannot be written schedules nothing
+    Parcel data = Parcel.obtain();
+    try {
+      work.writeToParcel(data, 0);
+      data.setDataPosition(0);
+      copy = JobWorkItem.CREATOR.createFromParcel(data);
+    } finally {
+      data.recycle();
+    }
     synchronized (JOBS) {  // with ended(): the work joins the job, or finds it gone and starts it anew
       settle(job.getId());
       // An equal job stays the one it is, and its JobInfo too: another one in the list means that it was replaced (workOf).
       int result = job.equals(getPendingJob(job.getId())) ? super.schedule(job) : schedule(job);
       if (result == JobScheduler.RESULT_SUCCESS) {
-        Parcel data = Parcel.obtain();
-        try {
-          work.writeToParcel(data, 0);
-          data.setDataPosition(0);
-          work = JobWorkItem.CREATOR.createFromParcel(data);
-        } finally {
-          data.recycle();
-        }
-        work.setWorkId(++lastWorkId);
-        work(scope(), job.getId()).waiting.add(work);
+        copy.setWorkId(++lastWorkId);
+        work(scope(), job.getId()).waiting.add(copy);
       }
       return result;
     }

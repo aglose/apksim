@@ -82,7 +82,7 @@ final class JobRun extends IJobCallback.Stub {
 
   @Override
   public JobWorkItem dequeueWork(int jobId) throws RemoteException {
-    if (queue != null) return queue.take(this);
+    if (queue != null) return isFinished() ? null : queue.take(this);  // as take(Work) does here: the scheduler hears of the end later
     return ShadowSimJobScheduler.take(work);
   }
 
