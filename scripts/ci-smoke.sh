@@ -1565,16 +1565,17 @@ device_vpn() {
 device_agent_device() {
   # agent-device, an AI agent's command line, drives the test app over adb (a pinned npm release; the host's Node and adb).
   if ! command -v adb >/dev/null || ! command -v npm >/dev/null; then
-    [[ -z "${CI:-}" ]] || { echo "ci-smoke: no adb or npm for the agent-device check" >&2; return 1; }
+    # arm64 runners have no Android SDK.
+    [[ -z "${CI:-}" || "$(uname -m)" != x86_64 ]] || { echo "ci-smoke: no adb or npm for the agent-device check" >&2; return 1; }
     echo "agent-device check skipped: no adb or npm"; return 0
   fi
+  trap 'docker rm -f "$NAME-agent-device" >/dev/null 2>&1 || true' EXIT
   docker run -d --name "$NAME-agent-device" --platform "$PLATFORM" -v "$OUT:/work" -p 127.0.0.1:7482:7482 "$IMAGE" \
-    --adb 7482 --control-bind 0.0.0.0 --no-network app.apk >/dev/null
+    --adb 7482 --control-bind 0.0.0.0 app.apk >/dev/null
   local status=1
   for _ in $(seq 1 120); do docker logs "$NAME-agent-device" 2>&1 | grep first-frame >/dev/null && { status=0; break; }; sleep 0.5; done
   (( status )) || python3 "$ROOT/scripts/agent-device-check.py" --serial localhost:7482 || status=1
   (( status )) && docker logs "$NAME-agent-device" 2>&1 | tail -40
-  docker rm -f "$NAME-agent-device" >/dev/null
   return "$status"
 }
 run_lanes "agent-device::device_agent_device" "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "standby-pressure::device_standby_and_pressure" "notices-taps::device_notices_then_taps" "vpn::device_vpn"

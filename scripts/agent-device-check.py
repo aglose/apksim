@@ -57,7 +57,15 @@ def install(env):
         packages = json.loads((Path(tmp) / "package-lock.json").read_text())["packages"]
         if packages["node_modules/agent-device"]["integrity"] != INTEGRITY or len(packages) != 2:
             sys.exit(f"agent-device-check: npm gave another agent-device {VERSION} than the pinned one")
-        shutil.copytree(tmp, home, symlinks=True, dirs_exist_ok=True)
+        # Whole or not at all: a run that is stopped here leaves no half of it, and one beside this may be first.
+        whole = Path(tempfile.mkdtemp(dir=home.parent)) / VERSION
+        shutil.copytree(tmp, whole, symlinks=True)
+        try:
+            whole.rename(home)
+        except OSError:
+            if not tool.exists():
+                raise
+        shutil.rmtree(whole.parent, ignore_errors=True)
     return tool
 
 
@@ -86,6 +94,8 @@ class Check:
     def all(self):
         ok, text = self.run("open", PKG)
         self.expect("open starts the app and returns its screen", ok and '"Open Item 1"' in text and "Search places" in text)
+        ok, text = self.run("snapshot", "-i")
+        self.expect("snapshot reads the screen", ok and '"Open Item 1"' in text)
         ok, text = self.run("apps")
         self.expect("apps lists the app", ok and f"({PKG})" in text)
         ok, text = self.run("fill", "editable=true", "Kyoto", "--settle")
@@ -93,13 +103,6 @@ class Check:
                     and self.run("is", "absent", 'text="Open Item 1"')[0])
         ok, _ = self.run("press", 'text="Trips"', "--settle")
         self.expect("press changes the screen", ok and self.run("wait", "text", "Italian vacation", "10000")[0])
-
-        movie = self.out / "movie.mp4"
-        started, _ = self.run("record", "start", str(movie))
-        scrolled = started and self.run("scroll", "down")[0]
-        ok, _ = self.run("record", "stop") if started else (False, "")
-        data = movie.read_bytes() if movie.exists() else b""
-        self.expect("record writes a movie of the screen", ok and scrolled and data[4:8] == b"ftyp" and b"moov" in data and b"avc1" in data)
 
         shot = self.out / "shot.png"
         ok, _ = self.run("screenshot", str(shot))
@@ -115,8 +118,23 @@ class Check:
         before = self.adb("pidof", PKG)
         ok, text = self.run("open", PKG, "--relaunch", timeout=90)
         self.expect("open --relaunch starts the app afresh", ok and before and "Search places" in text)
+        # On Home's long list: the first item has gone once the list has moved.
+        movie = self.out / "movie.mp4"
+        started, _ = self.run("record", "start", str(movie))
+        moved = self.run("scroll", "down", "--settle")[0] and self.run("wait", "absent", 'text="Item 1"', "10000")[0]
+        self.expect("scroll moves the list", moved)
+        ok, _ = self.run("record", "stop") if started else (False, "")
+        data = movie.read_bytes() if movie.exists() else b""
+        self.expect("record writes a movie of the screen", ok and data[4:8] == b"ftyp" and b"moov" in data and b"avc1" in data)
         ok, _ = self.run("close")
         self.expect("close ends the session", ok)
+
+
+def quietly(command, env):
+    try:
+        subprocess.run(command, env=env, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"agent-device-check: clean-up: {e}", file=sys.stderr)
 
 
 def main():
@@ -129,7 +147,9 @@ def main():
         parser.error("give an APK or --serial")
     with tempfile.TemporaryDirectory(prefix="agent-device-check-") as tmp:
         out = Path(tmp)
-        env = dict(os.environ, AGENT_DEVICE_STATE_DIR=str(out / "state"), AGENT_DEVICE_NO_UPDATE_NOTIFIER="1", HOME=str(out),
+        # Nothing of the user's own agent-device, and the PATH's adb: another version's would restart the adb server.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_DEVICE_") and k not in ("ANDROID_HOME", "ANDROID_SDK_ROOT")}
+        env.update(AGENT_DEVICE_STATE_DIR=str(out / "state"), AGENT_DEVICE_NO_UPDATE_NOTIFIER="1", HOME=str(out),
                    ADB_VENDOR_KEYS=str(Path.home() / ".android"), npm_config_cache=str(out / "npm"))
         env["PATH"] = node() + os.pathsep + env["PATH"]
         tool = args.agent_device.resolve() if args.agent_device else install(env)
@@ -138,7 +158,7 @@ def main():
             if args.apk:
                 log = out / "apksim.log"
                 with open(log, "w") as to:
-                    sim = subprocess.Popen([ROOT / "apksim", "--headless", "--no-network", "--adb", "auto", args.apk], stdout=to,
+                    sim = subprocess.Popen([ROOT / "apksim", "--headless", "--fresh", "--no-network", "--adb", "auto", args.apk], stdout=to,
                                            stderr=subprocess.STDOUT, cwd=ROOT)
                 end = time.monotonic() + 90
                 while not ((port := re.search(r"adb device on localhost:(\d+)", log.read_text())) and "first-frame" in log.read_text()):
@@ -146,18 +166,23 @@ def main():
                         sys.exit(f"agent-device-check: no app\n{log.read_text()[-2000:]}")
                     time.sleep(0.2)
                 serial = f"localhost:{port[1]}"
-            subprocess.run(["adb", "connect", serial], check=True, stdout=subprocess.DEVNULL, timeout=30)
+            said = subprocess.run(["adb", "connect", serial], capture_output=True, text=True, timeout=30).stdout  # its status is 0 either way
+            if "connected to" not in said:
+                sys.exit(f"agent-device-check: {said.strip()}")
             check = Check(tool, serial, env, out)
             check.all()
             if check.failed and sim:
                 print(log.read_text()[-2000:])
         finally:
-            subprocess.run([tool, "daemon", "stop"], env=env, capture_output=True, timeout=30)
+            quietly([tool, "daemon", "stop"], env)
+            if serial:
+                quietly(["adb", "disconnect", serial], env)
             if sim:
                 sim.send_signal(signal.SIGTERM)
-                sim.wait(20)
-            if serial:
-                subprocess.run(["adb", "disconnect", serial], capture_output=True, timeout=30)
+                try:
+                    sim.wait(20)
+                except subprocess.TimeoutExpired:
+                    sim.kill()
     sys.exit(f"agent-device-check: {check.failed} failed" if check.failed else None)
 
 

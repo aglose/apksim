@@ -40,11 +40,11 @@ For checks without a window, add `--headless`. With `--adb auto` instead of `--a
 | `screenshot`, `record start`, `record stop` | Yes. Recordings are H.264 movies |
 | `orientation` | Yes |
 
-These run against every apksim change, with agent-device 0.22.23. Its other commands are not checked.
+apksim's CI checks these with agent-device 0.22.23. Its other commands are not checked.
 
 ## Limits
 
-- It works with the default engine. With [`--engine art`](art.md), `snapshot`, `press` and `fill` do not work yet.
+- It works with the default engine. With [`--engine art`](art.md), commands that read or change the screen, such as `snapshot`, `press` and `fill`, do not work yet.
 - Other apps and the system's Settings app are not there to open.
 - For anything Android has no command for, such as a slow network, use `adb shell apksim CMD` with a
   [control command](automation.md).
