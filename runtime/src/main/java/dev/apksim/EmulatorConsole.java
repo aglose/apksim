@@ -25,6 +25,7 @@ import java.nio.file.Path;
  * commands (sms, power, network, sensor, rotate...) answer `KO: unknown command`: use `adb shell apksim CMD`.
  */
 final class EmulatorConsole {
+  private static final String NUMBER = "[+-]?[0-9]{1,3}(\\.[0-9]*)?";
   private static final String TOKEN_FILE = ".emulator_console_auth_token";
   /** When the console started, at launch (set here, not at class initialization, which a standby may have done). */
   private static volatile long started;
@@ -187,6 +188,8 @@ final class EmulatorConsole {
       case "geo" -> {
         // geo fix LONGITUDE LATITUDE [ALTITUDE [SATELLITES [VELOCITY]]]: what follows the two is not simulated.
         if (w.length < 4 || w.length > 7 || !w[1].equalsIgnoreCase("fix")) return "KO: usage: geo fix LONGITUDE LATITUDE\r\n";
+        // Numbers only: `location` has words of its own (none, run, a file's name).
+        if (!w[2].matches(NUMBER) || !w[3].matches(NUMBER)) return "KO: usage: geo fix LONGITUDE LATITUDE\r\n";
         return control("location", w[3], w[2]);
       }
       case "finger" -> {

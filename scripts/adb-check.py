@@ -1035,9 +1035,14 @@ def device_reads(serial, pkg):
         found = re.findall(r"mCurrentOrientation=(\d)", out)
         if len(found) != 1 or not re.search(r"mActiveRenderFrameRate=[1-9]", out):
             fail(f"dumpsys display: {out[:400]!r}")
-        size = struct.unpack("<II", adb_bytes(serial, "exec-out", "screencap")[:8])
+        shot = adb_bytes(serial, "exec-out", "screencap")
+        size = struct.unpack("<II", shot[:8])
+        if len(set(shot[16::997])) < 3:
+            fail(f"the screen is blank at rotation {found[0]}")
         return found[0], size[0] > size[1]
 
+    # The data slot keeps what an earlier run put.
+    adb(serial, "shell", "settings put system accelerometer_rotation 1; settings put system user_rotation 0")
     if turned() != ("0", False):
         fail(f"the phone is not upright to begin with: {turned()}")
     adb(serial, "shell", "settings put system user_rotation 1")
@@ -1068,6 +1073,9 @@ def device_reads(serial, pkg):
     if frames() <= left:
         fail("dumpsys gfxinfo did not count a new screen's frames")
     memory = re.search(r"TOTAL PSS:\s+(\d+)", adb(serial, "shell", "dumpsys", "meminfo", pkg))
+    pid = adb(serial, "shell", "pidof", pkg).strip()
+    if "TOTAL PSS:" not in adb(serial, "shell", "dumpsys", "meminfo", pid):
+        fail("dumpsys meminfo PID found no process")
     if not memory or not 20_000 < int(memory[1]) < 20_000_000:
         fail(f"dumpsys meminfo: {memory and memory[0]}")
     for service in ("gfxinfo", "meminfo"):

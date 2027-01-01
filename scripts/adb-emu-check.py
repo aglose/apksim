@@ -154,7 +154,7 @@ def main():
         out = adb("-s", serial, "shell", "apksim", "location")[1]
         if out != "48.850000, 2.350000":
             fail("emu geo fix left the device at " + out)
-        for cmd in (["geo", "fix", "999", "99"], ["geo"], ["finger", "touch"]):
+        for cmd in (["geo", "fix", "999", "99"], ["geo", "fix", "1", "none"], ["geo", "fix", "2,35", "48,85"], ["geo"], ["finger", "touch"]):
             out = adb("-s", serial, "emu", *cmd)[1]
             if not out.startswith("KO: ") or "unknown command" in out:
                 fail("emu %s: %r, want a KO with the reason" % (" ".join(cmd), out))

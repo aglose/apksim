@@ -1851,7 +1851,7 @@ final class AdbShell {
       }
       case "gfxinfo", "meminfo" -> {
         List<String> names = a.subList(1, a.size()).stream().filter(x -> !x.startsWith("-") && !x.matches("framestats|reset")).toList();
-        if (!names.isEmpty() && !names.contains(pkg()) || stopped()) {
+        if (!names.isEmpty() && !names.contains(pkg()) && !names.contains(String.valueOf(ProcessHandle.current().pid())) || stopped()) {
           print("No process found for: " + (names.isEmpty() ? pkg() : names.get(0)) + "\n");
           return 0;
         }

@@ -1710,9 +1710,9 @@ final class DeviceControls {
    * renderer and window resize, and activities get the configuration change (recreated unless they handle it).
    */
   private String rotate(int turn, Configuration before) {
-    if (recording != null) run(new String[] {"record", "stop"});  // a movie keeps one frame size
+    boolean half = turn == 2;  // upside down keeps the size, so the surfaces, and a movie of them, stay
+    if (recording != null && !half) run(new String[] {"record", "stop"});  // a movie keeps one frame size
     rotation = (rotation + turn) % 4;
-    boolean half = turn == 2;  // upside down keeps the size
     int nw = half ? w : h;
     int nh = half ? h : w;
     float d = app.getResources().getDisplayMetrics().density;
@@ -1722,7 +1722,7 @@ final class DeviceControls {
     display.setRotation(rotation);
     w = nw;
     h = nh;
-    resizer.resize(nw, nh, false);
+    if (!half) resizer.resize(nw, nh, false);
     Device.setCurrent(Device.current().withSize(Math.round(nw / d), Math.round(nh / d)));
     SkinShape.rotation = rotation;
     if (Skinning.current() != null) skinChanged();  // the frame turns with the display, and the cutout with it
@@ -1731,7 +1731,7 @@ final class DeviceControls {
     showTitle();
     Fold.changed();
     tellDisplay();
-    return r + " (" + (nw > nh ? "landscape" : "portrait") + ", rotation " + rotation * 90 + ")";
+    return (half ? "ok" : r) + " (" + (nw > nh ? "landscape" : "portrait") + ", rotation " + rotation * 90 + ")";
   }
 
   /** Activities that handle a size change themselves keep their window: give it the new size. */
