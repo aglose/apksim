@@ -55,6 +55,10 @@ final class GuestMember implements Dynamic.Target {
       new GuestMember(Modifier.PUBLIC, "Ldalvik/system/BaseDexClassLoader;", "getLdLibraryPath", STRING),
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/ApplicationInfo;", "isOnBackInvokedCallbackEnabled", "Z"),
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/ActivityInfo;", "isOnBackInvokedCallbackEnabled", "Z"),
+      // System API that reflection finds, and that throws without its permission.
+      new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/PackageManager;", "getDeclaredSharedLibraries", "Ljava/util/List;", STRING, "I"),
+      new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/PackageManager;", "getDeclaredSharedLibraries", "Ljava/util/List;", STRING,
+          "Landroid/content/pm/PackageManager$PackageInfoFlags;"),
       new GuestMember(Modifier.PUBLIC | Modifier.STATIC, CLASS, "forName", CLASS, STRING),
       new GuestMember(Modifier.PUBLIC | Modifier.STATIC, CLASS, "forName", CLASS, STRING, "Z", LOADER),
       new GuestMember(Modifier.PUBLIC, LOADER, "loadClass", CLASS, STRING),

@@ -15,6 +15,7 @@ runtime/src/main/java/dev/apksim/NodeSelector.java
 runtime/src/main/java/dev/apksim/PropSpec.java
 runtime/src/main/java/dev/apksim/SdcardSeeds.java
 runtime/src/main/java/dev/apksim/SharedSurface.java
+runtime/src/main/java/dev/apksim/SystemLibraries.java
 runtime/src/main/java/dev/apksim/WriteLease.java
 runtime/src/main/java/dev/apksim/ZoneData.java
 runtime/src/main/java/dev/apksim/dex/DexFile.java

@@ -507,6 +507,11 @@ final class Packages {
       }
       case "Signature" -> { return signature(method, self, a); }
       case "VersionedPackage" -> { return versioned(method, self, a); }
+      case "SharedLibraryInfo" -> {
+        if (self != null && method.equals("toString()" + S)) // all are built in, without a version
+          return "SharedLibraryInfo{name:" + Beans.value(self, "name", S) + ", type:builtin, version:-1"
+              + (Beans.list(vm, Beans.value(self, "dependentPackages", "Ljava/util/List;")).isEmpty() ? "" : " has dependents") + "}";
+      }
       case "SigningInfo" -> {
         if (self == null) return Platform.MISSING;
         Signing.Details info = details(vm, self);
@@ -552,6 +557,28 @@ final class Packages {
       case "describeContents()I" -> 0;
       default -> Platform.MISSING;
     };
+  }
+
+  private static final String SYSTEM = "android"; // the package that declares what is built into the system
+
+  private static Obj versioned(Vm vm, String name, long version) {
+    Obj made = vm.allocate(P + "VersionedPackage;");
+    made.data = new Versioned(name, version);
+    return made;
+  }
+
+  /** The system's shared libraries, each with this app if it uses it. Other packages are not looked at. */
+  private static List<Object> libraries(Vm vm) {
+    ArtManifest manifest = vm.framework.manifest;
+    Set<String> used = manifest == null ? Set.of() : dev.apksim.SystemLibraries.used(manifest.libraries(), manifest.targetSdk());
+    List<Object> out = new ArrayList<>();
+    for (var library : dev.apksim.SystemLibraries.ALL) {
+      List<Object> dependents = new ArrayList<>();
+      if (used.contains(library.name())) dependents.add(versioned(vm, pkg(vm), manifest.longVersionCode()));
+      out.add(Beans.make(vm, P + "SharedLibraryInfo;", "name", library.name(), "declaringPackage", versioned(vm, SYSTEM, 0),
+          "dependentPackages", dependents));
+    }
+    return out;
   }
 
   private static Object signature(String method, Obj self, Object[] a) {
@@ -719,6 +746,12 @@ final class Packages {
         Object gids = Beans.value((Obj) info, "gids", "[I");
         return gids == null ? new int[0] : gids;
       }
+      case "getSharedLibraries" -> { return libraries(vm); }
+      case "getDeclaredSharedLibraries" -> {
+        if (vm.framework.context.permission(dev.apksim.SystemLibraries.PERMISSION) != 0)
+          throw new Vm.Thrown(new SecurityException(dev.apksim.SystemLibraries.refusal(UID)));
+        return SYSTEM.equals(java.util.Objects.requireNonNull(a[0], "packageName cannot be null")) ? libraries(vm) : new ArrayList<>();
+      }
       case "getPackagesHoldingPermissions" -> { return new ArrayList<>(List.of(packages.describe(flags))); }
       case "getInstalledModules" -> { return new ArrayList<>(); }
       case "getPackageUid" -> {
@@ -756,7 +789,7 @@ final class Packages {
           Interpreter.arrayPut(vm, array, i, Beans.make(vm, P + "FeatureInfo;", "name", names.get(i)));
         return array;
       }
-      case "getSystemSharedLibraryNames()[" + S -> { return new String[]{"android.test.base", "org.apache.http.legacy"}; }
+      case "getSystemSharedLibraryNames()[" + S -> { return dev.apksim.SystemLibraries.names(); }
       case "getLaunchIntentForPackage(" + S + ")" + Intents.TYPE, "getLeanbackLaunchIntentForPackage(" + S + ")" + Intents.TYPE -> {
         String category = "android.intent.category." + (name.contains("Leanback") ? "LEANBACK_LAUNCHER" : "LAUNCHER");
         if (manifest == null || !pkg(vm).equals(a[0])) return null;

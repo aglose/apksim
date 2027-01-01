@@ -24,7 +24,7 @@ public final class ArtManifest implements Axml.Visitor {
       "@0x103012e", "@0x1030132", "@0x1030225", "@0x1030239");
   /** The Android version ART is. */
   public static final int DEVICE_SDK = 37;
-  private final Set<String> permissions = new LinkedHashSet<>();
+  private final Set<String> permissions = new LinkedHashSet<>(), libraries = new LinkedHashSet<>();
   private final Map<String, Integer> permissionFlags = new LinkedHashMap<>();
   private final Map<String, Integer> definedPermissions = new LinkedHashMap<>();
   private final Set<String> queriedPackages = new LinkedHashSet<>();
@@ -196,6 +196,7 @@ public final class ArtManifest implements Axml.Visitor {
           if (flags != 0) permissionFlags.put(name, flags);
         }
       }
+      case "uses-library" -> { if (name != null) libraries.add(name); }
       case "permission" -> { if (name != null) definedPermissions.put(name, integer(attrs.get("android:protectionLevel"))); }
       case "application" -> {
         if ("false".equals(attrs.get("android:enabled"))) throw new IllegalArgumentException("application disabled");
@@ -313,6 +314,8 @@ public final class ArtManifest implements Axml.Visitor {
   public int permissionFlags(String name) { return permissionFlags.getOrDefault(name, 0); }
   public boolean requests(String permission) { return permissions.contains(permission); }
   public Set<String> permissions() { return Collections.unmodifiableSet(permissions); }
+  /** The names of its {@code <uses-library>} elements, required or not. */
+  public Set<String> libraries() { return Collections.unmodifiableSet(libraries); }
   public String compileSdkName() { return compileSdkName; }
   private String compileSdkName;
   /** The permissions the app defines, with their protection levels. */

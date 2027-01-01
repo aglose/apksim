@@ -49,6 +49,7 @@ android/app/PictureInPictureParams ~ actions aspectRatio expandedAspectRatio sou
 android/app/RemoteAction icon title contentDescription actionIntent enabled=true shouldShowIcon=true : (Landroid/graphics/drawable/Icon;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Landroid/app/PendingIntent;)=icon,title,contentDescription,actionIntent
 android/app/assist/AssistContent intent clipData webUri structuredData extras
 android/content/pm/FeatureInfo name version reqGlEsVersion flags
+android/content/pm/SharedLibraryInfo name type version=-1 longVersion=-1 declaringPackage dependentPackages* optionalDependentPackages* certDigests*
 android/content/pm/ModuleInfo name packageName hidden
 android/content/pm/PackageManager$Property name packageName className
 android/print/PrintDocumentInfo$Builder name pageCount=-1 contentType : (Ljava/lang/String;)=name >android/print/PrintDocumentInfo

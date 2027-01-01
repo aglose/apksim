@@ -3,10 +3,13 @@ package dev.apksim.health;
 import android.app.ApplicationPackageManager;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.SharedLibraryInfo;
 import android.content.pm.Signature;
 import android.content.pm.SigningDetails;
 import android.content.pm.SigningInfo;
+import android.content.pm.VersionedPackage;
 import android.os.Process;
+import dev.apksim.SystemLibraries;
 import dev.apksim.serve.ApkSigners;
 import java.nio.file.Path;
 import org.robolectric.RuntimeEnvironment;
@@ -200,6 +203,60 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Implementation(minSdk = 33)
   protected java.util.List<PackageInfo> getPackagesHoldingPermissions(String[] permissions, PackageManager.PackageInfoFlags flags) {
     return getPackagesHoldingPermissions(permissions, (int) flags.getValue());
+  }
+
+  @Implementation
+  @Override
+  protected String[] getSystemSharedLibraryNames() {
+    return dev.apksim.SystemLibraries.names();
+  }
+
+  /** The framework's getSharedLibraries come here, with an int too. */
+  @Implementation(minSdk = 33)
+  protected java.util.List<SharedLibraryInfo> getSharedLibrariesAsUser(PackageManager.PackageInfoFlags flags, int userId) {
+    return libraries();
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<SharedLibraryInfo> getDeclaredSharedLibraries(String packageName, PackageManager.PackageInfoFlags flags) {
+    android.app.Application app = application();
+    if (app == null || app.checkSelfPermission(SystemLibraries.PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+      throw new SecurityException(SystemLibraries.refusal(Process.myUid()));
+    }
+    return java.util.Objects.requireNonNull(packageName, "packageName cannot be null").equals("android") ? libraries() : new java.util.ArrayList<>();
+  }
+
+  /** The system's shared libraries, each with this app if it uses it. Other packages are not looked at. */
+  private java.util.List<SharedLibraryInfo> libraries() {
+    java.util.Set<String> used = java.util.Set.of();
+    VersionedPackage own = null;
+    try {
+      PackageInfo info = self.getPackageInfo(ownPackage(), 0);
+      own = new VersionedPackage(info.packageName, info.getLongVersionCode());
+      Path apk = info.applicationInfo.sourceDir == null ? null : Path.of(info.applicationInfo.sourceDir);
+      if (apk != null && java.nio.file.Files.isRegularFile(apk)) {
+        used = SystemLibraries.used(SystemLibraries.declared(apk), info.applicationInfo.targetSdkVersion);
+      }
+    } catch (PackageManager.NameNotFoundException e) {
+      // Before the app is installed here: it uses none yet.
+    }
+    java.util.List<SharedLibraryInfo> out = new java.util.ArrayList<>();
+    for (SystemLibraries.Library library : SystemLibraries.ALL) {
+      java.util.List<SharedLibraryInfo> needs = null;
+      for (SystemLibraries.Library other : SystemLibraries.ALL) {
+        if (!library.needs().contains(other.name())) continue;
+        if (needs == null) needs = new java.util.ArrayList<>();
+        needs.add(library(other, null, null));
+      }
+      out.add(library(library, used.contains(library.name()) ? java.util.List.of(own) : null, needs));
+    }
+    return out;
+  }
+
+  private static SharedLibraryInfo library(SystemLibraries.Library library, java.util.List<VersionedPackage> dependents,
+      java.util.List<SharedLibraryInfo> needs) {
+    return new SharedLibraryInfo(library.path(), null, null, library.name(), SharedLibraryInfo.VERSION_UNDEFINED,
+        SharedLibraryInfo.TYPE_BUILTIN, new VersionedPackage("android", 0L), dependents, needs, false);
   }
 
   /** Its int form comes here too. The version chooses among those of a static shared library, and there is none here. */

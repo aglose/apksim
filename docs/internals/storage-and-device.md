@@ -569,8 +569,24 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   of `getPackageInfo(VersionedPackage, ...)`. The others reached its `IPackageManager`, which throws: an app with WonderPush's SDK crashed in `onResume`. Three of
   the int forms were stubs: `queryContentProviders` and `queryIntentActivityOptions` gave null, and `getPackageGids` no ids, for a package that is not installed too.
   `PackageInfo.gids` and `getPackageGids` have 3003 for an app with `INTERNET`, else nothing; Robolectric said 0, root's. ART had all of them but
-  `getPackageGids`, the class `VersionedPackage` and the specific intents of `queryIntentActivityOptions`. `PackageManagerFlagsTest`, on both engines. Not done: `getSharedLibraries` and
-  `getDeclaredSharedLibraries` throw in both forms (issue 1782), and `queryIntentActivityOptions` keeps an activity whose filter has an earlier one's action.
+  `getPackageGids`, the class `VersionedPackage` and the specific intents of `queryIntentActivityOptions`. `PackageManagerFlagsTest`, on both engines. Not done:
+  `queryIntentActivityOptions` keeps an activity whose filter has an earlier one's action.
+- `getSharedLibraries`, `getDeclaredSharedLibraries` and `getSystemSharedLibraryNames` (`SystemLibraries`, on both engines, issue 1782). The first two threw, and the names were
+  none on the default engine and two on ART. The list is the `<library>` elements in the permission files (`etc/permissions`, `etc/sysconfig`, and those of the modules) of the API 37
+  emulator images, `x86_64-37.0_r06` of AOSP and `google_apis` `x86_64-37.0_r08`, as far as the two agree; `SystemConfig` and `ComputerEngine` of `android-17.0.0_r1` say what becomes of them:
+  | Where | Libraries |
+  | --- | --- |
+  | `/system/framework` | `android.test.base`, `.mock` and `.runner`, `android.hidl.base-V1.0-java`, `android.hidl.manager-V1.0-java`, `org.apache.http.legacy`, `javax.obex`, `com.android.future.usb.accessory`, `com.android.location.provider`, `com.android.media.remotedisplay`, `com.android.mediadrm.signer`, `com.android.nfc_extras` |
+  | `/system_ext/framework` | `androidx.window.extensions`, `androidx.window.sidecar`, `android.telephony.satellite` |
+  | the ipsec module | `android.net.ipsec.ike` |
+
+  Each is `TYPE_BUILTIN`, without a version, declared by `android`, and they come in the order of their names' hashes, as the system's ArrayMap has them. The dependent packages are the app itself, if its
+  `<uses-library>` names the library (`required="false"` counts), by the system's rules for old targets (`SystemLibraries.used`). `getDeclaredSharedLibraries` is system API that
+  reflection finds: without `ACCESS_SHARED_LIBRARIES`, which no app is granted, it is the system's SecurityException. `SharedLibrariesTest`.
+  Left out, because it differs between devices: what only one image has (`android.ext.adservices`, `com.google.android.dialer.support`), a maker's own, and the native libraries of
+  `/vendor/etc/public.libraries.txt`. Also left out: what system packages that are not installed here declare (`android.ext.shared`, the CTS shim's), and the other packages that depend on a library.
+  A watch, TV, car or headset has the phone's list, not its own. Being listed does not put a library's classes on the app's class path
+  (issue 1691), and `ApplicationInfo.sharedLibraryFiles` is still null.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `getResourcesForApplication` (`ShadowSimPackageManager`) of another installed package has that APK's resources: Robolectric's were empty (wear-watch-faces.md).

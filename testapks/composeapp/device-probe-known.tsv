@@ -64,8 +64,7 @@ obj.packageInfo.splitNames	all	null	(b) PackageInfo parsed from the APK keeps or
 obj.packageInfo.splitRevisionCodes	all	null	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
 obj.packageInstaller.getDeveloperVerificationServiceProvider	all	null	(b) no developer verifier is installed (nullable in the SDK; a device without the verifier service answers null)
 obj.packageManager.canRequestPackageInstalls	test	false	(b) a device throws SecurityException when the manifest lacks REQUEST_INSTALL_PACKAGES; apksim answers false
-obj.packageManager.getBackgroundPermissionOptionLabel	all	empty	(b) empty: no system shared libraries, no system strings from the permission controller
-obj.packageManager.getSystemSharedLibraryNames	all	empty	(b) empty: no system shared libraries, no system strings from the permission controller
+obj.packageManager.getBackgroundPermissionOptionLabel	all	empty	(b) empty: no system strings from the permission controller
 obj.sensor.accelerometer.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
 obj.sensor.accelerometer.isAdditionalInfoSupported	all	false	(b) sensor ids and additional-info support are apksim's own
 obj.sensor.gravity.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
