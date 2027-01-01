@@ -19,6 +19,7 @@
     "scripts/hooks/*",
     "scripts/agent-review.py",
     "scripts/outside-approval.py",
+    "scripts/art-support.py",
     "scripts/check-sandbox-writes.sh",
     "scripts/art-sandbox*",
     "scripts/run-quick-checks.py",

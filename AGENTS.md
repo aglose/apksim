@@ -96,13 +96,13 @@ session working on something else would break without knowing, in a line or two.
 
 ## Git and pull requests
 The repo is public (https://github.com/aglose/apksim, Apache 2.0). `main` takes changes only through pull requests whose
-required checks pass (`linux-smoke`, `startup-gate`, `release-checks`, and `outside-approval`: a pull request by
+required checks pass (`linux-smoke`, `startup-gate`, `release-checks`, `art-support`, and `outside-approval`: a pull request by
 somebody who is not a collaborator needs a collaborator's approval). Do not approve one, or bypass the rule, unless the
 owner asks.
 - Work on a branch, have it reviewed and fixed (below), push it, `gh pr create`, wait for the required checks, then make
   it one commit on `main`: `gh pr merge N --squash --author-email 7216340+aglose@users.noreply.github.com` (`--rebase` when a PR's
   commits are worth keeping apart).
-- Once review is complete and all four required checks have passed or CI has skipped them, merge without waiting
+- Once review is complete and all five required checks have passed or CI has skipped them, merge without waiting
   for unrelated advisory jobs. Check each name on the current commit because some jobs appear late. Respect explicit
   holds and investigate relevant failures. If an advisory job is the only test of the change, wait for it or verify it
   on `main` (docs/internals/scripts-docs-ci.md, "How long a pull request waits").

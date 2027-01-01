@@ -1,0 +1,15 @@
+# Marks that a pull request's description or labels changed; its completion starts art-support.yml, which has the token to
+# set the status (outside-review.yml says why). Apart from outside-review.yml, as the other statuses do not read either.
+name: art-edits
+on:
+  pull_request:
+    types: [edited, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  edited:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "art-support.yml looks at the pull request next"

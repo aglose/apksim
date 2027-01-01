@@ -2,13 +2,13 @@
 # (scripts/art-support.py says exactly when it passes).
 # - As in outside-approval.yml, which has why: `workflow_run` runs main's copy of this file with a token that may set
 #   statuses, for forks too, so this must never check out or run a pull request's code. outside-review.yml marks that a
-#   pull request was opened, pushed to, edited or labelled.
+#   pull request was opened or pushed to, art-edits.yml that its description or labels changed.
 # - On a schedule: what no event reports.
 # No job here may be named `art-support`: the name must be the status alone.
 name: art-support
 on:
   workflow_run:
-    workflows: [outside-review]
+    workflows: [outside-review, art-edits]
     types: [completed]
   schedule:
     - cron: '12,42 * * * *'

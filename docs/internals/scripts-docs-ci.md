@@ -1371,10 +1371,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   whoever is on the ruleset's bypass list can still merge without it.
 
   `.github/workflows/art-support.yml`: sets the `art-support` commit status the same way (`scripts/art-support.py`,
-  `--self-test` in the quick checks). A pull request that changes `runtime/src`, `runtime/stubs`, `native/`, the launcher or
+  `--self-test` in the quick checks). A pull request that changes `runtime/src`, `runtime/stubs`, `native/`, a launcher or
   `build.gradle.kts` has to change `art/` too (its tests aside), or say `ART: shared: WHY` or `ART: not needed: WHY` under
   "Both engines", or have the label `art-later` from a maintainer. It sees only that a reason was given; whether it is
-  true is the reviewer's to judge. An edit of the description or a label starts it, as does a schedule. Pull requests
+  true is the reviewer's to judge. It runs after `outside-review.yml`, after `art-edits.yml` (a changed description or
+  label) and every half hour, and reads all open pull requests in one GraphQL request. Pull requests
   opened before 2 January 2027 pass. One that changes ART alone is not asked about the default engine.
 
   `.github/workflows/agent-review.yml`: sets the `agent-review` commit status (`scripts/agent-review.py`, `--self-test` in
@@ -1671,13 +1672,13 @@ launcher defaults or adding runtime dependencies):
   blocked waiting for CI checks or review, prefer the host's completion notifications or PR watch over repeated polling
   (`sleep` loops or repeated `gh pr checks` calls); exempt skills that explicitly require a foreground watch (such as
   `.claude/skills/release/SKILL.md`), and allow one `gh pr checks N --required --watch` call when the host has no PR
-  watch. Preserve every required gate (`linux-smoke`, `startup-gate`, `release-checks`, `outside-approval`, and the
+  watch. Preserve every required gate (`linux-smoke`, `startup-gate`, `release-checks`, `art-support`, `outside-approval`, and the
   `pr-reviewer` pass). Do not reuse a cross-session status cache and do not enable GitHub auto-merge
   (`.claude/hooks/guard-command.py` blocks `--auto` because it squashes with the account email instead of the noreply
   address). On completion, take one fresh read of the PR
   (`gh pr view N --json headRefOid,state,mergeStateStatus,statusCheckRollup`) to verify `headRefOid` still matches the
-  reviewed/pushed commit and that all four required check names (`linux-smoke`, `startup-gate`, `release-checks`,
-  `outside-approval`) are present on that head and have passed or been skipped by CI (some required checks appear late).
+  reviewed/pushed commit and that all five required check names (`linux-smoke`, `startup-gate`, `release-checks`,
+  `art-support`, `outside-approval`) are present on that head and have passed or been skipped by CI (some required checks appear late).
 - **Local jobs: fewer empty continuation turns.** Keep host-specific wait defaults outside the `apksim` launcher and
   shared runtime. For local builds, checks and scripts (`build.sh`, `train.sh`, `run-quick-checks.py`, `*-check.*`),
   request a longer bounded first wait (for example 10–15 s) only when no independent work or interactive input is

@@ -8,13 +8,13 @@ One that changes the default runtime, the native code or the launcher (BEHAVIOUR
 - it has the label `art-later`, which only somebody with triage rights can set. An issue alone does not do.
 Pull requests opened before SINCE are left alone.
 
-Every run looks at every open pull request, so no run depends on what triggered it. It reads only GitHub's API, never
-a pull request's code. Run by .github/workflows/art-support.yml.
+Every run looks at every open pull request, so no run depends on what triggered it. It reads only GitHub's API (one
+request for 50 of them: the token's hourly limit is shared with CI), never a pull request's code. Run by .github/workflows/art-support.yml.
 
   art-support.py OWNER/REPO [--dry-run]    --dry-run prints the statuses and sets none
   art-support.py --self-test
 """
-import importlib.util, os, re, sys
+import importlib.util, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _spec = importlib.util.spec_from_file_location("outside_approval", os.path.join(ROOT, "scripts", "outside-approval.py"))
@@ -25,19 +25,27 @@ CONTEXT = "art-support"
 SINCE = "2027-01-02T00:00:00Z"
 LABEL = "art-later"
 ART = re.compile(r"^(art/(?!test/)|native/art(bridge\.c|metal\.m)$)")
-BEHAVIOUR = re.compile(r"^(runtime/src/|runtime/stubs/|native/(?!art(bridge\.c|metal\.m)$)|apksim$|build\.gradle\.kts$)")
+BEHAVIOUR = re.compile(r"^(runtime/src/|runtime/stubs/|native/(?!art(bridge\.c|metal\.m)$)|apksim(\.ps1)?$|build\.gradle\.kts$)")
 ASIDE = r"(?:\s*\([^)]*\))?"
 HEADING = re.compile(r"^\s*(?:#+\s+\S.*|\*\*[^*]+\*\*" + ASIDE + r":?\s*)$")
 BOTH = re.compile(r"^\s*(?:#+\s+|\*\*)both engines\b", re.I)
 ART_LINE = re.compile(r"^(\s*)(?:[-*]\s+)?(?:\*\*)?ART(?: engine)?(?:\*\*)?" + ASIDE + r"\s*[:\u2014\u2013-]\s*(?:\*\*)?\s*(.*)$")
 ITEM = re.compile(r"^(\s*)[-*]\s")
-# What follows the words has to end them: "not needed yet" and "shared preferences are missing" are no answers.
+OTHER = re.compile(r"^\s*default(?: engine| runtime)?\s*[:\u2014\u2013]", re.I)
+# What follows the words has to end them: "shared preferences are missing" is no answer. And no reason is "not yet".
 REASON = re.compile(r"^(?:shared|not needed|needs no change|not affected)\s*(?:[:;,.\u2014\u2013]|-\s|$)(.*)$", re.I | re.S)
+
+LATER = re.compile(r"\b(?:yet|for now|follow-?up|tracked in)\b", re.I)
+QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
+pullRequests(states:OPEN,first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{number createdAt body headRefOid
+labels(first:50){nodes{name}} files(first:100){pageInfo{hasNextPage} nodes{path}}
+commits(last:1){nodes{commit{status{context(name:"art-support"){state description}}}}}}}}}"""
 
 
 def art_answer(body):
     """What the "Both engines" section says of ART, or None without such a line."""
-    lines = re.sub(r"<!--.*?-->", "", body or "", flags=re.S).replace("\r", "").split("\n")
+    lines = re.sub(r"<!--.*?-->", "", body or "", flags=re.S).replace("\r", "").replace("**ART", "ART")
+    lines = lines.split("\n")
     inside, said, indent = False, None, 0
     for line in lines:
         if HEADING.match(line):
@@ -48,9 +56,9 @@ def art_answer(body):
             if m: indent, said = len(m.group(1)), [m.group(2)]
         elif inside:
             item = ITEM.match(line)
-            if not line.strip() or (item and len(item.group(1)) <= indent) or re.match(r"\s*(\*\*)?default\b", line, re.I): break
-            said.append(line.strip())
-    return None if said is None else " ".join(said).strip()
+            if not line.strip() or (item and len(item.group(1)) <= indent) or OTHER.match(line.replace("*", "")): break
+            said.append(ITEM.sub("", line).strip())
+    return None if said is None else re.sub(r"\*\*|`", "", " ".join(said)).strip()
 
 
 def decide(created, body, labels, files):
@@ -61,29 +69,48 @@ def decide(created, body, labels, files):
     if LABEL in labels: return "success", f"A maintainer put ART off ({LABEL})"
     said = art_answer(body)
     m = REASON.match(said or "")
+    if m and LATER.search(said):
+        return "failure", f"ART is put off: a maintainer has to agree, with the label {LABEL}"
     if m and len(re.findall(r"\w+", re.sub(r"#\d+", "", m.group(1)))) >= 2:
         return "success", "The description says why ART needs no change of its own"
     return "failure", ("Change art/ too, or write a reason after " if m else "Change art/ too, or write ") + \
         '"ART: shared: WHY" or "ART: not needed: WHY" under Both engines'
 
 
+def open_pulls(repo):
+    owner, name = repo.split("/")
+    after = []
+    while True:
+        p = approval.gh("graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", *after)
+        if p.returncode: sys.exit(f"open pull requests: {p.stderr.strip()}")
+        page = json.loads(p.stdout)["data"]["repository"]["pullRequests"]
+        yield from page["nodes"]
+        if not page["pageInfo"]["hasNextPage"]: return
+        after = ["-f", f"after={page['pageInfo']['endCursor']}"]
+
+
+def changed(repo, pr):
+    """The paths of its files, or None when GitHub does not give them all (it lists 3,000)."""
+    if not pr["files"]["pageInfo"]["hasNextPage"]: return [f["path"] for f in pr["files"]["nodes"]]
+    p = approval.gh("--paginate", f"repos/{repo}/pulls/{pr['number']}/files?per_page=100", "--jq", ".[].filename")
+    paths = p.stdout.splitlines()
+    return None if p.returncode or len(paths) >= 3000 else paths
+
+
 def main(repo, dry_run):
     heads = {}
-    for pr in approval.get(f"repos/{repo}/pulls?state=open&per_page=100"):
-        files = []
-        if pr["created_at"] >= SINCE:
-            # A renamed file counts under both names.
-            files = [n for f in approval.get(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100")
-                     for n in (f["filename"], f.get("previous_filename")) if n]
-        result = decide(pr["created_at"], pr["body"], [l["name"] for l in pr["labels"]], files)
-        print(f"#{pr['number']} {pr['head']['sha'][:8]}: {result[0]}: {result[1]}")
-        heads.setdefault(pr["head"]["sha"], []).append(result)
+    for pr in open_pulls(repo):
+        files = changed(repo, pr) if pr["createdAt"] >= SINCE else []
+        result = ("failure", "GitHub did not list all its files: see the log of art-support.yml") if files is None else \
+            decide(pr["createdAt"], pr["body"], [l["name"] for l in pr["labels"]["nodes"]], files)
+        print(f"#{pr['number']} {pr['headRefOid'][:8]}: {result[0]}: {result[1]}")
+        old = ((pr["commits"]["nodes"][0]["commit"]["status"] or {}).get("context")) or {}
+        heads.setdefault(pr["headRefOid"], ([], old))[0].append(result)
     failed = False
-    for head, results in heads.items():
+    for head, (results, old) in heads.items():
         state, description = approval.combine(results)
-        # Newest first. GitHub keeps at most 1000 statuses per commit and context: set only what changed.
-        old = next((s for s in approval.get(f"repos/{repo}/commits/{head}/statuses?per_page=100") if s["context"] == CONTEXT), {})
-        if dry_run or (old.get("state"), old.get("description")) == (state, description):
+        # GitHub keeps at most 1000 statuses per commit and context: set only what changed.
+        if dry_run or ((old.get("state") or "").lower(), old.get("description")) == (state, description):
             continue
         p = approval.gh("-X", "POST", f"repos/{repo}/statuses/{head}", "-f", f"state={state}", "-f", f"context={CONTEXT}",
                         "-f", f"description={description}",
@@ -135,7 +162,14 @@ def self_test():
         ("outside the section", False, (new, "- ART: shared: one class for both", [], rt)),
         ("native code", False, (new, "", [], ["native/elfloader.c"])),
         ("the launcher", False, (new, "", [], ["apksim"])),
-        ("a file whose name starts like it", True, (new, "", [], ["apksim.ps1"])),
+        ("the Windows launcher", False, (new, "", [], ["apksim.ps1"])),
+        ("a file whose name starts like it", True, (new, "", [], ["apksim.md"])),
+        ("not yet after a comma", False, (new, body("- ART: not needed, yet. Tracked in #1826"), [], rt)),
+        ("not yet after a dash", False, (new, body("- ART: not needed - not yet, tracked in #1826"), [], rt)),
+        ("a wrapped line that starts with default", True, (new, body("- ART: not needed:\n  default engine's window only"), [], rt)),
+        ("bold words", True, (new, body("- ART: **not needed**: it has its own lookup"), [], rt)),
+        ("words in code", True, (new, body("- **ART:** `shared`: one class for both"), [], rt)),
+        ("all in a nested item", True, (new, body("- ART:\n  - not needed: it has its own lookup"), [], rt)),
     ]
     bad = [name for name, want, args in cases if (decide(*args)[0] == "success") is not want or len(decide(*args)[1]) > 140]
     for name in bad: print("FAIL", name)

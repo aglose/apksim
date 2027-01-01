@@ -14,7 +14,7 @@ The turns:
   parked   a draft, or stacked on another pull request
 
 It keeps no state and judges no gate itself. The required checks come from main's ruleset, and the approval and the review
-from the statuses that outside-approval.py and agent-review.py set, so the list can be up to half an hour behind them.
+from the statuses that outside-approval.py, art-support.py and agent-review.py set, so the list can be up to half an hour behind them.
 """
 import argparse
 import importlib.util
@@ -86,7 +86,7 @@ def checks_of(pr):
     found, order, running = {}, {}, False
     for c in contexts_of(pr)["nodes"]:
         if c["__typename"] == "CheckRun":
-            if c["name"] in ("outside-approval", review.CONTEXT):    # these are statuses: a pull request can name a job so
+            if c["name"] in ("outside-approval", "art-support", review.CONTEXT):    # these are statuses: a pull request can name a job so
                 continue
             done = c["status"] == "COMPLETED"
             name, state, at = c["name"], c["conclusion"] if done else "PENDING", c["completedAt"] if done else None
