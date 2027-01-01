@@ -369,7 +369,8 @@ and seek callbacks keep their own timing. Pitch and the audio modes are stored o
 
 `MediaPlayerParamsTest` follows the Android documentation, CTS's `MediaPlayerTest` and AOSP's native code on
 `main` (`mediaplayer.cpp`, `android_media_MediaPlayer.cpp`, `NuPlayer`, `NuPlayerDriver` and `NuPlayerRenderer`).
-It has run on apksim only.
+It has run on apksim only. Positions are compared with the clock, read beside them, and the end with a message that is
+due on the main thread at the same time: a wait of 600 ms ended 319 ms late on a CI runner (issue 1870).
 - Reading or writing params before `setDataSource` or after `reset` or `release` throws IllegalStateException.
   Setting a playback field while stopped also throws. A stop keeps the position. Preparing again rewinds and
   keeps the rate.
@@ -709,6 +710,12 @@ microphone of its own that no feed reaches; a call for it in the JVM client.
 `AudioMediaParityTest` switches to a numbered WAV while a program feeds silence. The first sample after disconnect
 shows how far the WAV advanced underneath the feed. The check reads through the disconnect plus 100 ms. A fixed
 500 ms read missed the switch on a slow runner, reproduced on Linux by delaying the switch by 175 ms.
+The reads of a program's sound and the check of two switches count from the clock in the same way (issue 1870).
+`sourceWhileBehind` does the same for MediaRecorder (issue 1870). Its file was a tone of 200 ms, put in 50 ms before the
+program hung up. A program's end that came 100 ms late left none of it in the recording, as what is awaited covers it: all 16
+failures under load were recordings without the tone, and none was a late player. Its file now lasts 10 s and
+gets louder by 3 a ms, so the decoded recording shows when the file began (between the clock's two bounds in 60 runs of 60
+under load, with FFmpeg's AAC), and is played from there.
 
 `MediaRecorder` hears the same input. On the default engine a thread reads it as it is heard (`video/MicTrack`) and encodes AAC-LC, at 64 kbit/s a
 channel when the app sets no rate. What is heard during `pause()` is left out. `getMaxAmplitude` is the loudest sample since the last call and 0 for the first, on

@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 /**
  * MediaPlayer's playback and sync params (issue 1633): getPlaybackParams() was null. What is expected here is the
  * documentation's, CTS's (MediaPlayerTest) and AOSP's (NuPlayer); it has not been run on a device. The times are
- * loose enough for one.
+ * loose enough for one, and compared with the clock: a busy machine ends a wait late (issue 1870).
  */
 @RunWith(AndroidJUnit4::class)
 class MediaPlayerParamsTest {
@@ -55,6 +55,36 @@ class MediaPlayerParamsTest {
   /** Time goes by and the player's events run, on the main thread too (where apksim runs a test). */
   private fun pass(ms: Long) {
     CountDownLatch(1).await(ms, TimeUnit.MILLISECONDS)
+  }
+
+  /**
+   * The player went on from [from] at [speed] since [asked] (the answer came by [answered]): it is where the clock says
+   * now, or at its end, [behind] ms less at most, for its start, or [ahead] ms more.
+   */
+  private fun assertPosition(from: Int, speed: Float, asked: Long, answered: Long, behind: Long, ahead: Long = 200): Int {
+    val least = SystemClock.uptimeMillis() - answered
+    val at = player.currentPosition
+    val most = SystemClock.uptimeMillis() - asked
+    val lowest = (from + (least - behind) * speed).toInt().coerceAtMost(player.duration - 100)
+    assertTrue("at $speed the position $least to $most ms after $from is $at", at in lowest..(from + (most + ahead) * speed).toInt())
+    return at
+  }
+
+  /** When something ran on the main thread, which tells of the player's end too: late on a busy machine. */
+  private class Ran {
+    private val time = AtomicLong()
+    private val done = CountDownLatch(1)
+    fun now() { time.set(SystemClock.uptimeMillis()); done.countDown() }
+    fun await(): Long { assertTrue(done.await(10, TimeUnit.SECONDS)); return time.get() }
+  }
+
+  /** The player's [end] is [length] ms after the speed was set: not 200 ms sooner, nor 800 ms after what was due then. */
+  private fun assertEnds(end: Ran, length: Long, asked: Long, answered: Long) {
+    val due = Ran()
+    Handler(Looper.getMainLooper()).postAtTime({ due.now() }, answered + length)
+    val took = end.await() - asked
+    val late = due.await() - answered - length
+    assertTrue("$length ms took $took ms, on a main thread $late ms late", took in length - 200..length + 800 + late + answered - asked)
   }
 
   private fun speed(value: Float) = PlaybackParams().setSpeed(value)
@@ -93,40 +123,37 @@ class MediaPlayerParamsTest {
     for ((speed, length) in listOf(2f to 1000L, 0.5f to 4000L)) {
       player.reset()
       prepared(2000)
-      val done = CountDownLatch(1)
-      val end = AtomicLong()
-      player.setOnCompletionListener { end.set(SystemClock.uptimeMillis()); done.countDown() }
-      val start = SystemClock.uptimeMillis()
+      val end = Ran()
+      player.setOnCompletionListener { end.now() }
+      var asked = SystemClock.uptimeMillis()
       player.playbackParams = speed(speed)
+      val answered = SystemClock.uptimeMillis()
       pass(600)
-      val at = player.currentPosition
-      assertTrue("at $speed the position after 600 ms is $at", at in (300 * speed).toInt()..(800 * speed).toInt())
-      assertTrue(done.await(10, TimeUnit.SECONDS))
-      val took = end.get() - start
-      assertTrue("at $speed 2 s took $took ms", took in length - 200..length + 800)
+      assertPosition(0, speed, asked, answered, 300)
+      assertEnds(end, length, asked, answered)
       assertTrue("ended at ${player.currentPosition}", player.currentPosition in 1900..2100)
       assertSpeed(0f)  // the end pauses
+      asked = SystemClock.uptimeMillis()
       player.playbackParams = speed(speed)
-      assertTrue("playing again from the start", player.isPlaying && player.currentPosition < 1000)
+      assertTrue(player.isPlaying)
+      assertPosition(0, speed, asked, SystemClock.uptimeMillis(), 300)  // playing again from the start
     }
   }
 
   @Test fun aNewSpeedGoesOnFromThePositionReached() {
     val completions = AtomicInteger()
-    val done = CountDownLatch(1)
+    val end = Ran()
     prepared(3000)
-    player.setOnCompletionListener { completions.incrementAndGet(); done.countDown() }
+    player.setOnCompletionListener { completions.incrementAndGet(); end.now() }
     player.start()
     pass(1000)
+    val asked = SystemClock.uptimeMillis()
     val before = player.currentPosition
-    val start = SystemClock.uptimeMillis()
     player.playbackParams = speed(4f)
-    val after = player.currentPosition
-    assertTrue("$before to $after", after in before - 100..before + 400)
+    val answered = SystemClock.uptimeMillis()
+    assertPosition(before, 4f, asked, answered, 25, ahead = 100)
     player.start()  // playing already: nothing starts over and the end comes once
-    assertTrue(done.await(5, TimeUnit.SECONDS))
-    val took = SystemClock.uptimeMillis() - start
-    assertTrue("the last 2 s at 4 took $took ms", took in 300..1300)
+    assertEnds(end, (3000L - before) / 4, asked, answered)
     pass(1500)
     assertEquals(1, completions.get())
   }
@@ -136,14 +163,17 @@ class MediaPlayerParamsTest {
     player.playbackParams = speed(2f)
     val sought = CountDownLatch(1)
     player.setOnSeekCompleteListener { sought.countDown() }
+    val asked = SystemClock.uptimeMillis()
     player.seekTo(5000)
     assertTrue(sought.await(5, TimeUnit.SECONDS))
+    val answered = SystemClock.uptimeMillis()
     pass(2000)
-    val at = player.currentPosition
-    assertTrue("after seeking to 5 s and playing 2 s at 2x, got $at", at in 7600..11000)  // about 7000 at 1x
+    val read = SystemClock.uptimeMillis()
+    val at = assertPosition(5000, 2f, asked, answered, 700)  // about 7000 at 1x, and 7600 is the least
     player.stop()
     val stopped = player.currentPosition
-    assertTrue("stopping keeps the position: $at, then $stopped", stopped in at - 100..at + 600)
+    val most = at + 2 * (SystemClock.uptimeMillis() - read) + 400
+    assertTrue("stopping keeps the position: $at, then $stopped", stopped in at - 100..most)
     player.prepare()
     assertFalse(player.isPlaying)
     assertTrue("re-preparing rewinds, to ${player.currentPosition}", player.currentPosition < 100)
@@ -152,12 +182,13 @@ class MediaPlayerParamsTest {
   }
 
   @Test fun startingAgainWhilePlayingChangesNothing() {
-    prepared(3000)
+    prepared(20000)
+    val asked = SystemClock.uptimeMillis()
     player.start()
+    val answered = SystemClock.uptimeMillis()
     pass(1000)
     player.start()
-    val at = player.currentPosition
-    assertTrue("$at", at in 300..1400)
+    assertPosition(0, 1f, asked, answered, 700)
   }
 
   @Test fun speedZeroPausesAndStartResumesAtTheSpeedBefore() {
@@ -196,10 +227,12 @@ class MediaPlayerParamsTest {
     pass(300)
     player.pause()
     val at = player.currentPosition
+    val asked = SystemClock.uptimeMillis()
     player.playbackParams = speed(2f)
+    val answered = SystemClock.uptimeMillis()
     assertTrue(player.isPlaying)
     assertSpeed(2f)
-    assertTrue("from $at to ${player.currentPosition}", player.currentPosition in at - 100..at + 800)
+    assertPosition(at, 2f, asked, answered, 50)
     assertTrue("no completion", done.await(5, TimeUnit.SECONDS))
   }
 

@@ -206,6 +206,13 @@ class Session:
         """Seconds to hold a frame's ack: the link's delay."""
         return self.ack_delay
 
+    def read_stats(self):
+        """The server's stats of this session, asked for now; {} if it does not answer."""
+        self.stats = {}
+        self.ws.send("stats")
+        self.pump(3, until=lambda: "stillsSent" in self.stats)
+        return self.stats
+
     def after(self, cmds, wait=1.5):
         """Sends commands; the frames that arrived after them."""
         n = len(self.frames)
@@ -940,20 +947,22 @@ def check_still(url, token, app, a):
     print(f"     still: {len(png) / 1024:.0f} KB, encoded in {f[2]:.1f} ms; the H.264 frames before it "
           f"{sum(g[3] for g in s.frames[:i]) / 1024:.0f} KB")
     # Motion: delta frames, no keyframe (a still is not part of the chain), then a still again.
+    before = s.read_stats().get("keyDrops")
     n0, k0 = len(s.frames), len(s.stills)
     s.ws.send("touch down 515 1690")
     s.ws.send("touch up 515 1690")
     s.pump(6, until=lambda: len(s.stills) > k0)
-    moved = [g[9] for g in s.frames[n0:]]
-    # (On a slow link, --ack-delay, a tab switch can leave frames waiting past six and drop to a keyframe, as it does
-    # without stills: the same count of keyframes either way, measured with 200 ms.)
-    check(len([x for x in moved if x != 2]) >= 2 and (ACK_DELAY_MS or 1 not in moved),
-          f"after a still, motion is H.264 delta frames, no keyframe (flags {moved[:16]})")
     check(len(s.stills) > k0, "and a still again once it settles")
     s.pump(0.5)  # serve counts a still once its send has returned, which may be after the tab has it
-    s.stats = {}
-    s.ws.send("stats")
-    s.pump(3, until=lambda: "stillsSent" in s.stats)
+    after = s.read_stats().get("keyDrops")
+    drops = 0 if None in (before, after) else after - before  # not told: no keyframe is allowed
+    moved = [g[9] for g in s.frames[n0:] if g[9] != 2]
+    keys = [i for i, flag in enumerate(moved) if flag == 1]
+    # (On a slow link, --ack-delay, or a busy machine, a tab switch can leave frames waiting past six: each such drop,
+    # which the server counts, asks for one keyframe, with a still before it or not. It is never the first frame.)
+    check(len(moved) >= 2 and not moved[0] and len(keys) <= drops,
+          f"after a still, motion is H.264 delta frames, no keyframe but for a tab that fell behind"
+          f" ({len(moved)} frames, keyframes at {keys}, {drops} drops)")
     sent, video = s.stats.get("stillsSent"), s.stats.get("framesSent")
     # (A frame may go out while the stats are being written, and a still that came be counted just after them: each
     # within one of what came.)

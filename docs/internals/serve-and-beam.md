@@ -49,7 +49,8 @@ again ~0.5 s after it settles (a second still follows), and on a busy machine th
 change's video and its still (the H.264 page read 44.73 dB once and 44.07 dB otherwise: two states). It now waits until
 the page's counts and canvas have not changed for 1.5 s. Formats measured (docs/serve.md "Stream"): PNG beat Skia's lossless WebP in size at the same
 speed; lossy WebP is 4:2:0. Checks: `scripts/still-frame-check.py PORT` (an instance: PNG == `shot`, deltas after,
-none for a stream that did not ask; ci-smoke's app part), `serve-check.py`'s `check_still` and its no-still assertion,
+none for a stream that did not ask; ci-smoke's app part), `serve-check.py`'s `check_still` (after a still at most as many
+keyframes as the server counted drops, `keyDrops`, since a busy machine's tab can fall behind: issue 1870) and its no-still assertion,
 `share-check.py` (a viewer that asks gets one, one that did not none), `scripts/still-page-check.py URL` (Chrome: the
 canvas == `shot`; Mac, not CI). Not done: JPEG streams (no flag byte; a JPEG page could take a PNG by its magic), and
 `viewport`'s k = 2 is kept (a still is at the encoded size: with the canvas shown at half size or less in device

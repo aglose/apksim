@@ -213,13 +213,14 @@ public final class AudioMediaParityTest {
     Object ar4 = vm.construct(AUDIO_RECORD, "(IIIII)V", 1, 16000, 16, 2, minBuf * 2);
     feeding(vm, (program, lines) -> {
       expect("mic idle", lines.readLine());
+      long began = System.nanoTime();
       vm.call(ar4, "startRecording", "()V");
       expect("mic recording", lines.readLine());
       program.println("pcm 16000 " + pcmOf((short) 1234, 16000));
-      Thread.sleep(50); // heard from when it comes
-      short[] sound = new short[1600];
-      expect(1600, vm.call(ar4, "read", "([SII)I", sound, 0, sound.length));
-      expect((short) 1234, sound[1599]);
+      awaitProgram(vm); // heard from when it comes
+      short[] sound = new short[framesSince(began, 16000) + 1600];
+      expect(sound.length, vm.call(ar4, "read", "([SII)I", sound, 0, sound.length));
+      expect((short) 1234, sound[sound.length - 1]);
       expect("mic: off, but hears what a program sends (micwatch)", Microphone.of(vm).command(""));
       vm.call(ar4, "stop", "()V");
       expect("mic idle", lines.readLine());
@@ -253,15 +254,17 @@ public final class AudioMediaParityTest {
     Object ar7 = vm.construct(AUDIO_RECORD, "(IIIII)V", 1, 16000, 16, 2, minBuf * 2);
     feeding(vm, (program, lines) -> {
       expect("mic idle", lines.readLine());
+      long began = System.nanoTime();
       vm.call(ar7, "startRecording", "()V");
       expect("mic recording", lines.readLine());
       // Every third sample at 48 kHz, each in a piece of its own: the mean of three at 16 kHz.
       program.print(("pcm 48000 " + pcmOf((short) 0, 1) + "\n").repeat(2).concat("pcm 48000 " + pcmOf((short) 9000, 1) + "\n").repeat(1600));
       program.flush();
-      short[] sound = new short[3200];
-      expect(3200, vm.call(ar7, "read", "([SII)I", sound, 0, sound.length));
+      awaitProgram(vm);
+      short[] sound = new short[framesSince(began, 16000) + 1600];
+      expect(sound.length, vm.call(ar7, "read", "([SII)I", sound, 0, sound.length));
       int at = 0;
-      while (at < 2000 && sound[at] == 0) at++;
+      while (at < sound.length - 1000 && sound[at] == 0) at++;
       for (int i = at + 2; i < at + 1000; i++) check(Math.abs(sound[i] - 3000) <= 1, "one-sample pieces: " + sound[i] + " at " + i);
       vm.call(ar7, "stop", "()V");
       expect("mic idle", lines.readLine());
@@ -312,16 +315,18 @@ public final class AudioMediaParityTest {
     Object ar8 = vm.construct(AUDIO_RECORD, "(IIIII)V", 1, 8000, 16, 2, minBuf * 2);
     feeding(vm, (program, lines) -> {
       expect("mic idle", lines.readLine());
+      long began = System.nanoTime();
       vm.call(ar8, "startRecording", "()V");
       expect("mic recording", lines.readLine());
       String fast = java.util.Base64.getEncoder().encodeToString(ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN).putShort(4, (short) 9000).array());
       String slow = "pcm 16000 " + pcmOf((short) 0, 1) + "\n", both = (slow + "pcm 48000 " + fast + "\n").repeat(600);
       program.print(both + slow + both); // the one between moves the recorder's samples by half of one, from one piece to the other
       program.flush();
-      short[] sound = new short[2400];
-      expect(2400, vm.call(ar8, "read", "([SII)I", sound, 0, sound.length));
+      awaitProgram(vm);
+      short[] sound = new short[framesSince(began, 8000) + 1200];
+      expect(sound.length, vm.call(ar8, "read", "([SII)I", sound, 0, sound.length));
       int at = 0;
-      while (at < 1000 && sound[at] == 0) at++;
+      while (at < sound.length - 1190 && sound[at] == 0) at++;
       for (int i = at + 2; i < at + 1190; i++) if (i < at + 590 || i > at + 610) check(Math.abs(sound[i] - 1500) <= 1, "pieces of two rates: " + sound[i] + " at " + i);
       vm.call(ar8, "stop", "()V");
     });
@@ -329,6 +334,7 @@ public final class AudioMediaParityTest {
 
     // Two switches before the app reads as far as the first.
     Object ar6 = vm.construct(AUDIO_RECORD, "(IIIII)V", 1, 16000, 16, 2, minBuf * 2);
+    long beforeStart = System.nanoTime();
     vm.call(ar6, "startRecording", "()V");
     Thread.sleep(150);
     Microphone.of(vm).command("synthetic");
@@ -337,12 +343,14 @@ public final class AudioMediaParityTest {
     for (short s : some) expect((short) 0, s);
     Thread.sleep(150);
     Microphone.of(vm).command("off");
+    int off = framesSince(beforeStart, 16000); // the latest frame it can be at
     Thread.sleep(50);
     int heard = 0, last = -1;
-    short[] rest = new short[8000];
-    expect(8000, vm.call(ar6, "read", "([SII)I", rest, 0, rest.length));
+    short[] rest = new short[off]; // up to 100 ms after it, as some was read
+    expect(rest.length, vm.call(ar6, "read", "([SII)I", rest, 0, rest.length));
     for (int i = 0; i < rest.length; i++) if (rest[i] != 0) { heard++; last = i; }
-    check(heard >= 2000 && last < 7900, "between two switches: " + heard + " frames heard, the last at " + last);
+    last += some.length;
+    check(heard >= 2000 && last <= off, "between two switches: " + heard + " frames heard, the last at " + last + ", off by " + off);
     vm.call(ar6, "stop", "()V");
     // Stopped and kept, it does not hold on to what the microphone hears later.
     laterFileGoes(vm, "a stopped AudioRecord");
@@ -677,12 +685,16 @@ public final class AudioMediaParityTest {
   private static int decoded(Vm vm, byte[] data) throws Exception {
     String path = vm.storage.tempDir() + "/blocks";
     try (var file = vm.storage.new Cursor(path, true, false, true)) { file.write(0, data, 0, data.length); }
+    return clip(vm, path).length;
+  }
+
+  private static short[] clip(Vm vm, String path) {
     Object extractor = vm.construct("Landroid/media/MediaExtractor;");
     vm.call(extractor, "setDataSource", "(Ljava/lang/String;)V", path);
     Obj output = (Obj) vm.construct("Landroid/media/AudioOutput;");
     int loaded = (int) vm.call(output, "load", "(Landroid/media/MediaExtractor;)Z", extractor);
     vm.call(extractor, "release", "()V");
-    return loaded == 0 ? 0 : ((AudioMixer.Voice) output.data).clip.length;
+    return loaded == 0 ? new short[0] : ((AudioMixer.Voice) output.data).clip;
   }
 
   private static ContainerReader.Input input(byte[] data) {
@@ -854,7 +866,7 @@ public final class AudioMediaParityTest {
     for (int source : new int[]{1, 5}) {
       if (source == 1) Microphone.of(vm).command("synthetic");
       else {
-        short[] tone = new short[4800];
+        short[] tone = new short[160000]; // 10 s: a recording hears it from its start, and it must go on after the first getMaxAmplitude
         for (int i = 0; i < tone.length; i++) tone[i] = (short) (9000 * Math.sin(i * .25));
         expect(null, Microphone.of(vm).file("tone.wav", new java.io.ByteArrayInputStream(wavOf(16000, 1, tone))));
       }
@@ -867,13 +879,25 @@ public final class AudioMediaParityTest {
       ByteBuffer pcm = ByteBuffer.allocate(tone.length * 2).order(ByteOrder.LITTLE_ENDIAN);
       for (short sample : tone) pcm.putShort(sample);
       program.println("pcm 16000 " + java.util.Base64.getEncoder().encodeToString(pcm.array()));
-      long until = System.nanoTime() + 3_000_000_000L;
-      while (!Microphone.of(vm).command("").contains("micwatch") && System.nanoTime() < until) Thread.sleep(1);
+      awaitProgram(vm);
       recordAndPlay(vm, 6); // VOICE_RECOGNITION
     });
     sourceWhileBehind(vm);
     clockSkips(vm);
     processDeath(vm, 1);
+  }
+
+  /** How many frames a recording has at the most that was started after [began]. */
+  private static int framesSince(long began, int rate) {
+    return Math.toIntExact((System.nanoTime() - began) * rate / 1_000_000_000);
+  }
+
+  private static void awaitProgram(Vm vm) throws Exception {
+    long until = System.nanoTime() + 3_000_000_000L;
+    while (!Microphone.of(vm).command("").contains("micwatch")) {
+      check(System.nanoTime() < until, "the program's sound never came");
+      Thread.sleep(1);
+    }
   }
 
   private static void awaitProgramsEnd(Vm vm) throws Exception {
@@ -930,13 +954,21 @@ public final class AudioMediaParityTest {
     vm.call(recorder, "setAudioEncoder", "(I)V", 3);
     vm.call(recorder, "setOutputFile", "(Ljava/lang/String;)V", path);
     vm.call(recorder, "prepare", "()V");
-    short[] tone = new short[3200]; // 200 ms
-    for (int i = 0; i < tone.length; i++) tone[i] = (short) (9000 * Math.sin(i * .25));
+    // Louder by 3 each ms, so that the recording shows how far into the file it was heard. It lasts 10 s, as the
+    // program's end, before which the file is not heard, can come late on a busy machine.
+    short[] tone = new short[160000];
+    for (int i = 0; i < tone.length; i++) tone[i] = (short) ((1000 + 3 * i / 16.) * Math.sin(i * .25));
+    long[] began = new long[2]; // the earliest and the latest that the file can have, in ms of the recording
     feeding(vm, (program, lines) -> {
+      long before = System.nanoTime();
       vm.call(recorder, "start", "()V");
+      long started = System.nanoTime();
       program.println("pcm 16000 " + pcmOf((short) 0, 1600)); // 100 ms
+      awaitProgram(vm);
       Thread.sleep(350);
+      began[0] = (System.nanoTime() - started) / 1_000_000;
       expect(null, Microphone.of(vm).file("tone.wav", new java.io.ByteArrayInputStream(wavOf(16000, 1, tone))));
+      began[1] = (System.nanoTime() - before) / 1_000_000;
       Thread.sleep(50);
     });
     Thread.sleep(200);
@@ -946,9 +978,18 @@ public final class AudioMediaParityTest {
     vm.call(recorder, "stop", "()V");
     vm.call(recorder, "release", "()V");
     Microphone.of(vm).command("off");
+    short[] recorded = clip(vm, path); // at 48 kHz
+    int at = 0, loud = 0;
+    for (int i = 0; i < recorded.length; i++) if (Math.abs((int) recorded[i]) > 900) at = i;
+    check(at > 0, "the recording has nothing of the file");
+    at -= 4800; // 100 ms before its end, where the encoder's answer to the sudden end does not reach
+    for (int i = at; i > at - 480; i--) loud = Math.max(loud, Math.abs((int) recorded[i]));
+    long from = at / 48 - (loud - 1000) / 3;
+    check(from > began[0] - 100 && from < began[1] + 100, "the file, put in at " + began[0] + " to " + began[1] + " ms, was heard as if it began at " + from);
     Object player = vm.construct(PLAYER);
     vm.call(player, "setDataSource", "(Ljava/lang/String;)V", path);
     vm.call(player, "prepare", "()V");
+    vm.call(player, "seekTo", "(I)V", at / 48); // the first second and a quarter is all that plays without the looper
     expectSound(vm, () -> vm.call(player, "start", "()V"));
     vm.call(player, "release", "()V");
   }
