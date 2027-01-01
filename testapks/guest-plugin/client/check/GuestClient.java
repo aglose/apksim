@@ -8,14 +8,21 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInfo;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
+import android.view.ContextThemeWrapper;
 import android.widget.TextView;
+import dev.apksim.manifestfixture.Facts;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.PluginContext;
+import example.library.Note;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -29,12 +36,13 @@ public final class GuestClient implements ApksimPlugin {
 
   /** Starts the service plugin's screen from the app's activity, as a library would, and says what it hears. */
   public static final class Asker extends Fragment {
-    private int flags;
+    private Intent start;
 
     @Override public void onResume() {
       super.onResume();
-      if (flags >= 0) startActivityForResult(new Intent("example.guest.SCREEN").addFlags(flags), 1);
-      flags = -1;
+      Intent now = start;
+      start = null;
+      if (now != null) startActivityForResult(now, 1);
     }
 
     @Override public void onActivityResult(int request, int code, Intent data) {
@@ -44,7 +52,14 @@ public final class GuestClient implements ApksimPlugin {
 
   private static final class Resumed implements Application.ActivityLifecycleCallbacks {
     Activity activity;
-    @Override public void onActivityResumed(Activity a) { activity = a; }
+    boolean forward;
+    @Override public void onActivityResumed(Activity a) {
+      activity = a;
+      if (!forward || a.getIntent().getData() == null) return;
+      forward = false; // this one was started for a result, which the plugin's screen is to give
+      a.startActivity(new Intent("example.guest.SCREEN").addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT));
+      a.finish();
+    }
     @Override public void onActivityCreated(Activity a, Bundle state) {}
     @Override public void onActivityStarted(Activity a) {}
     @Override public void onActivityPaused(Activity a) {}
@@ -58,7 +73,13 @@ public final class GuestClient implements ApksimPlugin {
     context.application().registerActivityLifecycleCallbacks(resumed);
     context.addCommand(args -> {
       Asker asker = new Asker();
-      asker.flags = args[0].equals("new-task") ? Intent.FLAG_ACTIVITY_NEW_TASK : 0;
+      asker.start = new Intent(args[0].equals("reply") ? "example.guest.REPLY" : "example.guest.SCREEN");
+      if (!args[0].equals("forward")) asker.start.putExtra("note", new Note("from the client"));
+      if (args[0].equals("new-task")) asker.start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      if (args[0].equals("forward")) {
+        resumed.forward = true;
+        asker.start = new Intent(Intent.ACTION_VIEW, Uri.parse("pick://date")).setClassName(context.application(), args[1]);
+      }
       resumed.activity.getFragmentManager().beginTransaction().add(asker, args[0]).commit();
       return "asked";
     });
@@ -68,6 +89,7 @@ public final class GuestClient implements ApksimPlugin {
       Class.forName("example.guest.Service");
       throw new AssertionError("another plugin's classes are visible");
     } catch (ClassNotFoundException expected) {}
+    check("the plugin's".equals(Facts.whose()), "the app's class of the same name");
     Application app = context.application();
     try {
       app.getClassLoader().loadClass("check.GuestClient");
@@ -80,7 +102,10 @@ public final class GuestClient implements ApksimPlugin {
     check("example.guest".equals(pm.getActivityInfo(new ComponentName("example.guest", "example.guest.Screen"), 0).packageName), "activity");
     check(pm.getInstalledPackages(0).stream().filter(p -> p.packageName.equals("example.guest")).count() == 1, "one package");
     Intent request = new Intent("example.guest.GREET").setPackage("example.guest");
-    check(pm.resolveService(request, 0) != null, "no service for the action");
+    check(pm.queryIntentServices(request, 0).size() == 1, "one service for the action");
+    shared(context, pm);
+    IBinder own = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "example.guest.own");
+    check("example.IOwn".equals(own.getInterfaceDescriptor()), "system service");
     List<IBinder> connected = new ArrayList<>();
     ServiceConnection connection = new ServiceConnection() {
       @Override public void onServiceConnected(ComponentName service, IBinder binder) {
@@ -93,19 +118,45 @@ public final class GuestClient implements ApksimPlugin {
     Parcel data = Parcel.obtain(), reply = Parcel.obtain();
     check(connected.get(0).transact(IBinder.FIRST_CALL_TRANSACTION, data, reply, 0), "reply");
     reply.readException();
-    check("Hello from a guest plugin".equals(reply.readString()), "greeting");
+    String greeting = reply.readString();
     app.unbindService(connection);
-    System.err.println("guest client: greeted");
+    System.err.println("guest client: greeted, " + greeting);
     new Handler(Looper.getMainLooper()).post(() -> {
       app.startActivity(new Intent("example.guest.SCREEN").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       try {
-        ClassLoader loader = app.createPackageContext("example.guest", Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY).getClassLoader();
+        int code = Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY;
+        Context guest = app.createPackageContext("example.guest", code);
+        ClassLoader loader = guest.getClassLoader();
         TextView view = (TextView) loader.loadClass("example.guest.Label").getConstructor(Context.class).newInstance(app);
         System.err.println("guest client: " + view.getText());
+        Context themed = new ContextThemeWrapper(guest, android.R.style.Theme_Material);
+        check(themed.getClassLoader() == loader, "the loader of a themed package context");
+        check(themed.createConfigurationContext(app.getResources().getConfiguration()).getClassLoader() == loader, "and of one made from it");
+        ClassLoader both = app.createPackageContext("example.shared", code).getClassLoader();
+        check(both.loadClass("example.guest.Label") == view.getClass(), "the first plugin's class");
+        check(both.loadClass("check.GuestClient") == GuestClient.class, "the second plugin's class");
+        System.err.println("guest client: package contexts passed");
       } catch (ReflectiveOperationException | PackageManager.NameNotFoundException e) {
         System.err.println("guest client: no class from the package, " + e);
       }
     });
+  }
+
+  /** A package that the service plugin has added already. */
+  private static void shared(PluginContext context, PackageManager pm) throws PackageManager.NameNotFoundException {
+    PackageInfo info = new PackageInfo();
+    info.packageName = "example.shared";
+    info.setLongVersionCode(2);
+    ResolveInfo declared = new ResolveInfo();
+    declared.serviceInfo = new ServiceInfo();
+    declared.serviceInfo.packageName = info.packageName;
+    declared.serviceInfo.name = "example.shared.Declared";
+    declared.serviceInfo.enabled = declared.serviceInfo.exported = true;
+    context.addPackage(info, List.of(declared));
+    PackageInfo merged = pm.getPackageInfo(info.packageName, PackageManager.GET_SIGNATURES);
+    check(merged.getLongVersionCode() == 2 && merged.signatures.length == 1, "a package of two plugins");
+    Intent named = new Intent().setClassName(info.packageName, declared.serviceInfo.name);
+    check(pm.resolveService(named, 0) != null, "a service that is only declared");
   }
 
   @Override public void close() {

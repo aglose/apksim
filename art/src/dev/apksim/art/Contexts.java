@@ -41,7 +41,15 @@ final class Contexts {
 
   static Obj activityBase(Vm vm) { return make(vm, Visual.UI); }
   private static void inherit(Obj self, Obj made) {
-    if (self.fields != null && self.fields.get(LOADER) != null) Beans.set(made, LOADER, self.fields.get(LOADER));
+    Obj loader = loader(self);
+    if (loader != null) Beans.set(made, LOADER, loader);
+  }
+
+  /** The plugin's class loader of a context, or of what it wraps. Null for the app's. */
+  static Obj loader(Obj context) {
+    for (Obj at = context; at != null; at = at.data instanceof Obj base ? base : null)
+      if (at.fields != null && at.fields.get(LOADER) instanceof Obj loader) return loader;
+    return null;
   }
 
   static Obj derived(Vm vm, Obj base) { return make(vm, visual(base)); }

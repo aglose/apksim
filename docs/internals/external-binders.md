@@ -167,15 +167,17 @@ reader closes its copy. The offline Messaging pilot also exercises a reply
 to the guest's Messenger through this path.
 
 A plugin with `art=dex` in its descriptor has no part in that boundary. `GuestPlugins` takes its JAR out of the list before
-`ServicePlugins` opens the rest, and its DEX runs in the guest: first `plugin.dex` (the plugin API and `dev.apksim.artguest.Plugins`,
-the registry, from `art/kit/plugin`) in an `InMemoryDexClassLoader` below the app's loader, then each plugin in one below that.
-`Packages`, `Services`, `Launches`, `Commands` and `ServiceManager` ask it after the host plugins. The binder, view or class it
-gives is the guest's own, so nothing is translated. `createPackageContext` of a plugin's package gives the app's context with that
-plugin's loader, which is how Google's clients load what they get from Play services. A launch without such a plugin reads neither
-`plugin.dex` nor the class. Not done: renderers, Java resources in the JAR, a uid of the plugin's own, the plugin in an app's
-other processes (`--processes declared`). `testapks/guest-plugin` has two committed fixtures, one JAR each for both engines,
-which `scripts/art_plugin_check.py` runs on both and `scripts/art-check.py` on ART. On the default engine `createPackageContext`
-finds the package but not its classes.
+`ServicePlugins` opens the rest, and its DEX runs in the guest: first `plugin.dex` (the plugin API and
+`dev.apksim.artguest.Plugins`, the registry, from `art/kit/plugin`) in an `InMemoryDexClassLoader` below the boot loader, then
+each plugin in one below that. The app's classes are not in reach, as on the default engine, so a plugin's copy of a library is
+the one it runs with. `Packages`, `Services`, `Launches`, `Commands` and `ServiceManager` ask it after the host plugins. The
+binder, view or class it gives is the guest's own, so nothing is translated. `createPackageContext` of a plugin's package gives
+the app's context with that plugin's loader (`Plugins.Joined` when several plugins added the package), also where it is wrapped,
+which is how Google's clients load what they get from Play services. A launch without such a plugin reads neither `plugin.dex`
+nor the class. Not done: renderers, Java resources in the JAR, a uid of the plugin's own, the plugin in an app's other processes
+(`--processes declared`). `testapks/guest-plugin` has two committed fixtures, one JAR each for both engines, which
+`scripts/art_plugin_check.py` runs on both and `scripts/art-check.py` on ART. On the default engine `createPackageContext` finds
+the package but not its classes.
 
 `PortableRuntimeRegistry` and `PortableArtRegistry` translate the same `PortablePlugin` API.
 A portable plugin receives one registry for the duration of installation. ART closes

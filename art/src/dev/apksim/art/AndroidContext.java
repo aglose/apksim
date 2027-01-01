@@ -384,8 +384,8 @@ final class AndroidContext {
       if (GuestFiles.contextMethod(method)) return vm.storage.context(method, a);
       switch (method) {
         case "getClassLoader()Ljava/lang/ClassLoader;" -> {
-          if (vm.framework.guestPlugins != null && self.fields != null && self.fields.get(Contexts.LOADER) instanceof Obj loader) return loader;
-          return vm.loaders.app();
+          Obj loader = vm.framework.guestPlugins == null ? null : Contexts.loader(self);
+          return loader != null ? loader : vm.loaders.app();
         }
         case "getMainExecutor()Ljava/util/concurrent/Executor;" -> { return vm.framework.loopers.mainExecutor(); }
         case "getMainLooper()Landroid/os/Looper;" -> { return vm.framework.loopers.mainLooper(); }

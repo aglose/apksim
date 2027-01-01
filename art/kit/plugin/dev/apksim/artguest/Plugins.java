@@ -13,9 +13,11 @@ import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.pm.Signature;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Parcel;
 import dalvik.system.InMemoryDexClassLoader;
 import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
@@ -37,21 +39,23 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
- * The guest half of plugins with {@code art=dex} (GuestPlugins.java is the engine's). It runs in the app's VM, in a class loader below
- * the app's own, and each plugin in one below this one. The app reaches a plugin's classes only through a context of its package.
+ * The guest half of plugins with {@code art=dex} (GuestPlugins.java is the engine's). It runs in the app's VM, in a class loader
+ * below the boot loader, and each plugin in one below this one. So a plugin never gets the app's copy of a library, and the app reaches
+ * a plugin's classes only through a context of its package.
  */
 public final class Plugins {
   private record Plugin(String id, ApksimPlugin instance) {}
-  private record Bound(ComponentName name, Predicate<Intent> matches, BoundServiceHandler handler) {}
-  private record Screen(Predicate<Intent> matches, ActivityHandler handler) {}
+  private record Bound(ComponentName name, Predicate<Intent> matches, BoundServiceHandler handler, ClassLoader loader) {}
+  private record Screen(Predicate<Intent> matches, ActivityHandler handler, ClassLoader loader) {}
+  private record Replies(Function<Intent, PluginContext.ActivityReply> handler, ClassLoader loader) {}
 
   private static final List<Plugin> plugins = new ArrayList<>();
   private static final Map<String, PackageInfo> packages = new LinkedHashMap<>();
-  private static final Map<String, ClassLoader> loaders = new HashMap<>();
+  private static final Map<String, List<ClassLoader>> loaders = new HashMap<>();
   private static final Map<ComponentName, ServiceInfo> services = new LinkedHashMap<>();
   private static final Map<ComponentName, Bound> bound = new LinkedHashMap<>();
   private static final List<Screen> screens = new ArrayList<>();
-  private static final List<Function<Intent, PluginContext.ActivityReply>> replies = new ArrayList<>();
+  private static final List<Replies> replies = new ArrayList<>();
   private static final Map<String, CommandHandler> commands = new HashMap<>();
   private static final Map<String, Function<String, String>> controls = new HashMap<>();
   private static final Map<String, IBinder> system = new java.util.concurrent.ConcurrentHashMap<>();
@@ -62,7 +66,7 @@ public final class Plugins {
   public static void install(Application app, String id, String type, ByteBuffer[] code) throws Exception {
     ClassLoader loader = new InMemoryDexClassLoader(code, Plugins.class.getClassLoader());
     Class<?> entry = loader.loadClass(type);
-    if (entry.getClassLoader() != loader) throw new IllegalArgumentException("the app or the plugin API has a class of this name");
+    if (entry.getClassLoader() != loader) throw new IllegalArgumentException("Android or the plugin API has a class of this name");
     ApksimPlugin plugin = (ApksimPlugin) entry.getConstructor().newInstance();
     plugins.add(new Plugin(id, plugin)); // closed after a partial installation too
     Registration registration = new Registration(app, id, loader);
@@ -85,9 +89,28 @@ public final class Plugins {
     plugins.clear();
   }
 
-  private static boolean matches(Predicate<Intent> matcher, Intent intent) {
+  /**
+   * INTENT as the other side gets it, its extras made anew by LOADER: the app and a plugin may each have a copy of a library's Parcelable. One that
+   * LOADER lacks stays as it is.
+   */
+  private static Intent received(Intent intent, ClassLoader loader) {
+    Intent copy = new Intent(intent);
+    Bundle extras = copy.getExtras();
+    if (extras == null || extras.isEmpty()) return copy;
+    Parcel parcel = Parcel.obtain();
     try {
-      return matcher.test(new Intent(intent));
+      parcel.writeBundle(extras);
+      parcel.setDataPosition(0);
+      copy.replaceExtras(parcel.readBundle(loader));
+    } finally {
+      parcel.recycle();
+    }
+    return copy;
+  }
+
+  private static boolean matches(Predicate<Intent> matcher, Intent intent, ClassLoader loader) {
+    try {
+      return matcher.test(received(intent, loader));
     } catch (RuntimeException e) {
       System.err.println("[apksim] service plugin matcher failed: " + e);
       return false;
@@ -159,8 +182,11 @@ public final class Plugins {
     if (service) {
       for (Bound b : bound.values()) {
         ServiceInfo info = services.get(b.name);
-        if (info.enabled && matches(b.matches, intent)) found.add(resolved(info));
+        if (info.enabled && matches(b.matches, intent, b.loader)) found.add(resolved(info));
       }
+      // One that only addPackage declares has no matcher: it is found by its name.
+      ServiceInfo named = intent.getComponent() == null || bound.containsKey(intent.getComponent()) ? null : services.get(intent.getComponent());
+      if (named != null && named.enabled) found.add(resolved(named));
     } else if (intent.getComponent() != null) {
       ActivityInfo info = activity(intent.getComponent());
       if (info != null && info.enabled) found.add(resolved(info));
@@ -176,19 +202,45 @@ public final class Plugins {
   }
 
   /** The class loader for a context of the package NAME, or null if no plugin has added it. */
-  public static ClassLoader loader(String name) { return loaders.get(name); }
+  public static ClassLoader loader(String name) {
+    List<ClassLoader> all = loaders.get(name);
+    return all == null ? null : all.size() == 1 ? all.get(0) : joined.computeIfAbsent(name, n -> new Joined(all));
+  }
+
+  private static final Map<String, Joined> joined = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** Of a package that several plugins added: the classes of each, the first one's before the next one's. */
+  private static final class Joined extends ClassLoader {
+    private final List<ClassLoader> all;
+
+    Joined(List<ClassLoader> all) {
+      super(Plugins.class.getClassLoader());
+      this.all = all;
+    }
+
+    @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
+      for (ClassLoader one : all) {
+        try {
+          return one.loadClass(name);
+        } catch (ClassNotFoundException e) {
+          // the next one may have it
+        }
+      }
+      throw new ClassNotFoundException(name);
+    }
+  }
 
   // ---- Services ----
 
   /** Null when no plugin's service takes INTENT. Otherwise its name and its binder, which is null for a refused bind. */
   public static Object[] bind(Intent intent) {
     for (Bound b : bound.values()) {
-      if (!matches(b.matches, intent)) continue;
+      if (!matches(b.matches, intent, b.loader)) continue;
       ServiceInfo info = services.get(b.name);
       if (!info.enabled) continue;
       if (info.permission != null && application.checkSelfPermission(info.permission) != PackageManager.PERMISSION_GRANTED)
         throw new SecurityException("Not allowed to bind to service " + b.name.flattenToShortString() + ": requires " + info.permission);
-      return new Object[] {b.name, b.handler.onBind(new Intent(intent))};
+      return new Object[] {b.name, b.handler.onBind(received(intent, b.loader))};
     }
     return null;
   }
@@ -202,16 +254,16 @@ public final class Plugins {
   /** Whether a plugin answers this start of another app's activity. ANSWER gets {code, data}, once. */
   public static boolean start(Activity from, Intent intent, boolean forResult, Consumer<Object[]> answer) {
     for (Screen s : screens) {
-      if (!matches(s.matches, intent)) continue;
+      if (!matches(s.matches, intent, s.loader)) continue;
       AtomicBoolean answered = new AtomicBoolean();
       ActivityHandler.Result result = (code, data) -> {
-        if (answered.compareAndSet(false, true)) answer.accept(new Object[] {code, data == null ? null : new Intent(data)});
+        if (answered.compareAndSet(false, true)) answer.accept(new Object[] {code, data == null ? null : received(data, application.getClassLoader())});
       };
       // Android answers for an activity in a new task as cancelled when it starts, and never with what it says.
       if (forResult && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0) result.set(Activity.RESULT_CANCELED, null);
       new Handler(Looper.getMainLooper()).post(() -> {
         try {
-          s.handler.onStart(from, new Intent(intent), result);
+          s.handler.onStart(from, received(intent, s.loader), result);
         } catch (Throwable e) {
           System.err.println("[apksim] service plugin activity failed: " + e);
           result.set(Activity.RESULT_CANCELED, null);
@@ -219,10 +271,10 @@ public final class Plugins {
       });
       return true;
     }
-    if (forResult) for (Function<Intent, PluginContext.ActivityReply> handler : replies) {
-      PluginContext.ActivityReply reply = handler.apply(new Intent(intent));
+    if (forResult) for (Replies r : replies) {
+      PluginContext.ActivityReply reply = r.handler.apply(received(intent, r.loader));
       if (reply == null) continue;
-      answer.accept(new Object[] {reply.code(), reply.data()});
+      answer.accept(new Object[] {reply.code(), reply.data() == null ? null : received(reply.data(), application.getClassLoader())});
       return true;
     }
     return false;
@@ -279,7 +331,7 @@ public final class Plugins {
       return info;
     }
 
-    /** A second one of the same name adds to the first, so that the parts of a plugin can each name what they have. */
+    /** A second one of the same name adds to the first, so that the parts of a plugin, and several plugins, can each name what they have. */
     @Override public void addPackage(PackageInfo info, List<ResolveInfo> list) {
       check();
       String name = Objects.requireNonNull(info.packageName);
@@ -287,17 +339,19 @@ public final class Plugins {
       if (info.applicationInfo == null) info.applicationInfo = application(name);
       if (info.activities != null) for (ActivityInfo a : info.activities) belongs(a, info);
       if (info.providers != null) for (ProviderInfo p : info.providers) belongs(p, info);
+      List<ClassLoader> from = loaders.computeIfAbsent(name, n -> new ArrayList<>());
+      if (!from.contains(loader)) from.add(loader);
       PackageInfo old = packages.putIfAbsent(name, info);
-      if (old == null) {
-        loaders.put(name, loader);
-      } else if (loaders.get(name) != loader) {
-        throw new IllegalArgumentException("another plugin has the package " + name);
-      } else {
+      if (old != null) {
         if (info.getLongVersionCode() > old.getLongVersionCode()) {
           old.setLongVersionCode(info.getLongVersionCode());
           if (info.versionName != null) old.versionName = info.versionName;
         }
-        if (old.signatures == null) old.signatures = info.signatures;
+        if (old.applicationInfo != info.applicationInfo) {
+          if (old.applicationInfo.uid == 0) old.applicationInfo.uid = info.applicationInfo.uid;
+          old.applicationInfo.flags |= info.applicationInfo.flags;
+        }
+        if (old.signatures == null || old.signatures.length == 0) old.signatures = info.signatures;
         if (info.requestedPermissions != null) {
           old.requestedPermissions = info.requestedPermissions;
           old.requestedPermissionsFlags = info.requestedPermissionsFlags;
@@ -328,7 +382,7 @@ public final class Plugins {
 
     @Override public void addBoundService(ComponentName name, Predicate<Intent> matcher, BoundServiceHandler handler) {
       check();
-      if (bound.putIfAbsent(name, new Bound(name, Objects.requireNonNull(matcher), Objects.requireNonNull(handler))) != null)
+      if (bound.putIfAbsent(name, new Bound(name, Objects.requireNonNull(matcher), Objects.requireNonNull(handler), loader)) != null)
         throw new IllegalArgumentException("duplicate plugin service " + name);
       if (services.containsKey(name)) return;
       ServiceInfo info = new ServiceInfo();
@@ -340,12 +394,12 @@ public final class Plugins {
 
     @Override public void addActivity(Predicate<Intent> matcher, ActivityHandler handler) {
       check();
-      screens.add(new Screen(Objects.requireNonNull(matcher), Objects.requireNonNull(handler)));
+      screens.add(new Screen(Objects.requireNonNull(matcher), Objects.requireNonNull(handler), loader));
     }
 
     @Override public void addActivityResultHandler(Function<Intent, ActivityReply> handler) {
       check();
-      replies.add(Objects.requireNonNull(handler));
+      replies.add(new Replies(Objects.requireNonNull(handler), loader));
     }
 
     @Override public void addCommand(CommandHandler handler) {

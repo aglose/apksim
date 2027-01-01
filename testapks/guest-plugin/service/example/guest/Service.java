@@ -12,6 +12,7 @@ import android.os.Parcel;
 import android.os.RemoteException;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.PluginContext;
+import example.library.Note;
 import java.util.List;
 
 /** One JAR for both engines: a package with a bound service, a screen, a command and a class that clients load by name. */
@@ -36,7 +37,24 @@ public final class Service implements ApksimPlugin {
         return true;
       }
     });
+    PackageInfo shared = new PackageInfo();
+    shared.packageName = "example.shared";
+    shared.setLongVersionCode(1);
+    shared.signatures = info.signatures;
+    context.addPackage(shared, List.of());
+    context.addSystemService("example.guest.own", new Binder() {
+      @Override public String getInterfaceDescriptor() { return "example.IOwn"; }
+    });
+    try { // of --engine art only
+      context.addControlCommand("guest.echo", arg -> "echo " + arg);
+      context.addActivityResultHandler(intent -> "example.guest.REPLY".equals(intent.getAction())
+          ? new PluginContext.ActivityReply(Activity.RESULT_OK, new Intent().putExtra("answer", 43)) : null);
+    } catch (UnsupportedOperationException expected) {
+      System.err.println("guest service: " + expected.getMessage());
+    }
     context.addActivity(intent -> "example.guest.SCREEN".equals(intent.getAction()), (from, intent, result) -> {
+      Note note = intent.getParcelableExtra("note");
+      if (note != null) System.err.println("guest service: note " + note.text);
       System.err.println("guest screen shown" + (from == null ? "" : " to " + from.getClass().getSimpleName()));
       result.set(Activity.RESULT_OK, new Intent().putExtra("answer", 42));
     });

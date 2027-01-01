@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import re
 import socket
+import struct
 import subprocess
 import time
 import zipfile
@@ -106,6 +107,61 @@ def check_plugins(tmp, launchers, test_classes=None):
             print(name, "bind, transact and test isolation passed", command)
 
 
+def host_plugin(tmp):
+    """A plugin on the host with the package and the service that guest-service.jar has in the guest."""
+    source = tmp / "HostFirst.java"
+    source.write_text("""package check;
+
+import android.content.ComponentName;
+import android.content.pm.PackageInfo;
+import android.content.pm.Signature;
+import android.os.Binder;
+import android.os.Parcel;
+import dev.apksim.plugin.ApksimPlugin;
+import dev.apksim.plugin.PluginContext;
+import java.util.List;
+
+public final class HostFirst implements ApksimPlugin {
+  @Override public void onInstall(PluginContext context) {
+    PackageInfo info = new PackageInfo();
+    info.packageName = "example.guest";
+    info.setLongVersionCode(7);
+    info.signatures = new Signature[] {new Signature(new byte[] {1, 2, 3})};
+    context.addPackage(info, List.of());
+    ComponentName name = new ComponentName("example.guest", "example.guest.Greeter");
+    context.addBoundService(name, i -> name.equals(i.getComponent()) || "example.guest.GREET".equals(i.getAction()), i -> new Binder() {
+      @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+        reply.writeNoException();
+        reply.writeString("Hello from the host");
+        return true;
+      }
+    });
+  }
+}
+""", encoding="utf-8")
+    return build_plugin(tmp, source, "check.HostFirst")
+
+
+def adb_shell(port, command):
+    """One `adb shell COMMAND`, without an adb on this machine."""
+    def send(s, cmd, a, b, data):
+        s.sendall(struct.pack("<4s5I", cmd, a, b, len(data), sum(data), int.from_bytes(cmd, "little") ^ 0xFFFFFFFF) + data)
+
+    with socket.create_connection(("127.0.0.1", port), 20) as s, s.makefile("rb") as back:
+        send(s, b"CNXN", 0x01000000, 4096, b"host::\0")
+        said = b""
+        while True:
+            cmd, theirs, _, size, _, _ = struct.unpack("<4s5I", back.read(24))
+            data = back.read(size)
+            if cmd == b"CNXN":
+                send(s, b"OPEN", 1, 0, b"shell:" + command.encode() + b"\0")
+            elif cmd == b"WRTE":
+                said += data
+                send(s, b"OKAY", 1, theirs, b"")
+            elif cmd == b"CLSE":
+                return said.decode().strip()
+
+
 def check_guest_plugins(tmp, launchers):
     """One JAR for both engines. On ART it runs in the guest (art=dex), where the app gets its classes from a context of its package too."""
     folder = Path("testapks/guest-plugin")
@@ -119,12 +175,17 @@ def check_guest_plugins(tmp, launchers):
                                 capture_output=True, text=True, timeout=60)
         return result.returncode, result.stdout + result.stderr
 
-    def ask(command, app, jars):
+    def ask(command, app, jars, art):
         """Commands to a plugin, and through one to the other's screen for a result."""
         log = tmp / "guest-plugins.log"
-        flags = [part for plugin in jars for part in ("--plugin", plugin)]
+        flags = [part for plugin in jars for part in ("--plugin", plugin)] + (["--adb", "auto"] if art else [])
+        steps = [("plugin guest.service a b", "heard a+b", None), ("plugin guest.client once", "asked", "answered -1 with 42"),
+                 ("plugin guest.client new-task", "asked", "answered 0\n"),
+                 ("plugin guest.client forward dev.apksim.viewfixture.PickerFacts", "asked", "answered -1 with 42")]
+        if art:
+            steps += [("plugin guest.client reply", "asked", "answered -1 with 43"), ("guest.echo a b", "echo a b", None)]
         with open(log, "w") as out:
-            p = subprocess.Popen([*command, "--headless", "--no-network", "--control", "auto", "--timeout", "40", *flags, app], stdout=out, stderr=out)
+            p = subprocess.Popen([*command, "--headless", "--no-network", "--control", "auto", "--timeout", "50", *flags, app], stdout=out, stderr=out)
         try:
             deadline = time.time() + 40
             while not (found := re.search(r"control port (\d+)", log.read_text())) or "guest screen shown" not in log.read_text():
@@ -132,39 +193,48 @@ def check_guest_plugins(tmp, launchers):
                     raise AssertionError(("no control port", log.read_text()[-2500:]))
                 time.sleep(0.1)
             with socket.create_connection(("127.0.0.1", int(found[1])), 20) as s, s.makefile("rw") as talk:
-                for line, answer in [("plugin guest.service a b", "heard a+b"), ("plugin guest.client once", "asked"),
-                                     ("plugin guest.client new-task", "asked"), ("quit", None)]:
+                for line, answer, heard in steps:
+                    before = len(log.read_text())
                     talk.write(line + "\n")
                     talk.flush()
                     got = talk.readline().strip()
-                    if answer and got != answer:
-                        raise AssertionError((command, line, got, log.read_text()[-2500:]))
-                    heard = {"once": "answered -1 with 42", "new-task": "answered 0\n"}.get(line.split()[-1])
                     deadline = time.time() + 20
-                    while heard and heard not in log.read_text() and time.time() < deadline:
+                    while heard and heard not in log.read_text()[before:] and time.time() < deadline:
                         time.sleep(0.1)
+                    if got != answer or heard and heard not in log.read_text()[before:]:
+                        raise AssertionError((command, line, got, log.read_text()[-2500:]))
+                if art:
+                    got = adb_shell(int(re.search(r"adb device on localhost:(\d+)", log.read_text())[1]), "apksim plugin guest.service a b")
+                    if got != "heard a+b":
+                        raise AssertionError(("adb shell", got, log.read_text()[-2500:]))
+                talk.write("quit\n")
+                talk.flush()
+                talk.readline()
             p.wait(20)
+            if "guest service: note from the client" not in log.read_text():
+                raise AssertionError((command, "a Parcelable that both plugins have a copy of", log.read_text()[-2500:]))
         finally:
             if p.poll() is None:
                 p.terminate()
                 p.wait(20)
-        return log.read_text()
 
     for command in launchers:
         art = "art" in command
         for mode, count in [(["--exit-after-first-frame"], 1), (["--instrument", tests, "-e", "fixture", "given"], 5)]:
             code, log = run(command, jars, mode)
-            said = ["guest client: greeted", "guest screen shown", "guest client closed", "guest service closed"]
+            said = ["guest client: greeted, Hello from a guest plugin", "guest screen shown", "guest client closed", "guest service closed"]
             if art:
-                said.append("guest client: a plugin's view")
+                said += ["guest client: a plugin's view", "guest client: package contexts passed"]
             if code or any(log.count(line) != count for line in said) or "cleanup failed" in log:
                 raise AssertionError((command, "guest plugins", mode, log[-2500:]))
-        said = ask(command, Path("testapks/view-fixture/view-fixture.apk"), jars)
-        if "guest screen shown to " not in said or "guest client: answered -1 with 42" not in said or "guest client: answered 0\n" not in said:
-            raise AssertionError((command, "a guest plugin's screen for a result", said[-2500:]))
+        ask(command, Path("testapks/view-fixture/view-fixture.apk"), jars, art)
         print("guest plugins: bind, screen, classes and test isolation passed", command)
         if not art:
             continue
+        # A host plugin with the same service is asked first. The rest of the guest's is still there.
+        code, log = run(command, [*jars, host_plugin(tmp)], ["--exit-after-first-frame"])
+        if code or "guest client: greeted, Hello from the host" not in log or "guest client: package contexts passed" not in log:
+            raise AssertionError(("a host plugin first", log[-2500:]))
         # Without the service there is nothing to find, and the launch says which plugin failed.
         code, log = run(command, jars[1:], ["--exit-after-first-frame"])
         if not code or "cannot install service plugin guest.client" not in log:

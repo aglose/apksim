@@ -128,11 +128,17 @@ jar cf work/greeting.jar -C work/greeting .
 The default engine runs the `.class` files and ignores the other two. Without `art=dex` a plugin runs on the host, as before.
 [The fixture](../../testapks/guest-plugin) is a pair of such plugins.
 
-- Each plugin has a class loader below the app's. The app does not see its classes, nor do other plugins. A client gets them
-  from `createPackageContext(PACKAGE, CONTEXT_INCLUDE_CODE)` for a package the plugin added. The app's own name, files and
-  resources stay those of that context. If the app has a class of the same name, both use the app's.
-- `addPackage`, `addBoundService`, `addActivity`, `addActivityResultHandler`, `addCommand`, `addControlCommand` and
-  `addSystemService` work, the last for whoever asks `ServiceManager`. Renderers and a `PortablePlugin` are refused. The package's `activities` are found
+- Each plugin has its own class loader, below Android's and the plugin API's and beside the app's. Bundle the libraries it uses: where
+  the app or its test has a class of the same name, the plugin still gets its own. The app does not see a plugin's classes, nor do other plugins.
+  A `Parcelable` in an intent, a result or a Bundle arrives as the reader's own class of that name, as between two apps.
+- A client gets a plugin's classes from `createPackageContext(PACKAGE, CONTEXT_INCLUDE_CODE)` for a package the plugin added, and from contexts
+  made of that one. The app's own name, files and resources stay those of that context. The default engine has the package but not
+  the classes, as every Robolectric context has the app's class loader. A plugin there can hand the app its objects directly.
+- Several plugins may add the same package. They are merged as on the host: the higher version, the first signatures, everybody's services. Its
+  context has the classes of each, the first plugin's first.
+- `addPackage`, `addBoundService`, `addActivity`, `addCommand` and `addSystemService` work, the last for whoever asks `ServiceManager`.
+  `addActivityResultHandler` and `addControlCommand` work too, but are for ART only: the default engine throws
+  `UnsupportedOperationException`, so a JAR for both has to catch it. Renderers and a `PortablePlugin` are refused. The package's `activities` are found
   by component and its `providers` by authority, without a provider behind them.
 - Each test has a new guest (each class, where a class fixture makes its tests share one), so `lasting` has no meaning there.
 - It reaches what the app reaches: no host classes, files or network beyond the app's. It also shares the app's

@@ -45,8 +45,14 @@ final class Launches {
       }
     }
     if (found.isEmpty() && vm.framework.guestPlugins != null
-        && !vm.framework.context.pkg.equals(i.component == null ? i.packageName : i.component.pkg())
-        && vm.framework.guestPlugins.activity(from, intent, request)) return;
+        && !vm.framework.context.pkg.equals(i.component == null ? i.packageName : i.component.pkg())) {
+      // With FLAG_ACTIVITY_FORWARD_RESULT the answer goes to the activity that started FROM for a result, which FROM then owes nothing.
+      boolean forward = (i.flags & FORWARD) != 0 && request < 0 && from != null && from.request >= 0 && from.caller != null;
+      if (vm.framework.guestPlugins.activity(forward ? from.caller : from, intent, forward ? from.request : request)) {
+        if (forward) from.request = -1;
+        return;
+      }
+    }
     if (found.isEmpty() && shared(vm, i)) { // a chooser tells nobody what became of it
       if (from != null && request >= 0) vm.framework.postAnswer(from, new Framework.Result(request, 0, null));
       return;

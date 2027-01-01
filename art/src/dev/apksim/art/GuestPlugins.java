@@ -11,7 +11,7 @@ import java.util.Properties;
 import java.util.jar.JarFile;
 
 /**
- * Plugins with {@code art=dex}: they run as the app's code does, in the guest, each in a class loader below the app's. ServicePlugins
+ * Plugins with {@code art=dex}: they run as the app's code does, in the guest, each in a class loader of its own beside the app's. ServicePlugins
  * has the others, which run on the host's JVM. This half only asks the guest's, dev.apksim.artguest.Plugins in plugin.dex.
  * A plugin reaches what the app reaches and no more: no host class, file or connection.
  */
@@ -85,7 +85,7 @@ final class GuestPlugins {
     }
 
     void install() {
-      Obj loader = vm.construct(IN_MEMORY, "(Ljava/nio/ByteBuffer;" + LOADER + ")V", JarFiles.plugin(), vm.loaders.app());
+      Obj loader = vm.construct(IN_MEMORY, "(Ljava/nio/ByteBuffer;" + LOADER + ")V", JarFiles.plugin(), vm.loaders.boot());
       plugins = ((Vm.Type) vm.call(loader, "loadClass", "(" + S + ")Ljava/lang/Class;", "dev.apksim.artguest.Plugins")).descriptor();
       for (Spec spec : specs) {
         try {
