@@ -92,21 +92,30 @@ def install(args, root, report, mark, jdk=None):
     name = f"apksim-{v}-{args.route}-{report['arch']}"
     filename = name + ".tar.gz"
     checksum = "SHA256SUMS" if args.route == "macos" else filename + ".sha256"
+    small = name + ".tar.xz"  # Mac releases after 0.112.0
     if args.archive:
         archive = args.archive.resolve()
-        require(archive.name == filename, "expected " + filename)
+        require(archive.name == filename or args.route == "macos" and archive.name == small, "expected " + filename)
     else:
-        archive = root / filename
         url = f"https://github.com/aglose/apksim/releases/download/v{v}/"
-        # Match install.sh on a current curl. Include the checksum request in both time and bytes.
-        run("curl", "-q", "-fsSL", "--proto", "=https", "--max-time", "540", "--parallel", "--fail-early",
-            "-o", archive, url + filename, "-o", root / checksum, url + checksum)
+        curl = ("curl", "-q", "-fsSL", "--proto", "=https", "--max-time", "540")
+        # Match install.sh: on a Mac the checksums come first and say which archive there is. Include their request in
+        # both time and bytes.
+        if args.route == "macos":
+            run(*curl, "-o", root / checksum, url + checksum)
+            if small in (root / checksum).read_text().split():
+                filename = small
+            archive = root / filename
+            run(*curl, "-o", archive, url + filename)
+        else:
+            archive = root / filename
+            run(*curl, "--parallel", "--fail-early", "-o", archive, url + filename, "-o", root / checksum, url + checksum)
         report["download_bytes"] = archive.stat().st_size + (root / checksum).stat().st_size
         mark("download")
     report["archive_bytes"] = archive.stat().st_size
     report["archive_sha256"] = verify(archive, archive.with_name(checksum))
     mark("verify")
-    run("tar", "-xzf", archive, "-C", root)
+    run("/usr/bin/tar" if args.route == "macos" else "tar", "-xf", archive, "-C", root)
     mark("extract")
     return [root / name / "apksim"]
 

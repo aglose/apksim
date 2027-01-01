@@ -33,8 +33,15 @@ release() {
   mkdir -p "$T/mirror/$n/work"
   printf '#!/bin/bash\necho "stub %s: $*"\n' "$1" > "$T/mirror/$n/apksim"; chmod +x "$T/mirror/$n/apksim"
   echo "${2:-$1}" > "$T/mirror/$n/work/release"
-  tar -czf "$T/mirror/$n.tar.gz" -C "$T/mirror" "$n"
-  (cd "$T/mirror" && shasum -a 256 "$n.tar.gz" > SHA256SUMS)
+  rm -f "$T/mirror/$n".tar.*
+  # A release after 0.112.0 has both archives. Here the .tar.gz is then a broken one: it must not be what is used.
+  if [[ -n "${XZ:-}" ]]; then
+    /usr/bin/tar -cJf "$T/mirror/$n.tar.xz" -C "$T/mirror" "$n"
+    echo broken > "$T/mirror/$n.tar.gz"
+  else
+    tar -czf "$T/mirror/$n.tar.gz" -C "$T/mirror" "$n"
+  fi
+  (cd "$T/mirror" && shasum -a 256 "$n".tar.* > SHA256SUMS)
 }
 export APKSIM_DOWNLOAD_URL="file://$T/mirror"
 
@@ -58,6 +65,14 @@ check "a bad checksum fails" "$(run use 9.0.0)" "checksum mismatch"
 release 9.1.0 9.0.9
 check "an archive of another release fails" "$(run use 9.1.0)" "is not apksim 9.1.0"
 check "and none of them changed the pin" "$(run use)" "apksim 8.0.0 (pinned"
+XZ=1 release 9.3.0
+check "takes the .tar.xz of a release that has one" "$(run use 9.3.0)" "Now using apksim 9.3.0"
+check "and runs it" "$(run --version)" "stub 9.3.0: --version"
+rm "$T/mirror/apksim-9.3.0-macos-arm64.tar.gz"; rm -rf "$HOME/.apksim-versions/9.3.0"
+check "--check takes a release with the .tar.xz alone" "$(fixture "$INST/scripts/use.sh" "$INST" "$A" --check 9.3.0 2>&1; echo "done $?")" "done 0"
+XZ=1 release 9.4.0; echo more >> "$T/mirror/apksim-9.4.0-macos-arm64.tar.xz"
+check "a .tar.xz that is not the one listed fails" "$(run use 9.4.0)" "checksum mismatch"
+release 8.0.0; run use 8.0.0 >/dev/null
 # The agent's steps (VersionSwitch.java): each does its part only, with a code per reason.
 U="$INST/scripts/use.sh"
 step() { fixture "$U" "$INST" "$A" "$@" 2>&1 || echo "status $?"; }

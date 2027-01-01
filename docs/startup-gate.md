@@ -127,7 +127,7 @@ as `activity-resumed` can be gated too. `"gate": false` reports a metric without
   pull request and say why in its description. A release with it can then become the anchor, and the budget goes back.
 - **A new anchor fails to download or launch**: the job needs the release's `apksim-VERSION-macos-arm64.tar.gz`,
   `apksim-testapp-VERSION.apk` and `SHA256SUMS`, and every other file that `SHA256SUMS` lists (since the JVM client was added,
-  `apksim-launcher.jar`), as the job checks the whole list.
+  `apksim-launcher.jar`), as the job checks the whole list but for the `.tar.xz`, which holds what the `.tar.gz` does.
 
 ## Memory
 

@@ -58,7 +58,8 @@ BASE="${APKSIM_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/v$WANT}"
 if [[ "$STEP" == check ]]; then
   # One that does not exist is refused before its owner is asked; any other trouble is the download's to report.
   if [[ "$WANT" != "$INSTALLED" && ! -x "$DIR/apksim" ]]; then
-    get "$BASE/$NAME.tar.gz" /dev/null -sI --max-time 15 2>/dev/null || [[ $? != 3 ]] || fail 3 "there is no release $WANT"
+    get "$BASE/$NAME.tar.xz" /dev/null -sI --max-time 15 2>/dev/null || [[ $? != 3 ]] \
+      || get "$BASE/$NAME.tar.gz" /dev/null -sI --max-time 15 2>/dev/null || [[ $? != 3 ]] || fail 3 "there is no release $WANT"
   fi
   exit 0
 fi
@@ -71,13 +72,20 @@ if [[ "$WANT" != "$INSTALLED" && ! -x "$DIR/apksim" ]]; then
   trap 'rm -rf "$TMP"' EXIT
   echo "Downloading apksim $WANT..."
   BAR=(--progress-bar); [[ "$STEP" == all ]] || BAR=(-sS)
-  get "$BASE/$NAME.tar.gz" "$TMP/$NAME.tar.gz" "${BAR[@]}" || case $? in
-    3) fail 3 "could not download $WANT: no such release" ;;
-    *) fail 4 "could not download $WANT (no network, or the server failed)" ;;
-  esac
-  get "$BASE/SHA256SUMS" "$TMP/SHA256SUMS" -sS || fail 4 "no checksums for $WANT"
-  (cd "$TMP" && grep " \*\{0,1\}$NAME.tar.gz\$" SHA256SUMS | shasum -a 256 -c -) >/dev/null || fail 5 "checksum mismatch"
-  tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP" || fail 5 "the download of $WANT does not unpack"
+  download() {
+    get "$BASE/$1" "$TMP/$1" "${@:2}" || case $? in
+      3) fail 3 "could not download $WANT: no such release" ;;
+      *) fail 4 "could not download $WANT (no network, or the server failed)" ;;
+    esac
+  }
+  # The checksums first: they say whether the release has the smaller .tar.xz (after 0.112.0).
+  download SHA256SUMS -sS
+  ARCHIVE="$NAME.tar.gz"
+  if grep -q " \*\{0,1\}$NAME.tar.xz\$" "$TMP/SHA256SUMS"; then ARCHIVE="$NAME.tar.xz"; fi
+  download "$ARCHIVE" "${BAR[@]}"
+  (cd "$TMP" && grep " \*\{0,1\}$ARCHIVE\$" SHA256SUMS | shasum -a 256 -c -) >/dev/null || fail 5 "checksum mismatch"
+  # The system's own tar: macOS's reads xz by itself, a GNU tar ahead of it on PATH needs an xz command.
+  /usr/bin/tar -xf "$TMP/$ARCHIVE" -C "$TMP" || fail 5 "the download of $WANT does not unpack"
   [[ -x "$TMP/$NAME/apksim" && "$(cat "$TMP/$NAME/work/release" 2>/dev/null)" == "$WANT" ]] || fail 5 "the download is not apksim $WANT"
   rm -rf "${DIR:?}"
   mv "$TMP/$NAME" "$DIR"

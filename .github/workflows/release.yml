@@ -247,7 +247,7 @@ jobs:
           }
           for attempt in 1 2 3; do
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
-              --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/apksim-launcher.jar dist/SHA256SUMS && break
+              --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-$V-macos-arm64.tar.xz" "dist/apksim-testapp-$V.apk" dist/apksim-launcher.jar dist/SHA256SUMS && break
             drop_draft  # a failed upload can leave a draft with some of the files
             [ "$attempt" -lt 3 ] || exit 1
             sleep $((10 * attempt))
@@ -367,6 +367,7 @@ jobs:
           bash -n scripts/notarize-release.sh
           bash -n scripts/release-local.sh
           python3 -I scripts/sign-macos-check.py
+          python3 -I scripts/store-jars-check.py
       - name: Package
         run: scripts/package-release.sh "$VERSION" dist
       - name: Check the installed release
@@ -897,7 +898,7 @@ jobs:
         run: |
           V="${GITHUB_REF#refs/tags/v}"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
-            --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/apksim-launcher.jar dist/SHA256SUMS
+            --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-$V-macos-arm64.tar.xz" "dist/apksim-testapp-$V.apk" dist/apksim-launcher.jar dist/SHA256SUMS
 
   verified-publication:
     if: github.event_name == 'release'
@@ -947,7 +948,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release download "$TAG" -D dist -p SHA256SUMS -p "apksim-${TAG#v}-macos-arm64.tar.gz"
+          gh release download "$TAG" -D dist -p SHA256SUMS -p "apksim-${TAG#v}-macos-arm64.tar.xz"
           scripts/notarize-release.sh "${TAG#v}" dist --tickets
       - name: Update the Homebrew tap
         env:
@@ -962,8 +963,8 @@ jobs:
             echo "::warning::$LATEST was published since: the tap stays at it"; exit 0
           fi
           V="${TAG#v}"
-          SHA="$(shasum -a 256 "dist/apksim-$V-macos-arm64.tar.gz" | cut -d' ' -f1)"
-          [ -n "$SHA" ] || { echo "no checksum for apksim-$V-macos-arm64.tar.gz"; exit 1; }
+          SHA="$(shasum -a 256 "dist/apksim-$V-macos-arm64.tar.xz" | cut -d' ' -f1)"
+          [ -n "$SHA" ] || { echo "no checksum for apksim-$V-macos-arm64.tar.xz"; exit 1; }
           mkdir -p ~/.ssh
           printf '%s\n' "$TAP_DEPLOY_KEY" > ~/.ssh/tap && chmod 600 ~/.ssh/tap
           export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/tap -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"

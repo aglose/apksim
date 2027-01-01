@@ -83,12 +83,13 @@ def release(version, inside=None, good=True):
     name = f"apksim-{version}-macos-arm64"
     d = os.path.join(T, "mirror", name)
     tree(d, inside or version)
-    tar = d + ".tar.gz"
-    with tarfile.open(tar, "w:gz") as t:
+    kind = "xz" if version == "6.1.0" else "gz"  # releases after 0.112.0 have a .tar.xz, which is the one to fetch
+    tar = f"{d}.tar.{kind}"
+    with tarfile.open(tar, "w:" + kind) as t:
         t.add(d, name)
     data = open(tar, "rb").read()
-    Mirror.files[name + ".tar.gz"] = data
-    Mirror.sums += f"{hashlib.sha256(data).hexdigest() if good else '0' * 64}  {name}.tar.gz\n"
+    Mirror.files[f"{name}.tar.{kind}"] = data
+    Mirror.sums += f"{hashlib.sha256(data).hexdigest() if good else '0' * 64}  {name}.tar.{kind}\n"
 
 
 def answer(a):

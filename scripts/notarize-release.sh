@@ -2,7 +2,9 @@
 # Sign a tag's dist in a disposable GitHub-hosted runner, or with --local on the
 # owner's Mac with the identity and notary profile of its login keychain
 # (scripts/release-local.sh). --verify tests the result without secrets.
-# --tickets checks a published download without its APK and JVM client.
+# --tickets checks a published download: the .tar.xz alone, without the .tar.gz, the APK and the JVM client.
+# Signing takes the candidate's .tar.gz and leaves two archives of the one signed tree: the .tar.xz, which Homebrew,
+# install.sh and `apksim use` download, and the .tar.gz, the only one that `apksim use` of 0.112.0 and older asks for.
 set -euo pipefail
 version=${1:?version}
 dist=${2:?dist directory}
@@ -26,6 +28,7 @@ cd "$dist"
 name="apksim-$version-macos-arm64"
 apk="apksim-testapp-$version.apk"
 archive="$name.tar.gz"
+small="$name.tar.xz"
 client=apksim-launcher.jar  # the JVM client: Java classes alone, so there is nothing in it to sign
 tmp=$(mktemp -d)
 keychain=
@@ -49,16 +52,35 @@ check_sum() {
   [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "missing or ambiguous checksum for $1" >&2; exit 1; }
   printf '%s  %s\n' "$sum" "$1" | shasum -a 256 -c -
 }
-check_sum "$archive"
-if [[ "$mode" != --tickets ]]; then check_sum "$apk"; check_sum "$client"; fi
-tar -xzpf "$archive" -C "$tmp"
+if [[ "$mode" != --tickets ]]; then check_sum "$archive"; check_sum "$apk"; check_sum "$client"; fi
+# macOS's own tar throughout: a GNU tar ahead of it on PATH needs an xz command.
+if [[ "$mode" == --verify || "$mode" == --tickets ]]; then
+  check_sum "$small"
+  /usr/bin/tar -xpf "$small" -C "$tmp"
+else
+  /usr/bin/tar -xpf "$archive" -C "$tmp"
+fi
 tree="$tmp/$name"
+if [[ "$mode" == --verify ]]; then
+  # What follows checks the .tar.xz's tree: the .tar.gz must hold the same, by header and by content.
+  diff <(/usr/bin/tar -tvf "$archive") <(/usr/bin/tar -tvf "$small") || { echo "$archive and $small list different entries" >&2; exit 1; }
+  mkdir "$tmp/gz"
+  /usr/bin/tar -xpf "$archive" -C "$tmp/gz"
+  diff -r "$tmp/gz/$name" "$tree" || { echo "$archive and $small differ" >&2; exit 1; }
+  chmod -R u+w "$tmp/gz"
+  rm -rf "$tmp/gz"
+fi
 [[ "$(cat "$tree/work/release")" == "$version" ]]
 # The owner's name of each entry is the hosted runner's, whoever signs: a tarball says who packed it.
+# xz -9's 64 MB window pays (16 MB less than -6) and a reader needs no more than that; each thread takes ~700 MB here, so two.
 repack() {
-  COPYFILE_DISABLE=1 tar -C "$tmp" --uname runner --gname staff -czf "$archive.tmp" "$name"
+  local pack=(/usr/bin/tar -C "$tmp" --uname runner --gname staff) gz
+  COPYFILE_DISABLE=1 "${pack[@]}" -czf "$archive.tmp" "$name" & gz=$!
+  COPYFILE_DISABLE=1 "${pack[@]}" --options xz:compression-level=9,xz:threads=2 -cJf "$small.tmp" "$name"
+  wait "$gz"
   mv "$archive.tmp" "$archive"
-  shasum -a 256 "$archive" "$apk" "$client" > SHA256SUMS
+  mv "$small.tmp" "$small"
+  shasum -a 256 "$archive" "$small" "$apk" "$client" > SHA256SUMS
 }
 # The one Developer ID Application identity's hash, in the keychain given or the search list.
 find_identity() {

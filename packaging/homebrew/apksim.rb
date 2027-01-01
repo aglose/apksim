@@ -8,7 +8,7 @@ cask "apksim" do
   version "@VERSION@"
   sha256 "@SHA256@"
 
-  url "https://github.com/aglose/apksim/releases/download/v#{version}/apksim-#{version}-macos-arm64.tar.gz"
+  url "https://github.com/aglose/apksim/releases/download/v#{version}/apksim-#{version}-macos-arm64.tar.xz"
   name "apksim"
   desc "Simulator for running and testing Android apps"
   homepage "https://apksim.dev/"

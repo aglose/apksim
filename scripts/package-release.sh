@@ -4,7 +4,8 @@
 # command-line tools. The test app, which trains the startup cache, is a separate file the first launch downloads.
 # Usage: scripts/package-release.sh VERSION [OUTDIR]   (after scripts/setup.sh, or its steps without training)
 # Writes OUTDIR/apksim-VERSION-macos-arm64.tar.gz, OUTDIR/apksim-testapp-VERSION.apk and OUTDIR/apksim-launcher.jar, the
-# JVM client (docs/jvm-client.md; default OUTDIR: dist), and prints their SHA-256.
+# JVM client (docs/jvm-client.md; default OUTDIR: dist), and prints their SHA-256. A release's smaller .tar.xz is made
+# of the tarball once that is signed (scripts/notarize-release.sh).
 # An installed release keeps what it writes in its state folder (~/Library/Application Support/apksim on a Mac), not in
 # its own folder (see the launcher), so the folder can be read-only, as under Homebrew.
 set -euo pipefail
@@ -129,6 +130,9 @@ APKSIM_JDK="$JDK" "$ROOT/scripts/build-art.sh" --package "$D/work"
 # to read this list to build their own archive, just as they need to read the engine jar.
 chmod 644 "$D/work/art.classlist"
 python3 -I "$ROOT/scripts/notices.py" --package "$D" mac || fail "the package lacks a licence notice"
+# Once every jar is in place: stored, not deflated, so that the archive's own compression works on the classes
+# (notarize-release.sh's .tar.xz is two fifths smaller for it, and a launch reads them as fast).
+python3 -I "$ROOT/scripts/store-jars.py" "$D/work"
 # The launcher reads the JDK from work/jdk.path, relative to its folder.
 printf 'work/jre\n' > "$D/work/jdk.path"
 # Marks an installed release: state goes to ~/Library/Application Support/apksim. Also what --version prints.

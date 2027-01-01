@@ -149,27 +149,35 @@ class FirstUse(unittest.TestCase):
         (tree / "work").mkdir(parents=True)
         (tree / "work/release").write_text("1.2.3")
         (tree / "apksim").write_text("")
-        archive = mirror / (name + ".tar.gz")
-        with tarfile.open(archive, "w:gz") as tar:
+        # A release up to 0.112.0 has the .tar.gz alone. A later one has both, and the .tar.xz is the one to use.
+        for kind in ("gz", "xz"):
+            with self.subTest(kind):
+                self.install_from(name, mirror, tree, kind)
+
+    def install_from(self, name, mirror, tree, kind):
+        archive = mirror / f"{name}.tar.{kind}"
+        with tarfile.open(archive, "w:" + kind) as tar:
             tar.add(tree, name)
         fake = self.root / "uname"
         fake.write_text('#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo arm64; fi\n')
         fake.chmod(0o755)
         env = dict(os.environ, HOME=str(self.root), PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                   APKSIM_VERSION="1.2.3", APKSIM_PREFIX=str(self.root / "prefix"), APKSIM_BIN=str(self.root / "bin"),
+                   APKSIM_VERSION="1.2.3", APKSIM_PREFIX=str(self.root / kind / "prefix"), APKSIM_BIN=str(self.root / kind / "bin"),
                    APKSIM_DOWNLOAD_URL=mirror.as_uri())
         sums = mirror / "SHA256SUMS"
+        sums.unlink(missing_ok=True)
         good = bench.sha(archive) + "  " + archive.name + "\n"
+        other = "" if kind == "gz" else "0" * 64 + f"  {name}.tar.gz\n"
         for mode in ("no sums", "no archive", "wrong hash", "valid"):
             if mode != "no sums":
-                sums.write_text(good if mode != "wrong hash" else "0" * 64 + good[64:])
+                sums.write_text(other + (good if mode != "wrong hash" else "0" * 64 + good[64:]))
             if mode == "no archive":
                 archive.rename(self.root / "copy")
             result = subprocess.run(["bash", HERE.parent / "install.sh"], env=env, capture_output=True, timeout=15)
             if mode == "no archive":
                 (self.root / "copy").rename(archive)
             self.assertEqual(result.returncode == 0, mode == "valid", result.stderr)
-            self.assertEqual((self.root / "bin/apksim").is_file(), mode == "valid")
+            self.assertEqual((self.root / kind / "bin/apksim").is_file(), mode == "valid")
 
 
 if __name__ == "__main__":

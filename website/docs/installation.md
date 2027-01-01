@@ -138,8 +138,9 @@ On 2026-12-31, version 0.111.0 on arm64 gave the following single samples. Linux
 | Linux, sequential | 422,303,293 | 11.392 s | 3.504 s | 1.142 s | 16.037 s |
 | Linux, parallel | 422,303,293 | 9.673 s | 3.615 s | 1.222 s | 14.511 s |
 
-The download took the most time on each route. The Mac installer and Linux instructions now request
-the checksum alongside the archive so it needn't wait for the larger transfer. Both files must arrive
+The download took the most time on each route. The Linux instructions request the checksum alongside the
+archive. Since these runs the Mac installer fetches the checksums first: they say whether the release has
+the smaller `.tar.xz` (about 206 MB, in releases after 0.112.0). Both files must arrive
 and the checksum must match before extraction. Download times moved in opposite directions on the
 two hosts. These samples cannot establish a speedup. Repeat on fresh runners before comparing changes.
 
