@@ -756,6 +756,51 @@ int sim_a11y_tap_text(ApksimSimA11y *a11y, const char *text, int *out_x, int *ou
   return sim_a11y_find_text(a11y, text, out_x, out_y) ? 1 : 0;
 }
 
+int sim_a11y_tap_id(ApksimSimA11y *a11y, const char *res_id, int *out_x, int *out_y) {
+  if (!a11y || !res_id || !res_id[0] || !out_x || !out_y) return 0;
+  if (a11y->pool) {
+    size_t len = strlen(res_id);
+    char *cmd = (char *)malloc(len + 16);
+    if (cmd) {
+      snprintf(cmd, len + 16, "tap-id %s", res_id);
+      bool silent = false;
+      char *resp = sim_app_ask(a11y->pool, cmd, &silent);
+      free(cmd);
+      if (silent) return -1;
+      if (resp) {
+        int x = 0, y = 0;
+        if (sscanf(resp, "activated %d,%d", &x, &y) == 2) {
+          *out_x = x;
+          *out_y = y;
+          free(resp);
+          return 2;
+        }
+        if (sscanf(resp, "hidtap %d,%d", &x, &y) == 2 || sscanf(resp, "tapped %d,%d", &x, &y) == 2) {
+          *out_x = x;
+          *out_y = y;
+          free(resp);
+          return 1;
+        }
+        free(resp);
+      }
+    }
+  }
+  @autoreleasepool {
+    NSString *want = [[NSString stringWithUTF8String:res_id]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (want.length == 0) return 0;
+    for (ApksimA11yNodeObj *n in collect_nodes(a11y)) {
+      if (n.right <= n.left || n.bottom <= n.top) continue;
+      if ([n.resId isEqualToString:want]) {
+        *out_x = (n.left + n.right) / 2;
+        *out_y = (n.top + n.bottom) / 2;
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 void sim_a11y_destroy(ApksimSimA11y *a11y) {
   if (!a11y) return;
   if (a11y->translator_cf) {

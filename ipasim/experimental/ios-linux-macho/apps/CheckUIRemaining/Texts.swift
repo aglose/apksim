@@ -15,7 +15,9 @@ struct Written: View {
     VStack {
       TextEditor(text: $text, selection: $selection).frame(height: 100).accessibilityIdentifier("editor")
       Text(verbatim: said)
-      Button("Choose") { selection = AttributedTextSelection(range: text.startIndex..<text.index(text.startIndex, offsetByCharacters: 5)) }
+      Button("Choose") {
+        selection = AttributedTextSelection(range: text.startIndex..<text.characters.prefix(5).endIndex)
+      }
       Spacer()
     }
   }

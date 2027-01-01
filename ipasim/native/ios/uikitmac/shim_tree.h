@@ -35,6 +35,10 @@ NSString *apksim_shim_tree_nodes(BOOL treeMode, BOOL includeAll, BOOL includeIds
 /// and taps its center pixel via shim_input. Returns "tapped X,Y" or "not found: TEXT".
 NSString *apksim_shim_tree_tap_text(NSString *query);
 
+/// Handles `tap-id ID`: locates the first visible element whose accessibilityIdentifier (React Native testID)
+/// equals ID and taps its center pixel. Returns "tapped X,Y" (or "hidtap X,Y" / "activated X,Y" in sim shim) or "not found: ID".
+NSString *apksim_shim_tree_tap_id(NSString *resId);
+
 /// Invokes `accessibilityActivate` on the deepest interactive SwiftUI accessibility element containing
 /// device-pixel coordinate (px, py) in the presentation `hitView` (the touched view) belongs to, so that nothing
 /// a sheet or an alert covers is activated. Must be called on the main thread.

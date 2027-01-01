@@ -39,6 +39,10 @@ bool sim_a11y_find_text(ApksimSimA11y *a11y, const char *text, int *out_x, int *
 //         -1 = the app did not answer (SIM_A11Y_SILENT) and may still make the tap: do not make another.
 int sim_a11y_tap_text(ApksimSimA11y *a11y, const char *text, int *out_x, int *out_y);
 
+// Queries the in-process simulator shim (when loaded) or AXPTranslator to tap/find an element by
+// accessibilityIdentifier (React Native testID). Same return convention as sim_a11y_tap_text.
+int sim_a11y_tap_id(ApksimSimA11y *a11y, const char *res_id, int *out_x, int *out_y);
+
 void sim_a11y_destroy(ApksimSimA11y *a11y);
 
 #ifdef __cplusplus

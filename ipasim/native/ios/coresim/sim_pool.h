@@ -15,12 +15,15 @@ typedef struct ApksimSimPool ApksimSimPool;
 
 typedef struct {
   const char *state_dir;     // Base apksim state directory (pool lives at <state_dir>/ios/pool)
+  const char *device_set;    // Optional custom CoreSimulator device set directory (NULL -> pool or default set)
+  const char *udid;          // Optional existing simulator UDID (e.g. a simslim-tuned simulator)
   const char *device_name;   // Requested device name (e.g. "iPhone 16 Pro", "phone", "tablet", NULL)
   bool fresh;                // If true, uninstalls previous app data slot before install
   const char *net_proxy;     // Optional HOST:PORT passed to app env + simulator proxy
   const char *ca_cert_path;  // Optional PEM root CA installed via simctl keychain
   bool no_network;           // Start the app with its URL loading offline
   bool full_profile;         // Needs every service: reboots a simulator that an earlier run put on a diet
+  bool preserve_profile;     // External UDID without explicit profile/keep: leave its daemon overrides untouched
   unsigned keep;             // Without full_profile: the groups of services that stay on (sim_diet.h)
 } ApksimSimPoolConfig;
 
@@ -116,6 +119,7 @@ const char *sim_pool_ca_cert_path(const ApksimSimPool *pool);
 // Whether launches from now on start the app offline.
 void sim_pool_set_offline(ApksimSimPool *pool, bool offline);
 bool sim_pool_offline(const ApksimSimPool *pool);
+bool sim_pool_preserve_profile(const ApksimSimPool *pool);
 
 // Accessors
 const char *sim_pool_dir(const ApksimSimPool *pool);

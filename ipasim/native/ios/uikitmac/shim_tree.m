@@ -807,6 +807,93 @@ NSString *apksim_shim_tree_tap_text(NSString *query) {
 #endif
 }
 
+static BOOL find_id_in_a11y(id el, UIView *hostView, UIWindow *win, CGFloat scale, NSString *wantId,
+                            int depth, NSHashTable *seen, int *cxOut, int *cyOut,
+                            id __autoreleasing *matchedA11yOut) {
+  if (!el || depth > kMaxTreeDepth || [el isKindOfClass:[UIView class]]) return NO;
+  if ([seen containsObject:el]) return NO;
+  [seen addObject:el];
+
+  NSString *aid = a11y_elem_string(el, @selector(accessibilityIdentifier));
+  if (aid.length > 0 && [aid isEqualToString:wantId]) {
+    if (visible_centre(a11y_elem_pixel_rect(el, hostView, win, scale), win, scale, cxOut, cyOut)) {
+      if (matchedA11yOut) *matchedA11yOut = el;
+      return YES;
+    }
+  }
+  for (id ch in collect_a11y_elements(el)) {
+    if (find_id_in_a11y(ch, hostView, win, scale, wantId, depth + 1, seen, cxOut, cyOut, matchedA11yOut)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+static BOOL find_id_in_view(UIView *v, UIWindow *win, CGFloat scale, NSString *wantId,
+                            int depth, NSHashTable *seen, int *cxOut, int *cyOut,
+                            id __autoreleasing *matchedA11yOut) {
+  if (!v || v.hidden || v.alpha <= 0.001 || depth > kMaxTreeDepth) return NO;
+  if ([seen containsObject:v]) return NO;
+  [seen addObject:v];
+
+  NSString *aid = v.accessibilityIdentifier;
+  if (aid.length > 0 && [aid isEqualToString:wantId]) {
+    if (visible_centre(pixel_rect_in_window(v, win, scale), win, scale, cxOut, cyOut)) return YES;
+  }
+  NSArray<UIView *> *subs = depth == 0 ? v.subviews.reverseObjectEnumerator.allObjects : v.subviews;
+  for (UIView *sub in subs) {
+    if (find_id_in_view(sub, win, scale, wantId, depth + 1, seen, cxOut, cyOut, matchedA11yOut)) {
+      return YES;
+    }
+  }
+  for (id ch in collect_a11y_elements(v)) {
+    if (find_id_in_a11y(ch, v, win, scale, wantId, depth + 1, seen, cxOut, cyOut, matchedA11yOut)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+NSString *apksim_shim_tree_tap_id(NSString *resId) {
+  NSString *trimmed = [resId stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  if (trimmed.length == 0) return @"not found: ";
+
+  __block BOOL found = NO;
+  __block BOOL activated = NO;
+  __block int cx = 0, cy = 0;
+  run_tree_main_sync(^{
+    ensure_catalyst_a11y_enabled_on_main();
+    NSArray<UIWindow *> *wins = apksim_shim_all_windows(YES);
+    for (UIWindow *w in [wins reverseObjectEnumerator]) {
+      CGFloat scale = apksim_shim_display_scale(w);
+      NSHashTable *seen = new_seen_set();
+      id matchedA11y = nil;
+      if (find_id_in_view(w, w, scale, trimmed, 0, seen, &cx, &cy, &matchedA11y)) {
+        found = YES;
+        if (matchedA11y && [matchedA11y respondsToSelector:@selector(accessibilityActivate)]) {
+          NSString *clsName = NSStringFromClass([matchedA11y class]) ?: @"";
+          if ([clsName containsString:@"SwiftUI"]) {
+            activated = [(NSObject *)matchedA11y accessibilityActivate];
+          }
+        }
+        return;
+      }
+    }
+  });
+
+  if (!found) {
+    return [NSString stringWithFormat:@"not found: %@", trimmed];
+  }
+#ifdef APKSIM_SIM_SHIM_ONLY
+  return [NSString stringWithFormat:@"%@ %d,%d", activated ? @"activated" : @"hidtap", cx, cy];
+#else
+  if (!activated) {
+    (void)apksim_shim_input_tap(cx, cy);
+  }
+  return [NSString stringWithFormat:@"tapped %d,%d", cx, cy];
+#endif
+}
+
 static void find_swiftui_a11y_at_point(id el, UIView *hostView, UIWindow *win, CGFloat scale,
                                        CGPoint ptPx, int depth, NSHashTable *seen,
                                        id __strong *bestElem, double *bestArea, BOOL *bestIsControl) {

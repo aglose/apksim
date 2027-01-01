@@ -2,6 +2,7 @@
 """Run an iOS bundle from this checkout without building Android."""
 import argparse
 import os
+import uuid
 from pathlib import Path
 import sys
 
@@ -18,7 +19,13 @@ def main():
         description="Run a trusted iOS build headlessly. Use compat APP to inspect one, or xctest --help for Xcode tests.",
         allow_abbrev=False)
     parser.add_argument("--ios-backend", choices=("auto", "coresim", "uikitmac"), default="auto")
-    parser.add_argument("--ios-profile", choices=("diet", "full"), default="diet")
+    # The native runner defaults to diet for its own devices. Passing an explicit
+    # profile here would override the existing services on an external simulator.
+    parser.add_argument("--ios-profile", choices=("diet", "full"))
+    parser.add_argument("--ios-udid", help="reuse a CoreSimulator device and preserve its service settings by default")
+    parser.add_argument("--ios-device-set", help="CoreSimulator device set directory")
+    parser.add_argument("--window", choices=("hide", "background", "minimize", "front"))
+    parser.add_argument("--control-bind")
     parser.add_argument("--headless", action="store_true", help="run without a window (default)")
     parser.add_argument("--appearance", choices=("light", "dark"))
     parser.add_argument("--fresh", action="store_true")
@@ -38,6 +45,21 @@ def main():
     if sys.platform != "darwin":
         parser.error("For Linux, use experimental/ios-linux-macho/Dockerfile. See README.md.")
     backend = options.ios_backend
+    if options.ios_udid is not None or options.ios_device_set is not None:
+        if backend == "uikitmac":
+            parser.error("--ios-udid and --ios-device-set require coresim")
+        backend = "coresim"
+        if options.ios_udid is not None:
+            try:
+                options.ios_udid = str(uuid.UUID(options.ios_udid)).upper()
+            except ValueError:
+                parser.error("--ios-udid takes a simulator UUID")
+        if options.ios_device_set is not None:
+            if os.environ.get("APKSIM_BEAM_SANDBOX"):
+                parser.error("--ios-device-set is for local launches only")
+            if not options.ios_device_set or any(c in options.ios_device_set for c in "\r\n"):
+                parser.error("--ios-device-set takes a directory path")
+            options.ios_device_set = str(Path(options.ios_device_set).absolute())
     if backend == "auto":
         sys.path.insert(0, str(SCRIPTS))
         import ios_archive

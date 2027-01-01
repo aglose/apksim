@@ -54,7 +54,12 @@ UIKIT_APP_SOURCE = r'''
     self.view.backgroundColor = [UIColor colorWithRed:0.15 green:0.45 blue:0.85 alpha:1.0];
 
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 120, 320, 48)];
+#if TARGET_OS_SIMULATOR
+    // The injected tree can already see the window while SpringBoard still owns input.
+    self.titleLabel.text = @"Inactive";
+#else
     self.titleLabel.text = @"Count: 0";
+#endif
     self.titleLabel.textColor = [UIColor whiteColor];
     self.titleLabel.font = [UIFont boldSystemFontOfSize:28];
     self.titleLabel.accessibilityIdentifier = @"smoke_count_label";
@@ -97,6 +102,16 @@ UIKIT_APP_SOURCE = r'''
     NSLog(@"[SmokeApp] launched");
     return YES;
 }
+#if TARGET_OS_SIMULATOR
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    SmokeViewController *vc = (SmokeViewController *)self.window.rootViewController;
+    vc.titleLabel.text = [NSString stringWithFormat:@"Count: %ld", (long)vc.count];
+}
+- (void)applicationWillResignActive:(UIApplication *)application {
+    SmokeViewController *vc = (SmokeViewController *)self.window.rootViewController;
+    vc.titleLabel.text = @"Inactive";
+}
+#endif
 @end
 
 int main(int argc, char *argv[]) {
@@ -367,13 +382,15 @@ def check_silent_app(port: int, state_dir: Path):
 
 
 def check_buttons(port: int):
-    """The app reacts: an accessibility tap and a tap at the button's pixels each count once."""
+    """The app reacts: taps by text, pixel and accessibility identifier each count once."""
     l, t, r, b = wait_for_node(port, "Increment")
     wait_for_node(port, "Count: 0")
     assert ctl_ok(port, "tap-text Increment").startswith("tapped ")
     wait_for_node(port, "Count: 1")
     ctl_ok(port, f"tap {(l + r) // 2} {(t + b) // 2}")
     wait_for_node(port, "Count: 2")
+    assert ctl_ok(port, "tap-id smoke_inc_button").startswith("tapped ")
+    wait_for_node(port, "Count: 3")
 
 
 def check_data_round_trip(port: int, export_zip: Path):
@@ -566,7 +583,17 @@ def test_coresim_e2e(sim_zip: Path, tmp: Path):
             verify_stream(runner, "stream 80", "ok stream", "jpeg")
             verify_stream(runner, "stream 80 h264 3000 still", "ok stream h264", "h264")
 
-            # Device controls, UI tree & input
+            # Exercise input while the app is active, before changing system UI and biometric state.
+            check_viewtree(port, tmp / "coresim_views.txt")
+            check_buttons(port)
+
+            check_silent_app(port, state_dir)
+            log = "".join(runner.lines)
+            assert "app has a window in" in log or "the app shows no window" in log, "the runner did not wait for the app's window"
+
+            check_data_round_trip(port, tmp / "coresim_export.zip")
+            # A device-wide change can leave SpringBoard on screen while the shim still
+            # returns the app's old tree. Finish the checks that need foreground input first.
             ctl_ok(port, "appearance dark")
             assert ctl_ok(port, "appearance") == "dark"
             ctl_ok(port, "biometrics enroll")
@@ -574,13 +601,6 @@ def test_coresim_e2e(sim_zip: Path, tmp: Path):
             ctl_ok(port, "location 37.7749 -122.4194")
             ctl_ok(port, "clipboard set apksim-e2e")
             assert ctl_ok(port, "clipboard").strip() == "apksim-e2e"
-            check_viewtree(port, tmp / "coresim_views.txt")
-            check_buttons(port)
-            check_silent_app(port, state_dir)
-            log = "".join(runner.lines)
-            assert "app has a window in" in log or "the app shows no window" in log, "the runner did not wait for the app's window"
-
-            check_data_round_trip(port, tmp / "coresim_export.zip")
             runner.quit()
         finally:
             runner.close()

@@ -75,6 +75,12 @@ extern char ***_NSGetArgv(void);
 #endif
 #endif
 """,
+    "include/unistd.h": r"""
+#include_next <unistd.h>
+#ifndef _CS_DARWIN_USER_TEMP_DIR
+#define _CS_DARWIN_USER_TEMP_DIR 65537
+#endif
+""",
     "include/spawn.h": r"""
 #include_next <spawn.h>
 #ifndef _APKSIM_MOCK_DARWIN_SPAWN_H_
@@ -2144,12 +2150,17 @@ typedef struct UIEdgeInsets {
     CGFloat top, left, bottom, right;
 } UIEdgeInsets;
 
+typedef NS_ENUM(NSInteger, UIEventSubtype) {
+    UIEventSubtypeMotionShake = 1,
+};
+
 @interface UIResponder : NSObject
 @property (nonatomic, readonly, nullable) UIResponder *nextResponder;
 @property (nonatomic, readonly) BOOL canBecomeFirstResponder;
 @property (nonatomic, readonly) BOOL isFirstResponder;
 - (BOOL)becomeFirstResponder;
 - (BOOL)resignFirstResponder;
+- (void)motionEnded:(UIEventSubtype)motion withEvent:(nullable UIEvent *)event;
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(nullable UIEvent *)event;
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(nullable UIEvent *)event;
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(nullable UIEvent *)event;

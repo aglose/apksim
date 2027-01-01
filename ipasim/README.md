@@ -43,6 +43,22 @@ Its default `diet` profile turns off unused services. Use `--ios-profile full` t
 with all services enabled. Set `APKSIM_HOME` to isolate state from the default `ipasim/work/state`.
 Use `--fresh` only when you want to clear the app's data.
 
+To reuse a Simulator, pass `--ios-udid UDID`. The runner uses Xcode’s default device set
+unless you specify `--ios-device-set DIR`. It leaves the device’s service settings alone
+unless you explicitly request `--ios-profile` or `--ios-keep`.
+
+## Run Android and iOS together
+
+Build both projects first. From the repository root on an Apple Silicon Mac, run
+
+```bash
+python3 scripts/launch-both.py --headless --json path/to/app.apk path/to/app.ipa
+```
+
+The JSON line lists a control port for each app. Use `python3 scripts/drive.py PORT 'nodes'`
+with either port. Press Ctrl+C in the launch terminal to stop both. If one app fails to start,
+the launcher stops the other.
+
 ## Try it in a Linux container
 
 Run these commands from the **ipasim directory**. The first build downloads and compiles a Swift toolchain

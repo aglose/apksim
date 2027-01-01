@@ -960,6 +960,63 @@ static int handle_command_locked(ApksimSimControls *c,
     return 0;
   }
 
+  if (strcmp(cmd, "tap-id") == 0) {
+    const char *res_id = rest_after_verb(raw_line, "tap-id");
+    if (!res_id || !res_id[0]) {
+      snprintf(reply_buf, reply_cap, "error: usage: tap-id ID");
+      return 0;
+    }
+    int tx = 0, ty = 0;
+    int hit = sim_a11y_tap_id(c->a11y, res_id, &tx, &ty);
+    if (hit < 0) {
+      snprintf(reply_buf, reply_cap, "%s; it may still make this tap", SIM_A11Y_SILENT);
+      return 0;
+    }
+    if (hit == 0) {
+      snprintf(reply_buf, reply_cap, "not found: %s", res_id);
+      return 0;
+    }
+    if (hit == 2) {
+      snprintf(reply_buf, reply_cap, "tapped %d,%d", tx, ty);
+      return 0;
+    }
+    char err[640] = {0};
+    if (!sim_input_tap(c->input, (double)tx, (double)ty, err, sizeof(err))) {
+      snprintf(reply_buf, reply_cap, "error: %s", err);
+    } else {
+      snprintf(reply_buf, reply_cap, "tapped %d,%d", tx, ty);
+    }
+    return 0;
+  }
+
+  if (strcmp(cmd, "sensor") == 0) {
+    if (argc >= 2 && strcmp(argv[1], "shake") == 0) {
+      bool silent = false;
+      char *resp = sim_app_ask(c->pool, "shake", &silent);
+      if (resp) {
+        free(resp);
+        snprintf(reply_buf, reply_cap, "ok");
+        return 0;
+      }
+      if (silent) {
+        snprintf(reply_buf, reply_cap, "%s", SIM_A11Y_SILENT);
+        return 0;
+      }
+      // Fallback when the in-process shim is absent: post UIKit's simulator shake Darwin notification.
+      const char *notify_args[] = {"spawn", sim_pool_udid(c->pool), "notifyutil", "-p",
+                                   "com.apple.UIKit.SimulatorShake", NULL};
+      char why[384] = "";
+      if (sim_pool_simctl_why(c->pool, notify_args, SIM_CONTROL_MS, NULL, why, sizeof(why)) != 0) {
+        snprintf(reply_buf, reply_cap, "error: shake failed: %s", why);
+      } else {
+        snprintf(reply_buf, reply_cap, "ok");
+      }
+      return 0;
+    }
+    snprintf(reply_buf, reply_cap, "error: usage: sensor shake");
+    return 0;
+  }
+
   // ---- Device, simulator & network controls ----
   if (strcmp(cmd, "appearance") == 0) {
     if (argc < 2) {

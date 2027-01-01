@@ -37,7 +37,10 @@ typedef struct {
   bool fresh;
   const char *device_name;
   const char *ios_device;
+  const char *ios_udid;
+  const char *ios_device_set;
   const char *ios_profile;  // "diet" (default) or "full"
+  bool ios_profile_set;
   const char *ios_keep;     // groups of services that stay on in the diet
   const char *net_proxy;
   const char *ca_cert_path;
@@ -65,6 +68,8 @@ static void print_usage(void) {
           "  --ios-profile diet|full    Background services the app does not need are off, or all on (default: diet)\n"
           "  --ios-keep LIST            Services that stay on in the diet, such as photos,contacts\n"
           "  --ios-device NAME          Simulator device model (e.g. 'iPhone 16 Pro')\n"
+          "  --ios-udid UDID            Reuse an existing simulator by UDID (preserves its daemon config unless --ios-profile/--ios-keep is set)\n"
+          "  --ios-device-set DIR       CoreSimulator device set directory (default: <STATE>/ios/pool, or ~/Library/Developer/CoreSimulator/Devices with --ios-udid)\n"
           "  --ios-net-proxy HOST:PORT  Loopback HTTP/CONNECT proxy endpoint\n"
           "  --ios-ca-cert PATH         PEM root CA cert to trust in simulator keychain\n"
           "  --fresh                    Reset app data slot before launching\n"
@@ -136,8 +141,10 @@ static bool parse_args(int argc, char **argv, RunnerOptions *opt) {
     if (match_opt_val(argc, argv, &i, "--data-slots", &val)) { continue; }
     if (match_opt_val(argc, argv, &i, "--device", &val)) { opt->device_name = val; continue; }
     if (match_opt_val(argc, argv, &i, "--ios-device", &val)) { opt->ios_device = val; continue; }
+    if (match_opt_val(argc, argv, &i, "--ios-udid", &val)) { opt->ios_udid = val; continue; }
+    if (match_opt_val(argc, argv, &i, "--ios-device-set", &val)) { opt->ios_device_set = val; continue; }
     if (match_opt_val(argc, argv, &i, "--ios-backend", &val)) { continue; }
-    if (match_opt_val(argc, argv, &i, "--ios-profile", &val)) { opt->ios_profile = val; continue; }
+    if (match_opt_val(argc, argv, &i, "--ios-profile", &val)) { opt->ios_profile = val; opt->ios_profile_set = true; continue; }
     if (match_opt_val(argc, argv, &i, "--ios-keep", &val)) { opt->ios_keep = val; continue; }
     if (match_opt_val(argc, argv, &i, "--ios-net-proxy", &val)) { opt->net_proxy = val; continue; }
     if (match_opt_val(argc, argv, &i, "--ios-ca-cert", &val)) { opt->ca_cert_path = val; continue; }
@@ -321,16 +328,21 @@ int main(int argc, char **argv) {
       fflush(stderr);
     }
 
-    // 2. Acquire & boot a headless warm pooled simulator under <STATE>/ios/pool.
+    // 2. Acquire & boot a headless warm pooled simulator (or an existing --ios-udid simulator).
     ApksimSimPoolConfig pool_cfg;
     memset(&pool_cfg, 0, sizeof(pool_cfg));
     pool_cfg.state_dir = opt.state_dir;
+    pool_cfg.device_set = opt.ios_device_set;
+    pool_cfg.udid = opt.ios_udid;
     pool_cfg.device_name = (opt.ios_device && opt.ios_device[0]) ? opt.ios_device : opt.device_name;
     pool_cfg.fresh = opt.fresh;
     pool_cfg.net_proxy = opt.net_proxy;
     pool_cfg.ca_cert_path = opt.ca_cert_path;
     pool_cfg.no_network = opt.no_network;
     pool_cfg.full_profile = opt.ios_profile && strcmp(opt.ios_profile, "full") == 0;
+    pool_cfg.preserve_profile = (opt.ios_udid && opt.ios_udid[0] &&
+                                 !opt.ios_profile_set &&
+                                 !(opt.ios_keep && opt.ios_keep[0]));
     pool_cfg.keep = keep | needed_services(app_info.app_bundle_path, app_info.executable_path);
 
     char err[1536] = {0};  // simctl's own words can be long
@@ -345,7 +357,7 @@ int main(int argc, char **argv) {
     stage = tell_stage("simulator ready", stage);
 
     // 3. In the diet profile, once per boot: what does launchd say is off, and stop what should be.
-    if (!pool_cfg.full_profile && !sim_pool_state(pool, APKSIM_SIM_DIET_DONE)) {
+    if (!pool_cfg.full_profile && !pool_cfg.preserve_profile && !sim_pool_state(pool, APKSIM_SIM_DIET_DONE)) {
       if (sim_diet_apply(pool, sim_pool_kept(pool))) sim_pool_set_state(pool, APKSIM_SIM_DIET_DONE, true);
     }
 

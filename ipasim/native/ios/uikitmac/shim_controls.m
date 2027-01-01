@@ -3299,6 +3299,12 @@ int apksim_shim_controls_handle(void *ctx,
       return 0;
     }
 
+    if (strcmp(verb, "tap-id") == 0) {
+      NSString *resId = payload_after_verb(raw_line, "tap-id");
+      write_reply(apksim_shim_tree_tap_id(resId), reply_buf, reply_cap, heap_reply);
+      return 0;
+    }
+
     if (strcmp(verb, "tap") == 0) {
       if (argc < 3) {
         write_reply(@"error: tap X Y", reply_buf, reply_cap, heap_reply);

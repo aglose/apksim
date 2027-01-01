@@ -93,6 +93,23 @@ static NSString *sim_handle_line(NSString *raw) {
     NSString *query = [line substringFromIndex:9];
     return apksim_shim_tree_tap_text(query) ?: @"not found";
   }
+  if ([line hasPrefix:@"tap-id "]) {
+    NSString *resId = [line substringFromIndex:7];
+    return apksim_shim_tree_tap_id(resId) ?: @"not found";
+  }
+  if ([line isEqualToString:@"shake"]) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      UIWindow *win = apksim_shim_key_window();
+      if (!win) return;
+      // Deliver once to the topmost presented view controller (or root VC, else window): UIKit's
+      // responder chain forwards up to the window automatically, so calling both would fire twice.
+      UIViewController *vc = win.rootViewController;
+      while (vc.presentedViewController) vc = vc.presentedViewController;
+      UIResponder *target = (UIResponder *)vc ?: (UIResponder *)win;
+      [target motionEnded:UIEventSubtypeMotionShake withEvent:nil];
+    });
+    return @"ok";
+  }
   if ([line hasPrefix:@"animscale "]) {
     double scale = [line substringFromIndex:10].doubleValue;
     float speed = (scale <= 0.0) ? 1000.0f : (float)(1.0 / scale);  // as in uikitmac/shim_controls.m

@@ -255,6 +255,13 @@ def written(app):
     app.wait_text("plain:biu| words:")
     app.tap_text("Bold")
     app.wait_text("plain:iu| words:")
+    # Random input can shorten the text below the five characters Choose normally selects.
+    app.cmd("key a cmd")
+    app.type("Milk")
+    app.wait_text("Milk")
+    app.tap_text("Choose")
+    app.type("Tea")
+    app.wait_text("Tea")
 
 
 def fitting(app):
