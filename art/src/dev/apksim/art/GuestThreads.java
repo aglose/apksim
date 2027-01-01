@@ -102,7 +102,7 @@ final class GuestThreads implements AutoCloseable {
     if (thread == main) return pid;
     State state = (State) thread.data;
     if (state.tid == 0) synchronized (state) {
-      if (state.tid == 0 && thread == current.get()) state.tid = kernelTid();
+      if (state.tid == 0 && (thread == current.get() || state.host == Thread.currentThread())) state.tid = kernelTid();
       if (state.tid == 0) {
         // A Mac's guest IDs count down from Linux's PID_MAX_LIMIT (obfuscated code writes a zero as
         // myTid() >> 22), far above macOS's process IDs. On Linux a thread nobody has an ID of yet gets
@@ -160,6 +160,7 @@ final class GuestThreads implements AutoCloseable {
       State state = new State(ids.incrementAndGet(), thread.getName());
       state.daemon = thread.isDaemon();
       state.host = thread;
+      if (thread == Thread.currentThread()) state.tid = kernelTid();  // as in body(): before anybody else lists it
       self = new Obj(THREAD);
       self.data = state;
       attached.put(thread, self);
