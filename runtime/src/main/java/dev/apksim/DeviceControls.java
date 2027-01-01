@@ -630,7 +630,8 @@ final class DeviceControls {
     if (HostOs.MAC && !SimWindow.isHeadless() && !BeamSandbox.ON) {
       try {
         ProcessBuilder viewer = new ProcessBuilder("/usr/bin/open");
-        if (SimWindow.mode(System.getProperty("apksim.window", "canvas")) > 0) viewer.command().add("-g");
+        // Only an app launched in front may bring another to the front; canvas, the default, is none of the modes (-1).
+        if (SimWindow.mode(System.getProperty("apksim.window", "canvas")) != 0) viewer.command().add("-g");
         viewer.command().add(path);
         viewer.start();
       } catch (java.io.IOException e) {
@@ -640,7 +641,10 @@ final class DeviceControls {
     return true;
   }
 
-  /** A copy of what [uri] reads, in the temp folder, its name ending in [ext]; null when it cannot be read. */
+  /**
+   * A copy of what [uri] reads, in the temp folder, its name ending in [ext]; null when it cannot be read. Each address has
+   * a folder of its own: two providers' files of one name are two files, and one that is shared again replaces its copy.
+   */
   private static String copyOut(Uri uri, String ext) {
     try (java.io.InputStream in = RuntimeEnvironment.getApplication().getContentResolver().openInputStream(uri)) {
       String name = uri.getLastPathSegment() == null ? "shared" : uri.getLastPathSegment().replace('/', '_');
@@ -648,7 +652,8 @@ final class DeviceControls {
       name = name.replaceFirst("^\\.+", "");
       if (name.isEmpty()) name = "shared";
       if (!name.toLowerCase(Locale.ROOT).endsWith(ext)) name += ext;
-      Path out = Path.of(System.getProperty("java.io.tmpdir"), "shared", name);
+      String folder = java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+      Path out = Path.of(System.getProperty("java.io.tmpdir"), "shared", folder, name);
       Files.createDirectories(out.getParent());
       Files.copy(in, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
       return out.toString();

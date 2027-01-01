@@ -79,7 +79,7 @@ class DocumentsActivity : androidx.activity.ComponentActivity() {
             Text("shared: $shared")
             Button({ shareFromThread() }) { Text("Share from a thread") }
             Text("from a thread: $fromThread of $THREAD_SHARES")
-            Button({ viewPicture("no-type"); viewPicture(".."); viewPicture(".png"); viewPicture("photo.command") }) { Text("View picture") }
+            Button({ for (name in listOf("no-type", "..", ".png", "one/photo.command", "two/photo.command")) viewPicture(name) }) { Text("View picture") }
           }
         }
       }

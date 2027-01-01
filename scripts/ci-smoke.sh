@@ -952,8 +952,9 @@ shared="$(shares 'trip report words') $(shares 'from a thread') $(shares plain)"
 # A picture the app asks another app to view goes to the Mac (here, the log), named after its type and not the app's name for it.
 # One before it, whose provider throws when asked for the type, opens nothing and leaves the app running.
 documents 'text="View picture"' "a picture to view" 'tap-text View picture' 'wait 1000'
-docker logs "$NAME" 2>&1 | grep -qE '\[apksim\] viewed: image/png .*/photo\.command\.png$' \
-  || { echo "documents: the picture the app asked to view was not opened" >&2; exit 1; }
+# Two of one name from different addresses are two files.
+viewed="$(docker logs "$NAME" 2>&1 | sed -nE 's#^.*\[apksim\] viewed: image/png (.*/photo\.command\.png)$#\1#p' | sort -u | wc -l)"
+[[ "$viewed" -eq 2 ]] || { echo "documents: of two pictures the app asked to view, $viewed were opened" >&2; exit 1; }
 for picture in shared.png png.png; do
   docker logs "$NAME" 2>&1 | grep -F "[apksim] viewed: image/png " | grep -F "/$picture" >/dev/null \
     || { echo "documents: missing $picture" >&2; exit 1; }
