@@ -9,6 +9,8 @@ import android.content.pm.SigningDetails;
 import android.content.pm.SigningInfo;
 import android.content.pm.VersionedPackage;
 import android.os.Process;
+import dev.apksim.InstallState;
+import dev.apksim.PermissionTable;
 import dev.apksim.SystemLibraries;
 import dev.apksim.serve.ApkSigners;
 import java.nio.file.Path;
@@ -46,14 +48,6 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   private static String ownPackage() {
     android.app.Application app = application();
     return app != null ? app.getPackageName() : android.app.ActivityThread.currentPackageName();
-  }
-
-  @Implementation
-  @Override
-  protected android.content.pm.InstrumentationInfo getInstrumentationInfo(android.content.ComponentName name, int flags)
-      throws PackageManager.NameNotFoundException {
-    var info = dev.apksim.Packages.instrumentationInfo(name);
-    return info != null ? info : super.getInstrumentationInfo(name, flags);
   }
 
   /** The system refuses a class the app's manifest lacks. Robolectric keeps a state for any name. */
@@ -481,6 +475,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   public static void resetSim() {
     synchronized (ShadowSimPackageManager.class) {
       mimeGroups = null;
+      addedPermissions = null;
     }
     cookie = new byte[0];
   }
@@ -636,6 +631,265 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Implementation(minSdk = 34)
   protected void relinquishUpdateOwnership(String packageName) {
     target(packageName, "Unknown target package: ");
+  }
+
+  // Permissions, their groups, instrumentations and APK files (issue 1813). What a test set with Robolectric's own calls
+  // (addPermissionInfo, addPermissionGroupInfo, setPackageArchiveInfo) wins.
+
+  private static <T> java.util.Map<String, T> setByTest(String field) {
+    return org.robolectric.util.ReflectionHelpers.getStaticField(org.robolectric.shadows.ShadowPackageManager.class, field);
+  }
+
+  private static android.content.pm.PermissionInfo platformPermission(PermissionTable.Item item) {
+    android.content.pm.PermissionInfo info = new android.content.pm.PermissionInfo();
+    describe(info, item);
+    info.group = item.group();
+    info.descriptionRes = item.description();
+    info.flags = item.flags() | PermissionTable.INSTALLED;
+    android.app.Application app = application();
+    info.protectionLevel = item.level(app == null ? android.os.Build.VERSION.SDK_INT : app.getApplicationInfo().targetSdkVersion);
+    return info;
+  }
+
+  private static android.content.pm.PermissionGroupInfo platformGroup(PermissionTable.Item item) {
+    android.content.pm.PermissionGroupInfo info = new android.content.pm.PermissionGroupInfo();
+    describe(info, item);
+    info.descriptionRes = item.description();
+    info.priority = item.priority();
+    info.flags = item.flags();
+    return info;
+  }
+
+  private static void describe(android.content.pm.PackageItemInfo info, PermissionTable.Item item) {
+    info.name = item.name();
+    info.packageName = "android";
+    info.labelRes = item.label();
+    info.icon = item.icon();
+  }
+
+  /** Robolectric has no package "android", whose resources name the platform's permissions. */
+  @Implementation
+  @Override
+  protected CharSequence getText(String packageName, int id, android.content.pm.ApplicationInfo info) {
+    CharSequence text = super.getText(packageName, id, info);
+    return text == null && info == null && "android".equals(packageName) ? android.content.res.Resources.getSystem().getText(id, null) : text;
+  }
+
+  @Implementation
+  @Override
+  protected android.graphics.drawable.Drawable getDrawable(String packageName, int id, android.content.pm.ApplicationInfo info) {
+    android.graphics.drawable.Drawable picture = super.getDrawable(packageName, id, info);
+    if (picture != null || info != null || !"android".equals(packageName)) return picture;
+    try {
+      return android.content.res.Resources.getSystem().getDrawable(id, null);
+    } catch (android.content.res.Resources.NotFoundException e) {
+      return null;
+    }
+  }
+
+  /** Robolectric has three of the platform's as samples. */
+  @Implementation
+  @Override
+  protected android.content.pm.PermissionInfo getPermissionInfo(String name, int flags) throws PackageManager.NameNotFoundException {
+    if (setByTest("extraPermissions").containsKey(name)) return super.getPermissionInfo(name, flags);
+    PermissionTable.Item item = InstallState.platformPermissions().permissions.get(name);
+    if (item != null) return platformPermission(item);
+    android.content.pm.PermissionInfo added = addedPermissions == null ? null : addedPermissions.get(name);
+    if (added != null) return new android.content.pm.PermissionInfo(added);
+    android.content.pm.PermissionInfo info = super.getPermissionInfo(name, flags);
+    info.flags |= PermissionTable.INSTALLED;
+    return info;
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.PermissionGroupInfo> getAllPermissionGroups(int flags) {
+    java.util.Map<String, android.content.pm.PermissionGroupInfo> found = new java.util.LinkedHashMap<>();
+    InstallState.platformPermissions().groups.forEach((name, item) -> found.put(name, platformGroup(item)));
+    for (android.content.pm.PermissionGroupInfo each : super.getAllPermissionGroups(flags)) {
+      if (setByTest("permissionGroups").containsKey(each.name)) found.put(each.name, each);
+    }
+    return new java.util.ArrayList<>(found.values());
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.PermissionGroupInfo getPermissionGroupInfo(String name, int flags) throws PackageManager.NameNotFoundException {
+    for (android.content.pm.PermissionGroupInfo each : getAllPermissionGroups(flags)) if (each.name.equals(name)) return each;
+    throw new PackageManager.NameNotFoundException(name);
+  }
+
+  /** Those whose declaration names the group, which for the platform's is not the one that a phone shows them in. */
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.PermissionInfo> queryPermissionsByGroup(String group, int flags)
+      throws PackageManager.NameNotFoundException {
+    if (group != null) getPermissionGroupInfo(group, 0);
+    java.util.Set<String> names = new java.util.LinkedHashSet<>(InstallState.platformPermissions().permissions.keySet());
+    for (PackageInfo each : self.getInstalledPackages(PackageManager.GET_PERMISSIONS)) {
+      if (each.permissions != null) for (android.content.pm.PermissionInfo one : each.permissions) names.add(one.name);
+    }
+    if (addedPermissions != null) for (android.content.pm.PermissionInfo one : addedPermissions.all()) names.add(one.name);
+    names.addAll(setByTest("extraPermissions").keySet());
+    java.util.List<android.content.pm.PermissionInfo> found = new java.util.ArrayList<>();
+    for (String name : names) {
+      android.content.pm.PermissionInfo info = getPermissionInfo(name, flags);
+      if (java.util.Objects.equals(info.group, group)) found.add(info);
+    }
+    return found;
+  }
+
+  @Implementation(minSdk = 31)
+  @Override
+  protected void getPlatformPermissionsForGroup(String group, java.util.concurrent.Executor executor,
+      java.util.function.Consumer<java.util.List<String>> callback) {
+    java.util.List<String> names = PermissionTable.inGroup(group);
+    java.util.Map<String, android.content.pm.PermissionInfo> set = setByTest("extraPermissions");
+    set.forEach((name, info) -> {
+      names.remove(name);
+      if (name.startsWith("android.permission.") && java.util.Objects.equals(info.group, group)) names.add(name);
+    });
+    executor.execute(() -> callback.accept(names));
+  }
+
+  @Implementation(minSdk = 31)
+  @Override
+  protected void getGroupOfPlatformPermission(String permission, java.util.concurrent.Executor executor,
+      java.util.function.Consumer<String> callback) {
+    if (setByTest("extraPermissions").containsKey(permission)) super.getGroupOfPlatformPermission(permission, executor, callback);
+    else executor.execute(() -> callback.accept(PermissionTable.groupOf(permission)));
+  }
+
+  /** What addPermission made. It is gone at the next launch, where a device keeps it. */
+  private static volatile PermissionTable.Added<android.content.pm.PermissionInfo> addedPermissions;
+
+  private static synchronized PermissionTable.Added<android.content.pm.PermissionInfo> addedPermissions() {
+    if (addedPermissions == null) {
+      PermissionTable own;
+      try {
+        own = InstallState.permissions(Path.of(application().getApplicationInfo().sourceDir));
+      } catch (java.io.IOException e) {
+        System.err.println("[apksim] the manifest's permissions: " + e);
+        own = new PermissionTable(value -> 0);
+      }
+      addedPermissions = new PermissionTable.Added<>(own, Process.myUid());
+    }
+    return addedPermissions;
+  }
+
+  @Implementation
+  @Override
+  protected boolean addPermission(android.content.pm.PermissionInfo info) {
+    android.content.pm.PermissionInfo made = new android.content.pm.PermissionInfo(info);
+    made.packageName = ownPackage();
+    made.protectionLevel = PermissionTable.level(info.protectionLevel);
+    made.flags |= PermissionTable.INSTALLED;
+    return addedPermissions().add(info.name, info.labelRes, info.nonLocalizedLabel, info.nonLocalizedDescription, made);
+  }
+
+  @Implementation
+  @Override
+  protected boolean addPermissionAsync(android.content.pm.PermissionInfo info) {
+    return addPermission(info);
+  }
+
+  @Implementation
+  @Override
+  protected void removePermission(String name) {
+    addedPermissions().remove(name);
+  }
+
+  @Implementation(minSdk = 29)
+  protected java.util.Set<String> getWhitelistedRestrictedPermissions(String packageName, int lists) {
+    PermissionTable.allowlist(packageName, lists, name -> installed(name) != null);
+    return new android.util.ArraySet<>();
+  }
+
+  @Implementation(minSdk = 29)
+  protected boolean addWhitelistedRestrictedPermission(String packageName, String permission, int lists) {
+    return changeAllowlist(packageName, permission, lists, true);
+  }
+
+  @Implementation(minSdk = 29)
+  protected boolean removeWhitelistedRestrictedPermission(String packageName, String permission, int lists) {
+    return changeAllowlist(packageName, permission, lists, false);
+  }
+
+  private boolean changeAllowlist(String packageName, String permission, int lists, boolean add) {
+    PermissionTable.allowlist(packageName, permission, name -> {
+      try {
+        return new PermissionTable.Item(name, null, 0, 0, getPermissionInfo(name, 0).flags, 0, 0, 0, null);
+      } catch (PackageManager.NameNotFoundException e) {
+        return null;
+      }
+    }, lists, add, name -> installed(name) != null);
+    return false;
+  }
+
+  @Implementation(minSdk = 30)
+  protected boolean setAutoRevokeWhitelisted(String packageName, boolean to) {
+    throw PermissionTable.autoRevoke(packageName);
+  }
+
+  @Implementation(minSdk = 30)
+  protected boolean isAutoRevokeWhitelisted(String packageName) {
+    throw PermissionTable.autoRevoke(packageName);
+  }
+
+  /** The test APK's that is run, and those of adb's: AndroidJUnitRunner reads its own before it parses the command line. */
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.InstrumentationInfo> queryInstrumentation(String targetPackage, int flags) {
+    java.util.List<Path> apks = new java.util.ArrayList<>(dev.apksim.Packages.instrumentationApks());
+    android.app.Application app = application();
+    if (app != null && app.getApplicationInfo().sourceDir != null) apks.add(Path.of(app.getApplicationInfo().sourceDir));
+    java.util.List<android.content.pm.InstrumentationInfo> found = new java.util.ArrayList<>();
+    for (Path apk : apks) {
+      PackageInfo info = self.getPackageArchiveInfo(apk.toString(), PackageManager.GET_INSTRUMENTATION | flags & PackageManager.GET_META_DATA);
+      if (info == null || info.instrumentation == null) continue;
+      for (android.content.pm.InstrumentationInfo each : info.instrumentation) {
+        if (targetPackage == null || targetPackage.equals(each.targetPackage)) found.add(each);
+      }
+    }
+    return found;
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.InstrumentationInfo getInstrumentationInfo(android.content.ComponentName name, int flags)
+      throws PackageManager.NameNotFoundException {
+    for (android.content.pm.InstrumentationInfo each : queryInstrumentation(null, flags)) {
+      if (name.getPackageName().equals(each.packageName) && name.getClassName().equals(each.name)) return each;
+    }
+    throw new PackageManager.NameNotFoundException(name.toString());
+  }
+
+  /** The framework reads a file that is there. Robolectric has the stored PackageInfo for an installed one, whatever the flags. */
+  @Override
+  protected PackageInfo getShadowPackageArchiveInfo(String path, int flags) {
+    return !setByTest("packageArchiveInfo").containsKey(path) && new java.io.File(path).isFile() ? null
+        : super.getShadowPackageArchiveInfo(path, flags);
+  }
+
+  /** From a copy, by its path: Robolectric's asset code finds nothing in an open file. */
+  @Implementation(minSdk = 37)
+  protected <T> T parseAndroidManifest(android.os.ParcelFileDescriptor apk,
+      java.util.function.Function<android.content.res.XmlResourceParser, T> parser) throws java.io.IOException {
+    java.util.Objects.requireNonNull(apk, "apkFileDescriptor cannot be null");
+    java.util.Objects.requireNonNull(parser, "parserFunction cannot be null");
+    Path copy = java.nio.file.Files.createTempFile("apksim-", ".apk");
+    // Not closed, as that would close the app's. Its position stays too.
+    java.nio.channels.FileChannel from = new java.io.FileInputStream(apk.getFileDescriptor()).getChannel();
+    try (java.nio.channels.FileChannel to = java.nio.channels.FileChannel.open(copy, java.nio.file.StandardOpenOption.WRITE)) {
+      for (long at = 0, n; (n = from.transferTo(at, Long.MAX_VALUE - at, to)) > 0; ) at += n;
+      return self.parseAndroidManifest(copy.toFile(), parser);
+    } catch (java.io.FileNotFoundException e) {
+      throw e;
+    } catch (java.io.IOException e) {
+      throw new java.io.IOException("Failed to load asset path " + apk + " from fd " + apk.getFd());
+    } finally {
+      java.nio.file.Files.deleteIfExists(copy);
+    }
   }
 
   // Hidden calls that a device lets any app reach by reflection.
@@ -968,7 +1222,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Implementation
   @Override
   protected android.content.res.Resources getResourcesForApplication(String name) throws PackageManager.NameNotFoundException {
-    return getResourcesForApplication(self.getApplicationInfo(name, 0));
+    return "android".equals(name) ? android.content.res.Resources.getSystem() : getResourcesForApplication(self.getApplicationInfo(name, 0));
   }
 
   @Implementation

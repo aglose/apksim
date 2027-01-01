@@ -10,12 +10,16 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.Checksum
 import android.content.pm.PackageManager
 import android.content.pm.PackageManager.NameNotFoundException
+import android.content.pm.PermissionGroupInfo
+import android.content.pm.PermissionInfo
 import android.content.pm.ProviderInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.VersionedPackage
+import android.content.res.XmlResourceParser
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.UserHandle
 import androidx.test.core.app.ApplicationProvider
@@ -23,10 +27,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,10 +43,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.xmlpull.v1.XmlPullParser
 import org.junit.runner.RunWith
 
-/** Every public call of PackageManager answers, and those that did not (issue 1794) as a phone answers an ordinary app. */
+/** Every public call of PackageManager answers, and those that did not (issues 1794 and 1813) as a phone answers an ordinary app. */
 @SdkSuppress(minSdkVersion = 37)
 @RunWith(AndroidJUnit4::class)
 class PackageManagerCallsTest {
@@ -78,16 +88,6 @@ class PackageManagerCallsTest {
       unregisterMoveCallback unregisterPackageMonitorCallback updateIntentVerificationStatusAsUser
     """.split(Regex("\\s+"))
 
-  /** What ART does not answer yet. The engine ends the whole test at such a call, so they are not tried there. */
-  private val missingOnArt =
-    """
-      addPermission addPermissionAsync addWhitelistedRestrictedPermission getAllPermissionGroups
-      getGroupOfPlatformPermission getInstrumentationInfo getPackageArchiveInfo getPermissionGroupInfo
-      getPlatformPermissionsForGroup getWhitelistedRestrictedPermissions parseAndroidManifest queryInstrumentation
-      queryPermissionsByGroup removePermission removeWhitelistedRestrictedPermission setAutoRevokeWhitelisted
-      setInstallerPackageName
-    """.split(Regex("\\s+"))
-
   private fun argument(type: Class<*>, text: String): Any? = when (type.name) {
     "int" -> 0
     "long" -> 0L
@@ -114,9 +114,8 @@ class PackageManagerCallsTest {
 
   @Test
   fun everyPublicCallAnswers() {
-    val skipped = if (Build.FINGERPRINT.startsWith("apksim/standalone/")) hidden + missingOnArt else hidden
     val calls = PackageManager::class.java.methods.filter { method ->
-      method.declaringClass == PackageManager::class.java && method.name !in skipped &&
+      method.declaringClass == PackageManager::class.java && method.name !in hidden &&
         !(method.name == "queryContentProviders" && method.parameterCount == 4) && // hidden too
         method.annotations.none { it.annotationClass.java.name == "android.annotation.SystemApi" }
     }
@@ -132,7 +131,7 @@ class PackageManagerCallsTest {
       }
     }
     // The loop made the app its own installer where that is allowed.
-    if ("setInstallerPackageName" !in skipped) runCatching { pm.setInstallerPackageName(own, null) }
+    runCatching { pm.setInstallerPackageName(own, null) }
     assertEquals("", gaps.joinToString("\n"))
   }
 
@@ -315,5 +314,262 @@ class PackageManagerCallsTest {
 
     refused<NameNotFoundException>(none) { pm.requestChecksums(none, false, 0, PackageManager.TRUST_ALL) { } }
     assertThrows(IllegalArgumentException::class.java) { pm.requestChecksums(own, false, 0, emptyList()) { } }
+  }
+
+  private val camera = "android.permission-group.CAMERA"
+  private val undefined = "android.permission-group.UNDEFINED"
+
+  /** With null for what the SDK says is never null and the call takes. */
+  private fun inGroup(group: String?): List<PermissionInfo> = @Suppress("UNCHECKED_CAST")
+    (hidden("queryPermissionsByGroup", String::class.java to group, Int::class.javaPrimitiveType!! to 0) as List<PermissionInfo>)
+
+  @Test
+  fun thePlatformsPermissionsAndGroups() {
+    val groups = pm.getAllPermissionGroups(0).associateBy(PermissionGroupInfo::name)
+    for (name in listOf("CAMERA", "CONTACTS", "LOCATION", "MICROPHONE", "NOTIFICATIONS", "STORAGE", "UNDEFINED"))
+      assertEquals("android", groups.getValue("android.permission-group.$name").packageName)
+    val group = pm.getPermissionGroupInfo(camera, 0)
+    assertEquals(groups.getValue(camera).labelRes, group.labelRes)
+    assertEquals("Camera", group.loadLabel(pm).toString())
+    assertEquals("take pictures and record video", group.loadDescription(pm).toString())
+    assertTrue(group.loadIcon(pm).intrinsicWidth > 0)
+    assertNull(group.metaData)
+    refused<NameNotFoundException>("none") { pm.getPermissionGroupInfo("none", 0) }
+
+    assertEquals("Camera", pm.getText(group.packageName, group.labelRes, null).toString())
+    assertTrue(pm.getDrawable(group.packageName, group.icon, null)!!.intrinsicWidth > 0)
+    assertEquals("Camera", pm.getResourcesForApplication(group.packageName).getString(group.labelRes))
+    assertNull("the app's number", pm.getText(group.packageName, R.string.app_name, null))
+
+    val permission = pm.getPermissionInfo(android.Manifest.permission.CAMERA, 0)
+    assertEquals("android", permission.packageName)
+    assertEquals(undefined, permission.group)
+    assertEquals(PermissionInfo.PROTECTION_DANGEROUS, permission.protection)
+    assertEquals(PermissionInfo.PROTECTION_FLAG_INSTANT, permission.protectionFlags)
+    assertEquals(PermissionInfo.FLAG_INSTALLED, permission.flags and PermissionInfo.FLAG_INSTALLED)
+    assertEquals("take pictures and videos", permission.loadLabel(pm).toString())
+    assertTrue(permission.loadDescription(pm)!!.startsWith("This app can take pictures"))
+    assertEquals(PermissionInfo.PROTECTION_NORMAL, pm.getPermissionInfo(android.Manifest.permission.INTERNET, 0).protection)
+    val sms = pm.getPermissionInfo(android.Manifest.permission.READ_SMS, 0)
+    assertEquals(PermissionInfo.FLAG_HARD_RESTRICTED, sms.flags and PermissionInfo.FLAG_HARD_RESTRICTED)
+    refused<NameNotFoundException>("none") { pm.getPermissionInfo("none", 0) }
+
+    // The declarations say so since Android 10: the groups that a phone shows are PermissionController's.
+    assertEquals(emptyList<PermissionInfo>(), inGroup(camera))
+    val names = inGroup(undefined).map { it.name }
+    assertTrue("$names", names.containsAll(listOf(android.Manifest.permission.CAMERA, android.Manifest.permission.READ_SMS)))
+    assertTrue(android.Manifest.permission.INTERNET in inGroup(null).map { it.name })
+    refused<NameNotFoundException>("none") { inGroup("none") }
+  }
+
+  @Test
+  fun theGroupsThatAPhoneShows() {
+    val ran = mutableListOf<Runnable>()
+    fun permissions(group: String) = CompletableFuture<List<String>>().also { told ->
+      pm.getPlatformPermissionsForGroup(group, { ran += it; it.run() }) { told.complete(it) }
+    }.get(30, TimeUnit.SECONDS)
+    fun group(permission: String) = CompletableFuture<String?>().also { told ->
+      pm.getGroupOfPlatformPermission(permission, { ran += it; it.run() }) { told.complete(it) }
+    }.get(30, TimeUnit.SECONDS)
+    val contacts = listOf("READ_CONTACTS", "WRITE_CONTACTS", "GET_ACCOUNTS").map { "android.permission.$it" }
+    assertEquals(contacts.toSet(), permissions("android.permission-group.CONTACTS").toSet())
+    assertEquals(emptyList<String>(), permissions("none"))
+    assertEquals(camera, group(android.Manifest.permission.CAMERA))
+    assertEquals("android.permission-group.SMS", group(android.Manifest.permission.READ_SMS))
+    assertNull(group(android.Manifest.permission.INTERNET))
+    assertNull(group("none"))
+    assertEquals(6, ran.size)
+  }
+
+  @Test
+  fun aPermissionTreeTakesPermissions() {
+    val name = "$own.tree.ADDED"
+    fun made(name: String?, label: String?) = PermissionInfo().apply {
+      this.name = name
+      nonLocalizedLabel = label
+      group = camera
+      @Suppress("DEPRECATION")
+      protectionLevel = PermissionInfo.PROTECTION_DANGEROUS
+    }
+    try {
+      assertTrue(pm.addPermission(made(name, "first")))
+      assertFalse(pm.addPermissionAsync(made(name, "second"))) // it was there, and is this one now
+      val info = pm.getPermissionInfo(name, 0)
+      assertEquals(listOf(own, "second", camera), listOf(info.packageName, info.loadLabel(pm).toString(), info.group))
+      assertEquals(PermissionInfo.PROTECTION_DANGEROUS, info.protection)
+      assertEquals(listOf(name), inGroup(camera).map { it.name })
+    } finally {
+      pm.removePermission(name)
+    }
+    refused<NameNotFoundException>(name) { pm.getPermissionInfo(name, 0) }
+    pm.removePermission(name) // none there, which it does not say
+
+    val uid = "Calling UID ${Process.myUid()} is not allowed to add to or remove from the permission tree"
+    refused<SecurityException>(uid) { pm.addPermission(made("$own.other.ADDED", "label")) }
+    refused<SecurityException>(uid) { pm.removePermission("$own.other.ADDED") }
+    refused<SecurityException>("Label must be specified in permission") { pm.addPermission(made(name, null)) }
+    refused<SecurityException>("Not allowed to modify non-dynamic permission $own.tree.FIXED") { pm.addPermission(made("$own.tree.FIXED", "label")) }
+    refused<SecurityException>("Not allowed to modify non-dynamic permission $own.tree.FIXED") { pm.removePermission("$own.tree.FIXED") }
+    refused<SecurityException>("Permission tree size cap exceeded") { pm.addPermission(made(name, "x".repeat(32768))) }
+  }
+
+  @Test
+  fun onlyAnInstallerChangesTheAllowlists() {
+    val permission = "android.permission.WHITELIST_RESTRICTED_PERMISSIONS"
+    val system = "Querying system allowlist requires $permission"
+    val others = "Querying upgrade or installer allowlist requires being installer on record or $permission"
+    val sms = android.Manifest.permission.READ_SMS
+    for ((list, message) in mapOf(PackageManager.FLAG_PERMISSION_WHITELIST_SYSTEM to system,
+      PackageManager.FLAG_PERMISSION_WHITELIST_INSTALLER to others, PackageManager.FLAG_PERMISSION_WHITELIST_UPGRADE to others)) {
+      refused<SecurityException>(message) { pm.getWhitelistedRestrictedPermissions(own, list) }
+      refused<SecurityException>(message) { pm.addWhitelistedRestrictedPermission(own, sms, list) }
+      refused<SecurityException>(message) { pm.removeWhitelistedRestrictedPermission(own, sms, list) }
+      assertEquals(emptySet<String>(), pm.getWhitelistedRestrictedPermissions(none, list))
+      assertFalse(pm.addWhitelistedRestrictedPermission(own, "none", list))
+    }
+    refused<IllegalArgumentException>("Requested flags 0x10, but only 0x7 are allowed") { pm.getWhitelistedRestrictedPermissions(own, 16) }
+    val revoke = "Caller must either hold android.permission.WHITELIST_AUTO_REVOKE_PERMISSIONS or be the installer on record"
+    refused<SecurityException>(revoke) { pm.setAutoRevokeWhitelisted(own, true) }
+    assertFalse(pm.isAutoRevokeWhitelisted)
+  }
+
+  @Test
+  fun theTestsInstrumentation() {
+    val info = pm.queryInstrumentation(own, 0).single()
+    val tests = InstrumentationRegistry.getInstrumentation().context.packageName
+    assertEquals(listOf(own, tests, HarnessRunner::class.java.name), listOf(info.targetPackage, info.packageName, info.name))
+    assertEquals("Tests for $own", info.loadLabel(pm).toString())
+    val same = pm.getInstrumentationInfo(ComponentName(tests, info.name), 0)
+    assertEquals(info.sourceDir, same.sourceDir)
+    assertEquals(0, pm.queryInstrumentation(none, 0).size)
+    val other = ComponentName(tests, "none")
+    refused<NameNotFoundException>(other.toString()) { pm.getInstrumentationInfo(other, 0) }
+
+    // An APK of another package, by its path.
+    val archive = pm.getPackageArchiveInfo(info.sourceDir, PackageManager.GET_INSTRUMENTATION)!!
+    assertEquals(tests, archive.packageName)
+    assertEquals(info.name, archive.instrumentation!!.single().name)
+  }
+
+  private fun file(name: String, content: ByteArray) = File(context.cacheDir, name).apply { writeBytes(content) }
+
+  @Test
+  @Suppress("DEPRECATION")
+  fun anApkFileThatIsNotInstalled() {
+    val bytes = File(context.applicationInfo.sourceDir).readBytes()
+    val apk = file("archive.apk", bytes)
+    val changed = file("changed.apk", bytes.clone().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() })
+    val junk = file("junk.apk", "no APK".toByteArray())
+    try {
+      val wanted = pm.getPackageInfo(own, PackageManager.GET_ACTIVITIES or PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNATURES or
+        PackageManager.GET_META_DATA or PackageManager.MATCH_DISABLED_COMPONENTS)
+      val plain = pm.getPackageArchiveInfo(apk.path, 0)!!
+      assertEquals(listOf(own, wanted.versionName, wanted.longVersionCode), listOf(plain.packageName, plain.versionName, plain.longVersionCode))
+      assertEquals(listOf(null, null, null, null), listOf(plain.activities, plain.requestedPermissions, plain.signatures, plain.signingInfo))
+      assertEquals(0L, plain.firstInstallTime)
+      val info = plain.applicationInfo!!
+      assertEquals(listOf(apk.path, apk.path), listOf(info.sourceDir, info.publicSourceDir))
+      assertEquals(context.applicationInfo.targetSdkVersion, info.targetSdkVersion)
+      assertEquals(0, info.flags and ApplicationInfo.FLAG_INSTALLED)
+      assertNull(info.metaData)
+      assertEquals(context.applicationInfo.loadLabel(pm).toString(), info.loadLabel(pm).toString())
+      assertTrue(info.loadIcon(pm).intrinsicWidth > 1)
+      assertEquals(context.getString(R.string.app_name), pm.getResourcesForApplication(info).getString(R.string.app_name))
+
+      val all = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_ACTIVITIES or PackageManager.GET_PERMISSIONS or
+        PackageManager.GET_SIGNATURES or PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_META_DATA)!!
+      assertEquals(wanted.activities!!.map { it.name }.toSet(), all.activities!!.map { it.name }.toSet())
+      assertEquals(wanted.requestedPermissions!!.toSet(), all.requestedPermissions!!.toSet())
+      assertTrue(all.requestedPermissionsFlags!!.none { it and android.content.pm.PackageInfo.REQUESTED_PERMISSION_GRANTED != 0 })
+      assertTrue("$own.tree.FIXED" in all.permissions!!.map { it.name })
+      assertArrayEquals(wanted.signatures, all.signatures)
+      assertArrayEquals(wanted.signatures, all.signingInfo!!.apkContentsSigners)
+      val main = all.activities!!.single { it.name == MainActivity::class.java.name }
+      assertEquals(wanted.activities!!.single { it.name == main.name }.metaData.keySet(), main.metaData.keySet())
+
+      assertNull("the installed file", pm.getPackageArchiveInfo(context.applicationInfo.sourceDir, 0)!!.activities)
+
+      // The signature is looked at when it is asked for.
+      assertNotNull(pm.getPackageArchiveInfo(changed.path, 0))
+      assertNull(pm.getPackageArchiveInfo(changed.path, PackageManager.GET_SIGNING_CERTIFICATES))
+      for (path in listOf(junk.path, "${junk.path}.none", "")) assertNull(path, pm.getPackageArchiveInfo(path, 0))
+      assertNull(pm.getPackageArchiveInfo(junk.path, PackageManager.PackageInfoFlags.of(0)))
+    } finally {
+      listOf(apk, changed, junk).forEach { it.delete() }
+    }
+  }
+
+  /** A permission has no path of its APK, and its package is not installed: no other resource may answer for its numbers. */
+  @Test
+  fun aPermissionOfAnotherPackagesFile() {
+    val other = own.dropLast(1) + "_"
+    fun text(name: String) = String(name.toByteArray(Charsets.UTF_16LE), Charsets.ISO_8859_1)
+    val apk = File(context.cacheDir, "other.apk")
+    try {
+      ZipFile(context.applicationInfo.sourceDir).use { from ->
+        ZipOutputStream(apk.outputStream()).use { to ->
+          for (name in listOf("AndroidManifest.xml", "resources.arsc")) {
+            var bytes = from.getInputStream(from.getEntry(name)).readBytes()
+            if (name == "AndroidManifest.xml") bytes = String(bytes, Charsets.ISO_8859_1).replace(text(own), text(other)).toByteArray(Charsets.ISO_8859_1)
+            to.putNextEntry(ZipEntry(name))
+            to.write(bytes)
+          }
+        }
+      }
+      val info = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_PERMISSIONS)!!
+      assertEquals(other, info.packageName)
+      val fixed = info.permissions!!.single { it.name == "$other.tree.FIXED" }
+      assertEquals(R.string.app_name, fixed.labelRes)
+      assertEquals(fixed.name, fixed.loadLabel(pm).toString())
+      assertEquals(R.string.app_name, fixed.descriptionRes)
+      assertNull(fixed.loadDescription(pm))
+      // Last, as the framework keeps the text it read from the file, under the package's name and the number.
+      assertEquals(context.getString(R.string.app_name), info.applicationInfo!!.loadLabel(pm).toString())
+    } finally {
+      apk.delete()
+    }
+  }
+
+  @Test
+  fun anApksManifestIsParsed() {
+    val apk = File(context.applicationInfo.sourceDir)
+    val read = { parser: XmlResourceParser ->
+      val found = mutableListOf<String>()
+      while (parser.next() != XmlPullParser.END_DOCUMENT) {
+        if (parser.eventType != XmlPullParser.START_TAG) continue
+        if (parser.name == "manifest") found += parser.getAttributeValue(null, "package")
+        if (parser.name == "uses-permission") found += parser.getAttributeValue("http://schemas.android.com/apk/res/android", "name")
+      }
+      found
+    }
+    val found = pm.parseAndroidManifest(apk, read)
+    assertEquals(own, found[0])
+    assertTrue(android.Manifest.permission.CAMERA in found)
+    ParcelFileDescriptor.open(apk, ParcelFileDescriptor.MODE_READ_ONLY).use { assertEquals(found, pm.parseAndroidManifest(it, read)) }
+    refused<IllegalStateException>("mine") { pm.parseAndroidManifest(apk) { error("mine") } }
+
+    val junk = file("junk.apk", "no APK".toByteArray())
+    try {
+      refused<IOException>("Failed to load asset path ${junk.path}") { pm.parseAndroidManifest(junk, read) }
+      refused<IOException>("Failed to load asset path ${junk.path}.none") { pm.parseAndroidManifest(File("${junk.path}.none"), read) }
+      ParcelFileDescriptor.open(junk, ParcelFileDescriptor.MODE_READ_ONLY).use {
+        refused<IOException>("Failed to load asset path $it from fd ${it.fd}") { pm.parseAndroidManifest(it, read) }
+      }
+    } finally {
+      junk.delete()
+    }
+  }
+
+  /** The default engine takes any installer, which a test can then ask for. */
+  @Test
+  @Suppress("DEPRECATION")
+  fun onlyAnInstallerNamesOne() {
+    assumeTrue(Build.FINGERPRINT.startsWith("apksim/standalone/"))
+    refused<IllegalArgumentException>("Unknown target package: $none") { pm.setInstallerPackageName(none, null) }
+    refused<IllegalArgumentException>("Unknown installer package: $none") { pm.setInstallerPackageName(own, none) }
+    refused<SecurityException>("Neither user ${Process.myUid()} nor current process has android.permission.INSTALL_PACKAGES") {
+      pm.setInstallerPackageName(own, own)
+    }
+    assertNull(pm.getInstallerPackageName(own))
   }
 }

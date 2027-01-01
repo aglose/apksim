@@ -443,7 +443,7 @@ public final class Main {
       try {
         CompatTable.preload();
         Gaps.preload();
-        InstallState.frameworkProtection();
+        InstallState.platformPermissions();
       } catch (Throwable ignored) {}
     }, "apksim-init-meta");
     meta.setDaemon(true);

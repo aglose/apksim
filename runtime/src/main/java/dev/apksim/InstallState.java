@@ -9,7 +9,7 @@ import android.provider.Settings;
  * reads it from its first line of startup. Running instances got none of it before onCreate (the host's networks only
  * after it, from Host.run), and one app's onCreate died on a normal permission's check (BLUETOOTH).
  */
-final class InstallState {
+public final class InstallState {
   private InstallState() {}
 
   static void beforeApplicationOnCreate(Application app) {
@@ -360,8 +360,8 @@ final class InstallState {
    * permission the app defines itself, which its own signature satisfies. A permission the package manager does not
    * know: a framework one (android.permission.*) is denied unless it is a known runtime one; one another app defines
    * (Play services' c2dm RECEIVE, Play's install referrer) is granted as install-time, since other apps are not
-   * modelled here and those are normal on a device. Robolectric's package manager has no PermissionInfo for the
-   * framework's permissions, so their levels come from the framework's own manifest (frameworkProtection).
+   * modelled here and those are normal on a device. The levels of the framework's come from its own manifest
+   * (platformPermissions).
    */
   private static void grantInstallPermissions(Application app) {
     var permissions = granted(app, "grant".equals(System.getProperty("apksim.permissions")));
@@ -427,8 +427,6 @@ final class InstallState {
     try {
       info = pm.getPermissionInfo(permission, 0);
     } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-      Integer level = frameworkProtection().get(permission);
-      if (level != null) return grantedAt(level & android.content.pm.PermissionInfo.PROTECTION_MASK_BASE, runtime, false);
       if (RUNTIME_PERMISSIONS.contains(permission)) return runtime;
       // Health Connect's (READ_STEPS, WRITE_HEART_RATE...): runtime permissions its controller app defines on a device.
       if (permission.startsWith("android.permission.health.")) return runtime;
@@ -445,47 +443,36 @@ final class InstallState {
     return false;  // signatureOrSystem, internal, or a level this does not know
   }
 
-  private static java.util.Map<String, Integer> frameworkProtection;
+  private static PermissionTable platformPermissions;
 
   /** Drops the cached framework permission table (~1,000 entries) on idle trim; re-parsed lazily if needed. */
   static synchronized void trimIdle() {
-    if (!TestActivities.testRun()) frameworkProtection = null;
+    if (!TestActivities.testRun()) platformPermissions = null;
   }
 
   /**
-   * The framework's permissions and their android:protectionLevel, from the framework's own AndroidManifest.xml (in
-   * the jar that holds android.view.View), read once per process (~1,000 permissions).
+   * The framework's permissions, from the framework's own AndroidManifest.xml (in the jar that holds android.view.View),
+   * read once per process (~1,000 permissions).
    */
-  static synchronized java.util.Map<String, Integer> frameworkProtection() {
-    if (frameworkProtection != null) return frameworkProtection;
-    java.util.Map<String, Integer> out = new java.util.HashMap<>();
-    try {
-      java.net.URL jar = android.view.View.class.getProtectionDomain().getCodeSource().getLocation();
-      byte[] raw;
-      try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(new java.io.File(jar.toURI()));
-           java.io.InputStream in = zip.getInputStream(zip.getEntry("AndroidManifest.xml"))) {
-        raw = in.readAllBytes();
+  public static synchronized PermissionTable platformPermissions() {
+    if (platformPermissions == null) {
+      try {
+        java.net.URL jar = android.view.View.class.getProtectionDomain().getCodeSource().getLocation();
+        platformPermissions = permissions(java.nio.file.Path.of(jar.toURI()));
+      } catch (Exception e) {
+        System.err.println("[apksim] framework permissions: " + e);
+        platformPermissions = new PermissionTable(value -> 0);
       }
-      Axml.parse(raw, Integer.MAX_VALUE, false, (tag, attrs) -> {
-        if (!"permission".equals(tag)) return;
-        String n = attrs.get("android:name");
-        if (n == null) return;
-        String l = attrs.get("android:protectionLevel");
-        int v = 0;
-        if (l != null && !l.isEmpty()) {
-          try {
-            v = l.startsWith("0x") ? (int) Long.parseLong(l.substring(2), 16) : Integer.parseInt(l);
-          } catch (NumberFormatException ignored) {
-            v = 0;
-          }
-        }
-        out.put(n, v);
-      });
-    } catch (Exception e) {
-      System.err.println("[apksim] framework permissions: " + e);
     }
-    frameworkProtection = out;
-    return out;
+    return platformPermissions;
+  }
+
+  /** What the manifest of an APK, or of the framework's jar, declares. */
+  public static PermissionTable permissions(java.nio.file.Path apk) throws java.io.IOException {
+    try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk.toFile());
+         java.io.InputStream in = zip.getInputStream(zip.getEntry("AndroidManifest.xml"))) {
+      return new PermissionTable(in.readAllBytes());
+    }
   }
 
   /** API 36's runtime permissions, for when the package manager has no PermissionInfo for one. */

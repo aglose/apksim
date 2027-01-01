@@ -320,7 +320,7 @@ final class Layouts implements Hosts.Attached {
       if (a == null) return key.equals("getAttributeValue") ? null : args[args.length - 1];
       return switch (key) {
         case "getAttributeName" -> a.name;
-        case "getAttributeNamespace" -> a.namespace;
+        case "getAttributeNamespace" -> a.namespace == null ? "" : a.namespace;
         case "getAttributeNameResource" -> a.id;
         case "getAttributeValue" -> a.string();
         case "getAttributeResourceValue" -> a.value.type() == 1 ? a.value.data() : args[args.length - 1];
@@ -497,6 +497,9 @@ final class Layouts implements Hosts.Attached {
       return root;
     }
   }
+
+  /** Any other file of binary XML, such as a manifest. */
+  static Tag read(byte[] xml) { return new Parser(xml).parse(); }
 
   static Tag read(Vm vm, int id) {
     String path = vm.resources.text(id);

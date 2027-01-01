@@ -95,7 +95,7 @@ final class Permissions {
     Integer level = LEVELS.get(name);
     // Like InstallState.eligible, model a requested permission from an absent provider
     // as install-time. An unknown framework permission, including health, stays denied.
-    if (level == null) return !name.startsWith(PREFIX) || vm.framework.manifest.definedPermissions().containsKey(name) ? 0 : -1;
+    if (level == null) return !name.startsWith(PREFIX) || vm.framework.manifest.declared.permissions.containsKey(name) ? 0 : -1;
     return (level & 15) == NORMAL || granted.contains(name) ? 0 : -1;
   }
 

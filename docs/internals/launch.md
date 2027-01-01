@@ -108,7 +108,7 @@ The kit's SystemProperties and AdbShell share that snapshot. BuildPropertiesTest
   -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=64m -XX:MarkSweepAlwaysCompactCount=1 -XX:-ResizeTLAB -XX:TLABSize=64k
   -Xss2m` (shrunk from `-Xmn64m -Xms80m`, which `--instrument` test runs keep), and `-Dapksim.singleShadowMap=true`
   outside test runs (`InvokeDynamicSupport`: one ShadowMap for the process's life, so call sites other than managers'
-  bind to a `ConstantCallSite`, ~1-1.5 MB less Tenured; `HeapTrim` also clears `InstallState.frameworkProtection` on
+  bind to a `ConstantCallSite`, ~1-1.5 MB less Tenured; `HeapTrim` also clears `InstallState.platformPermissions` on
   idle full trims, and `Host.Memory` runs another full trim on a later idle only when footprint rose >32 MB above what
   the last full trim left, at most once every 30 s). An instance that already trimmed while running only
   services gets one startup trim after its first UI too (host.md).
@@ -700,7 +700,7 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
 ## Code notes
 - `Main`: entry point. Opens the window first, then installs app classes and runs Robolectric's JUnit runner on `Host`.
   A cold launch initializes Robolectric's `AndroidTestEnvironment` + `SimKeyStore`, `SimRunner`/`Host` runner,
-  metadata (`CompatTable`, `Gaps`, `InstallState.frameworkProtection`), and framework `CppApkAssets.preload` on
+  metadata (`CompatTable`, `Gaps`, `InstallState.platformPermissions`), and framework `CppApkAssets.preload` on
   parallel threads (`-Dapksim.initAhead=false`). For `http(s)://` URL launches (`ApkDownloader`), `Main` immediately
   reads `--header` values from a file of the user's alone that the launcher writes in the launch's `STATE/tmp/PID` (swept with it) and Main deletes (never JVM arguments, which `ps` and RuntimeMXBean show; a warm launch's client, alive in `ps` as long as the app, gets the hidden `--header-file FILE` in place of the pairs, so a cold fallback reads the same file), starts downloading via native `/usr/bin/curl`
   HTTP/2 (or pure-Java 6-stream parallel ranged HTTP with `-Dapksim.noCurl=true`); redirects are followed hop by hop on

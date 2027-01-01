@@ -612,9 +612,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   library and reports signing history for rotated keys. It supports v1 through v3. An external
   v4 signature is unavailable. `RecoverySystem.verifyPackage` checks an update against a supplied
   certificate ZIP and reports progress. The guest has no default OTA trust store and cannot install an update.
-- `PackageManager` answers its public methods except those about permission groups, adding permissions, restricted
-  permissions, auto-revoke, instrumentation and APK files that are not installed, and `setInstallerPackageName`. MIME groups and
-  the instant app cookie last for one launch.
+- `PackageManager` answers all its public methods, as for an ordinary app that adb installed. `getPackageArchiveInfo` and
+  `parseAndroidManifest` read an APK file that the app wrote or downloaded. The platform's permissions and groups are Android 17's,
+  with their texts in English. MIME groups, the instant app cookie and permissions added with `addPermission` last for one launch.
 - `ZipFile` and `JarFile` open the installed APKs and the app's own files. `JarFile` uses the JDK's
   signature checks. Read a signed entry to its end before asking for its signers. A relative resource
   URL can name another entry with `../` or a section of the same entry with `#`.

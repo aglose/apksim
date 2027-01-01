@@ -107,6 +107,13 @@ public final class StartupApiTest {
     } catch (Vm.Thrown expected) {
       expect("Landroid/content/pm/PackageManager$NameNotFoundException;", ((Vm.Obj) expected.value).type);
     }
+    try { // a DEX file without a manifest has the platform's permissions alone
+      vm.framework.manifest = null;
+      vm.call(pm, "getPermissionInfo", "(Ljava/lang/String;I)Landroid/content/pm/PermissionInfo;", "none", 0);
+      throw new AssertionError("unknown permission found");
+    } catch (Vm.Thrown expected) {
+      expect("Landroid/content/pm/PackageManager$NameNotFoundException;", ((Vm.Obj) expected.value).type);
+    }
   }
 
   private static void clockApis(Vm vm) {

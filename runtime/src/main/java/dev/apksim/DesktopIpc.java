@@ -76,7 +76,7 @@ public final class DesktopIpc {
       if (parsed != null && parsed.permissions != null) {
         for (PackageParser.Permission p : parsed.permissions) {
           // The framework's own stay as it declares them, whatever an app says.
-          if (!InstallState.frameworkProtection().containsKey(p.info.name)) declared.put(p.info.name, p.info);
+          if (!InstallState.platformPermissions().permissions.containsKey(p.info.name)) declared.put(p.info.name, p.info);
         }
       }
       this.declaredPermissions = Collections.unmodifiableMap(declared);

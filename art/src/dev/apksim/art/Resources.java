@@ -755,6 +755,12 @@ final class Resources {
     return scope(set);
   }
 
+  /** An android.content.res.Resources for it. */
+  Vm.Obj packageResources(String path) {
+    Scope scope = packageScope(path);
+    return scoped(scope.config, scope.set);
+  }
+
   /** The languages that the app's resources have, or those of a set. */
   Set<String> languages(Assets set) {
     Set<String> all = new java.util.TreeSet<>();

@@ -4,6 +4,7 @@ import dev.apksim.ArtFilter;
 import dev.apksim.ArtManifest;
 import dev.apksim.ArtManifest.Info;
 import dev.apksim.ArtManifest.Kind;
+import dev.apksim.PermissionTable;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,8 +19,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * PackageManager's less common calls, as android-17.0.0_r1 answers an ordinary app that adb installed (issue 1794). The
- * default engine has those of the issue in ShadowSimPackageManager. PackageManagerCallsTest lists what is still not answered.
+ * PackageManager's less common calls, as android-17.0.0_r1 answers an ordinary app that adb installed (issues 1794 and
+ * 1813). The default engine has its own in ShadowSimPackageManager. PackageManagerCallsTest finds one that is not answered.
  */
 final class PackageCalls {
   private static final String P = "Landroid/content/pm/", S = "Ljava/lang/String;", LIST = "Ljava/util/List;", PM = Packages.PM;
@@ -31,7 +32,21 @@ final class PackageCalls {
   /** requestChecksums knows these lists by identity. */
   static final List<Object> TRUST_ALL = java.util.Collections.singletonList(null), TRUST_NONE = java.util.Collections.singletonList(null);
 
+  private static final String FUNCTION = "Ljava/util/function/Function;)Ljava/lang/Object;", CALLBACK = "Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V";
+
+  /** The platform's permissions and groups, read when something first asks. */
+  private static final class SystemPermissions {
+    static final PermissionTable TABLE;
+    static {
+      try (var in = new java.io.BufferedReader(new java.io.InputStreamReader(
+          PackageCalls.class.getResourceAsStream("permission-table.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
+        TABLE = new PermissionTable(in);
+      } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+    }
+  }
+
   private final Vm vm;
+  private PermissionTable.Added<Obj> added; // what addPermission made, until the app ends
   private byte[] cookie = {};
   private final Map<String, Set<String>> groups = new HashMap<>(); // the types of each MIME group that were set
   private final Map<ArtFilter, ArtFilter> filled = new java.util.concurrent.ConcurrentHashMap<>(); // the manifest's filters with those types
@@ -241,8 +256,144 @@ final class PackageCalls {
         Beans.value((Obj) each, "componentName", Component.TYPE), number((Obj) each, "enabledState"), number((Obj) each, "enabledFlags"));
   }
 
+  /** The app's own table, which is empty without a manifest. */
+  private PermissionTable declared() { return vm.framework.manifest == null ? new PermissionTable(value -> 0) : vm.framework.manifest.declared; }
+
+  private synchronized PermissionTable.Added<Obj> added() {
+    if (added == null) added = new PermissionTable.Added<>(declared(), Packages.UID);
+    return added;
+  }
+
+  private int targetSdk() { return vm.framework.manifest == null ? ArtManifest.DEVICE_SDK : vm.framework.manifest.targetSdk(); }
+
+  /** A permission of the platform, the app's manifest or addPermission, or null. */
+  private Obj permission(String name) {
+    PermissionTable.Item item = SystemPermissions.TABLE.permissions.get(name);
+    if (item != null) return Packages.permission(vm, item, "android", PermissionTable.INSTALLED, targetSdk());
+    item = declared().permissions.get(name);
+    if (item != null) return Packages.permission(vm, item, own(), PermissionTable.INSTALLED, targetSdk());
+    Obj made = added().get(name);
+    if (made != null) return Beans.copy(vm, made, made.type);
+    Integer level = Permissions.level(name); // another system package's, such as Health Connect
+    return level == null ? null : Packages.permission(vm, new PermissionTable.Item(name, null, level, 0, 0, 0, 0, 0, null), "android", PermissionTable.INSTALLED, targetSdk());
+  }
+
+  private Obj group(PermissionTable.Item item, String pkg) {
+    return Beans.make(vm, P + "PermissionGroupInfo;", "name", item.name(), "packageName", pkg, "labelRes", item.label(), "nonLocalizedLabel", item.text(),
+        "icon", item.icon(), "descriptionRes", item.description(), "priority", item.priority(), "flags", item.flags());
+  }
+
+  /** Every group, or the one with that name. */
+  private List<Object> permissionGroups(String name) {
+    Map<String, Obj> found = new java.util.LinkedHashMap<>();
+    SystemPermissions.TABLE.groups.values().forEach(each -> found.put(each.name(), group(each, "android")));
+    declared().groups.values().forEach(each -> found.putIfAbsent(each.name(), group(each, own())));
+    if (name != null) found.keySet().retainAll(Set.of(name));
+    return new ArrayList<>(found.values());
+  }
+
+  /** The permissions whose declaration names the group, which for the platform's is not the one that a phone shows them in. */
+  private List<Object> inGroup(String group) {
+    if (group != null && permissionGroups(group).isEmpty()) throw Packages.missing(vm, group);
+    Map<String, Obj> found = new java.util.LinkedHashMap<>();
+    for (PermissionTable table : List.of(SystemPermissions.TABLE, declared())) for (PermissionTable.Item each : table.permissions.values())
+      if (Objects.equals(each.group(), group)) found.putIfAbsent(each.name(), permission(each.name()));
+    for (Obj each : added().all()) if (Objects.equals(Beans.value(each, "group", S), group)) found.put((String) Beans.value(each, "name", S), Beans.copy(vm, each, each.type));
+    return new ArrayList<>(found.values());
+  }
+
+  private boolean add(Obj info) {
+    Obj made = Beans.copy(vm, Objects.requireNonNull(info), info.type);
+    int level = PermissionTable.level(number(info, "protectionLevel"));
+    Object[] values = {"packageName", own(), "protectionLevel", level, "protection", level & 15, "protectionFlags", level & ~15,
+        "flags", number(info, "flags") | PermissionTable.INSTALLED};
+    for (int i = 0; i < values.length; i += 2) Beans.set(made, (String) values[i], values[i + 1]);
+    return added().add((String) Beans.value(info, "name", S), number(info, "labelRes"), text(info, "nonLocalizedLabel"), text(info, "nonLocalizedDescription"), made);
+  }
+
+  private static String text(Obj info, String field) {
+    Object text = Beans.value(info, field, S);
+    return text == null ? null : Framework.text(text);
+  }
+
+  private void allowlist(Object pkg, Object permission, int lists, boolean add) {
+    PermissionTable.allowlist((String) pkg, (String) permission, name -> {
+      PermissionTable.Item item = SystemPermissions.TABLE.permissions.get(name);
+      return item != null || permission(name) == null ? item : new PermissionTable.Item(name, null, 0, 0, 0, 0, 0, 0, null);
+    }, lists, add, name -> installed(name) != null);
+  }
+
+  /** The instrumentation of the test APK, and of the app itself. */
+  private List<Object> instrumentations(Object target, int flags) {
+    List<Packages.Origin> from = new ArrayList<>(List.of(Packages.Origin.own(vm)));
+    if (vm.instrumentation != null)
+      from.add(new Packages.Origin(vm, vm.instrumentation.manifest, vm.instrumentation.test, vm.instrumentation.test.path, false));
+    List<Object> found = new ArrayList<>();
+    for (Packages.Origin each : from) if (each.manifest() != null) for (Info info : each.manifest().instrumentations())
+      if (target == null || target.equals(info.literal("targetPackage"))) found.add(Packages.instrumentation(each, info, flags));
+    return found;
+  }
+
+  private Object callback(Object executor, Object callback, Object result) {
+    Tasks.execute(vm, Objects.requireNonNull(executor), () -> vm.call(Objects.requireNonNull(callback), "accept", "(Ljava/lang/Object;)V", result));
+    return null;
+  }
+
   Object call(String method, Object[] a) {
+    try {
+      return answer(method, a);
+    } catch (SecurityException | IllegalArgumentException refused) { // PermissionTable's
+      throw new Vm.Thrown(refused);
+    }
+  }
+
+  private Object answer(String method, Object[] a) {
     switch (method) {
+      case "getPermissionInfo(" + S + "I)" + P + "PermissionInfo;" -> {
+        Obj info = permission((String) a[0]);
+        if (info == null) throw Packages.missing(vm, a[0]);
+        return info;
+      }
+      case "getAllPermissionGroups(I)" + LIST -> { return permissionGroups(null); }
+      case "getPermissionGroupInfo(" + S + "I)" + P + "PermissionGroupInfo;" -> {
+        List<Object> found = a[0] == null ? List.of() : permissionGroups((String) a[0]);
+        if (found.isEmpty()) throw Packages.missing(vm, a[0]);
+        return found.get(0);
+      }
+      case "queryPermissionsByGroup(" + S + "I)" + LIST -> { return inGroup((String) a[0]); }
+      case "getPlatformPermissionsForGroup(" + S + CALLBACK -> { return callback(a[1], a[2], PermissionTable.inGroup((String) a[0])); }
+      case "getGroupOfPlatformPermission(" + S + CALLBACK -> { return callback(a[1], a[2], PermissionTable.groupOf((String) a[0])); }
+      case "addPermission(" + P + "PermissionInfo;)Z", "addPermissionAsync(" + P + "PermissionInfo;)Z" -> { return add((Obj) a[0]) ? 1 : 0; }
+      case "removePermission(" + S + ")V" -> { added().remove((String) a[0]); return null; }
+      case "getWhitelistedRestrictedPermissions(" + S + "I)Ljava/util/Set;" -> {
+        PermissionTable.allowlist((String) a[0], (int) a[1], name -> installed(name) != null);
+        return new LinkedHashSet<>();
+      }
+      case "addWhitelistedRestrictedPermission(" + S + S + "I)Z", "removeWhitelistedRestrictedPermission(" + S + S + "I)Z" -> {
+        allowlist(a[0], a[1], (int) a[2], method.startsWith("add"));
+        return 0;
+      }
+      case "setAutoRevokeWhitelisted(" + S + "Z)Z", "isAutoRevokeWhitelisted(" + S + ")Z" -> { throw new Vm.Thrown(PermissionTable.autoRevoke((String) a[0])); }
+      case "queryInstrumentation(" + S + "I)" + LIST -> { return instrumentations(a[0], (int) a[1]); }
+      case "getInstrumentationInfo(" + Component.TYPE + "I)" + P + "InstrumentationInfo;" -> {
+        Component wanted = Component.of(Objects.requireNonNull(a[0]));
+        for (Object each : instrumentations(null, (int) a[1]))
+          if (wanted.equals(new Component((String) Beans.value((Obj) each, "packageName", S), (String) Beans.value((Obj) each, "name", S)))) return each;
+        throw Packages.missing(vm, wanted);
+      }
+      case "getPackageArchiveInfo(" + S + "I)" + P + "PackageInfo;", "getPackageArchiveInfo(" + S + P + "PackageManager$PackageInfoFlags;)" + P + "PackageInfo;" -> {
+        return ApkFile.info(vm, (String) a[0], Packages.flags(a[1]));
+      }
+      case "parseAndroidManifest(Ljava/io/File;" + FUNCTION -> { return ApkFile.parse(vm, (Obj) a[0], false, a[1]); }
+      case "parseAndroidManifest(" + Descriptors.PFD + FUNCTION -> { return ApkFile.parse(vm, (Obj) a[0], true, a[1]); }
+      case "setInstallerPackageName(" + S + S + ")V" -> {
+        if (installed(a[0]) == null) throw illegal("Unknown target package: " + a[0]);
+        if (a[1] != null && installed(a[1]) == null) throw illegal("Unknown installer package: " + a[1]);
+        if (a[1] != null && (int) vm.call(vm.allocate(PM), "checkSignatures", "(" + S + S + ")I", own(), a[1]) != 0)
+          throw new Vm.Thrown(new SecurityException("Caller does not have same cert as new installer package " + a[1]));
+        if (targetSdk() < 30) return null; // refused without a word
+        throw new Vm.Thrown(new SecurityException("Neither user " + Packages.UID + " nor current process has android.permission.INSTALL_PACKAGES"));
+      }
       case "canPackageQuery(" + S + S + ")Z" -> {
         return canQuery((String) Objects.requireNonNull(a[0]), Objects.requireNonNull(a[1])) == null ? Platform.MISSING : 1;
       }

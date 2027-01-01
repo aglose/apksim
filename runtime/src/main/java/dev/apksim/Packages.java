@@ -27,16 +27,12 @@ public final class Packages {
   static final String MAESTRO = "dev.mobile.maestro";
   static final String MAESTRO_TEST = MAESTRO + ".test";
 
-  /** AndroidJUnitRunner reads its own manifest before it parses the command line. */
-  public static android.content.pm.InstrumentationInfo instrumentationInfo(android.content.ComponentName name) {
-    Installed p = get(name.getPackageName());
-    if (p == null || !name.getClassName().equals(p.instrumentation())) return null;
-    android.content.pm.InstrumentationInfo info = new android.content.pm.InstrumentationInfo();
-    info.packageName = p.pkg();
-    info.name = p.instrumentation();
-    info.targetPackage = p.target();
-    info.sourceDir = p.apk().toString();
-    return info;
+  /** The APKs whose instrumentations the package manager lists: the test's that is run, and those that adb installed. */
+  public static List<Path> instrumentationApks() {
+    List<Path> found = new ArrayList<>();
+    if (System.getProperty("apksim.testApk") != null) found.add(Path.of(System.getProperty("apksim.testApk")));
+    for (Installed each : INSTALLED.values()) if (each.instrumentation() != null) found.add(each.apk());
+    return found;
   }
 
   /** An installed package: its APK (copied into this instance's scratch folder) and its first instrumentation. */

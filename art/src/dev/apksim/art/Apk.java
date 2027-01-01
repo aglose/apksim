@@ -110,6 +110,13 @@ record Apk(ArtManifest manifest, List<DexFile> files, ApkIndex index) {
 
   /** Resolve manifest integers before a device is configured, opening the table only on a reference. */
   static ArtManifest manifest(ApkIndex index) throws IOException {
+    ArtManifest manifest = anyManifest(index);
+    if (manifest.appInfo() != null && "false".equals(manifest.appInfo().attribute("enabled"))) throw new IllegalArgumentException("application disabled");
+    return manifest;
+  }
+
+  /** The same of an app that cannot start too, as it is turned off. */
+  static ArtManifest anyManifest(ApkIndex index) throws IOException {
     ApkIndex.Entry entry = index.entry("AndroidManifest.xml");
     if (entry == null || entry.size() < 8 || entry.size() > (8 << 20)) throw new IOException("missing or oversized manifest");
     byte[] xml = index.read("AndroidManifest.xml");

@@ -581,6 +581,28 @@ final class Descriptors {
         : new ParcelInput((InputStream) host, fd, close, length);
   }
 
+  /** Copies all of an open file, whose position stays where it is. A pipe or a socket has none. */
+  static void copy(Vm vm, Object parcel, java.nio.file.Path to) throws IOException {
+    Fd fd = fd(parcel);
+    if (fd.host != null) {
+      try (FileChannel out = FileChannel.open(to, java.nio.file.StandardOpenOption.WRITE)) {
+        for (long at = 0, size = fd.host.size(); at < size; ) {
+          long n = fd.host.transferTo(at, size - at, out);
+          if (n <= 0) throw new java.io.EOFException(fd.path);
+          at += n;
+        }
+      }
+    } else if (fd.file != null) {
+      Object at = vm.call(fd.file, "getFilePointer", "()J");
+      vm.call(fd.file, "seek", "(J)V", 0L);
+      try (OutputStream out = java.nio.file.Files.newOutputStream(to)) {
+        ((InputStream) vm.storage.stream(fd.file, false)).transferTo(out);
+      } finally {
+        vm.call(fd.file, "seek", "(J)V", at);
+      }
+    } else throw new IOException("No file: " + fd.path);
+  }
+
   /** FileInputStream.getFD() and FileOutputStream.getFD() return only the guest handle. */
   static Fd descriptor(Object data) {
     return data instanceof ParcelInput in ? in.fd : data instanceof ParcelOutput out ? out.fd : null;

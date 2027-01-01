@@ -607,8 +607,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
     (`setInstallerPackageName`) may set its category on the default engine.
 
   ART lacked 49 more public methods, and such a call ends a test. 30 of them are in `PackageCalls` now: icons, banners and logos by component, intent or package, `setComponentEnabledSettings`, `getChangedPackages`, `getModuleInfo`, `verifyPendingInstall` and others.
-  `PackageManagerCallsTest` calls every public method by reflection and fails on one that is not answered. Its two lists are what it leaves out: hidden methods, and what ART still lacks (permission groups and the permissions an app adds, restricted permissions, instrumentation, `getPackageArchiveInfo`,
-  `parseAndroidManifest`, `setAutoRevokeWhitelisted`, `setInstallerPackageName`).
+  `PackageManagerCallsTest` calls every public method by reflection and fails on one that is not answered. Its list is the hidden methods that it leaves out. The other 19 are issue 1813's, below.
 
   Hidden calls, on the default engine: Android 16's `hiddenapi-flags.csv` lists 60 of the `PackageManager` calls that still threw. An app's reflection finds 26 of them. Seven have no API of their own
   (`unsupported`) and are answered now: `getSigningKeySet` (a token for the app's own keys), `getKeySetByAlias` (always an unknown alias, as `<key-sets>` is not read), `isSignedBy`, `isSignedByExactly`,
@@ -616,7 +615,26 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   SET_PREFERRED_APPLICATIONS, as the system does; Robolectric's two recorded it. The other 19 are `@SystemApi`. Of those, the three queries for a `UserHandle` that take a flags object
   are answered as the calls for no user, and so is `resolveContentProviderAsUser` with one, which a phone blocks. Robolectric's `queryBroadcastReceiversAsUser` and `resolveContentProviderAsUser` were always null, and `queryIntentContentProvidersAsUser` always empty.
   ART shows no hidden call to reflection: NoSuchMethodException.
-  Not done: what ART lacks (issue 1813), and 16 `@SystemApi` calls that still throw on the default engine (issue 1814), most of which want a permission that an ordinary app cannot have (`getInstantApps`, `setHarmfulAppWarning`, `canUserUninstall` and others).
+  Not done: 16 `@SystemApi` calls that still throw on the default engine (issue 1814), most of which want a permission that an ordinary app cannot have (`getInstantApps`, `setHarmfulAppWarning`, `canUserUninstall` and others).
+- The last 19 public `PackageManager` methods that ART lacked (issue 1813), and the same calls on the default engine, where most gave a stub's answer (null, false, or nothing). Both answer as `android-17.0.0_r1` does for an
+  ordinary app that adb installed, with the system's exceptions and their texts. What both share is in `PermissionTable`.
+  - The platform's 16 permission groups and about 1,100 permissions, from its own manifest. The default engine reads that of its framework jar, as it did for the levels (`InstallState.platformPermissions`). ART has
+    `permission-table.txt` (77 KB), which `scripts/art-framework-table.py` writes from the SDK's, and reads it when an app first asks. Labels, descriptions and group icons are the platform's resources, so the permission prompt of
+    the default engine has the system's words too ("take pictures and videos", before "use the camera"). `getText`, `getDrawable` and `getResourcesForApplication` take their package, "android".
+  - A declaration says `UNDEFINED` as the group of a runtime permission, since Android 10. The groups that a phone shows are PermissionController's `PermissionMapping`, which `getPlatformPermissionsForGroup` and `getGroupOfPlatformPermission`
+    answer from. Health Connect's and Android XR's are not in it.
+  - `addPermission`, `addPermissionAsync` and `removePermission` work in a `<permission-tree>` of the app's manifest, and refuse the rest. They are in memory only: gone at the next launch, where a device keeps them.
+  - The allowlists of restricted permissions and `setAutoRevokeWhitelisted`: adb is no installer on record, so the system refuses them.
+  - `queryInstrumentation` and `getInstrumentationInfo`: the test APK's, the app's own, and on the default engine those of the APKs that adb installed.
+  - `getPackageArchiveInfo` and `parseAndroidManifest` (`ApkFile` on ART): any APK that the app can read, by its path or an open descriptor. A file that is no APK gives null, or the system's IOException. The signature is checked when the flags ask for it, and
+    a changed file then gives null. An item whose `publicSourceDir` is another APK has its label, icon and resources from there. A permission has no such path: its package is not installed, so its label is its name
+    and its description null, as on a phone. On the default engine the framework's own parser does it. For an installed app's own file Robolectric
+    gave the stored PackageInfo, whatever the flags, and the descriptor's form found no manifest.
+  - `setInstallerPackageName` on ART: an app that targets Android 11 or newer gets the system's SecurityException. The default engine still takes any installer, which tests use.
+
+  Checked by `PackageManagerCallsTest`. Not done: a folder of split APKs as an archive on ART (null), the meta-data of permissions and groups, and texts in other languages than English on ART. On ART `ActivityInfo` and `ApplicationInfo` lack some flags that the framework's
+  parser sets (`FLAG_HARDWARE_ACCELERATED`, and the recreate bits of `configChanges`), for an archive as for the installed app.
+  On both engines `getApplicationInfo("android")` and `getPackageInfo("android")` are NameNotFoundException, where a phone knows that package. All of this is issue 1818.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `getResourcesForApplication` (`ShadowSimPackageManager`) of another installed package has that APK's resources: Robolectric's were empty (wear-watch-faces.md).

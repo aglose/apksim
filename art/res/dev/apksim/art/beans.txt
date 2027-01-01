@@ -94,8 +94,9 @@ android/content/pm/ServiceInfo permission flags foregroundServiceType : (Landroi
 android/content/pm/ProviderInfo authority readPermission writePermission grantUriPermissions forceUriPermissions pathPermissions uriPermissionPatterns multiprocess initOrder isSyncable flags : (Landroid/content/pm/ProviderInfo;)=&
 android/content/pm/ResolveInfo activityInfo serviceInfo providerInfo filter priority preferredOrder match specificIndex=-1 labelRes nonLocalizedLabel icon resolvePackageName isDefault isInstantAppAvailable : (Landroid/content/pm/ResolveInfo;)=&
 android/content/pm/PackageInfo packageName splitNames versionName versionCode longVersionCode sharedUserId sharedUserLabel applicationInfo firstInstallTime lastUpdateTime gids activities receivers services providers instrumentation permissions requestedPermissions requestedPermissionsFlags attributions signatures signingInfo configPreferences reqFeatures featureGroups installLocation=-1 isApex baseRevisionCode splitRevisionCodes
-android/content/pm/PermissionInfo group protectionLevel flags descriptionRes nonLocalizedDescription protection protectionFlags
-android/content/pm/PermissionGroupInfo priority flags descriptionRes nonLocalizedDescription
+android/content/pm/PermissionInfo group protectionLevel flags descriptionRes nonLocalizedDescription protection protectionFlags : (Landroid/content/pm/PermissionInfo;)=&
+android/content/pm/PermissionGroupInfo priority flags descriptionRes nonLocalizedDescription : (Landroid/content/pm/PermissionGroupInfo;)=&
+android/content/pm/InstrumentationInfo targetPackage targetProcesses sourceDir publicSourceDir splitNames splitSourceDirs splitPublicSourceDirs dataDir handleProfiling functionalTest : (Landroid/content/pm/InstrumentationInfo;)=&
 android/content/pm/ConfigurationInfo reqTouchScreen reqKeyboardType reqNavigation reqInputFeatures reqGlEsVersion
 android/content/pm/InstallSourceInfo installingPackageName initiatingPackageName originatingPackageName updateOwnerPackageName initiatingPackageSigningInfo packageSource
 android/content/pm/ResolveInfo$DisplayNameComparator

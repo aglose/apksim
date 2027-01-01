@@ -1,5 +1,5 @@
 # What a device prints, in any order. From the default engine, except for lines where Robolectric and not a phone
-# answers there: act.cap, act.missing.action, act.pending, act.referrer, act.volume, binder.alive, channel.noGroup, channels, contacts.denied, credential.none, download.waits, effects.use, egl, http.offline, locale.file, movie.frames, night.times, notify.noIcon, ops.mode, ops.note, parcel.marshallBinder, parcel.marshalled, pdf.printed, pending.told, permission.levels, receiver.result, search, shortcuts, shortcuts.declared, sms.send, storage.state, texture.alone.
+# answers there: act.cap, act.missing.action, act.pending, act.referrer, act.volume, binder.alive, channel.noGroup, channels, contacts.denied, credential.none, download.waits, effects.use, egl, http.offline, locale.file, movie.frames, night.times, notify.noIcon, ops.mode, ops.note, parcel.marshallBinder, parcel.marshalled, pdf.printed, pending.told, receiver.result, search, shortcuts, shortcuts.declared, sms.send, storage.state, texture.alone.
 parcel.numbers=[7, 1099511627776, 1.5, -2.25, -3, aé, null, true]
 parcel.sizes=4 16 20 32 44 60 0 60
 parcel.marshalled=[2, 1, 0, 0, 2, 0, 0, 0, 97, 0, 98, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1]
@@ -237,7 +237,7 @@ credential.empty=IllegalArgumentException: credentialOptions must not be empty
 credential.none=[android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL: No credentials available on this device., android.credentials.CreateCredentialException.TYPE_NO_CREATE_OPTIONS, UNKNOWN]
 http.offline=false GET 2 {X-A=[b]} failed 2 true
 ops.note=1 1 3 1 1 false
-permission.levels=0 1g 0 2 1g 
+permission.levels=0 1g 0 2g 1g 
 permission.unknown=NameNotFoundException: android.permission.NO_SUCH
 permission.checks=0 -1 -1 false
 contacts.denied=SecurityException: Permission Denial: opening provider of com.android.contacts requires android.permission.READ_CONTACTS
