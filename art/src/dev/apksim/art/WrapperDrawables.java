@@ -18,6 +18,9 @@ class WrapperDrawables extends Drawables {
     if (right > left || bottom > top) onBounds();
   }
 
+  @Override void nextFrame() {
+    if (level != 0 || !(this instanceof Clip || this instanceof Scale)) nextFrame(inner);
+  }
   @Override void draw(GuestCanvas c) { if (inner != null) draw(vm, inner, c); }
   @Override int width() { return inner == null ? -1 : width(vm, inner); }
   @Override int height() { return inner == null ? -1 : height(vm, inner); }
@@ -300,6 +303,10 @@ class WrapperDrawables extends Drawables {
   /** &lt;animated-rotate&gt;, which old spinners use: a full turn in steps, forever. */
   static final class Spin extends Rotate {
     private int steps = 12, wait = 150;
+    @Override void nextFrame() {
+      if (inner != null) angle();
+      super.nextFrame();
+    }
     @Override float angle() {
       long now = vm.framework.now();
       animate(wait - now % wait);

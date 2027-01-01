@@ -112,6 +112,13 @@ class Drawables {
     });
   }
 
+  // A headless traversal skips paint. Keep the timers that draw() would arm
+  // for the displayed children, without calling guest draw methods.
+  static void nextFrame(Obj d) {
+    if (d != null && d.data instanceof Drawables host && host.visible) host.nextFrame();
+  }
+  void nextFrame() {}
+
   private void paint(GuestCanvas c) {
     draw(c);
     // A custom view can draw an animated drawable without registering a callback.

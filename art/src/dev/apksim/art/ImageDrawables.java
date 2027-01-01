@@ -347,8 +347,9 @@ final class ImageDrawables {
     private int repeats() { return repeat != Integer.MIN_VALUE ? repeat : movie.loops() == 0 ? -1 : movie.loops() - 1; }
     private boolean running(long now) { return started >= 0 && (repeats() < 0 || now - started < (long) cycle() * (repeats() + 1)); }
 
-    @Override void draw(GuestCanvas c) {
-      if (movie == null) return;
+    @Override void nextFrame() { if (movie != null) frame(); }
+
+    private int frame() {
       long now = vm.framework.now();
       var frames = movie.frames();
       int index = 0;
@@ -357,7 +358,12 @@ final class ImageDrawables {
         while ((at -= Math.max(1, frames.get(index).duration())) >= 0) index++;
         animate(-at);
       } else if (started >= 0) index = frames.size() - 1;
-      BufferedImage image = frames.get(index).pixels();
+      return index;
+    }
+
+    @Override void draw(GuestCanvas c) {
+      if (movie == null) return;
+      BufferedImage image = movie.frames().get(frame()).pixels();
       c.image(image, new Rectangle(0, 0, image.getWidth(), image.getHeight()), rect(), ink(0xff000000));
     }
     @Override void inflate(DrawableXml xml) {

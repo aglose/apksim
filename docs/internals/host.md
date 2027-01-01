@@ -658,11 +658,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   engine or a list sized its work for frames twice as long as they were. A cap (`--max-fps`, `maxfps`) skips frames and does not change it, and neither does a
   window on a slower monitor. A test run still says 60, as the emulators do.
 
-## Animated vectors in headless ART
+## Animated drawables in headless ART
 
-Drawing skips pixel work on a dry traversal but a running vector still requests the next
-frame. FramePacingTest checks that an indeterminate ProgressBar keeps settle busy, becomes
-quiet when hidden and resumes on becoming visible.
+Drawing skips pixel work on a dry traversal. Drawables.nextFrame visits displayed children
+and schedules the ticks for animated vectors, movies, rotation, fades, transitions and ripples.
+FramePacingTest checks an indeterminate ProgressBar, a movie inside a layer and inset, and
+an animated rotation. Each keeps settle busy, goes quiet when hidden and resumes when shown.
 
 ART resolves a `restart URL` link before closing the old activity stack and starts the replacement
 root synchronously. A queued start would leave the stack empty when the main loop checks for exit.

@@ -170,8 +170,8 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   `fts`, `ftw`, `nftw` and `glob` walk guest storage. Glob supports wildcards and simple brace alternatives.
   It lacks tilde expansion and alternate directory functions.
   Native `user.*` extended attributes share the guest file's values with Android's `Os` calls.
-  `fallocate` can extend files or reserve guest space with `FALLOC_FL_KEEP_SIZE`. Reservations and
-  extended attributes last for the guest's lifetime. There are no other processes or terminals.
+  `fallocate` can extend files or reserve guest space with `FALLOC_FL_KEEP_SIZE`. Reservations last for the
+  guest's lifetime. Extended attributes survive guest restarts and saves to a named data slot. There are no other processes or terminals.
 - **Bad accesses**: a handler for `SIGSEGV` runs with the exact registers and can go on elsewhere, which Go needs for a
   nil pointer. Without one the app ends with a native stack trace, as on a phone. Java code cannot catch it.
 - **Sockets** between threads of the app stay inside the VM, also with `--no-network`, and so does a Java `Socket` to a

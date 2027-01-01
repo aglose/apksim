@@ -427,7 +427,18 @@ public final class DataSlotTest {
         expect(vm.call(edit, "commit", "()Z"), 1);
         vm.framework.pending.clear();
         vm.framework.noActivity = true;
-        var future = new java.util.concurrent.FutureTask<Void>(() -> { requestRestart(vm); return null; });
+        var future = new java.util.concurrent.FutureTask<Void>(() -> {
+          if (slots == null) requestRestart(vm);
+          else {
+            var context = vm.allocate("Landroid/content/Context;");
+            Object alarm = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "alarm");
+            Object pending = vm.callStatic(PendingIntents.TYPE, "getActivity",
+                "(Landroid/content/Context;ILandroid/content/Intent;I)" + PendingIntents.TYPE, context, 0, launcher, 0x44000000);
+            vm.call(alarm, "set", "(IJ" + PendingIntents.TYPE + ")V", 2, vm.framework.now() + 500, pending);
+            vm.system.exit.accept(0);
+          }
+          return null;
+        });
         vm.framework.loopers.postMain(future);
         vm.framework.loopers.postMain(() -> { throw new AssertionError("delivered after restart"); });
         vm.framework.turn();

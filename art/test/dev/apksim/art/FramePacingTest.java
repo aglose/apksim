@@ -232,17 +232,41 @@ public final class FramePacingTest {
     Obj bar = vm.construct("Landroid/widget/ProgressBar;", "(" + CONTEXT + ")V", context);
     vm.call(bar, "setIndeterminate", "(Z)V", 1);
     vm.call(activity, "setContentView", "(Landroid/view/View;)V", bar);
+    spinning(app, bar, 100);
+
+    Obj image = vm.construct("Landroid/widget/ImageView;", "(" + CONTEXT + ")V", context);
+    vm.call(activity, "setContentView", "(Landroid/view/View;)V", image);
+    var layers = new LayerDrawables();
+    Obj group = Drawables.wrap(vm, "LayerDrawable", layers);
+    var inset = new WrapperDrawables.Inset();
+    layers.add(Drawables.wrap(vm, "InsetDrawable", inset));
+    var frame = new Images.Shown(new Bitmaps.Pixels(1, 1), 40);
+    Obj movie = Drawables.movie(vm, new Images.Movie(java.util.List.of(frame, frame), 0, "image/gif"), 1, 1);
+    inset.inner(movie);
+    vm.call(image, "setImageDrawable", "(" + Drawables.BASE + ")V", group);
+    vm.call(movie, "start", "()V");
+    spinning(app, image, 100);
+    vm.call(movie, "stop", "()V");
+    var spin = new WrapperDrawables.Spin();
+    Obj rotate = Drawables.wrap(vm, "RotateDrawable", spin);
+    spin.inner(Drawables.vmColor(vm, -1));
+    vm.call(image, "setImageDrawable", "(" + Drawables.BASE + ")V", rotate);
+    spinning(app, image, 200);
+  }
+
+  private static void spinning(Framework app, Obj bar, int step) {
+    Vm vm = app.vm;
     for (int visibility : new int[]{0, 8, 0}) {
       vm.call(bar, "setVisibility", "(I)V", visibility);
       // Let a final callback after hiding run before testing for quiet.
-      for (int i = 0; i < 3; i++) { now += 100; app.turn(); }
+      for (int i = 0; i < 3; i++) { now += step; app.turn(); }
       int before = app.frames();
       for (int i = 0; i < 5; i++) {
         Control.Request request = new Control.Request("settle 0 0");
         Settle wait = new Settle(request, false, request.line(), app.frames());
         check(wait.done(app) && request.answer().join().startsWith(visibility == 0 ? "error: not settled" : "settled"),
             "spinner visibility " + visibility + ": " + request.answer().getNow(""));
-        now += 100;
+        now += step;
         app.turn();
       }
       check(app.frames() - before == (visibility == 0 ? 5 : 0), "spinner frames at visibility " + visibility);

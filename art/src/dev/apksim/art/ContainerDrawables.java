@@ -15,6 +15,16 @@ abstract class ContainerDrawables extends Drawables {
   private Obj leaving;
   private long since;
 
+  @Override void nextFrame() {
+    long passed = vm.framework.now() - since;
+    if (leaving != null && passed < exit) {
+      nextFrame(leaving);
+      animate();
+    }
+    if (current != null && since > 0 && passed < enter) animate();
+    nextFrame(current);
+  }
+
   @Override void draw(GuestCanvas c) {
     long passed = vm.framework.now() - since;
     if (leaving != null) {

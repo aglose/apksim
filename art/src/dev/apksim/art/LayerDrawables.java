@@ -106,6 +106,9 @@ class LayerDrawables extends Drawables {
     }
   }
 
+  @Override void nextFrame() {
+    for (Layer layer : layers) if (!(this instanceof Ripple && layer.id == MASK)) nextFrame(layer.d);
+  }
   @Override void draw(GuestCanvas c) { for (Layer layer : layers) if (layer.d != null) draw(vm, layer.d, c); }
 
   @Override boolean stateful() {
@@ -297,13 +300,22 @@ class LayerDrawables extends Drawables {
     private int length, from, to, now;
     private long started;
 
-    @Override void draw(GuestCanvas c) {
+    private void advance() {
       if (moving) {
         double t = length == 0 ? 1 : Math.min(1., (vm.framework.now() - started) / (double) length);
         now = (int) (from + (to - from) * t);
         if (t >= 1) moving = false;
         else animate();
       }
+    }
+    @Override void nextFrame() {
+      advance();
+      if (layers.size() < 2) { super.nextFrame(); return; }
+      if (!cross || now < 255) nextFrame(layers.get(0).d);
+      if (now > 0) nextFrame(layers.get(1).d);
+    }
+    @Override void draw(GuestCanvas c) {
+      advance();
       if (layers.size() < 2) { super.draw(c); return; }
       Obj below = layers.get(0).d, above = layers.get(1).d;
       if (!cross || now < 255) {
@@ -390,6 +402,10 @@ class LayerDrawables extends Drawables {
       return new Rectangle2D.Double((left + right) / 2. - r, (top + bottom) / 2. - r, 2 * r, 2 * r);
     }
 
+    @Override void nextFrame() {
+      super.nextFrame();
+      if (began >= 0 && vm.framework.now() < (pressed ? began + ENTER : Math.max(ended, began + ENTER) + EXIT)) animate();
+    }
     @Override void draw(GuestCanvas c) {
       for (Layer layer : layers) if (layer.d != null && layer.id != MASK) draw(vm, layer.d, c);
       long now = vm.framework.now();
