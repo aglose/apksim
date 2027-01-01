@@ -380,6 +380,18 @@ public final class LauncherTest {
         check(!vm.framework.finished(), "phone launcher with empty stack must not finish");
         expect("home", vm.framework.command("launcher"));
         expect("none", vm.framework.command("activity"));
+        // A link that a tab of `apksim serve` shows: no activity comes, so the launcher stays.
+        var told = new java.io.StringWriter();
+        try (var hangUp = new java.io.PipedWriter()) {
+          var in = new java.io.BufferedReader(new java.io.PipedReader(hangUp));
+          Thread tab = new Thread(() -> dev.apksim.HostLinks.serve(in, new java.io.PrintWriter(told, true)));
+          tab.setDaemon(true);
+          tab.start();
+          waitUntil(vm.framework, 5000, () -> dev.apksim.HostLinks.handOver("https://example.com/there-yet", null), "the tab");
+          vm.framework.pending.add(new Framework.Start(Intents.link(new GuestUri("https://example.com/page")), null, -1, null));
+          waitUntil(vm.framework, 5000, () -> told.toString().contains("o https://example.com/page"), "the link");
+        }
+        expect("home", vm.framework.command("launcher"));
         String homeNodes = vm.framework.command("nodes");
         check(homeNodes.contains("Home screen") && homeNodes.contains("9:41"), "phone home nodes: " + homeNodes);
         BufferedImage homeImg = vm.framework.render();

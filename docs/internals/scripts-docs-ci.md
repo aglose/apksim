@@ -1719,7 +1719,7 @@ minutes or so with the APKs cached (an estimate), and for its turn in the queue:
 ## The phone's home screen
 
 `scripts/phone-home-check.sh APK OUT [IMAGE]` starts the test app with `--launcher` and goes through the phone's home screen
-(phone-home.md): icons, the list of apps, shortcuts, and a turned screen. In `ci-smoke.sh`'s part `app`, and against a checkout without IMAGE.
+(phone-home.md): icons, the list of apps, shortcuts, widgets, and a turned screen. In `ci-smoke.sh`'s part `app`, and against a checkout without IMAGE.
 
 ## Car apps
 

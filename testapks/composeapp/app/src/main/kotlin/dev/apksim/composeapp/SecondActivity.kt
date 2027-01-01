@@ -54,11 +54,12 @@ class SecondActivity : Activity() {
       text = "Finish"
       setOnClickListener { finish() }
     }
-    // The usual hand-off: the next screen started, this one finished.
+    // The usual hand-off: the next screen started, this one finished. From a widget the next is another activity.
     val handOff = Button(this).apply {
       text = "Hand off"
       setOnClickListener {
-        startActivity(Intent(this@SecondActivity, SecondActivity::class.java).putExtra("from", "stack").putExtra("depth", depth + 1))
+        val next = if (createdWith == "widget") WidgetHelpActivity::class.java else SecondActivity::class.java
+        startActivity(Intent(this@SecondActivity, next).putExtra("from", "stack").putExtra("depth", depth + 1))
         finish()
       }
     }

@@ -72,6 +72,13 @@ class CounterWidget : AppWidgetProvider() {
 
 /** The settings of a [CounterWidget]: a launcher opens them before it places one, and again when the user asks. */
 class CounterWidgetSettings : Activity() {
+  private var signInLate = false
+
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    if (signInLate) startActivity(Intent(this, ShortcutsActivity::class.java))
+  }
+
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -89,6 +96,56 @@ class CounterWidgetSettings : Activity() {
           setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
           finish()
         }
+      })
+      addView(Button(context).apply {
+        text = "Sign in first"
+        isAllCaps = false
+        setOnClickListener { startActivity(Intent(context, ShortcutsActivity::class.java)) }
+      })
+      addView(Button(context).apply {
+        text = "Open a document"
+        isAllCaps = false
+        setOnClickListener { startActivity(Intent(context, ShortcutsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)) }
+      })
+      addView(Button(context).apply {
+        text = "Read the help"
+        isAllCaps = false
+        setOnClickListener { startActivity(Intent(context, WidgetHelpActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)) }
+      })
+      addView(Button(context).apply {
+        text = "Save and sign in"
+        isAllCaps = false
+        setOnClickListener {
+          setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+          startActivity(Intent(context, ShortcutsActivity::class.java))
+          finish()
+        }
+      })
+      addView(Button(context).apply {
+        text = "Save and close the app's"
+        isAllCaps = false
+        setOnClickListener {
+          setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+          (PinWidgetActivity.pinned?.context as? Activity)?.finish()
+          finish()
+        }
+      })
+      addView(Button(context).apply {
+        text = "Save under the help"
+        isAllCaps = false
+        setOnClickListener {
+          setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+          startActivity(Intent(context, WidgetHelpActivity::class.java))
+          postDelayed({
+            WidgetHelpActivity.shown?.finish()
+            finish()
+          }, 2000)
+        }
+      })
+      addView(Button(context).apply {
+        text = "Sign in on Home"
+        isAllCaps = false
+        setOnClickListener { signInLate = true }
       })
       addView(Button(context).apply {
         text = "Start the app anew"
@@ -109,6 +166,7 @@ class WidgetHelpActivity : Activity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     said = TextView(this).apply { fitsSystemWindows = true }
+    shown = this
     setContentView(said)
     onNewIntent(intent)
   }
@@ -116,6 +174,10 @@ class WidgetHelpActivity : Activity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     said.text = "Help ${++intents}"
+  }
+
+  companion object {
+    @android.annotation.SuppressLint("StaticFieldLeak") var shown: Activity? = null
   }
 }
 
@@ -221,6 +283,15 @@ class PinWidgetActivity : Activity() {
           val host = AppWidgetHost(applicationContext, 1)
           android.os.Handler(mainLooper).postDelayed({
             for (id in manager.getAppWidgetIds(ComponentName(context, ListWidget::class.java))) host.deleteAppWidgetId(id)
+          }, 3000)
+        }
+      })
+      addView(Button(context).apply {
+        text = "Open the app twice"
+        isAllCaps = false
+        setOnClickListener {
+          android.os.Handler(mainLooper).postDelayed({  // when the home screen is in front
+            repeat(2) { applicationContext.startActivity(packageManager.getLaunchIntentForPackage(packageName)!!) }
           }, 3000)
         }
       })

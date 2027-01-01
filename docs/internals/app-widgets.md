@@ -24,6 +24,8 @@ service in; the third class gets the plain ViewGroup shadow in place of Robolect
 - Test runs have the service too, and it is empty again before each test (`reset`, `LeftWidgetTest`).
 
 ## The home screen (`WidgetScreen`)
+On a phone with `--launcher` the widgets are on its home screen instead, and what follows about the activity does not apply (phone-home.md "Widgets").
+
 `widget add` binds a widget and shows it on `WidgetScreen.HomeActivity`, an activity on the app's own stack, as a tile's
 is (wear-tiles.md): taps, screenshots, `nodes` and `settle` treat it as any screen, what a widget opens goes above it, and
 Back returns to the app. A tap that opens the app the launcher's way brings the app's task to the front, and the home

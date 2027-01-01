@@ -283,7 +283,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --skin NAME                   a stored device skin drawn around the screen, and its device (docs/skins.md)
   --activity PKG/.Act           start this activity instead of the launcher one
   --no-activity                 start the app with no activity: its process alone, as for a bind (docs/multi-app.md)
-  --launcher                    leaving the app shows a home screen with its icons and shortcuts (a watch: face, apps, notifications, tiles)
+  --launcher                    leaving the app shows a home screen with its icons, shortcuts and widgets (a watch: face, apps, notifications, tiles)
   --glasses                     AI glasses connected to the phone, with a display of their own (docs/internals/glasses.md)
   --processes one|declared      declared: run the app's android:process components in processes of their own (one)
   --peer OTHER.apk              another app on the device, known from the app's first line (repeatable)

@@ -207,6 +207,11 @@ final class DeviceControls {
     return launcher() && Device.current().watch();
   }
 
+  /** Whether that is a phone's home screen ({@link PhoneHome}). */
+  static boolean phoneLauncher() {
+    return launcher() && !Device.current().watch();
+  }
+
   /** The watch's own screens, or null while the app is in front or the device is no watch. */
   private WearHome wearHome() {
     return home instanceof WearHome wear ? wear : null;
@@ -231,6 +236,13 @@ final class DeviceControls {
   /** The last activity has finished, or none was started: the device shows its own screens. */
   void showHome() {
     hide("home", false);
+  }
+
+  /** Home, unlocked, and from the list of apps. */
+  void toHome() {
+    if (hiddenBy != null && home == null) show();
+    if (home == null) hide("home", false);
+    else if (!home.screen().equals(home.first())) home.home();
   }
 
   /** An activity is being started: the device's own screens go, if one is shown, and the caller arranges the stack. */
@@ -270,6 +282,7 @@ final class DeviceControls {
     if (to.equals("info")) return PhoneHome.info(app, now, home instanceof PhoneHome phone ? phone : null);
     if (hiddenBy == null) hide("home");
     if (home == null) return Answers.failed("error: behind the " + hiddenBy + " screen");
+    cancelForHome();
     if (to.equals(PhoneHome.HOME)) home.home();
     else if (!home.screen().equals(to)) home.show(to);
     else if (to.equals(WearHome.NOTIFICATIONS)) wearHome().list();
@@ -287,11 +300,17 @@ final class DeviceControls {
     return "ok";
   }
 
+  /** The user goes somewhere from the home screen: settings that it was about to open stay closed. */
+  private void cancelForHome() {
+    Crashes.app(() -> results.cancelForHome(java.util.List.copyOf(stack)));
+  }
+
   /** {@code launcher shortcut}: as a tap on that shortcut of the app's, wherever the phone is now. */
   private String openShortcut(String id) {
     if (Shortcuts.find(app, id) == null) return Answers.failed("error: no shortcut " + id + " (launcher info)");
     if (hiddenBy == null) hide("home");
     if (home == null) return Answers.failed("error: behind the " + hiddenBy + " screen");
+    cancelForHome();
     String failed = Shortcuts.start(app, id);
     return failed == null ? "ok" : Answers.failed("error: " + failed);
   }
@@ -306,20 +325,24 @@ final class DeviceControls {
    * FLAG_ACTIVITY_RESET_TASK_IF_NEEDED has it on a device; an activity of another affinity has a task of its own.
    */
   private void startFromLauncher(Intent intent) {
+    cancelForHome();
     String wanted = affinity(intent.getComponent());
     // The one stack, bottom first, as the tasks a device would have: one begins with an activity started as NEW_TASK whose
     // affinity is not that of the task below it. An activity stays in its task when the stack is put in another order.
     java.util.List<ActivityController<? extends Activity>> task = new java.util.ArrayList<>();
     String affinity = null;
+    boolean first = true;
     for (var it = stack.descendingIterator(); it.hasNext(); ) {
       ActivityController<? extends Activity> c = it.next();
+      if (c.get().isFinishing()) continue;  // a widget's settings that Home has just left: with nothing else there the app starts
       if (taskOf.containsKey(c)) {
         affinity = taskOf.get(c);
       } else {
         Intent started = c.get().getIntent();
-        if (c == stack.peekLast() || started != null && (started.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0) affinity = affinity(c.get().getComponentName());
+        if (first || started != null && (started.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0) affinity = affinity(c.get().getComponentName());
         taskOf.put(c, affinity);
       }
+      first = false;
       if (java.util.Objects.equals(affinity, wanted)) task.add(c);
     }
     if (task.isEmpty()) {
@@ -844,6 +867,7 @@ final class DeviceControls {
         return hide(a[0]);
       }
       case "resume", "unlock" -> {
+        if (home instanceof PhoneHome && !stack.isEmpty()) cancelForHome();
         return show();
       }
       case "launcher" -> {
@@ -1375,6 +1399,7 @@ final class DeviceControls {
   private String hide(String why, boolean leaving) {
     boolean own = why.equals("home") && launcher();
     if (own && home != null) {
+      cancelForHome();
       boolean there = home.screen().equals(home.first());
       home.home();
       return there ? "already home" : "ok";
@@ -1386,6 +1411,7 @@ final class DeviceControls {
     home = null;
     Crashes.app(() -> {
       if (why.equals("home") && leaving && top != null) top.userLeaving();
+      if (own && leaving) results.cancelForHome(List.copyOf(stack));
       if (desktop != null) desktop.arrange(true);
       else Host.arrange(new java.util.ArrayList<>(stack), true);  // every visible one stopped and hidden
       Host.dropGuideRequest();

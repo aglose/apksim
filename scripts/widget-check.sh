@@ -1,6 +1,7 @@
 #!/bin/bash
 # The test app's home screen widgets, placed and used through the `widget` command (docs/internals/app-widgets.md),
-# against the local runtime or a Linux image.   widget-check.sh APK OUTPUT [IMAGE]   (WIDGET_ENGINE=art: that engine, without IMAGE)
+# against the local runtime or a Linux image.   widget-check.sh APK OUTPUT [IMAGE]   (WIDGET_ENGINE=art: that engine, without IMAGE,
+# and then with --launcher, whose home screen lists the app's widgets. The default engine's has them on it: phone-home-check.sh.)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$2" && cd "$2" && pwd)"
@@ -132,6 +133,7 @@ shown 'Trips 1'
 expect 'a command behind the lock screen' '"shown":true' lock 'widget info'
 expect 'which another unlocks' ok 'widget show' 'settle 10000 300'
 shown 'Trips 1'
+
 # Two at the same moment, from two clients: both are placed, on one home screen, which Back leaves.
 two() {
   python3 - "$port" "$1" >"$out/two.txt" <<'EOF'
@@ -291,6 +293,31 @@ if [[ -z "${3:-}" ]]; then
   shown 'Where to next?'
   [[ "$(drive stack | grep -o MainActivity | wc -l | tr -d ' ')" == 1 ]] || { echo "widget-check: the app was started twice: $(drive stack)" >&2; exit 1; }
   expect 'and the home screen again' 'HomeActivity=resumed' 'widget show' 'settle 10000 300' stack
+  # Two at once: the second comes before the home screen has closed for the first.
+  expect 'the app without it' ok back 'settle 10000 300'
+  expect 'the screen that opens it twice' 'pin-widget -> o' 'open apksim://pin-widget'
+  shown 'Open the app twice'
+  expect 'two starts behind the home screen' 'HomeActivity=resumed' 'tap-text Open the app twice' back 'widget show' stack
+  shown 'Where to next?'
+  [[ "$(drive stack | grep -o MainActivity | wc -l | tr -d ' ')" == 1 ]] || { echo "widget-check: two starts at once: $(drive stack)" >&2; exit 1; }
+
+  # The app's first screen hands over to another and ends: the widget that opened it brings back the one that is left.
+  drive quit >/dev/null
+  wait "$pid" || true
+  start --no-activity
+  answers
+  expect 'a widget before the app has a screen, again' 'ok 1' 'widget add CounterWidget'
+  shown 'Widget settings'
+  expect 'saving its settings there, too' tapped 'tap-text Count trips'
+  shown '152 dp wide'
+  expect 'a tap for the first screen' tapped 'tap-text 152 dp wide'
+  shown 'Stack 1: 0 taps'
+  expect 'which hands over' tapped 'tap-text Hand off'
+  shown 'Help 1'
+  expect 'the home screen over that' 'HomeActivity=resumed' 'widget show' 'settle 10000 300' stack
+  expect 'the same tap' tapped 'tap-text 152 dp wide'
+  shown 'Help 1'
+  [[ "$(drive stack)" != *SecondActivity* ]] || { echo "widget-check: the first screen was started again: $(drive stack)" >&2; exit 1; }
 
   # One whose first activity is a document each time: the same intent starts another.
   drive quit >/dev/null
@@ -373,6 +400,27 @@ EOF
   [[ -n "$kept" ]] || { echo "widget-check: the app's deleteAllHosts took the home screen's widget: $(drive widget)" >&2; exit 1; }
   expect 'a new one on the same screen' '.ListWidget 3x2 at 0,0' "widget remove $kept" 'widget add .ListWidget' 'settle 10000 300' widget
   shown Kyoto
+fi
+
+if [[ "${WIDGET_ENGINE:-}" == art ]]; then
+  drive quit >/dev/null
+  wait "$pid" || true
+  start --launcher
+  answers
+  expect 'the launcher' 'launcher -> home' 'settle 10000 300' launcher
+  expect 'its widgets' tapped 'tap-text Widgets (2)'
+  shown 'Trip counter'
+  expect 'adding one, before the app has a screen' tapped 'tap-text Trip counter'
+  shown 'Widget settings'
+  expect 'its settings, left open' 'launcher -> widgets' home 'launcher widgets' launcher
+  expect 'lead back to them' tapped 'tap-text Those added'
+  shown 'Widget settings'
+  expect 'saved' tapped 'tap-text Count trips'
+  expect 'on the home screen' '1 dev.apksim.composeapp/.CounterWidget 2x1 at' 'settle 10000 300' widget
+  expect 'in front of the launcher' 'launcher -> app' launcher
+  expect 'the launcher again' 'launcher -> widgets' home 'launcher widgets' launcher
+  expect 'those added' tapped 'tap-text Those added'
+  shown 'Trips 0'
 fi
 if grep -q 'app crashed' "$out/control.log" "$out/runtime.log"; then echo "widget-check: the app crashed: $out" >&2; exit 1; fi
 echo "widget-check: ok ($out/widgets.png)"

@@ -33,7 +33,8 @@ import java.util.function.Consumer;
  * are the app's, drawn from what it sends by the framework's AppWidgetHost and AppWidgetHostView.
  *
  * <p>The home screen is an activity of this class on the app's stack, as a Wear tile's is (WearTiles): input, screenshots,
- * `nodes` and `settle` treat it as any screen, what a widget opens goes above it, and Back returns. Nothing here is loaded
+ * `nodes` and `settle` treat it as any screen, what a widget opens goes above it, and Back returns. On a phone with
+ * --launcher they are on its own home screen instead ({@link Launcher}). Nothing here is loaded
  * before the command is used or the app asks to pin a widget. docs/internals/app-widgets.md.
  *
  * <p>Both engines have this very file: the ART one runs it as it runs the app (art/kit/build.sh compiles it, so run that after
@@ -79,6 +80,44 @@ final class WidgetScreen {
     }
   }
 
+  /** What shows them: {@link HomeActivity}, or the phone's home screen. */
+  interface Home {
+    Grid grid();
+
+    /** False while a widget's settings or something else covers it. */
+    boolean inFront();
+
+    /** The widgets have changed. */
+    void refresh();
+
+    /** Starts INTENT, whose result goes to {@link #settled}. */
+    void configure(Intent intent, int widget);
+
+    /** Asks the user about the {@link #pin} request, if it does not already. */
+    void ask();
+
+    void closeDialog();
+  }
+
+  /** The phone's home screen behind the app (--launcher, {@link WidgetSystem#launcher}), which shows them in place of {@link HomeActivity}. */
+  interface Launcher {
+    /** What its icons take below the widgets, in dp. */
+    int below();
+
+    boolean appInFront();
+
+    /** Behind the lock screen, which only the user leaves. */
+    boolean locked();
+
+    /** Brings it to the front; its {@link Home} is then {@link #current}. */
+    void showHome();
+
+    void showApp();
+
+    /** Starts INTENT for a result, which SETTLED hears (true: RESULT_OK), and is in front again after it. */
+    void configure(Intent intent, Consumer<Boolean> settled);
+  }
+
   /** (No record: the ART engine's build takes none.) */
   private static final class PinRequest {
     final ComponentName provider;
@@ -98,8 +137,10 @@ final class WidgetScreen {
   /** The columns and rows the widgets are arranged for, or null: they are arranged anew. */
   private static int[] arranged;
   private static AppWidgetHost host;
-  private static HomeActivity current;
+  private static Home current;
   private static volatile PinRequest pin;
+  /** The app was in front when it asked: it is again once that is answered. */
+  private static boolean pinOverApp;
   /** The widget whose configure activity starts once the home screen is there. */
   private static Placed toConfigure;
   /** The widget whose settings are open. */
@@ -233,7 +274,7 @@ final class WidgetScreen {
       o.key("updates").num(WidgetSystem.updates(app, p.id));
       if (WidgetSystem.lastUpdate(app, p.id) >= 0) o.key("lastUpdateUptimeMs").num(WidgetSystem.lastUpdate(app, p.id));
       resource(app, o, "layout", WidgetSystem.layout(app, p.id, new SizeF(dp(p.w), dp(p.h))));
-      AppWidgetHostView view = current == null ? null : current.grid.views.get(p.id);
+      AppWidgetHostView view = current == null ? null : current.grid().views.get(p.id);
       if (view != null && p.fits && view.isLaidOut()) {
         int[] at = new int[2];
         view.getLocationInWindow(at);
@@ -350,9 +391,11 @@ final class WidgetScreen {
   /** The home screen's columns and rows, between the system bars. */
   private static int[] grid(Context c) {
     android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
-    Rect bars = current == null ? bars(c.getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics().getWindowInsets()) : current.grid.bars;
+    Rect bars = current == null ? bars(c.getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics().getWindowInsets()) : current.grid().bars;
+    Launcher launcher = WidgetSystem.launcher();
+    int below = launcher == null ? 0 : launcher.below();
     int width = Math.round((m.widthPixels - bars.left - bars.right) / m.density), height = Math.round((m.heightPixels - bars.top - bars.bottom) / m.density);
-    return new int[] {Math.max(1, (width - 2 * SIDE + GAP) / (CELL + GAP)), Math.max(1, (height - 2 * SIDE + GAP) / (CELL + GAP))};
+    return new int[] {Math.max(1, (width - 2 * SIDE + GAP) / (CELL + GAP)), Math.max(1, (height - below - 2 * SIDE + GAP) / (CELL + GAP))};
   }
 
   private static boolean free(int[] grid, int x, int y, int w, int h, Placed but) {
@@ -531,7 +574,9 @@ final class WidgetScreen {
     if (current != null) current.refresh();
     if (configuring != p) return;
     configuring = null;
-    if (current != null) WidgetSystem.finishChild(current, CONFIGURE + p.id);
+    Launcher launcher = WidgetSystem.launcher();
+    if (launcher != null) launcher.showHome();  // which leaves them
+    else if (current instanceof HomeActivity) WidgetSystem.finishChild((HomeActivity) current, CONFIGURE + p.id);
   }
 
   /** The app's activities are gone, and those that were to start: a widget still without its settings goes, too, and so does a request to pin one. */
@@ -581,22 +626,24 @@ final class WidgetScreen {
     if (p.info.configure == null) settled(p.id, true);  // the app took them away meanwhile
     else {
       configuring = p;
-      current.startActivityForResult(WidgetSystem.configureIntent(p.info, p.id), CONFIGURE + p.id);
+      current.configure(WidgetSystem.configureIntent(p.info, p.id), p.id);
     }
   }
 
   private static void show(Application app, Consumer<Intent> start) {
     checkSettingsOpen();
-    if (current != null && current.inFront && !current.isFinishing()) {
+    Launcher launcher = WidgetSystem.launcher();
+    if (launcher != null) launcher.showHome();
+    if (current != null && current.inFront()) {
       current.refresh();
       startConfigure();
       if (pin != null) current.ask();
       return;
     }
     // One that the app's screens cover comes up anew: a launcher's own task would come over them and leave them as they are.
-    if (current != null) {
+    if (current instanceof HomeActivity) {
       current.closeDialog();  // the new one asks again
-      current.finish();
+      ((HomeActivity) current).finish();
       current = null;
     }
     WidgetSystem.declare(app, HomeActivity.class);
@@ -613,8 +660,12 @@ final class WidgetScreen {
     main().post(() -> {
       if (pin != asked) return;  // a restart came first
       try {
+        Launcher launcher = WidgetSystem.launcher();
+        pinOverApp = launcher != null && launcher.appInFront();
+        if (launcher != null && launcher.locked()) return;  // asked at the next visit to the home screen (shownOn)
         show(app, app::startActivity);
       } catch (IllegalStateException e) {
+        stay();
         asked.waits = true;
         System.err.println("[apksim] widget: asked to pin " + provider.flattenToShortString() + ", but " + e.getMessage());  // asked once they are answered
       }
@@ -628,6 +679,8 @@ final class WidgetScreen {
     Placed placed = yes ? add(app, start, find(app, asked.provider.getClassName()), null, null, true) : null;  // no room: the request stays
     pin = null;
     if (current != null) current.closeDialog();
+    Launcher launcher = WidgetSystem.launcher();
+    if (pinOverApp && launcher != null) launcher.showApp();
     if (!yes) return "ok";
     if (asked.result != null) {
       Intent fill = new Intent();
@@ -649,8 +702,49 @@ final class WidgetScreen {
     return asked.provider.getClassName();
   }
 
+  // On the phone's home screen (--launcher)
+
+  /** HOME is on the screen now, or none is any more. */
+  static void shownOn(Application app, Home home) {
+    if (home == null && current != null && !PLACED.isEmpty()) host(app).stopListening();
+    current = home;
+    if (home == null) return;
+    home.refresh();
+    if (pin != null) home.ask();  // one that waited for a widget's settings, or whose question went with the screen it was on
+  }
+
+  /** The user is on the home screen of their own accord, and stays there whatever the answer is. */
+  static void stay() {
+    pinOverApp = false;
+  }
+
+  /** What HOME's refresh does. */
+  static void refresh(Application app, Grid grid) {
+    if (grid.refresh()) host(app).startListening();
+  }
+
+  /** HOME's {@link Home#configure}. */
+  static void configure(Intent intent, int widget) {
+    WidgetSystem.launcher().configure(intent, ok -> settled(widget, ok));
+  }
+
+  /** The names of the app's widgets to choose from, by what `widget add` takes. */
+  static Map<String, CharSequence> choices(Application app) {
+    Map<String, CharSequence> out = new LinkedHashMap<>();
+    for (AppWidgetProviderInfo p : providers(app)) {
+      if ((p.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER) == 0) out.put(p.provider.getClassName(), p.loadLabel(app.getPackageManager()));
+    }
+    return out;
+  }
+
+  static boolean reconfigurable(Context c, int id) {
+    renew(c);
+    Placed p = PLACED.get(id);
+    return p != null && p.info.configure != null && (p.info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE) != 0;
+  }
+
   /** The home screen. Made by Host's stack from {@link #show}. */
-  public static final class HomeActivity extends Activity {
+  public static final class HomeActivity extends Activity implements Home {
     private Grid grid;
     /** False while a widget's settings or something else covers it. */
     private boolean inFront;
@@ -718,8 +812,23 @@ final class WidgetScreen {
       if (request > CONFIGURE) settled(request - CONFIGURE, result == RESULT_OK);
     }
 
-    /** Asks the user about the {@link #pin} request, if it does not already. */
-    private void ask() {
+    @Override
+    public Grid grid() {
+      return grid;
+    }
+
+    @Override
+    public boolean inFront() {
+      return inFront && !isFinishing();
+    }
+
+    @Override
+    public void configure(Intent intent, int widget) {
+      startActivityForResult(intent, CONFIGURE + widget);
+    }
+
+    @Override
+    public void ask() {
       if (pin == null) return;
       if (dialog != null) {
         if (pin != asking) pin.waits = true;  // for the user to read why the last one had no room
@@ -744,16 +853,17 @@ final class WidgetScreen {
     private void dismissed(android.content.DialogInterface d) {
       if (dialog != d) return;
       dialog = null;
-      if (inFront && !isFinishing()) ask();
+      if (inFront()) ask();
     }
 
-    private void closeDialog() {
+    @Override
+    public void closeDialog() {
       if (dialog != null) dialog.dismiss();
       dialog = null;
     }
 
-    /** The widgets have changed. */
-    private void refresh() {
+    @Override
+    public void refresh() {
       grid.refresh();
     }
   }
@@ -775,7 +885,21 @@ final class WidgetScreen {
       return insets;
     }
 
-    void refresh() {
+    /** The widget under a point of this view, or 0. */
+    int at(float x, float y) {
+      for (Map.Entry<Integer, AppWidgetHostView> e : views.entrySet()) {
+        View v = e.getValue();
+        if (x >= v.getLeft() && x < v.getRight() && y >= v.getTop() && y < v.getBottom()) return e.getKey();
+      }
+      return 0;
+    }
+
+    View view(int id) {
+      return views.get(id);
+    }
+
+    /** False: there is no widget. */
+    boolean refresh() {
       renew(getContext());
       views.entrySet().removeIf(e -> {
         Placed p = PLACED.get(e.getKey());
@@ -791,12 +915,13 @@ final class WidgetScreen {
         addView(view);
       }
       requestLayout();
+      return !views.isEmpty();
     }
 
     @Override
     protected void onMeasure(int width, int height) {
       float density = getResources().getDisplayMetrics().density;
-      if (current != null && current.grid == this) arrange(getContext());
+      if (current != null && current.grid() == this) arrange(getContext());
       views.forEach((id, view) -> {
         Placed p = PLACED.get(id);
         view.setVisibility(p.fits ? VISIBLE : INVISIBLE);

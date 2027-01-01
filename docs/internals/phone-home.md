@@ -1,7 +1,7 @@
 # A phone's home screen
 
 Behind an app on a phone was a still picture ("Home screen", a tap brings the app back). With `--launcher` there is a real one,
-as on a watch (wear-home.md): the app's icons, the list of its apps and its shortcuts. Without the option nothing changes
+as on a watch (wear-home.md): the app's icons, the list of its apps, its shortcuts and its widgets. Without the option nothing changes
 and none of its classes is loaded.
 
 ## What it does
@@ -30,6 +30,23 @@ and none of its classes is loaded.
 - A tap starts the shortcut as the app has it then: one it took back while the menu was open is gone.
 - The icons are drawn anew when the app pins, disables or renames a shortcut, or switches a launcher alias, behind the home screen.
 
+## Widgets
+`widget` places them on this screen, not on an activity of its own (app-widgets.md). The commands are the same: `WidgetScreen` asks
+`WidgetSystem.launcher()` for a home screen of the device's, and `PhoneHome` is its `Home`.
+- The app is stopped behind its widgets, as on a phone, and `getAppTasks` does not list the home screen.
+- A long press on the wallpaper, or "Widgets" in the menu of an icon, lists the app's widgets to add one. A long press on a widget offers its
+  settings (where it is `reconfigurable`) and Remove.
+- A widget's settings are started for a result with no activity to get it: `ActivityResults.forHome` has tokens for those, below 0, and
+  `Host.finishActivities` shows the home screen when they finish, unless something else was opened over them.
+  Home, while they are open or about to open, cancels them, and the widget goes, as a launcher clears its own task. What they opened in that
+  task goes, too, also what they have asked for and is not there yet, and a screen in the app's own task does not (`AppTasks.ownTask`).
+  Settings that finish under a screen they opened leave the way home to that one (`ActivityResults.homeUnder`),
+  and those that finish together with the activity below them still lead home, without the one under that in front in between.
+- `requestPinAppWidget` shows the home screen with the question, and the answer brings the app to the front again, without the
+  settings of a widget that has them. A question that has no answer yet is asked again whenever the home screen comes up; Home answers no.
+  One made behind the lock screen does not unlock it, and is asked at the next visit to the home screen. (`widget show` and `widget add` are the user's, and do.)
+- The last 124 dp are the icons', so the grid has fewer rows than without the option.
+
 ## Why a window
 As on a watch (wear-home.md "Why a window and not an activity"): the app sees what `home` does without the option, and `dumpsys`,
 ActivityLifecycleCallbacks and ProcessLifecycleOwner know of no other activity. The property is `apksim.home` for both.
@@ -40,17 +57,22 @@ same on both engines (`launcher list|open` on a watch too), and so is which shor
 - It has a clock, the app's icons and a pill for notifications on one screen, so there is no list of apps (`launcher apps`), and it has the
   screens `launcher shortcuts|notifications`. A long press on an icon leads to all shortcuts, and pinned ones are there and not beside the icons.
   A pinned one that the app has disabled is only in `launcher info`.
+- **Widgets are not on it.** It is drawn by the host, with no views, and a widget is the app's views. "Widgets" on it (`launcher widgets`) lists the
+  app's, and adding one leads to the home screen that `widget` has without the option, over the app. The answer to a pin request stays there too.
+  A pin request unlocks a locked phone there, as any start of an activity does (#1792).
 - A launch with `--launcher` starts at the home screen, where the default engine starts with the app in front.
 
 ## Checked
-`scripts/phone-home-check.sh APK OUT [IMAGE]`, part `app` of `ci-smoke.sh`: the icons, the list and its commands, the order and kinds of shortcuts,
-a watch's debug broadcast (with adb), and a turned screen. The last activity's end, `--no-activity` and KEYCODE_HOME were tried by hand; `wear-home-check.sh` has a change from a watch to a phone with an app open. ART: `LauncherTest` (`art-check.py`). Test app:
+`scripts/phone-home-check.sh APK OUT [IMAGE]`, part `app` of `ci-smoke.sh`: the icons, the list and its commands, the order and kinds of shortcuts, widgets (placed, tapped, configured, removed and pinned),
+a watch's debug broadcast (with adb), and a turned screen. The last activity's end, `--no-activity` and KEYCODE_HOME were tried by hand; `wear-home-check.sh` has a change from a watch to a phone with an app open. ART: `LauncherTest` (`art-check.py`), and `widget-check.sh` for its list of widgets. Test app:
 `res/xml/shortcuts.xml` and `ShortcutsActivity`. No phone or emulator was compared.
 
 ## Not done
-- Widgets (app-widgets.md has the service).
+- Dragging and resizing a widget by hand. They are gone
+  when the process ends, and `process-death` with a widget's settings open drops that widget.
 - The app's own `ShortcutManager` still answers no manifest shortcuts (`getManifestShortcuts`, `FLAG_MATCH_MANIFEST`).
 - Dynamic and pinned shortcuts last as long as the process, where a device keeps them. A new icon for a pinned one shows at the next visit.
+- A widget's settings with a dialog's or a see-through theme show the app behind them, not the home screen.
 - Recents: one stack holds every task.
 - `unlock` after `lock` over the home screen leads to the app, not there.
 - The order and place of icons, folders, more pages, the dock, a search field and the app's own wallpaper.

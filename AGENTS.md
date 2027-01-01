@@ -68,7 +68,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `rendering.md`: `HwRenderer`, AGSL on Metal, `GpuBitmaps`, "GLES". `hwui-gpu-spike.md`: the HWUI-on-GPU go/no-go.
 - `media.md`: "Video", audio, "Camera", "Per-instance costs", `Autofill`.
 - `app-widgets.md`: home screen widgets: the widget service, the `widget` command and its home screen.
-- `phone-home.md`: `--launcher` on a phone: the home screen with icons, the list of apps and shortcuts.
+- `phone-home.md`: `--launcher` on a phone: the home screen with icons, the list of apps, shortcuts and widgets.
 - `car-apps.md`: Car App Library apps: the `car` command, the host it is, the library's wire format.
 - `xr.md`: headsets (`--device xr`): Android XR's system library, panels in Full Space, the room, the `xr` command.
 - `glasses.md`: AI glasses: `--glasses` (Jetpack Projected, a second display and stack), `--device glasses`, the `glasses` command.

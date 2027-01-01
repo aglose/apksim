@@ -216,6 +216,22 @@ final class AppTasks {
   }
 
   /**
+   * Whether a device has {@code a} in another task than the launcher's, in which a widget's settings are: started as NEW_TASK, or its
+   * manifest says so. (One of the app's affinity: no other is the launcher's.)
+   */
+  static boolean ownTask(Activity a) {
+    Intent started = a.getIntent();
+    return ownTask(a, new Intent().setComponent(a.getComponentName()).setFlags(started == null ? 0 : started.getFlags()));
+  }
+
+  /** The same of what {@code start} is for. */
+  static boolean ownTask(Context c, Intent start) {
+    if ((start.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0) return true;
+    ActivityInfo info = start.resolveActivityInfo(c.getPackageManager(), 0);
+    return info != null && (info.launchMode > ActivityInfo.LAUNCH_SINGLE_TOP || apart(start, info));
+  }
+
+  /**
    * Whether INTENT, for an activity of INFO, always starts a task or a document of its own, or looks for that document. The
    * manifest goes first: documentLaunchMode "never" takes no notice of either flag, nor does a singleTask or singleInstance one.
    */

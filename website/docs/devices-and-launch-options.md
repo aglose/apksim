@@ -54,8 +54,8 @@ title: "Android device profiles and launch options"
 same names, with each phone's punch-hole camera reported to the app as its display cutout.
 
 **Home screen:** with `--launcher`, `home` and Back on the last screen lead to a home screen with the app's icons, on phones,
-foldables and tablets. A swipe up shows the list of its apps, and a long press on an icon its shortcuts. Shortcuts the app pins are
-beside the icons. `launcher` says what is in front (`app`, `home`, `apps`), `launcher home|apps` goes there, `launcher open 1` starts an
+foldables and tablets. A swipe up shows the list of its apps, a long press on an icon its shortcuts, and one
+on the wallpaper its widgets to add. Shortcuts the app pins are beside the icons. `launcher` says what is in front (`app`, `home`, `apps`), `launcher home|apps` goes there, `launcher open 1` starts an
 app, `launcher shortcut ID` a shortcut, and `launcher info` lists both as JSON.
 
 **Watches** (`watch`, `watch-small`, `watch-large`):
@@ -212,7 +212,7 @@ Finder (opt-in). Details: [saved options](https://github.com/aglose/apksim/blob/
 |---|---|
 | `--activity PKG/.Act\|.Act\|CLASS` | Start this activity instead of the manifest's first launcher one, as `am start -n` would |
 | `--no-activity` | Start the app's process with no activity: what an app of services alone runs as |
-| `--launcher` | Leaving the app shows a home screen with its icons and shortcuts, or on a watch a watch face and the list of its apps |
+| `--launcher` | Leaving the app shows a home screen with its icons, shortcuts and widgets, or on a watch a watch face and the list of its apps |
 | `--glasses` | Connects AI glasses to the phone, with a display of their own, for an app of Jetpack Projected; the [`glasses` command](automation.md) drives them (not in test runs) |
 | `--processes one\|declared` | `declared` runs the app's `android:process` activities, services, receivers and providers in processes of their own ([limits](limitations.md#processes-of-their-own)); `one`, the default, runs them in the app's |
 | `--peer OTHER.apk` | Another app on this app's device, in its PackageManager from its first line (repeatable) |

@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -115,7 +116,7 @@ final class ActivityResults {
   void cancelCallee(ActivityController<? extends Activity> done) {
     if (done == null) return;
     Integer token = forOther.remove(done);
-    if (token != null) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+    if (token != null && !answerHome(token, Activity.RESULT_CANCELED)) SystemLink.result(token, Activity.RESULT_CANCELED, null);
     Request r = inApp.remove(done);
     if (r != null) answer(r, Activity.RESULT_CANCELED, null);
   }
@@ -197,8 +198,76 @@ final class ActivityResults {
 
   /** To the system, or in another process of the app to the stand-in in its default one. */
   private static void answerOther(int token, int code, Intent data) {
+    if (answerHome(token, code)) return;
     if (AppProcesses.other()) AwayActivities.finished(token, code, data);
     else SystemLink.result(token, code, data);
+  }
+
+  /** Who hears the result of an activity that the phone's home screen started (--launcher), by its token, which is below 0. Main thread. */
+  private static final Map<Integer, java.util.function.IntConsumer> FOR_HOME = new java.util.HashMap<>();
+  private static int lastForHome;
+
+  /** A token for an intent of the home screen's: HEARD gets the result code. */
+  static int forHome(java.util.function.IntConsumer heard) {
+    FOR_HOME.put(--lastForHome, heard);
+    return lastForHome;
+  }
+
+  /** Whether the home screen started C for a result, so that the user is back there when it finishes. */
+  boolean fromHome(ActivityController<? extends Activity> c) {
+    Integer token = forOther.get(c);
+    return token != null && FOR_HOME.containsKey(token);
+  }
+
+  /**
+   * DONE, which the home screen started, has finished under another. One that is left of its task leads home in its place. STACK
+   * is top first, without DONE; ABOVE of them were over it.
+   */
+  void homeUnder(List<ActivityController<? extends Activity>> stack, int above) {
+    for (int i = above - 1; i >= 0; i--) {
+      ActivityController<? extends Activity> c = stack.get(i);
+      if (AppTasks.ownTask(c.get())) return;
+      if (c.get().isFinishing()) continue;
+      forOther.putIfAbsent(c, forHome(code -> {}));
+      return;
+    }
+  }
+
+  /**
+   * The user goes home. What the home screen started, and what that opened in its task, the launcher's own, is left. STACK is
+   * top first. Another task's screens over it stay, and so does what those opened. What has not started yet does not.
+   */
+  void cancelForHome(Collection<ActivityController<? extends Activity>> stack) {
+    if (FOR_HOME.isEmpty()) return;
+    List<ActivityController<? extends Activity>> over = new ArrayList<>();
+    for (ActivityController<? extends Activity> c : stack) {
+      over.add(c);
+      Integer token = forOther.get(c);
+      if (token == null || token > 0) {
+        if (AppTasks.ownTask(c.get())) over.clear();
+        continue;
+      }
+      // Its answer is heard now: they are home already, and where they go next is not for its end to change.
+      forOther.remove(c);
+      answerHome(token, c.get().isFinishing() ? shadowOf((Activity) c.get()).getResultCode() : Activity.RESULT_CANCELED);
+      Host.dropStarts(over);
+      for (ActivityController<? extends Activity> gone : over) gone.get().finish();
+      over.clear();
+    }
+    for (int token : List.copyOf(FOR_HOME.keySet())) if (!forOther.containsValue(token)) answerHome(token, Activity.RESULT_CANCELED);
+  }
+
+  /** Whether the start with TOKEN was for the home screen, which has been left since. */
+  static boolean cancelled(int token) {
+    return token < 0 && !FOR_HOME.containsKey(token);
+  }
+
+  /** False: TOKEN is no request of the home screen's. */
+  private static boolean answerHome(int token, int code) {
+    if (token > 0) return false;
+    java.util.function.IntConsumer heard = FOR_HOME.remove(token);
+    if (heard != null) heard.accept(code);
+    return true;
   }
 
   /** An activity started here for another app's request: its result goes back to the system under {@code token}. */

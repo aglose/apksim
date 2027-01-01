@@ -12,6 +12,8 @@ import android.graphics.Rect;
 import android.util.SizeF;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import java.util.function.Consumer;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 
 /** What {@link WidgetScreen} asks of this engine: {@link AppWidgets}, mostly. The ART engine's is in art/kit/src/dev/apksim. */
@@ -22,6 +24,44 @@ final class WidgetSystem {
   static void hearRestarts() {
     Host.onRestart = WidgetScreen::restarted;
   }
+
+  /** The phone's home screen ({@link PhoneHome}), or null: there is none on this device, or without --launcher. */
+  static WidgetScreen.Launcher launcher() {
+    return DeviceControls.phoneLauncher() ? PHONE : null;
+  }
+
+  private static final WidgetScreen.Launcher PHONE = new WidgetScreen.Launcher() {
+    @Override
+    public int below() {
+      return PhoneHome.BOTTOM;
+    }
+
+    @Override
+    public boolean appInFront() {
+      return Host.hiddenBy() == null;
+    }
+
+    @Override
+    public boolean locked() {
+      return "lock".equals(Host.hiddenBy());
+    }
+
+    @Override
+    public void showHome() {
+      Host.showHome();
+    }
+
+    @Override
+    public void showApp() {
+      Host.showApp();
+    }
+
+    @Override
+    public void configure(Intent intent, Consumer<Boolean> settled) {
+      int token = ActivityResults.forHome(code -> settled.accept(code == Activity.RESULT_OK));
+      RuntimeEnvironment.getApplication().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(SystemLink.TOKEN_EXTRA, token));
+    }
+  };
 
   /** Finishes what HOME started for the result REQUEST. (Robolectric's Activity.finishActivity does nothing.) */
   static void finishChild(Activity home, int request) {

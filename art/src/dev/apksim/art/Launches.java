@@ -179,9 +179,14 @@ final class Launches {
     fw.behind.back(); // its task comes to the front
     Intents i = Intents.of(start.intent());
     String access = AccessPrompts.permission(vm, i);
+    boolean picks = start.info() == null && access == null && SystemApps.activity(vm, i) != null;
+    if (start.info() == null && access == null && !picks && handedOver(vm, i)) return; // the app goes on, as beside a browser's window, and so does the launcher
+    if (fw.behind.away) { // it has no activity yet, and the launcher was all there is
+      fw.launcher.leave();
+      fw.behind.away = fw.behind.locked = false;
+    }
     if (access != null) { fw.prompts.leave(screen -> fw.prompts.specialAccess(screen, access, start.request())); return; }
-    if (start.info() == null && SystemApps.activity(vm, i) != null) { Pickers.of(vm).ask(start); return; }
-    if (start.info() == null && handedOver(vm, i)) return; // the app goes on, as beside a browser's window
+    if (picks) { Pickers.of(vm).ask(start); return; }
     if (start.info() == null) { fw.prompts.leave(screen -> fw.prompts.absent(screen, i.action, start.request())); return; }
     Info info = start.info();
     Info declared = info.target() == null ? info : fw.manifest.component(Kind.ACTIVITY, info.target());

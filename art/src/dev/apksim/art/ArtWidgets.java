@@ -2,6 +2,8 @@ package dev.apksim.art;
 
 import dev.apksim.ArtManifest.Info;
 import dev.apksim.ArtManifest.Kind;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -33,6 +35,16 @@ final class ArtWidgets {
     return answer;
   }
 
+  /** The app's widgets to choose from: what `widget add` takes, and the name, in turn. An app without one runs none of this. */
+  static List<String> choices(Vm vm) {
+    boolean any = false;
+    for (Info r : vm.framework.manifest.components(Kind.RECEIVER)) any |= r.metadata().containsKey("android.appwidget.provider");
+    if (!any) return List.of();
+    List<String> out = new ArrayList<>();
+    for (Object o : (Object[]) vm.callStatic(SYSTEM, "choices", "(Landroid/app/Application;)[Ljava/lang/String;", vm.framework.app)) out.add((String) o);
+    return out;
+  }
+
   /** `restart` has closed the app's activities. */
   static void restarted(Vm vm) {
     if (vm.known(SCREEN)) vm.callStatic(SCREEN, "restarted", "()V");
@@ -50,12 +62,11 @@ final class ArtWidgets {
     };
   }
 
-  /** What TASK was started with: after a process-only launch that is the home screen's, and the app's is that of its first screen. */
-  private static Intents base(Framework fw, AppTask task) {
-    Intents base = Intents.of(task.intent);
-    if (!launchers(base)) return base;
-    for (Screen s : fw.stack) if (!s.finishing && !launchers(Intents.of(s.launched))) base = Intents.of(s.launched);  // top first
-    return base;
+  /** SCREEN comes into TASK. The first of the app's in it, over the home screen, says what it was started with (one that hands over and ends is there until then). */
+  static void joined(Framework fw, AppTask task, Screen screen) {
+    if (launchers(Intents.of(screen.launched))) return;
+    for (Screen s : fw.stack) if (!launchers(Intents.of(s.launched))) return;
+    task.base = Intents.copy(screen.launched);
   }
 
   /** Of the launcher's task on a device: the home screen, and a widget's settings. */
@@ -66,12 +77,12 @@ final class ArtWidgets {
   /**
    * A widget that opens the app with the intent its task was started with (the launcher's, mostly) brings that task back as the
    * user left it, whichever of its screens is there now, and the home screen is no longer over it. As the default engine's
-   * AppTasks.bringsToFront: any other start is one. A singleTask activity gets it, and CLEAR_TOP ends those above.
+   * AppTasks.bringsToFront: any other start is one. So does a second tap, before the home screen has closed for the first. A singleTask activity gets it, and CLEAR_TOP ends those above.
    */
   static boolean leavesHome(Framework fw, Intents i, String name, int mode, int request) {
     Screen top = fw.stack.peek();
-    if (request >= 0 || top == null || top.finishing || !top.name().equals(HOME) || mode >= 2 || (i.flags & (NEW_TASK | OTHER)) != NEW_TASK) return false;
-    Intents base = base(fw, top.task);
+    if (request >= 0 || top == null || !top.name().equals(HOME) || mode >= 2 || (i.flags & (NEW_TASK | OTHER)) != NEW_TASK) return false;
+    Intents base = Intents.of(top.task.base);
     if (base.component == null || !activity(fw, base.component.name()).equals(name) || !Objects.equals(base.action, i.action) || !Objects.equals(base.data, i.data)
         || !Objects.equals(base.mimeType, i.mimeType) || !Objects.equals(base.identifier, i.identifier) || !categories(base).equals(categories(i))) return false;
     for (Screen s : fw.stack) {
@@ -88,10 +99,10 @@ final class ArtWidgets {
     return info == null || info.target() == null ? name : info.target();
   }
 
-  /** The app's screen that the home screen in front covers, or null: there is none, or no home screen. */
+  /** The app's screen that the home screen in front covers, or did until this turn, or null: there is none, or no home screen. */
   static Screen under(Framework fw) {
     Screen top = fw.stack.peek();
-    if (top == null || top.finishing || !top.name().equals(HOME)) return null;
+    if (top == null || !top.name().equals(HOME)) return null;
     for (Screen s : fw.stack) if (s != top && !s.finishing) return s;
     return null;
   }

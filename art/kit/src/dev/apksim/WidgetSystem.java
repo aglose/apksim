@@ -15,6 +15,8 @@ import android.util.SizeF;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.RemoteViews;
+import java.util.ArrayList;
+import java.util.List;
 
 /** What WidgetScreen, which both engines share, asks of this one. The default engine's is beside it in runtime/. */
 public final class WidgetSystem {
@@ -30,6 +32,21 @@ public final class WidgetSystem {
 
   /** A test run has no home screen, and nobody to ask. */
   public static native boolean testRun();
+
+  /** This engine draws its launcher itself, without views: `--launcher` or not, the widgets are on {@link WidgetScreen}'s own home screen. */
+  static WidgetScreen.Launcher launcher() {
+    return null;
+  }
+
+  /** The app's widgets to choose from, for that launcher: what `widget add` takes, and the name, in turn. */
+  static String[] choices(Application app) {
+    List<String> out = new ArrayList<>();
+    WidgetScreen.choices(app).forEach((provider, label) -> {
+      out.add(provider);
+      out.add(label.toString());
+    });
+    return out.toArray(new String[0]);
+  }
 
   /** AppWidgetManager.requestPinAppWidget. */
   public static boolean requestPin(Context app, ComponentName provider, Bundle extras, IntentSender result) {

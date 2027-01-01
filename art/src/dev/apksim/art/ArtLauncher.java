@@ -47,6 +47,7 @@ final class ArtLauncher {
   // Phone screens
   static final String HOME = "home";
   static final String SHORTCUTS = "shortcuts";
+  static final String WIDGETS = "widgets";
 
   private final Framework fw;
   private final Vm vm;
@@ -186,7 +187,7 @@ final class ArtLauncher {
 
   void deviceChanged() {
     if (!enabled || !shown) return;
-    if (watch() && (HOME.equals(screen) || SHORTCUTS.equals(screen))) show(FACE);
+    if (watch() && (HOME.equals(screen) || SHORTCUTS.equals(screen) || WIDGETS.equals(screen))) show(FACE);
     else if (!watch() && (FACE.equals(screen) || APPS.equals(screen) || TILES.equals(screen) || FACES.equals(screen))) show(HOME);
     else fw.dirty = true;
   }
@@ -221,7 +222,7 @@ final class ArtLauncher {
   // ---- Control commands ----
 
   /**
-   * Handles {@code launcher [status|face|apps|notifications|tiles|faces|home|shortcuts]}, and as the default engine
+   * Handles {@code launcher [status|face|apps|notifications|tiles|faces|home|shortcuts|widgets]}, and as the default engine
    * {@code launcher list|open N|COMPONENT|LABEL} and, on a phone, {@code launcher info|shortcut ID}.
    */
   String launcherCommand(String arg) {
@@ -239,11 +240,11 @@ final class ArtLauncher {
     if (to.startsWith("shortcut ") && !watch()) return openShortcut(to.substring(9).trim());
     boolean valid = watch()
         ? List.of(FACE, APPS, NOTIFICATIONS, TILES, FACES).contains(to)
-        : List.of(HOME, SHORTCUTS, NOTIFICATIONS).contains(to);
+        : List.of(HOME, SHORTCUTS, WIDGETS, NOTIFICATIONS).contains(to);
     if (!valid) {
       return watch()
           ? "error: usage: launcher [status|face|apps|notifications|tiles|faces|list|open N|COMPONENT|LABEL]"
-          : "error: usage: launcher [status|home|shortcuts|notifications|list|info|open N|COMPONENT|LABEL|shortcut ID]";
+          : "error: usage: launcher [status|home|shortcuts|widgets|notifications|list|info|open N|COMPONENT|LABEL|shortcut ID]";
     }
     if (fw.behind.locked) return "error: behind the lock screen";
     if (!fw.behind.away) fw.behind.leave(true);
@@ -741,6 +742,7 @@ final class ArtLauncher {
     if (!watch()) {
       switch (screen) {
         case SHORTCUTS -> layoutPhoneShortcuts();
+        case WIDGETS -> layoutPhoneWidgets();
         case NOTIFICATIONS -> layoutNotifications();
         default -> layoutPhoneHome();
       }
@@ -996,6 +998,12 @@ final class ArtLauncher {
           () -> show(SHORTCUTS), null));
       y += dp(48);
     }
+    int widgets = ArtWidgets.choices(vm).size() / 2;
+    if (widgets > 0) {
+      items.add(new Item(pad, y, w - pad, y + dp(40), "Widgets (" + widgets + ")", "Widgets", true, false, false, false,
+          () -> show(WIDGETS), null));
+      y += dp(48);
+    }
     contentHeight = y + scrollY + dp(48);
   }
 
@@ -1017,6 +1025,28 @@ final class ArtLauncher {
       }
     }
     contentHeight = y + scrollY + dp(48);
+  }
+
+  /** The app's widgets, to add one. They are views, which this launcher does not draw: ArtWidgets' home screen does, over the app. */
+  private void layoutPhoneWidgets() {
+    int w = fw.width, pad = dp(24), y = dp(48) - scrollY;
+    items.add(new Item(pad, y, w - pad, y + dp(28), "Widgets", "", false, false, false, true, null, null));
+    y += dp(36);
+    items.add(new Item(pad, y, w - pad, y + dp(48), "Those added", "Those added", true, false, false, false, () -> widget("show"), null));
+    y += dp(56);
+    List<String> all = ArtWidgets.choices(vm);
+    for (int i = 0; i < all.size(); i += 2) {
+      String provider = all.get(i), label = all.get(i + 1);
+      items.add(new Item(pad, y, w - pad, y + dp(48), label, provider, true, false, false, false, () -> widget("add " + provider), null));
+      y += dp(56);
+    }
+    contentHeight = y + scrollY + dp(48);
+  }
+
+  private void widget(String command) {
+    String answer = ArtWidgets.command(vm, command);
+    if (answer.startsWith("error: the settings of widget ")) fw.behind.back(); // they are the app's, and wait for the user
+    if (answer.startsWith("error: ")) System.err.println("[apksim] launcher: " + answer.substring(7));
   }
 
   // ---- Manifest & Guest inspection helpers ----

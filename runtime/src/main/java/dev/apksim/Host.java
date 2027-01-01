@@ -2889,6 +2889,12 @@ public class Host {
     }
   }
 
+  /** What those of GONE asked to start in their own task does not start any more. */
+  static void dropStarts(List<ActivityController<? extends Activity>> gone) {
+    current.takeStarts();
+    current.asked.removeIf(ask -> gone.contains(ask.by) && !AppTasks.ownTask(current.app, ask.start.intent));
+  }
+
   /** Honours startActivity() and finish(), which the framework leaves to the system server. */
   /** The activity that last left the top of the stack by finishing: the exit line names it once none is left. */
   private Activity lastFinished;
@@ -3261,6 +3267,7 @@ public class Host {
       // Delivered by the system for another app (SystemLink): the token its result goes back under.
       int token = next.getIntExtra(SystemLink.TOKEN_EXTRA, 0);
       if (token != 0) next.removeExtra(SystemLink.TOKEN_EXTRA);
+      if (ActivityResults.cancelled(token)) continue;
       if (c == null) {
         android.content.pm.ResolveInfo r = app.getPackageManager().resolveActivity(next, 0);
         if (r != null && r.activityInfo != null) c = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
@@ -3589,10 +3596,20 @@ public class Host {
     results.finishedAway(done);
   }
 
+  /** Whether one of those that end at the top of STACK was started by the home screen. */
+  private static boolean leadsHome(ActivityResults results, ArrayDeque<ActivityController<? extends Activity>> stack) {
+    for (ActivityController<? extends Activity> c : stack) {
+      if (!c.get().isFinishing()) return false;
+      if (results.fromHome(c)) return true;
+    }
+    return false;
+  }
+
   private void finishActivities(ArrayDeque<ActivityController<? extends Activity>> stack) {
     ActivityResults results = controls.results();
     boolean popped = false;
     boolean forwards = AppProcesses.other();
+    boolean leadsHome = false;  // one of those that end has, whatever ends below it
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
       popped = true;
       if (desktop != null) desktop.changed = true;
@@ -3601,7 +3618,7 @@ public class Host {
       if (forwards) answerPaused(results, done);
       String donePkg = done.get().getPackageName();
       ActivityController<? extends Activity> below = stack.peek();
-      if (below != null && !controls.away() && results.returnsTo(done, below.get())) {
+      if (below != null && !leadsHome && !controls.away() && results.returnsTo(done, below.get())) {
         // Android delivers between the caller's onStart and onResume. Its result can depend on resources
         // the child releases in onStop or onDestroy. A translucent child has left the caller started.
         try {
@@ -3626,8 +3643,11 @@ public class Host {
           moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
           destroyActivity(done);
         });
+        leadsHome |= results.fromHome(done);
         finishedAway(results, done);
-        if (below != null) arrange(new ArrayList<>(stack), controls.away());
+        if (leadsHome && !controls.away() && (below == null || !below.get().isFinishing())) controls.toHome();
+        // One that ends, too, is over the next: with the home screen to come, that one is not in front in between.
+        if (below != null && !(below.get().isFinishing() && (leadsHome || leadsHome(results, stack)))) arrange(new ArrayList<>(stack), controls.away());
       }
     }
     if (popped && stack.isEmpty()) {
@@ -3638,16 +3658,22 @@ public class Host {
     // An activity below the top that finished (startActivity(next) then finish(), the usual hand-off) is destroyed
     // too, as the system server would. It stayed stopped instead, its window up and its ViewModels alive.
     boolean removed = false;
+    int above = 0;
     for (java.util.Iterator<ActivityController<? extends Activity>> it = stack.iterator(); it.hasNext(); ) {
       ActivityController<? extends Activity> c = it.next();
-      if (c == stack.peek() || !c.get().isFinishing()) continue;
+      if (c == stack.peek() || !c.get().isFinishing()) {
+        above++;
+        continue;
+      }
       it.remove();
       if (forwards) answerPaused(results, c);
       withPkg(c.get().getPackageName(), () -> {
         moveTo(c, 0);  // onStop first: arrange leaves a finishing one as it was (paused, in a hand-off)
         destroyActivity(c);
       });
+      boolean ledHome = results.fromHome(c);
       finishedAway(results, c);
+      if (ledHome) results.homeUnder(new ArrayList<>(stack), above);
       removed = true;
     }
     // What it covered may now show: under a see-through top, the one below it is paused and visible again (it
@@ -3709,6 +3735,17 @@ public class Host {
     if (a == null || !isStopped(a)) return;
     setWindowVisible(a, false);
     ShadowSimWindowManagerImpl.focusTop();
+  }
+
+  /** The phone's home screen, from wherever it is ({@link WidgetSystem}). A widget's settings that are open are left, as with Home. */
+  static void showHome() {
+    current.controls.results().cancelForHome(List.copyOf(current.stack));
+    current.controls.toHome();
+  }
+
+  /** The app in front again. */
+  static void showApp() {
+    current.controls.show();
   }
 
   /** Resolve on the same turn as set-text, with the display size used by ui-tree mcp. */
