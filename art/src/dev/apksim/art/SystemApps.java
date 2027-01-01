@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import dev.apksim.ArtFilter;
+import dev.apksim.PlatformPackage;
 import dev.apksim.art.Vm.Obj;
 import java.util.Collection;
 import java.util.HashMap;
@@ -63,6 +64,20 @@ final class SystemApps {
     if (name.equals(Camera.APP)) return Camera.activityInfo(vm);
     return !name.equals(PICKER) ? null : Beans.make(vm, P + "ActivityInfo;", "packageName", PICKER.pkg(), "name", PICKER.name(), "processName", PICKER.pkg(),
         "exported", 1, "enabled", 1, "applicationInfo", application(vm, PICKER.pkg()));
+  }
+
+  /** The system itself, whose values are those of the framework's manifest. Its components are not known here. */
+  static Obj platform(Vm vm, boolean app, int flags) {
+    Obj info = Beans.make(vm, P + "ApplicationInfo;", "packageName", PlatformPackage.NAME, "processName", "system", "taskAffinity", PlatformPackage.NAME,
+        "labelRes", 0x01040160, "icon", 0x0108047b, "theme", 0x0103013f, "flags", 0x3048be08 | PlatformPackage.FLAGS, "uid", PlatformPackage.UID,
+        "targetSdkVersion", 37, "minSdkVersion", 37, "sourceDir", PlatformPackage.APK, "publicSourceDir", PlatformPackage.APK, "dataDir", PlatformPackage.DATA,
+        "backupAgentName", "com.android.server.backup.SystemBackupAgent", "storageUuid", Packages.INTERNAL);
+    if (app) return info;
+    Obj out = Beans.make(vm, P + "PackageInfo;", "packageName", PlatformPackage.NAME, "applicationInfo", info, "versionName", "17", "versionCode", 37,
+        "longVersionCode", 37L, "sharedUserId", PlatformPackage.USER, "sharedUserLabel", 0x01040160, "splitNames", new String[0], "splitRevisionCodes", new int[0]);
+    Packages.sign(vm, out, flags, () -> new Signing.Details(PlatformPackage.SCHEME, List.of(PlatformPackage.certificate()), null));
+    if ((flags & 0x1000) != 0) Packages.list(vm, out, "permissions", "PermissionInfo", PackageCalls.platformPermissions(vm));
+    return out;
   }
 
   static Obj application(Vm vm, String pkg) {

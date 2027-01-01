@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import dev.apksim.ArtManifest;
+import dev.apksim.PlatformPackage;
 import dev.apksim.art.Vm.Obj;
 import dev.apksim.dex.DexFile.FieldRef;
 import java.io.FileNotFoundException;
@@ -394,7 +395,8 @@ final class AndroidContext {
         case "isRestricted()Z", "isDeviceProtectedStorage()Z" -> { return 0; }
         case "getWindowManager()" + Configs.WINDOW -> { return instance(Configs.WINDOW); }
         case "createPackageContext(Ljava/lang/String;I)Landroid/content/Context;" -> {
-          if (pkg.equals(a[0])) return Contexts.derived(vm, self);
+          // For the system itself ContextImpl gives a copy of the caller's own, name and all.
+          if (List.of(pkg, PlatformPackage.NAME, "system").contains(a[0])) return Contexts.derived(vm, self);
           // Of a plugin's package only its classes are to be had: the context has the app's name, files and resources.
           Obj loader = vm.framework.guestPlugins == null ? null : vm.framework.guestPlugins.loader((String) a[0]);
           if (loader == null) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));

@@ -10,7 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from shared_jvm import cross_apks
+from shared_jvm import android_sdk, cross_apks, local_jdk
 
 ROOT = Path(__file__).resolve().parents[1]
 helpers = runpy.run_path(str(ROOT / "scripts/headless-os-check.py"))
@@ -25,6 +25,19 @@ def arguments():
                 ["--engine", "art", "--engine", "apksim"]):
         run = subprocess.run([ROOT / "apksim", "os", "--headless", *bad], capture_output=True, timeout=10)
         assert run.returncode == 2 and run.stderr.startswith(b"apksim os:"), run
+
+
+def sign(apks, folder):
+    """The first two with one key and the third with another."""
+    jdk, tools = Path(local_jdk()), android_sdk()[0].parent
+    for apk, key in zip(apks, ("one", "one", "two")):
+        store = folder / f"{key}.p12"
+        if not store.exists():
+            subprocess.run([jdk / "bin/keytool", "-genkeypair", "-keystore", store, "-storetype", "PKCS12", "-storepass", "fixture",
+                            "-alias", "key", "-dname", "CN=apksim fixture " + key, "-keyalg", "EC", "-groupname", "secp256r1"],
+                           check=True, capture_output=True, timeout=30)
+        subprocess.run([tools / "apksigner", "sign", "--ks", store, "--ks-pass", "pass:fixture", apk],
+                       env=dict(os.environ, JAVA_HOME=str(jdk), PATH=f"{jdk}/bin:{os.environ['PATH']}"), check=True, timeout=60)
 
 
 def check(apks, surface, art):
@@ -81,12 +94,16 @@ def check(apks, surface, art):
             event(r"peer exited -?\d+")
             wait_for(app, "alpha got cancel", "req=52", "n=2")
             tap(app, "alpha Ping")
-            wait_for(app, "beta=true gamma=false")
+            # The default engine knows of a peer only that it is installed.
+            wait_for(app, "beta=true gamma=false flags=" + ("3089be44" if art else ""),
+                     "signed=0:true:true:true:true,hidden:-4")
             again = child("peer")
             assert ctl(again, "activity") == "none"
             assert stats(again)["frames"] == 0
             ctl(again, "system activate")
             wait_for(again, "beta ready ping=alpha")
+            tap(again, "beta Ping")
+            wait_for(again, "gamma=true", ",-3:true:false:true:true")
             ctl(app, "quit")
             status = proc.wait(timeout=15)
             assert status == 0
@@ -108,6 +125,7 @@ if __name__ == "__main__":
     with TemporaryDirectory(dir=ROOT / "work", prefix="art os ") as tmp:
         folder = Path(tmp)
         _, apks = cross_apks(folder)
+        sign(apks, folder)
         surface = None
         if platform.system() == "Darwin":
             surface = folder / "surface"

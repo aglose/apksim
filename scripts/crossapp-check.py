@@ -33,7 +33,7 @@ Checked:
   provider (`provider` to the system, `system bind` of the made-up provider component to the peer, `system bound` back
   to the test app on a connection of its own, since the asking thread may be the main thread, as it is for getType):
   insert, update, query (columns of three types), delete, call, a file through openInputStream; the provider sees the
-  test app as the caller (Binder.getCallingUid's package, getCallingPackage); a provider that is not exported is refused
+  test app as the caller (Binder.getCallingUid's package, getCallingPackage) and as signed like itself; a provider that is not exported is refused
   with SecurityException without reaching the system; an explicit broadcast with a URI grant reaches the peer's manifest
   receiver (`broadcast` to the system, `system broadcast` to the peer), which reads the test app's provider that is not
   exported through the grant (and is refused another URI of it, which was not granted) and answers with a broadcast the test app's RECEIVER_EXPORTED receiver gets;
@@ -488,10 +488,11 @@ def main():
             ok("ParcelFileDescriptors across apps, each way, the offset with them, and copies of them")
         else:
             fail("a file did not cross between the apps: " + re.sub(r".*(files: [^|\n]*).*", r"\1", app.ctl("nodes"), flags=re.S))
-        if app.shows("callback: 2 from dev.apksim.peer on a binder thread"):
+        if app.shows("callback: 2 from dev.apksim.peer on a binder thread, signed 0 and 0, same uid true"):
             ok("a one-way call whose callback the peer calls back")
         else:
-            fail("the peer did not call the test app's callback back")
+            fail("the peer did not call the test app's callback back, or its signature or uid is not as wanted: "
+                 + ", ".join(re.findall(r"callback: [^|\n\"]*", app.ctl("nodes"))))
         if app.shows("latency: 10000 calls", 60):
             m = re.search(r"latency: 10000 calls, ([0-9.]+) us each(, WRONG SUM)?", app.ctl("nodes"))
             if not m or m.group(2):
@@ -586,8 +587,9 @@ def main():
                 ok("a content provider across apps: getType from the main thread, insert, update, query, delete")
             else:
                 fail("the peer's provider did not answer: " + ", ".join(re.findall(r"provider: [^|\n\"]*", app.ctl("nodes"))))
-            if app.shows("who: uid dev.apksim.composeapp, package dev.apksim.composeapp, other true"):
-                ok("the provider sees the caller: Binder.getCallingUid and getCallingPackage")
+            # The caller is hidden from the peer by its <queries>, and seen once it has called.
+            if app.shows("who: uid dev.apksim.composeapp, package dev.apksim.composeapp, other true, same uid true, signed 0 by uid, 0 by name"):
+                ok("the provider sees the caller: Binder.getCallingUid, getCallingPackage, its ApplicationInfo's uid and checkSignatures")
             else:
                 fail("the provider did not see the test app as its caller: " + ", ".join(re.findall(r"who: [^|\n\"]*", app.ctl("nodes"))))
             if app.shows("provider file: a file from the peer's provider"):

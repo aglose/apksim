@@ -457,14 +457,18 @@ public final class InstallState {
   public static synchronized PermissionTable platformPermissions() {
     if (platformPermissions == null) {
       try {
-        java.net.URL jar = android.view.View.class.getProtectionDomain().getCodeSource().getLocation();
-        platformPermissions = permissions(java.nio.file.Path.of(jar.toURI()));
+        platformPermissions = permissions(frameworkJar());
       } catch (Exception e) {
         System.err.println("[apksim] framework permissions: " + e);
         platformPermissions = new PermissionTable(value -> 0);
       }
     }
     return platformPermissions;
+  }
+
+  /** The jar that holds the framework's classes, manifest and resources. */
+  public static java.nio.file.Path frameworkJar() throws java.net.URISyntaxException {
+    return java.nio.file.Path.of(android.view.View.class.getProtectionDomain().getCodeSource().getLocation().toURI());
   }
 
   /** What the manifest of an APK, or of the framework's jar, declares. */

@@ -562,9 +562,12 @@ descriptors' offsets move apart after the hand-over, and a file deleted while op
 Each side of a binder connection says who it is when it connects (its uid, pid and package), so a call runs in the
 receiving app with the caller's identity: `Binder.getCallingUid()` and `getCallingPid()` on the binder thread answer
 the other app's, and that app's PackageManager names the package behind the uid (`getNameForUid`,
-`getPackagesForUid`). An app's uid is Robolectric's random one from 10000 to 19999, fixed for its process. The bind's
-flags reach the service's app (they travel in the intent and are taken out before onBind sees it), so a bind without
-BIND_AUTO_CREATE waits there for the service to be created, as on a device; the service's app is still started for it.
+`getPackagesForUid`). It also knows that package from then on, as a device does, when the manifest's `<queries>` do not
+make it visible: a service can compare its caller's signature with its own (`checkSignatures`). `ApplicationInfo.uid` of
+another app is 0 until one of the two has called the other. An app's uid is
+Robolectric's random one from 10000 to 19999, fixed for its process. The bind's flags reach the service's app
+(they travel in the intent and are taken out before onBind sees it), so a bind without BIND_AUTO_CREATE waits there for
+the service to be created, as on a device; the service's app is still started for it.
 
 A bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`) does not cross. The other app reads null.
 Trying to send a ParcelFileDescriptor made from a bare descriptor (`fromFd`, `adoptFd`, `dup(FileDescriptor)`)

@@ -1105,7 +1105,7 @@ final class GuestFiles {
     return r.path.equals("/system/fonts") ? ArmFonts.bundledNames() : listResolved(r.path);
   }
 
-  private String[] list(String path) { return listResolved(resolvePath(path)); }
+  String[] list(String path) { return listResolved(resolvePath(path)); }
 
   private String[] listResolved(String resolved) {
     if (vm.framework != null) {

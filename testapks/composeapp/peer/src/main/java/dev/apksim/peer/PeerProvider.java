@@ -20,7 +20,8 @@ import java.util.List;
 /**
  * An exported provider another app reaches through its ContentResolver (docs/multi-app.md phase 4): a table of notes
  * at content://dev.apksim.peer.notes/notes (query, insert, update, delete, getType), a file at .../file, and call
- * "whoami", which answers who called it as the provider sees it (Binder.getCallingUid, getCallingPackage).
+ * "whoami", which answers who called it as the provider sees it (Binder.getCallingUid, getCallingPackage), and how the
+ * two apps' signatures compare.
  */
 public class PeerProvider extends ContentProvider {
   private final List<String> notes = new ArrayList<>();
@@ -76,6 +77,13 @@ public class PeerProvider extends ContentProvider {
       b.putString("uid", pm.getNameForUid(Binder.getCallingUid()));
       b.putBoolean("other", Binder.getCallingUid() != android.os.Process.myUid());
       b.putString("package", getCallingPackage());
+      b.putString("signed", pm.checkSignatures(Binder.getCallingUid(), android.os.Process.myUid()) + " by uid, "
+          + pm.checkSignatures(getCallingPackage(), getContext().getPackageName()) + " by name");
+      try {
+        b.putBoolean("sameUid", pm.getApplicationInfo(getCallingPackage(), 0).uid == Binder.getCallingUid());
+      } catch (PackageManager.NameNotFoundException hidden) {
+        // not the same
+      }
     }
     return b;
   }

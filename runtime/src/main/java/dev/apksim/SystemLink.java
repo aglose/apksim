@@ -64,6 +64,9 @@ final class SystemLink {
   /** The peers this app's PackageManager shows (package visibility): only their services can be bound. */
   private static final java.util.Set<String> VISIBLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+  /** The uid of each app that has called or been called here: its process picks it. */
+  private static final Map<String, Integer> UIDS = new java.util.HashMap<>();
+
   private SystemLink() {}
 
   /** The peers now, for a loop on any thread: an app starts activities from its own while one is added. */
@@ -81,7 +84,7 @@ final class SystemLink {
     boolean visible = visible(app, p);
     if (visible) VISIBLE.add(p.pkg());
     else VISIBLE.remove(p.pkg());
-    if (visible && !installed(app, p.pkg())) install(app, p);
+    if (visible) install(app, p);
     RemoteProviders.peer(app, p, visible);
     return "ok " + p.pkg() + (visible ? " visible" : " hidden");
   }
@@ -219,10 +222,24 @@ final class SystemLink {
     }
   }
 
-  private static void install(Application app, Peer p) {
+  /**
+   * An app that binds a service here, asks a provider or sends a broadcast is seen from then on, whatever this one's
+   * {@code <queries>} say (AppsFilterBase.mImplicitlyQueryable, android-17.0.0_r1). Without its components: this runs on
+   * binder threads, and Robolectric keeps intent filters in maps that have no lock. Its uid is known from then on too.
+   */
+  static synchronized void met(Application app, String pkg, int uid) {
+    UIDS.put(pkg, uid);
+    Peer p = PEERS.get(pkg);
+    if (p == null) return;
     var pm = shadowOf(app.getPackageManager());
+    if (!installed(app, pkg)) pm.installPackage(info(p));
+    else pm.getInternalMutablePackageInfo(pkg).applicationInfo.uid = uid;
+  }
+
+  private static PackageInfo info(Peer p) {
     ApplicationInfo ai = new ApplicationInfo();
     ai.packageName = p.pkg();
+    ai.uid = UIDS.getOrDefault(p.pkg(), 0);
     ai.nonLocalizedLabel = p.label();
     ai.sourceDir = ai.publicSourceDir = p.apk();
     ai.flags |= ApplicationInfo.FLAG_INSTALLED;
@@ -230,6 +247,14 @@ final class SystemLink {
     PackageInfo pi = new PackageInfo();
     pi.packageName = p.pkg();
     pi.applicationInfo = ai;
+    return pi;
+  }
+
+  private static synchronized void install(Application app, Peer p) {
+    if (installed(app, p.pkg())) return;
+    var pm = shadowOf(app.getPackageManager());
+    PackageInfo pi = info(p);
+    ApplicationInfo ai = pi.applicationInfo;
     pm.installPackage(pi);
     for (PeerActivity a : p.services()) {
       android.content.pm.ServiceInfo info = new android.content.pm.ServiceInfo();

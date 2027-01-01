@@ -53,7 +53,8 @@ import androidx.compose.ui.unit.dp
  *   disconnected when the peer's app ends (onServiceDisconnected, and onBindingDied after it), and "peer died" says
  *   whether this app's own linkToDeath was told.
  * - "Call the service", on a worker thread as an app would: add (a return value), greet (strings both ways), ping (a
- *   one-way call whose callback, a binder of this app, the peer calls back), echo (this app's binder handed back
+ *   one-way call whose callback, a binder of this app, the peer calls back, and where this app compares the two apps'
+ *   signatures and the caller's uid with its ApplicationInfo's), echo (this app's binder handed back
  *   must be the same object, not a proxy), then 10,000 calls of add: the "latency" line is the mean per call.
  *   The "files" line: openNote returns a ParcelFileDescriptor of the peer's own file, which this app reads; readFile
  *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on; then
@@ -65,7 +66,7 @@ import androidx.compose.ui.unit.dp
  * Its provider and broadcasts, across apps (phase 4):
  * - "Use its provider": getType from the main thread (the peer's app is started for it while this thread waits), then
  *   on a worker thread insert, query, update, delete and call "whoami" on content://dev.apksim.peer.notes; the
- *   "provider" line sums them up, "who" says how the peer saw the caller (its uid's package, getCallingPackage), "provider
+ *   "provider" line sums them up, "who" says how the peer saw the caller (its uid's package, getCallingPackage, its ApplicationInfo's uid, its signature), "provider
  *   file" reads its file through openInputStream, and "private provider" must be refused (SecurityException).
  * - "Ping the peer": an explicit broadcast dev.apksim.peer.PING with this app's SharedProvider URI granted for reading
  *   (the provider is not exported); the peer's manifest receiver reads it and answers dev.apksim.peer.PONG, which this
@@ -114,7 +115,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
         val deleted = r.delete(added, null, null)
         val left = r.query(notes, null, null, null, null)!!.use { it.count }
         val whoami = r.call(notes, "whoami", null, null)
-        runOnUiThread { who = "uid ${whoami?.getString("uid")}, package ${whoami?.getString("package")}, other ${whoami?.getBoolean("other")}" }
+        runOnUiThread { who = "uid ${whoami?.getString("uid")}, package ${whoami?.getString("package")}, other ${whoami?.getBoolean("other")}, same uid ${whoami?.getBoolean("sameUid")}, signed ${whoami?.getString("signed")}" }
         val file = r.openInputStream(android.net.Uri.parse("content://$PEER.notes/file"))!!.use { String(it.readBytes()) }
         runOnUiThread { providerFile = file }
         "type $type, inserted ${added.lastPathSegment}, updated $updated, rows ${rows.joinToString(" ")}, deleted $deleted, left $left"
@@ -164,7 +165,10 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
     override fun pong(n: Int, from: String) {
       // On one of this app's binder threads, as on a device.
       val where = if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) "main thread" else "binder thread"
-      runOnUiThread { callback = "$n from $from on a $where" }
+      // Both apps have the key of a debug build.
+      val signed = "${packageManager.checkSignatures(android.os.Binder.getCallingUid(), android.os.Process.myUid())} and " +
+        "${packageManager.checkSignatures(from, packageName)}, same uid ${packageManager.getApplicationInfo(from, 0).uid == android.os.Binder.getCallingUid()}"
+      runOnUiThread { callback = "$n from $from on a $where, signed $signed" }
     }
   }
 

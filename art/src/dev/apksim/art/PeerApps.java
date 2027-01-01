@@ -35,19 +35,33 @@ final class PeerApps {
   }
 
   // Starting an activity is not subject to package visibility. Asking PackageManager about it is.
-  Obj describe(String pkg, boolean application) {
+  private Peer visible(Object pkg) {
     Peer peer = installed.get(pkg);
-    if (peer == null || !vm.framework.manifest.queriesPackage(pkg)) return null;
-    ArtManifest m = peer.manifest;
-    Obj app = Beans.make(vm, "Landroid/content/pm/ApplicationInfo;", "packageName", pkg,
-        "enabled", m.appInfo().enabled() ? 1 : 0, "targetSdkVersion", m.targetSdk(), "minSdkVersion", m.minSdk());
-    return application ? app : Beans.make(vm, "Landroid/content/pm/PackageInfo;", "packageName", pkg,
-        "applicationInfo", app, "versionName", m.versionName(), "versionCode", m.versionCode(), "longVersionCode", m.longVersionCode());
+    return peer == null || !vm.framework.manifest.queriesPackage((String) pkg) ? null : peer;
   }
 
-  void installed(List<Object> out, boolean application) {
+  /** The certificates of an app that this one sees, or null. */
+  List<byte[]> signers(Object pkg) {
+    Peer peer = visible(pkg);
+    return peer == null ? null : Signing.PEERS.of(peer.apk).signers();
+  }
+
+  Obj describe(String pkg, boolean application, int flags) {
+    Peer peer = visible(pkg);
+    if (peer == null) return null;
+    ArtManifest m = peer.manifest;
+    Obj app = Beans.make(vm, "Landroid/content/pm/ApplicationInfo;", "packageName", pkg,
+        "enabled", m.appInfo().enabled() ? 1 : 0, "flags", m.appFlags() & ~Packages.PERSISTENT, "targetSdkVersion", m.targetSdk(), "minSdkVersion", m.minSdk());
+    if (application) return app;
+    Obj out = Beans.make(vm, "Landroid/content/pm/PackageInfo;", "packageName", pkg,
+        "applicationInfo", app, "versionName", m.versionName(), "versionCode", m.versionCode(), "longVersionCode", m.longVersionCode());
+    Packages.sign(vm, out, flags, () -> Signing.PEERS.of(peer.apk));
+    return out;
+  }
+
+  void installed(List<Object> out, boolean application, int flags) {
     for (String pkg : installed.keySet()) {
-      Obj info = describe(pkg, application);
+      Obj info = describe(pkg, application, flags);
       if (info != null) out.add(info);
     }
   }

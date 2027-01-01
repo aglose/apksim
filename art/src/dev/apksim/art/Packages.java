@@ -5,6 +5,7 @@ import dev.apksim.ArtManifest;
 import dev.apksim.ArtManifest.Info;
 import dev.apksim.ArtManifest.Kind;
 import dev.apksim.PermissionTable;
+import dev.apksim.PlatformPackage;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -24,8 +25,10 @@ final class Packages {
   static final String PM = "Landroid/content/pm/PackageManager;";
   private static final String P = "Landroid/content/pm/", S = "Ljava/lang/String;", LIST = "Ljava/util/List;";
   private static final String NOT_FOUND = P + "PackageManager$NameNotFoundException;";
-  private static final int META = 0x80, DISABLED = 0x200, INSTALLED = 0x800000, DEFAULT_ONLY = 0x10000;
+  static final int META = 0x80, PERSISTENT = 8;
+  private static final int DISABLED = 0x200, INSTALLED = 0x800000, DEFAULT_ONLY = 0x10000;
   static final int UID = 10000;
+  private static final int MAX_RECENTS = 8; // ActivityTaskManager.getDefaultAppRecentsLimitStatic
   private static final String WEBVIEW = "com.android.webview";
   private static final int WEBVIEW_UID = 10001;
   static final java.util.UUID INTERNAL = java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69"); // StorageManager.UUID_DEFAULT
@@ -190,7 +193,7 @@ final class Packages {
     try { return vm.resources.text(id); } catch (Vm.Thrown e) { return null; }
   }
 
-  private static Object value(Resources resources, Object raw) {
+  static Object value(Resources resources, Object raw) {
     if (!(raw instanceof ArtManifest.Reference reference)) return raw;
     Resources.Value value = resources.resolve(reference.id(), 0);
     if (value == null) return reference.id();
@@ -207,6 +210,13 @@ final class Packages {
     Map<String, Object> values = new LinkedHashMap<>();
     info.metadata().forEach((key, raw) -> values.put(key, value(resources, raw)));
     return Extras.metadata(values);
+  }
+
+  /** A permission that the package declares, with its meta-data when that is asked for. */
+  static Obj permission(Origin from, PermissionTable.Item item, int flags, int targetSdk) {
+    Obj made = permission(from.vm, item, from.pkg(), from.installed ? PermissionTable.INSTALLED : 0, targetSdk);
+    if ((flags & META) != 0) Beans.set(made, "metaData", metadata(from.resources, from.manifest.permission(item.name())));
+    return made;
   }
 
   private static void item(Origin from, Obj out, Info info, int flags) {
@@ -245,7 +255,7 @@ final class Packages {
     Info info = manifest.appInfo();
     item(from, out, info, flags);
     Object[] values = {"processName", info.process(), "className", className(from), "permission", info.attribute("permission"),
-        "taskAffinity", affinity(info, pkg), "theme", info.theme(), "flags", manifest.appFlags() & (from.installed ? -1 : ~INSTALLED), "targetSdkVersion", manifest.targetSdk(),
+        "taskAffinity", affinity(info, pkg), "theme", info.theme(), "flags", flags(from), "targetSdkVersion", manifest.targetSdk(),
         "minSdkVersion", manifest.minSdk(), "descriptionRes", info.reference("description"), "category", info.number("appCategory", -1),
         "backupAgentName", manifest.className(info.attribute("backupAgent")), "appComponentFactory", manifest.className(info.attribute("appComponentFactory")),
         "enabled", from.installed ? of(vm).enabled.getOrDefault(pkg, 0) >= 2 ? 0 : 1 : info.enabled() ? 1 : 0, "onBackInvokedCallbackEnabled", manifest.platformBack() ? 1 : 0, "compileSdkVersion", manifest.compileSdk(),
@@ -269,6 +279,12 @@ final class Packages {
     return info == null ? app : affinity(info, app);
   }
 
+  /** FLAG_PERSISTENT is a system app's, once it is installed. */
+  private static int flags(Origin from) {
+    String feature = from.manifest.appInfo().attribute("persistentWhenFeatureAvailable");
+    return from.manifest.appFlags() & ~(from.installed ? PERSISTENT : feature != null && !hasFeature(from.vm, feature) ? INSTALLED | PERSISTENT : INSTALLED);
+  }
+
   private static String affinity(Info info, String otherwise) {
     String own = info.attribute("taskAffinity");
     return own == null ? otherwise : own.isEmpty() ? null : own.startsWith(":") ? otherwise + own : own;
@@ -290,22 +306,23 @@ final class Packages {
     if (info.kind() == Kind.APPLICATION) return application(from, flags);
     Obj out = Beans.make(vm, P + type + ";", "applicationInfo", application(from, flags), "enabled", (from.installed ? of(vm).enabled(info) : info.enabled()) ? 1 : 0,
         "exported", info.exported() ? 1 : 0, "attributionTags", new String[0], "processName", target.process(), "descriptionRes", info.reference("description"),
-        "directBootAware", target.flag("directBootAware", false) ? 1 : 0);
+        "directBootAware", target.flag("directBootAware", false) ? 1 : 0, "splitName", info.splitName());
     item(from, out, info, flags);
     String permission = info.attribute("permission");
     if (permission == null && manifest.appInfo() != null) permission = manifest.appInfo().attribute("permission");
     if (info.kind() != Kind.PROVIDER) Beans.set(out, "permission", permission);
+    boolean receiver = info.kind() == Kind.RECEIVER;
     Object[] values = switch (info.kind()) {
-      case ACTIVITY, RECEIVER -> new Object[]{"theme", target.theme(), "launchMode", target.launchMode(),
+      case ACTIVITY, RECEIVER -> new Object[]{"theme", target.theme(), "launchMode", receiver ? 0 : target.launchMode(),
           "documentLaunchMode", target.number("documentLaunchMode", 0), "taskAffinity", affinity(target, affinity(manifest.appInfo(), from.pkg())),
-          "targetActivity", info.target(), "flags", activityFlags(target), "screenOrientation", target.number("screenOrientation", -1),
-          "configChanges", target.configChanges() | ~target.number("recreateOnConfigChanges", 0) & 3, "softInputMode", target.number("windowSoftInputMode", 0),
+          "targetActivity", info.target(), "flags", info.flags(), "screenOrientation", target.number("screenOrientation", -1),
+          "configChanges", receiver ? 0 : target.configChanges(), "softInputMode", target.number("windowSoftInputMode", 0),
           "uiOptions", target.number("uiOptions", 0), "parentActivityName", info.parentActivityName() == null
-              ? target.parentActivityName() : info.parentActivityName(), "maxRecents", target.number("maxRecents", 16),
+              ? target.parentActivityName() : info.parentActivityName(), "maxRecents", receiver ? 0 : target.number("maxRecents", MAX_RECENTS),
           "colorMode", target.number("colorMode", 0), "onBackInvokedCallbackEnabled", target.flag("enableOnBackInvokedCallback", false) ? 1 : 0, "persistableMode", target.number("persistableMode", 0)};
-      case SERVICE -> new Object[]{"flags", (info.flag("stopWithTask", false) ? 1 : 0) | (info.flag("isolatedProcess", false) ? 2 : 0),
+      case SERVICE -> new Object[]{"flags", info.flags(),
           "foregroundServiceType", info.number("foregroundServiceType", 0)};
-      default -> new Object[]{"authority", info.attribute("authorities"),
+      default -> new Object[]{"flags", info.flags(), "authority", info.attribute("authorities"),
           "readPermission", info.attribute("readPermission") == null ? permission : info.attribute("readPermission"),
           "writePermission", info.attribute("writePermission") == null ? permission : info.attribute("writePermission"),
           "grantUriPermissions", info.flag("grantUriPermissions", false) ? 1 : 0, "multiprocess", info.flag("multiprocess", false) ? 1 : 0,
@@ -313,14 +330,6 @@ final class Packages {
     };
     for (int i = 0; i < values.length; i += 2) Beans.set(out, (String) values[i], values[i + 1]);
     return out;
-  }
-
-  private static int activityFlags(Info info) {
-    String[] names = {"multiprocess", "finishOnTaskLaunch", "clearTaskOnLaunch", "alwaysRetainTaskState", "stateNotNeeded",
-        "excludeFromRecents", "allowTaskReparenting", "noHistory", "finishOnCloseSystemDialogs"};
-    int flags = info.flag("hardwareAccelerated", true) ? 0x200 : 0;
-    for (int i = 0; i < names.length; i++) if (info.flag(names[i], false)) flags |= 1 << i;
-    return flags;
   }
 
   private static Obj resolved(Vm vm, Found found, int flags) {
@@ -413,8 +422,23 @@ final class Packages {
     return array;
   }
 
+  /** What GET_SIGNATURES and GET_SIGNING_CERTIFICATES ask for, of another package than the app's own. */
+  static void sign(Vm vm, Obj info, int flags, java.util.function.Supplier<Signing.Details> signer) {
+    if ((flags & 0x08000040) == 0) return;
+    Signing.Details details = signer.get();
+    if (details.signers().isEmpty()) return;
+    if ((flags & 0x40) != 0) Beans.set(info, "signatures", signatures(vm, details.signers()));
+    if ((flags & 0x08000000) == 0) return;
+    Obj signing = vm.allocate(P + "SigningInfo;");
+    signing.data = details;
+    Beans.set(info, "signingInfo", signing);
+  }
+
   private List<byte[]> signers(Object name) {
     if (pkg(vm).equals(name) || Integer.valueOf(UID).equals(name)) return certificates();
+    if (SYSTEM.equals(name) || Integer.valueOf(PlatformPackage.UID).equals(name)) return List.of(PlatformPackage.certificate());
+    List<byte[]> peer = vm.framework.peers == null ? null : vm.framework.peers.signers(name);
+    if (peer != null) return peer;
     ServicePlugins plugins = vm.framework.plugins;
     List<byte[]> found = plugins == null ? null : name instanceof String pkg ? plugins.packageCertificates(pkg) : plugins.uidCertificates((int) name);
     if (found != null || vm.framework.guestPlugins == null) return found;
@@ -454,13 +478,14 @@ final class Packages {
     Beans.set(out, "versionName", version == null ? null : version.toString());
     Beans.set(out, "versionCode", manifest.versionCode());
     Beans.set(out, "longVersionCode", manifest.longVersionCode());
+    Beans.set(out, "baseRevisionCode", manifest.revisionCode());
     list(from, out, "activities", Kind.ACTIVITY, "ActivityInfo", flags, 1);
     list(from, out, "receivers", Kind.RECEIVER, "ActivityInfo", flags, 2);
     list(from, out, "services", Kind.SERVICE, "ServiceInfo", flags, 4);
     list(from, out, "providers", Kind.PROVIDER, "ProviderInfo", flags, 8);
     if ((flags & 0x10) != 0) list(vm, out, "instrumentation", "InstrumentationInfo", manifest.instrumentations().stream().map(each -> instrumentation(from, each, flags)).toList());
     if ((flags & 0x1000) != 0) list(vm, out, "permissions", "PermissionInfo", manifest.declared.permissions.values().stream()
-        .map(each -> permission(vm, each, from.pkg(), from.installed ? PermissionTable.INSTALLED : 0, ArtManifest.DEVICE_SDK)).toList());
+        .map(each -> permission(from, each, flags, ArtManifest.DEVICE_SDK)).toList());
     if ((flags & 0x1000) != 0 && !manifest.permissions().isEmpty()) {
       String[] names = manifest.permissions().toArray(String[]::new);
       int[] states = new int[names.length];
@@ -500,7 +525,7 @@ final class Packages {
     list(from.vm, out, name, type, infos);
   }
 
-  private static void list(Vm vm, Obj out, String name, String type, List<Obj> infos) {
+  static void list(Vm vm, Obj out, String name, String type, List<Obj> infos) {
     if (infos.isEmpty()) return;
     Object array = Interpreter.newArray(vm, "[" + P + type + ";", infos.size());
     for (int i = 0; i < infos.size(); i++) Interpreter.arrayPut(vm, array, i, infos.get(i));
@@ -620,7 +645,7 @@ final class Packages {
     };
   }
 
-  private static final String SYSTEM = "android"; // the package that declares what is built into the system
+  private static final String SYSTEM = PlatformPackage.NAME; // which declares what is built into the system too
 
   private static Obj versioned(Vm vm, String name, long version) {
     Obj made = vm.allocate(P + "VersionedPackage;");
@@ -673,7 +698,7 @@ final class Packages {
   private static String apk(Vm vm, Obj item) {
     for (Obj next = part(vm, item); next != item; next = part(vm, item)) item = next;
     Object path = item.type.equals(P + "ApplicationInfo;") || item.type.equals(P + "InstrumentationInfo;") ? Beans.value(item, "publicSourceDir", S) : null;
-    return vm.framework.context.sourceDir().equals(path) ? null : (String) path;
+    return vm.framework.context.sourceDir().equals(path) || PlatformPackage.APK.equals(path) ? null : (String) path; // every set has the platform's
   }
 
   /** Reads a resource where an item has it, or answers null without such an APK or resource, as PackageManager does. */
@@ -826,8 +851,9 @@ final class Packages {
       case "getApplicationInfo" -> {
         if (pkg(vm).equals(a[0])) return application(vm, flags);
         if (WEBVIEW.equals(a[0])) return webView(vm, true);
+        if (SYSTEM.equals(a[0])) return SystemApps.platform(vm, true, flags);
         Obj app = SystemApps.application(vm, (String) a[0]);
-        if (app == null && vm.framework.peers != null) app = vm.framework.peers.describe((String) a[0], true);
+        if (app == null && vm.framework.peers != null) app = vm.framework.peers.describe((String) a[0], true, flags);
         if (app == null && vm.framework.plugins != null) app = vm.framework.plugins.packageInfo((String) a[0], true, flags);
         if (app == null && vm.framework.guestPlugins != null) app = vm.framework.guestPlugins.applicationInfo((String) a[0]);
         if (app == null) throw missing(vm, a[0]);
@@ -837,8 +863,9 @@ final class Packages {
         String wanted = a[0] instanceof Obj versioned ? (String) vm.call(versioned, "getPackageName", "()" + S) : (String) a[0];
         if (pkg(vm).equals(wanted)) return packages.describe(flags);
         if (WEBVIEW.equals(wanted)) return webView(vm, false);
+        if (SYSTEM.equals(wanted)) return SystemApps.platform(vm, false, flags);
         Obj info = SystemApps.pkg(vm, wanted);
-        if (info == null && vm.framework.peers != null) info = vm.framework.peers.describe(wanted, false);
+        if (info == null && vm.framework.peers != null) info = vm.framework.peers.describe(wanted, false, flags);
         if (info == null && vm.framework.plugins != null) info = vm.framework.plugins.packageInfo(wanted, false, flags);
         if (info == null && vm.framework.guestPlugins != null) info = vm.framework.guestPlugins.packageInfo(wanted, flags);
         if (info == null) throw missing(vm, wanted);
@@ -850,7 +877,7 @@ final class Packages {
         result.add(app ? application(vm, flags) : packages.describe(flags));
         if (!WEBVIEW.equals(pkg(vm))) result.add(webView(vm, app));
         SystemApps.installed(vm, result, app);
-        if (vm.framework.peers != null) vm.framework.peers.installed(result, app);
+        if (vm.framework.peers != null) vm.framework.peers.installed(result, app, flags);
         if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app, flags);
         if (vm.framework.guestPlugins != null) vm.framework.guestPlugins.installed(result, app, flags);
         return result;
@@ -871,6 +898,7 @@ final class Packages {
       case "getPackageUid" -> {
         if (pkg(vm).equals(a[0])) return UID;
         if (WEBVIEW.equals(a[0])) return WEBVIEW_UID;
+        if (SYSTEM.equals(a[0])) return PlatformPackage.UID;
         if (SystemApps.uid((String) a[0]) != null) return SystemApps.uid((String) a[0]);
         Integer pluginUid = vm.framework.plugins == null ? null : vm.framework.plugins.packageUid((String) a[0]);
         if (pluginUid == null && vm.framework.guestPlugins != null) pluginUid = vm.framework.guestPlugins.uid((String) a[0]);
@@ -927,8 +955,8 @@ final class Packages {
         return null;
       }
       case "getApplicationEnabledSetting(" + S + ")I" -> {
-        if (!pkg(vm).equals(a[0])) throw new Vm.Thrown(new IllegalArgumentException("Unknown package: " + a[0]));
-        return packages.enabled.getOrDefault(pkg(vm), 0);
+        if (!pkg(vm).equals(a[0]) && !SYSTEM.equals(a[0])) throw new Vm.Thrown(new IllegalArgumentException("Unknown package: " + a[0]));
+        return packages.enabled.getOrDefault((String) a[0], 0);
       }
       case "getApplicationLabel(" + P + "ApplicationInfo;)Ljava/lang/CharSequence;" -> { return label(vm, (Obj) a[0]); }
       case "getApplicationIcon(" + P + "ApplicationInfo;)" + DRAWABLE -> { return vm.call(a[0], "loadIcon", "(" + PM + ")" + DRAWABLE, vm.allocate(PM)); }
@@ -954,18 +982,20 @@ final class Packages {
         if (apk != null) {
           try { return vm.resources.packageResources(apk); } catch (IllegalArgumentException none) { throw missing(vm, "Unable to open " + apk); }
         }
-        if (!pkg(vm).equals(wanted)) throw missing(vm, wanted);
+        if (!pkg(vm).equals(wanted) && !SYSTEM.equals(wanted)) throw missing(vm, wanted);
         return vm.framework.context.instance("Landroid/content/res/Resources;");
       }
       case "getPackagesForUid(I)[" + S -> {
         if ((int) a[0] == UID) return new String[]{pkg(vm)};
         if ((int) a[0] == WEBVIEW_UID) return new String[]{WEBVIEW};
+        if ((int) a[0] == PlatformPackage.UID) return new String[]{SYSTEM};
         if (SystemApps.owner((int) a[0]) != null) return new String[]{SystemApps.owner((int) a[0])};
         return packages.pluginPackages((int) a[0]);
       }
       case "getNameForUid(I)" + S -> {
         if ((int) a[0] == UID) return pkg(vm);
         if ((int) a[0] == WEBVIEW_UID) return WEBVIEW;
+        if ((int) a[0] == PlatformPackage.UID) return PlatformPackage.UID_NAME;
         if (SystemApps.owner((int) a[0]) != null) return SystemApps.owner((int) a[0]);
         String[] names = packages.pluginPackages((int) a[0]);
         return names != null && names.length > 0 ? names[0] : null;
@@ -1000,10 +1030,11 @@ final class Packages {
         return 0;
       }
       case "getInstallerPackageName(" + S + ")" + S -> {
-        if (!pkg(vm).equals(a[0])) throw new Vm.Thrown(new IllegalArgumentException("Unknown package: " + a[0]));
-        return null; // opened from a local file, by no store
+        if (!pkg(vm).equals(a[0]) && !SYSTEM.equals(a[0])) throw new Vm.Thrown(new IllegalArgumentException("Unknown package: " + a[0]));
+        return null; // opened from a local file, by no store, or part of the system
       }
       case "getInstallSourceInfo(" + S + ")" + P + "InstallSourceInfo;" -> {
+        if (SYSTEM.equals(a[0])) return Beans.make(vm, P + "InstallSourceInfo;"); // nobody installed it
         if (!pkg(vm).equals(a[0])) throw missing(vm, a[0]);
         return Beans.make(vm, P + "InstallSourceInfo;", "initiatingPackageName", "com.android.shell", "packageSource", 1); // as adb install leaves it
       }
