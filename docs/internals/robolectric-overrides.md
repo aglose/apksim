@@ -40,6 +40,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
   `closed`, `handler` and `onCloseListener`: re-check them at every Robolectric upgrade (`DescriptorOwnershipTest` reads
   the last three, `scripts/crossapp-check.py` in ci-smoke's device leg the others).
+  - Optional out-of-band file-descriptor transport (`DescriptorTransport`, registered via
+    `RemoteBinders.setDescriptorTransport`): core ships no implementation and adds no extra work when unset. When a
+    plugin registers one, `RemoteBinders` passes bare or unlinked `ParcelFileDescriptor`s (`RemoteFds.NONE`,
+    `RemoteFds.UNLINKED`, or a deleted path) out-of-band for connections where `hasChannel(peerPort, peer)` is true
+    (`peerPort` is the remote Binder endpoint port `>= 0` on an outgoing connection and `-1` on an accepted connection;
+    `peer` is the remote `BinderLink.Caller` when known). `RemoteBinders.encode` never consults the transport. On
+    enabled connections `BinderLink` runs encoding inside the connection write lock, `RemoteBinders` validates every
+    entry in pass 1 before sending any descriptor and releases transit duplicates only after all sends finish (so a
+    descriptor repeated by `Parcel.appendFrom` stays open for every send), the connection reader thread drains received
+    descriptors in wire order (`BinderLink.received`), and any `Throwable` thrown while encoding a reply before a send
+    turns into an `EXCEPTION` reply frame rather than leaving the caller waiting. Default engine only: `BinderLink`
+    stays pure JDK and ART's `ArtBinders` is unchanged (issue #1826). Checked by `DescriptorTransportCheck`
+    (`scripts/check-descriptor-transport.sh`, run in `scripts/run-quick-checks.py`).
 - ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
   `isSocket$`, `cloneForFork`), which the JDK's class lacks on the Mac and Linux alike. Robolectric's instrumentation
   answers the first three at the call site; `ShadowIoUtils.setFdOwner` and the shadow of `BlockGuardOs.close` replace callers of
