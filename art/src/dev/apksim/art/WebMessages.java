@@ -14,7 +14,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Bidirectional Java/guest <-> WKWebView JS messaging for {@code WebView.postWebMessage},
  * {@code WebMessagePort} transfer, and AndroidX {@code WebViewCompat.addWebMessageListener}.
  * Uses real browser {@code MessageChannel} and {@code window.postMessage} in JS and the
- * per-run random {@code bridgePrefix} prompt channel back to the guest main looper.
+ * per-run random {@code bridgePrefix} prompt channel back to the guest main looper. A message to a listener comes without
+ * the ports sent with it: each frame numbers its own, so those of two frames would be mixed up.
  *
  * <p>Sender origin and main-frame identity are taken from WebKit's native {@code WKFrameInfo}
  * (never from page-controlled JSON), the JS dispatcher is non-writable under a per-load random
@@ -94,7 +95,7 @@ final class WebMessages {
         .append("PRE=").append(BrowserJson.quote(bridgePrefix)).append(",ports={},nextId=1000000,listeners={};");
     b.append("function idList(a){var s='[';if(a){for(var i=0;i<a.length;i++){if(i>0)s+=',';s+=(a[i]|0);}}return s+']';}");
     b.append("function sendPort(id,d,ids){try{send(PRE+'{\"k\":\"mp\",\"op\":\"port\",\"g\":'+GEN+',\"id\":'+(id|0)+',\"data\":'+(d===null?'null':S(d))+',\"ports\":'+idList(ids)+'}');}catch(e){}}");
-    b.append("function sendListener(nm,d,ids){try{send(PRE+'{\"k\":\"mp\",\"op\":\"listener\",\"g\":'+GEN+',\"name\":'+S(nm)+',\"data\":'+(d===null?'null':S(d))+',\"ports\":'+idList(ids)+'}');}catch(e){}}");
+    b.append("function sendListener(nm,d){try{send(PRE+'{\"k\":\"mp\",\"op\":\"listener\",\"g\":'+GEN+',\"name\":'+S(nm)+',\"data\":'+(d===null?'null':S(d))+'}');}catch(e){}}");
     b.append("function wirePort(id,p){ports[id]=p;p.onmessage=function(e){var ids=[];")
         .append("if(e.ports&&e.ports.length){for(var i=0;i<e.ports.length;i++){var nid=nextId++;wirePort(nid,e.ports[i]);ids.push(nid);}}")
         .append("var d=e.data;if(d!==null&&d!==undefined&&typeof d!=='string')d=String(d);")
@@ -114,9 +115,9 @@ final class WebMessages {
       for (Listener l : listeners.values()) {
         b.append("if(").append(originCheckJs(l.rules)).append("){")
             .append("(function(nm){var o={onmessage:null,_l:[],")
-            .append("postMessage:function(data,ps){var ids=[];if(ps&&ps.length){for(var i=0;i<ps.length;i++){var nid=nextId++;wirePort(nid,ps[i]);ids.push(nid);}}")
+            .append("postMessage:function(data){")
             .append("var d=data;if(d!==null&&d!==undefined&&typeof d!=='string')d=String(d);")
-            .append("sendListener(nm,d===undefined?null:d,ids);},")
+            .append("sendListener(nm,d===undefined?null:d);},")
             .append("addEventListener:function(t,f){if(t==='message'&&typeof f==='function')this._l.push(f);},")
             .append("removeEventListener:function(t,f){if(t==='message')this._l=this._l.filter(function(x){return x!==f;});}};")
             .append("listeners[nm]=o;window[nm]=o;})(").append(BrowserJson.quote(l.name)).append(");}");
@@ -247,14 +248,13 @@ final class WebMessages {
       Listener l = listeners.get(name);
       if (l == null) return;
       if (!matchesAny(origin, l.rules)) return;
-      Object[] incomingPorts = materializeIncomingPorts(d, m.get("ports"), frameToken, origin);
       int replyId = nextReplyId.getAndIncrement();
       replies.put(replyId, new ReplyBinding(d, name, frameToken, origin));
       // A file's page is file:// for the rules, ports and replies, as WebKit has it. Android tells the app "null".
       Obj uri = GuestUri.parse(origin.equals("file://") ? "null" : origin);
       vm.callStatic(Web.GLUE, "deliverWebMessage",
-          "(Landroid/webkit/WebView;Ljava/lang/reflect/InvocationHandler;Ljava/lang/String;[" + PORT + "Landroid/net/Uri;ZLjava/lang/String;I)V",
-          web.peer, l.handler, data, incomingPorts, uri, mainFrame ? 1 : 0, name, replyId);
+          "(Landroid/webkit/WebView;Ljava/lang/reflect/InvocationHandler;Ljava/lang/String;Landroid/net/Uri;ZLjava/lang/String;I)V",
+          web.peer, l.handler, data, uri, mainFrame ? 1 : 0, name, replyId);
     }
   }
 

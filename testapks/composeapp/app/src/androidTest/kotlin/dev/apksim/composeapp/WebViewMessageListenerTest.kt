@@ -269,6 +269,16 @@ class WebViewMessageListenerTest {
     assertEquals("\"undefined\"", evaluate("typeof app"))
   }
 
+  /** A port is not given to the app yet: the message that it came with is, and says so. */
+  @Test fun aMessageSentWithAPortComesWithoutIt() {
+    onMain {
+      WebViewCompat.addWebMessageListener(web, "app", setOf(GOOD)) { _, message, _, _, _ -> heard += "${message.data} ${message.ports?.size ?: 0}" }
+    }
+    load("$GOOD/", "<script>app.postMessage('take it', [new MessageChannel().port2]); app.postMessage('and this')</script>")
+    waitFor("both messages") { heard.size == 2 }
+    assertEquals(listOf("take it 0", "and this 0"), heard.toList())
+  }
+
   /** An app that keeps them in a set, and sends to each, reaches a page once. */
   @Test fun aPageHasOneReplyProxy() {
     listen(GOOD)

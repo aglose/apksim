@@ -283,7 +283,7 @@ public final class WebViewTest {
     vm.call(pair[0], "close", "()V");
   }
 
-  private void webMessageJsAndTransfer() throws Exception {
+  private void webMessageJsAndTransfer(boolean compose) throws Exception {
     String port = "Landroid/webkit/WebMessagePort;", message = "Landroid/webkit/WebMessage;";
     String callback = "Landroid/webkit/WebMessagePort$WebMessageCallback;";
     String base = "https://messages.example.test/index.html";
@@ -375,7 +375,8 @@ public final class WebViewTest {
     vm.call(pair[0], "close", "()V");
     vm.call(receivedNested[0], "close", "()V");
 
-    // 3. AndroidX WebViewCompat.addWebMessageListener boundary interface + JsReplyProxy.
+    // 3. AndroidX WebViewCompat.addWebMessageListener boundary interface + JsReplyProxy. The interfaces are the app's own.
+    if (!compose) return;
     List<String> listenerHeard = new java.util.ArrayList<>();
     Obj boundaryListener = vm.valueObject("Ljava/lang/reflect/InvocationHandler;");
     boundaryListener.data = new Dynamic.Target() {
@@ -388,7 +389,7 @@ public final class WebViewTest {
         Obj replyH = (Obj) args[4];
         Obj msgMethod = (Obj) guest.call(
             guest.callStatic("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;",
-                "org.chromium.support_lib_glue.SupportLibReflectionUtil$WebMessageStub"),
+                "org.chromium.support_lib_boundary.WebMessageBoundaryInterface"),
             "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
             "getData", Interpreter.newArray(guest, "[Ljava/lang/Class;", 0));
         String d = (String) guest.call(msgH, "invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;",
@@ -396,7 +397,7 @@ public final class WebViewTest {
         listenerHeard.add(d + "@" + GuestUri.of(originUri).text() + ":" + isMain);
         Obj replyMethod = (Obj) guest.call(
             guest.callStatic("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;",
-                "org.chromium.support_lib_glue.SupportLibReflectionUtil$ReplyProxyStub"),
+                "org.chromium.support_lib_boundary.JsReplyProxyBoundaryInterface"),
             "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
             "postMessage", new Object[]{guest.callStatic("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", "java.lang.String")});
         guest.call(replyH, "invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;",
@@ -867,7 +868,7 @@ public final class WebViewTest {
     commits();
     ports();
     if (Mac.require().name().equals("webkit-macos")) {
-      webMessageJsAndTransfer();
+      webMessageJsAndTransfer(compose);
       jsDialogs();
       dataUriIcon();
       siteIcon();

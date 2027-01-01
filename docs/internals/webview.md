@@ -90,7 +90,10 @@ a port drops pending deliveries to it. On macOS WKWebView pages, `WebMessages` a
 `WebView.postWebMessage(WebMessage, Uri)`, `WebMessagePort` transfer (in both directions via real
 browser `MessageChannel` and `window.postMessage`), and AndroidX `WebViewCompat.addWebMessageListener`
 (`WEB_MESSAGE_LISTENER` in `SupportLibReflectionUtil`) over the random `bridgePrefix` prompt channel
-to the guest main looper. `Web.createPrintDocumentAdapter` returns a `PrintDocumentAdapter` that
+to the guest main looper. AndroidX looks up the class of a method it is asked for among the app's, so
+`SupportLibReflectionUtil.boundary` takes each from the app's own copy of Chromium's interfaces: one of ART's own
+made it throw, and no message arrived (#1897). A message comes without the ports that the page sent with it, as on the default
+engine: each frame numbers its ports from the same number, so those of two frames would be mixed up (#1906). `Web.createPrintDocumentAdapter` returns a `PrintDocumentAdapter` that
 lays out a page and writes the current WebView bitmap to a `PdfDocument` (`PrintManager.print`
 returns `null`). `Mac.busy` records per-page deadlines so stalled input gives up after 5 s
 (`LOST_NANOS`), matching `SimWebView`. Under `--webview on --no-network`, `Web.reaches()` still
@@ -849,7 +852,7 @@ In the Linux Docker image (`docker/Dockerfile`, `ARG ENABLE_WEBVIEW=1`), `SimRun
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (30 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (24, the same), `WebViewMessageListenerTest` (13, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (65, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (24, the same), `WebViewMessageListenerTest` (14, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (65, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

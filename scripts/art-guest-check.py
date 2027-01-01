@@ -165,6 +165,15 @@ def webview_files(check):
     }, flags=("--webview", "on", "-e", "webview", "true"))
 
 
+def webview_messages(check):
+    # The rest of the class fails on ART: its listeners differ in other ways (#1860).
+    check("WebView message listeners", {
+        "WebViewMessageListenerTest": "repliesReachThePageThatAsked onlyTheOriginsNamedHaveTheObject "
+                                      "aPageCannotReadTheKeyOrForgeAReply aRemovedListenerHearsNoMore "
+                                      "aPageIsHeardAfterGoingBackToIt aMessageSentWithAPortComesWithoutIt",
+    }, flags=("--webview", "on", "-e", "webview", "true"))
+
+
 def webview_navigation(check):
     check("WebView navigation (callbacks and history)", {
         "WebViewNavigationTest": "callbacksComeInChromiumsOrder "
@@ -217,6 +226,7 @@ def suite(args, check):
         return
     if getattr(args, "webview_callbacks_only", False):
         webview_files(check)
+        webview_messages(check)
         webview_navigation(check)
         return
     check("Rendering and input", {
@@ -912,6 +922,7 @@ def suite(args, check):
         check("WebView icon of a page on this device's server", {
             "WebViewInterceptTest": "aPageOfThisDevicesServerHasItsIcon",
         }, flags=("--webview", "on", "-e", "webview", "true"), network=True)
+        webview_messages(check)
         check("WebView dialogs", {
             "WebViewDialogsTest": "theAppsChromeClientAnswers withoutAChromeClientEachIsCancelled aPageThatAsksAsItLoads "
                                   "aDestroyedViewsDialogIsOver aMoveWithinThePageKeepsItsDialogs "
