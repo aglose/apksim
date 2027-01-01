@@ -194,7 +194,7 @@ assert {'runtimePermissionsAreWithAGrantingInstall', 't3_theThirdIsRefused'} <= 
   # Target 28
   python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests28:/work $IMAGE" app.apk test.apk \
     --xml tests28/junit.xml -e expectTarget 28 \
-    -e class dev.apksim.composeapp.Target28Test,dev.apksim.composeapp.BleTest,dev.apksim.composeapp.BluetoothTest,dev.apksim.composeapp.InstallPermissionsTest,dev.apksim.composeapp.SharedLibrariesTest
+    -e class dev.apksim.composeapp.Target28Test,dev.apksim.composeapp.BleTest,dev.apksim.composeapp.BluetoothTest,dev.apksim.composeapp.ClassicBluetoothTest,dev.apksim.composeapp.InstallPermissionsTest,dev.apksim.composeapp.SharedLibrariesTest
   python3 -c "
 import xml.etree.ElementTree as ET
 c = [t for t in ET.parse('tests28/junit.xml').iter('testcase') if 'Target28Test' in t.get('classname', '') and t.find('skipped') is None]

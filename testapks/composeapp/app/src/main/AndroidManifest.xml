@@ -838,6 +838,11 @@
                 <data android:scheme="apksim" android:host="pin-widget" />
             </intent-filter>
         </activity>
+        <receiver android:name=".HeadphonesReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

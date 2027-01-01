@@ -110,6 +110,53 @@ public final class BluetoothTest {
     expect(4, calls.size()); // no stale disconnect or reconnect after close
   }
 
+  /** Headphones and a serial device (ClassicDevices). BLUETOOTH_CONNECT is granted by now. */
+  private static void classic(Vm vm, Object adapter) throws Exception {
+    String peer = "00:11:22:33:44:55", serial = "00001101-0000-1000-8000-00805f9b34fb", device = "(" + DEVICE + ")I";
+    List<Object> proxies = new ArrayList<>();
+    Obj listener = new Obj(LISTENER);
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onService"); }
+      public Object call(Vm guest, String key, Object[] words) { expect(1, words[1]); proxies.add(words[2]); return null; }
+    };
+    Object context = vm.allocate("Landroid/content/Context;");
+    expect(1, vm.call(adapter, "getProfileProxy", "(Landroid/content/Context;" + LISTENER + "I)Z", context, listener, 1));
+    drain(vm);
+    Object headset = proxies.get(0);
+    expect(true, vm.isInstance(headset, HEADSET));
+    expect("ok (connected)", command(vm, "connect " + peer + " battery=70 uuids=1101 name=Swim Buds"));
+    Object buds = ((java.util.Set<?>) vm.call(adapter, "getBondedDevices", "()Ljava/util/Set;")).iterator().next();
+    expect("Swim Buds", vm.call(buds, "getName", "()" + STRING));
+    expect(1, vm.call(buds, "getType", "()I"));
+    expect(0x418, vm.call(vm.call(buds, "getBluetoothClass", "()" + ClassicPeers.CLASS), "getDeviceClass", "()I"));
+    expect(2, vm.call(headset, "getConnectionState", device, buds));
+    expect(2, vm.call(adapter, "getProfileConnectionState", "(I)I", 2));
+    Object audio = vm.framework.context.instance(Sound.MANAGER);
+    List<?> calls = (List<?>) vm.call(audio, "getAvailableCommunicationDevices", "()Ljava/util/List;");
+    Object sco = calls.get(calls.size() - 1);
+    expect(7, vm.call(sco, "getType", "()I"));
+    expect(1, vm.call(audio, "setCommunicationDevice", "(" + Sound.DEVICE + ")Z", sco));
+    expect(sco, vm.call(audio, "getCommunicationDevice", "()" + Sound.DEVICE));
+
+    Object socket = vm.call(buds, "createRfcommSocketToServiceRecord", "(Ljava/util/UUID;)" + ClassicPeers.SOCKET, java.util.UUID.fromString(serial));
+    vm.call(socket, "connect", "()V");
+    command(vm, "rfcomm send " + peer + " 6162");
+    var in = (java.io.InputStream) vm.call(socket, "getInputStream", "()Ljava/io/InputStream;");
+    expect("ab", new String(in.readNBytes(2), java.nio.charset.StandardCharsets.US_ASCII));
+    expect("1 socket; 1 " + peer + " " + serial, command(vm, "rfcomm"));
+    command(vm, "off");
+    expect("0 sockets", command(vm, "rfcomm"));
+    try { in.read(); throw new AssertionError("read after the link's end"); } catch (java.io.IOException ended) { }
+    expect(false, sco.equals(vm.call(audio, "getCommunicationDevice", "()" + Sound.DEVICE)));
+    expect("error: Bluetooth is off (bluetooth on)", command(vm, "connect " + peer));
+    command(vm, "on");
+    expect("1 device; " + peer + " \"Swim Buds\" disconnected", command(vm, "devices"));
+    expect(1, vm.call(buds, "removeBond", "()Z"));
+    expect("0 devices", command(vm, "devices"));
+    vm.call(adapter, "closeProfileProxy", "(I" + PROFILE + ")V", 1, headset);
+    drain(vm);
+  }
+
   private static void advertising(Vm vm, Object adapter, Object scanner, Object uuid, Object filter) {
     Object advertiser = vm.call(adapter, "getBluetoothLeAdvertiser", "()" + BleAdvertising.ADVERTISER);
     String start = "(" + BleAdvertising.SETTINGS + BleAdvertising.DATA + BleAdvertising.CALLBACK + ")V";
@@ -302,6 +349,7 @@ public final class BluetoothTest {
     expect(12, vm.call(adapter, "getState", "()I"));
     denied(vm, () -> vm.call(adapter, "getName", "()" + STRING));
     profile(vm, adapter);
+    classic(vm, adapter);
     expect("02:00:00:00:00:00", vm.call(adapter, "getAddress", "()" + STRING));
     expect(1, vm.call(adapter, "disable", "()Z"));
     expect(10, vm.call(adapter, "getState", "()I"));

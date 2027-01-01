@@ -759,6 +759,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `sound-check.py [LAUNCHER]` (MediaPlayer's tones in every format and SoundPool's, heard through `audiowatch`: pitch, length and level;
   media.md "Sound of MediaPlayer and SoundPool"; ci-smoke's app part), `blewatch-check.py [--engine apksim|art] [LAUNCHER]` (a program hears what an app does with BLE peripherals and
   answers for its own, and `ble-bridge.py` with a stand-in for bleak; docs/ble.md; ci-smoke's app part, the default engine), `ble-bridge.py NAME [PORT]` (a real BLE peripheral, through the computer's Bluetooth, for an app),
+  `bluetooth-check.py PORT` (a serial Bluetooth device played by a program, for the test app; docs/bluetooth.md; ci-smoke's app part),
   `mic-check.py [--engine apksim|art] [LAUNCHER]` (what a program sends over
   `micwatch` is what an app's AudioRecord and MediaRecorder hear, on both engines unless one is named; media.md "Microphone"; ci-smoke's app part, the default engine),
   `camera-check.py [--engine apksim|art] [LAUNCHER]` (the same for pictures: what a program sends over `camerawatch` is what an

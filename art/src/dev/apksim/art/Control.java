@@ -66,7 +66,9 @@ final class Control implements AutoCloseable {
   private void hangUp() {
     Vm vm = radio;
     radio = null;
-    if (vm != null) Bluetooth.le(vm).hangUp();
+    if (vm == null) return;
+    Bluetooth.le(vm).hangUp();
+    Bluetooth.classic(vm).devices.sockets.hangUp();
   }
 
   void restarted() {
@@ -212,6 +214,15 @@ final class Control implements AutoCloseable {
         if (line.startsWith("vsync ")) { // a tab's display pace: frames keep to this engine's own
           out.println("ok");
           continue;
+        }
+        if (line.equals("rfcommwatch")) {
+          Vm vm = radio;
+          if (vm == null) {
+            out.println("error: the app has not started yet");
+            continue;
+          }
+          Bluetooth.classic(vm).devices.sockets.serve(s, in, out);
+          return;
         }
         boolean checked = line.startsWith("checked ");
         String[] args = (checked ? line.substring(8) : line).strip().split("\\s+", 4);

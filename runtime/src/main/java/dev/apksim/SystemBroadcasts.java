@@ -232,6 +232,24 @@ final class SystemBroadcasts {
     }
   }
 
+  /** The AudioManagers, one for each context, that hear of Bluetooth outputs: those with callbacks, or that sent a call to a headset. */
+  static final class AudioListeners {
+    private static final java.util.Set<ShadowSimAudioManager> ALL = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    static synchronized void add(ShadowSimAudioManager m) {
+      ALL.add(m);
+    }
+
+    static synchronized java.util.List<ShadowSimAudioManager> all() {
+      return new java.util.ArrayList<>(ALL);
+    }
+
+    /** At a test's start: the last one's callbacks are over. */
+    static synchronized void forget() {
+      ALL.clear();
+    }
+  }
+
   /**
    * AudioService's side of volume: VOLUME_CHANGED_ACTION (and STREAM_MUTE_CHANGED_ACTION) when a stream's volume (or
    * mute) changes, as a volume control waits for after setStreamVolume (sent after the call returns, as the system
@@ -410,6 +428,12 @@ final class SystemBroadcasts {
       super.setStreamMinVolume(min);
     }
 
+    @Implementation
+    @Override
+    protected boolean isBluetoothA2dpOn() {
+      return super.isBluetoothA2dpOn() || ClassicBluetooth.media() != null;
+    }
+
     /** The output's rate and buffer, which audio engines size theirs by: AudioSystem's natives have neither here. */
     @Implementation
     protected String getProperty(String key) {
@@ -426,7 +450,10 @@ final class SystemBroadcasts {
       boolean mic = !inputsSet && (flags & AudioManager.GET_DEVICES_INPUTS) != 0 && Microphone.present();
       if (!outputs && !mic) return set;
       java.util.List<AudioDeviceInfo> all = new java.util.ArrayList<>(java.util.Arrays.asList(set));
-      if (outputs) all.addAll(AudioDevices.outputs());
+      if (outputs) {
+        all.addAll(AudioDevices.outputs());
+        all.addAll(ClassicBluetooth.outputs(true));
+      }
       if (mic) all.add(AudioDevices.microphone());
       return all.toArray(new AudioDeviceInfo[0]);
     }
@@ -467,21 +494,25 @@ final class SystemBroadcasts {
       super.removeInputDevice(device, notify);
     }
 
-    /** What plays these attributes: a call the communication device, the rest the speaker. */
+    /** What plays these attributes: a call the communication device, the rest Bluetooth headphones or the speaker. */
     @Implementation(minSdk = 33)
     @Override
     protected java.util.List<AudioDeviceInfo> getAudioDevicesForAttributes(AudioAttributes attributes) {
       java.util.List<AudioDeviceInfo> set = super.getAudioDevicesForAttributes(attributes);
       if (outputsSet || !set.isEmpty()) return set;
       boolean call = attributes.getUsage() == AudioAttributes.USAGE_VOICE_COMMUNICATION;
-      AudioDeviceInfo to = call ? getCommunicationDevice() : AudioDevices.speaker();
+      AudioDeviceInfo headphones = call ? null : ClassicBluetooth.media();
+      AudioDeviceInfo to = call ? getCommunicationDevice() : headphones != null ? headphones : AudioDevices.speaker();
       return to == null ? set : java.util.List.of(to);
     }
 
     @Implementation(minSdk = 31)
     @Override
     protected java.util.List<AudioDeviceInfo> getAvailableCommunicationDevices() {
-      return callDevicesSet ? super.getAvailableCommunicationDevices() : AudioDevices.outputs();
+      if (callDevicesSet) return super.getAvailableCommunicationDevices();
+      java.util.List<AudioDeviceInfo> all = new java.util.ArrayList<>(AudioDevices.outputs());
+      all.addAll(ClassicBluetooth.outputs(false));
+      return all;
     }
 
     @Override
@@ -522,6 +553,9 @@ final class SystemBroadcasts {
     protected boolean setCommunicationDevice(AudioDeviceInfo device) {
       AudioDeviceInfo before = getCommunicationDevice();
       if (!super.setCommunicationDevice(device)) return false;
+      if (device != null && device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+        AudioListeners.add(this);
+      }
       super.setSpeakerphoneOn(device != null && device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
       callDeviceChanged(before);
       return true;
@@ -553,7 +587,37 @@ final class SystemBroadcasts {
       java.util.Set<AudioDeviceCallback> callbacks = ReflectionHelpers.getField(this, "audioDeviceCallbacks");
       if (callback == null || !callbacks.add(callback)) return;
       AudioDeviceInfo[] now = getDevices(AudioManager.GET_DEVICES_ALL);
-      (handler != null ? handler : new Handler(Looper.getMainLooper())).post(() -> callback.onAudioDevicesAdded(now));
+      Handler h = handler != null ? handler : new Handler(Looper.getMainLooper());
+      deviceCallbacks.put(callback, h);
+      AudioListeners.add(this);
+      h.post(() -> callback.onAudioDevicesAdded(now));
+    }
+
+    @Implementation
+    @Override
+    protected void unregisterAudioDeviceCallback(AudioDeviceCallback callback) {
+      super.unregisterAudioDeviceCallback(callback);
+      deviceCallbacks.remove(callback);
+    }
+
+    /** With the handler each is called on. */
+    private final java.util.Map<AudioDeviceCallback, Handler> deviceCallbacks = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** A Bluetooth output came or went, by now: the callbacks hear of it, and a call no longer goes to one that went. */
+    static void outputs(boolean added, AudioDeviceInfo device) {
+      AudioDeviceInfo[] one = {device};
+      for (ShadowSimAudioManager m : AudioListeners.all()) {
+        if (!added && m.chosen() == device) m.clearCommunicationDevice();
+        m.deviceCallbacks.forEach((callback, handler) -> handler.post(() -> {
+          if (!m.deviceCallbacks.containsKey(callback)) return;  // unregistered meanwhile
+          if (added) callback.onAudioDevicesAdded(one);
+          else callback.onAudioDevicesRemoved(one);
+        }));
+      }
+    }
+
+    private AudioDeviceInfo chosen() {
+      return super.getCommunicationDevice();
     }
 
     private void callDeviceChanged(AudioDeviceInfo before) {

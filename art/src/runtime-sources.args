@@ -3,6 +3,7 @@ runtime/src/main/java/dev/apksim/Axml.java
 runtime/src/main/java/dev/apksim/BeamSandbox.java
 runtime/src/main/java/dev/apksim/BinderLink.java
 runtime/src/main/java/dev/apksim/CameraFeed.java
+runtime/src/main/java/dev/apksim/ClassicDevices.java
 runtime/src/main/java/dev/apksim/CommandLog.java
 runtime/src/main/java/dev/apksim/CompatTable.java
 runtime/src/main/java/dev/apksim/DataSeeds.java
@@ -16,6 +17,7 @@ runtime/src/main/java/dev/apksim/MicFeed.java
 runtime/src/main/java/dev/apksim/NodeSelector.java
 runtime/src/main/java/dev/apksim/PermissionTable.java
 runtime/src/main/java/dev/apksim/PropSpec.java
+runtime/src/main/java/dev/apksim/RfcommSockets.java
 runtime/src/main/java/dev/apksim/SdcardSeeds.java
 runtime/src/main/java/dev/apksim/SharedSurface.java
 runtime/src/main/java/dev/apksim/SystemLibraries.java

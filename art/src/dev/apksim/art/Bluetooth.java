@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import dev.apksim.ClassicDevices;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,8 +15,8 @@ final class Bluetooth {
   static final String ADAPTER = "Landroid/bluetooth/BluetoothAdapter;", MANAGER = "Landroid/bluetooth/BluetoothManager;";
   static final String DEVICE = "Landroid/bluetooth/BluetoothDevice;", STRING = "Ljava/lang/String;";
   static final String PROFILE = "Landroid/bluetooth/BluetoothProfile;", LISTENER = "Landroid/bluetooth/BluetoothProfile$ServiceListener;";
-  static final String AUDIO = "Landroid/bluetooth/BluetoothA2dp;";
-  private static final int A2DP = 2;
+  static final String AUDIO = "Landroid/bluetooth/BluetoothA2dp;", HEADSET = "Landroid/bluetooth/BluetoothHeadset;";
+  private static final int A2DP = 2, HFP = 1;
   private static final Pattern ADDRESS = Pattern.compile("(?:[A-F0-9]{2}:){5}[A-F0-9]{2}");
   private static final String LOCAL = "02:00:00:00:00:00";
   private static final String ACTION = "android.bluetooth.adapter.action.", EXTRA = "android.bluetooth.adapter.extra.";
@@ -27,18 +28,29 @@ final class Bluetooth {
   private final BleScanner le;
   // Guarded by le, the same lock as the list of peripherals and each GATT link. A bond,
   // including the device's last name, outlives a disconnection or an adapter power cycle.
-  private static final int NONE = 10, BONDING = 11, BONDED = 12;
+  static final int NONE = 10, BONDING = 11, BONDED = 12;
   private final Map<String, String> bonds = new LinkedHashMap<>();
   private final Map<String, Object> pairing = new LinkedHashMap<>();
-  private final Map<Obj, Object> audio = new LinkedHashMap<>();
+  private record Bound(Object listener, int profile) {}
+  private final Map<Obj, Bound> audio = new LinkedHashMap<>();
+  private final ClassicPeers classic;
 
   private Bluetooth(Vm vm) {
     this.vm = vm;
     le = new BleScanner(vm);
+    classic = new ClassicPeers(vm);
   }
 
   private static Bluetooth of(Vm vm) { return vm.state(Bluetooth.class, Bluetooth::new); }
   static void initial(Vm vm, boolean value) { of(vm).on = value; }
+  static ClassicPeers classic(Vm vm) { return of(vm).classic; }
+  /** At a test's end: the next one starts with nothing paired. */
+  static void forget(Vm vm) {
+    ClassicDevices devices = of(vm).classic.devices;
+    if (devices.all().isEmpty()) return;
+    devices.clear();
+    Sound.of(vm).forget();
+  }
   static boolean enabled(Vm vm) { return of(vm).on; }
   static boolean address(String text) { return text != null && ADDRESS.matcher(text).matches(); }
   static String localName(Vm vm) { return of(vm).name(); }
@@ -65,6 +77,7 @@ final class Bluetooth {
             pairing.clear();
           }
         }
+        if (!want) classic.devices.adapterOff();
         state(intermediate, on ? 12 : 10);
         for (Obj proxy : audio.keySet()) notifyAudio(proxy, on);
       }
@@ -74,26 +87,26 @@ final class Bluetooth {
     return want;
   }
 
-  // The listener connects to the phone's profile service. There is no paired speaker. While the
+  // The listener connects to the phone's profile service, which lists ClassicDevices' headphones. While the
   // controller is off, requests wait for the next enable and a previously bound service disconnects.
   private synchronized int bind(Object context, Object listener, int profile) {
-    if (context == null || listener == null || profile != A2DP) return 0;
+    if (context == null || listener == null || profile != A2DP && profile != HFP) return 0;
     // Older callers need the install-time permission even to bind. On S+ the device queries
     // themselves need BLUETOOTH_CONNECT, independently of the service callback.
     if (vm.framework.targetSdk() < 31) need(vm, false);
-    Obj proxy = vm.allocate(AUDIO);
-    audio.put(proxy, listener);
+    Obj proxy = vm.allocate(profile == A2DP ? AUDIO : HEADSET);
+    audio.put(proxy, new Bound(listener, profile));
     if (on) notifyAudio(proxy, true);
     return 1;
   }
 
   private void notifyAudio(Obj proxy, boolean connected) {
     vm.framework.loopers.postMain(() -> {
-      Object listener;
-      synchronized (this) { listener = audio.get(proxy); }
-      if (listener == null) return; // closed before the main looper reached this callback
-      if (connected) vm.call(listener, "onServiceConnected", "(I" + PROFILE + ")V", A2DP, proxy);
-      else vm.call(listener, "onServiceDisconnected", "(I)V", A2DP);
+      Bound bound;
+      synchronized (this) { bound = audio.get(proxy); }
+      if (bound == null) return; // closed before the main looper reached this callback
+      if (connected) vm.call(bound.listener, "onServiceConnected", "(I" + PROFILE + ")V", bound.profile, proxy);
+      else vm.call(bound.listener, "onServiceDisconnected", "(I)V", bound.profile);
     });
   }
 
@@ -113,6 +126,8 @@ final class Bluetooth {
   static String command(Vm vm, String arg) {
     Bluetooth radio = of(vm);
     Boolean requested;
+    String said = arg.isBlank() ? null : radio.classic.devices.command(("bluetooth " + arg.trim()).split("\\s+"));
+    if (said != null) return said;
     switch (arg.trim()) {
       case "", "status" -> {
         return (radio.on ? "on (STATE_ON" : "off (STATE_OFF") + ", name " + radio.name() + ", address " + LOCAL + ")";
@@ -120,7 +135,7 @@ final class Bluetooth {
       case "toggle" -> requested = null;
       case "on", "enable", "1" -> requested = true;
       case "off", "disable", "0" -> requested = false;
-      default -> { return "error: usage: bluetooth [on|off|toggle]"; }
+      default -> { return "error: usage: bluetooth [on|off|toggle | devices | connect|pair ADDR ... | disconnect ADDR | forget ADDR | battery ADDR N | rfcomm ...]"; }
     }
     return radio.switchTo(requested) ? "ok (on)" : "ok (off)";
   }
@@ -198,6 +213,8 @@ final class Bluetooth {
         case "getType()I" -> {
           return bonds.containsKey(address) || le.gatt.devices.containsKey(address) || le.name(address) != null ? 2 : 0;
         }
+        case "getBatteryLevel()I" -> { return -1; } // BATTERY_LEVEL_UNKNOWN
+        case "isConnected()Z" -> { return le.gatt.matching(new int[]{2}).contains(device) ? 1 : 0; }
         case "getBondState()I" -> { return bonds.containsKey(address) ? BONDED : pairing.containsKey(address) ? BONDING : NONE; }
         case "createBond()Z", "createBond(I)Z" -> {
           if (args.length != 0 && ((int) args[0] < 0 || (int) args[0] > 2))
@@ -237,28 +254,34 @@ final class Bluetooth {
       }
     }
     if (owner.equals(ADAPTER)) return of(vm).adapter(method, args);
-    if (owner.equals(AUDIO) || owner.equals(PROFILE) && self != null && self.type.equals(AUDIO)) {
+    if (owner.equals(AUDIO) || owner.equals(HEADSET) || owner.equals(PROFILE) && self != null && (self.type.equals(AUDIO) || self.type.equals(HEADSET))) {
+      int profile = self != null && self.type.equals(HEADSET) ? HFP : A2DP;
       switch (method) {
         case "getConnectedDevices()Ljava/util/List;", "getDevicesMatchingConnectionStates([I)Ljava/util/List;" -> {
           need(vm, false);
-          return new ArrayList<>();
+          boolean wanted = method.startsWith("getConnectedDevices") || java.util.Arrays.stream((int[]) args[0]).anyMatch(s -> s == 2);
+          return wanted ? of(vm).classic.connected(profile) : new ArrayList<>();
         }
-        case "getConnectionState(" + DEVICE + ")I", "isA2dpPlaying(" + DEVICE + ")Z" -> { need(vm, false); return 0; }
+        case "getConnectionState(" + DEVICE + ")I" -> { need(vm, false); return of(vm).classic.connected(profile).contains(args[0]) ? 2 : 0; }
+        case "isA2dpPlaying(" + DEVICE + ")Z", "isAudioConnected(" + DEVICE + ")Z" -> { need(vm, false); return 0; }
       }
     }
     if (owner.equals(DEVICE) && self != null && self.data instanceof Remote r) {
       if (method.startsWith("connectGatt(")) return of(vm).le.gatt.call(owner, method, self, args);
+      Object said = of(vm).classic.device(self, r.address, method, args);
+      if (said != Platform.MISSING) return said;
       switch (method) {
         case "getAddress()" + STRING, "toString()" + STRING -> { return r.address; }
         case "hashCode()I" -> { return r.hashCode(); }
         case "equals(Ljava/lang/Object;)Z" -> { return self.equals(args[0]) ? 1 : 0; }
-        case "getName()" + STRING, "getAlias()" + STRING, "getType()I", "getBondState()I",
+        case "getName()" + STRING, "getAlias()" + STRING, "getType()I", "getBondState()I", "getBatteryLevel()I", "isConnected()Z",
              "createBond()Z", "createBond(I)Z", "cancelBondProcess()Z", "removeBond()Z" -> {
           return of(vm).remote(self, r.address, method, args);
         }
       }
     }
     if (owner.startsWith("Landroid/bluetooth/BluetoothGatt")) return of(vm).le.gatt.call(owner, method, self, args);
+    if (owner.equals(ClassicPeers.SOCKET) || owner.equals(ClassicPeers.CLASS)) return of(vm).classic.call(owner, method, self, args);
     if (owner.startsWith("Landroid/bluetooth/le/")) return of(vm).le.call(owner, method, self, args);
     return Platform.MISSING;
   }
@@ -287,6 +310,7 @@ final class Bluetooth {
         need(vm, false);
         Set<Obj> snapshot = new LinkedHashSet<>();
         synchronized (le) { for (String address : bonds.keySet()) snapshot.add(device(vm, address)); }
+        if (on) for (ClassicDevices.Remote r : classic.devices.all()) snapshot.add(device(vm, r.address));
         return Set.copyOf(snapshot);
       }
       case "getScanMode()I" -> { need(vm, true); return on ? 21 : 20; }
@@ -303,6 +327,7 @@ final class Bluetooth {
       }
       case "getProfileConnectionState(I)I" -> {
         need(vm, false);
+        if (!classic.devices.connected((int) args[0]).isEmpty()) return 2;
         return (int) args[0] == 7 && !le.gatt.matching(new int[]{2}).isEmpty() ? 2 : 0;
       }
       case "checkBluetoothAddress(" + STRING + ")Z" -> { return address((String) args[0]) ? 1 : 0; }

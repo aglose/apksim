@@ -29,21 +29,21 @@ final class AudioDevices {
   private static AudioDeviceInfo microphone;
 
   static synchronized AudioDeviceInfo speaker() {
-    if (speaker == null) speaker = make(2, AudioManager.DEVICE_OUT_SPEAKER, AudioFormat.CHANNEL_OUT_STEREO);
+    if (speaker == null) speaker = make(2, AudioManager.DEVICE_OUT_SPEAKER, AudioFormat.CHANNEL_OUT_STEREO, "", "");
     return speaker;
   }
 
   private static synchronized AudioDeviceInfo earpiece() {
-    if (earpiece == null) earpiece = make(1, AudioManager.DEVICE_OUT_EARPIECE, AudioFormat.CHANNEL_INVALID);
+    if (earpiece == null) earpiece = make(1, AudioManager.DEVICE_OUT_EARPIECE, AudioFormat.CHANNEL_INVALID, "", "");
     return earpiece;
   }
 
   static synchronized AudioDeviceInfo microphone() {
-    if (microphone == null) microphone = make(3, DEVICE_IN_BUILTIN_MIC, AudioFormat.CHANNEL_INVALID);
+    if (microphone == null) microphone = make(3, DEVICE_IN_BUILTIN_MIC, AudioFormat.CHANNEL_INVALID, "", "");
     return microphone;
   }
 
-  /** The outputs of the device now (`device` may have switched it): also what a call can be sent to. */
+  /** The device's own outputs now (`device` may have switched it): also what a call can be sent to. */
   static List<AudioDeviceInfo> outputs() {
     List<AudioDeviceInfo> out = new ArrayList<>();
     out.add(speaker());
@@ -61,18 +61,23 @@ final class AudioDevices {
     return kind.equals("phone") || kind.equals("foldable");
   }
 
-  private static AudioDeviceInfo make(int id, int type, int speakerLayout) {
+  /** A Bluetooth device's output, with its name and address (ClassicBluetooth). */
+  static AudioDeviceInfo make(int id, int type, String name, String address) {
+    return make(id, type, AudioFormat.CHANNEL_INVALID, name, address);
+  }
+
+  private static AudioDeviceInfo make(int id, int type, int speakerLayout, String name, String address) {
     Class<?> handleClass = named("android.media.AudioHandle");
     Object handle = ReflectionHelpers.callConstructor(handleClass, ClassParameter.from(int.class, id));
     Class<?> portClass = named("android.media.AudioDevicePort");
     @SuppressWarnings({"unchecked", "rawtypes"})
     Object port = ReflectionHelpers.callConstructor((Class) portClass,
         new ClassParameter(handleClass, handle),
-        ClassParameter.from(String.class, ""),
+        ClassParameter.from(String.class, name),
         ClassParameter.from(List.class, new ArrayList<>()),
         new ClassParameter(named("[Landroid.media.AudioGain;"), null),
         ClassParameter.from(int.class, type),
-        ClassParameter.from(String.class, ""),
+        ClassParameter.from(String.class, address),
         ClassParameter.from(int.class, speakerLayout),
         ClassParameter.from(int[].class, null),
         ClassParameter.from(int[].class, null),

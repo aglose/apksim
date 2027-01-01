@@ -55,6 +55,12 @@ final class GuestMember implements Dynamic.Target {
       new GuestMember(Modifier.PUBLIC, "Ldalvik/system/BaseDexClassLoader;", "getLdLibraryPath", STRING),
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/ApplicationInfo;", "isOnBackInvokedCallbackEnabled", "Z"),
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/ActivityInfo;", "isOnBackInvokedCallbackEnabled", "Z"),
+      // Hidden or system API of BluetoothDevice that apps call by reflection.
+      new GuestMember(Modifier.PUBLIC, Bluetooth.DEVICE, "createRfcommSocket", ClassicPeers.SOCKET, "I"),
+      new GuestMember(Modifier.PUBLIC, Bluetooth.DEVICE, "createInsecureRfcommSocket", ClassicPeers.SOCKET, "I"),
+      new GuestMember(Modifier.PUBLIC, Bluetooth.DEVICE, "getBatteryLevel", "I"),
+      new GuestMember(Modifier.PUBLIC, Bluetooth.DEVICE, "isConnected", "Z"),
+      new GuestMember(Modifier.PUBLIC, Bluetooth.DEVICE, "removeBond", "Z"),
       // System API that reflection finds, and that throws without its permission.
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/PackageManager;", "getDeclaredSharedLibraries", "Ljava/util/List;", STRING, "I"),
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/PackageManager;", "getDeclaredSharedLibraries", "Ljava/util/List;", STRING,

@@ -575,6 +575,7 @@ drive 'network wifi signal -50' >/dev/null
 
 # Scripted BLE peripherals (docs/ble.md): apksim://ble scans, connects and shows a heart-rate preset's notifications.
 python3 "$ROOT/scripts/ble-check.py" "$PORT" > "$OUT/ble.log" 2>&1 && tail -1 "$OUT/ble.log" || { cat "$OUT/ble.log"; exit 1; }
+python3 "$ROOT/scripts/bluetooth-check.py" "$PORT" > "$OUT/bluetooth.log" 2>&1 && tail -1 "$OUT/bluetooth.log" || { cat "$OUT/bluetooth.log"; exit 1; }
 # Health Connect (docs/health-connect.md): a seeded week, the permissions granted, and apksim://health reads the week's
 # steps, the latest heart rate and last night's sleep through AndroidX's client; its insert adds 100 to today's steps.
 health() { drive nodes | grep -oE 'text="(health|permissions|steps today|steps this week|heart rate|sleep|inserted): [^"]*"' | tr '\n' ' '; }

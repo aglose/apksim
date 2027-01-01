@@ -145,7 +145,7 @@ TURNING_OFF then OFF, with an ACTION_STATE_CHANGED broadcast for each and Settin
 only record of it; name Build.MODEL, address
 02:00:00:00:00:00 as a device tells apps; Robolectric's LE scanner, which finds nothing; no adapter at all without
 android.hardware.bluetooth; in test runs each test starts with the launch's state, and `executeShellCommand("svc
-bluetooth disable")` switches it, `BluetoothTest`), `recreate` (as a configuration change: ViewModels kept),
+bluetooth disable")` switches it, `BluetoothTest`; `bluetooth connect|disconnect|battery|forget|devices|rfcomm`: classic devices, below), `recreate` (as a configuration change: ViewModels kept),
 `process-death` (state saved, activities destroyed and rebuilt from it; statics and the Application survive, so this
 tests state saving, not a cold start), `kill-restore ID` (MCP's `device` setting `process-death`, a standalone
 launch with control). Host backgrounds the task and FlightRecorder writes the intents and saved bundles
@@ -302,6 +302,21 @@ find and talk to (apksim answers their IBluetoothScan/IBluetoothGatt binders), i
 `blewatch` (`BleFeed`, docs/ble.md): this connection is told what the app does with the BLE peripherals, `ble ADDRESS EVENT...`, and is asked
 for what it reads, writes and subscribes to on those that it adds, `ask ID ADDRESS REQUEST...`, which it answers with `answer ID HEX` or `refuse ID STATUS`. ART has it too. The default
 engine's Control sends itself a `ble` first, so that Host's loop has the deferred Bluetooth up before the connection's thread touches it (`scripts/blewatch-check.py`, `scripts/ble-bridge.py`).
+`bluetooth connect ADDR [profiles=a2dp,hfp|none] [battery=N] [uuids=UUID,...] [class=HEX] [name=NAME]`, `pair ADDR ...`, `disconnect ADDR`,
+`battery ADDR N`, `forget ADDR`, `devices` (docs/bluetooth.md): headphones and other classic devices. `ClassicDevices` and
+`RfcommSockets` need only the JDK and serve both engines: the devices, the order in which apps are told, the sockets and the command.
+`ClassicBluetooth` and `Rfcomm` put them behind the framework here, `ClassicPeers` and `Sound` in ART.
+One map is the only record: the profile proxies (`ShadowSimBluetoothA2dp`, `ShadowSimBluetoothHeadset`, a new one for each
+`getProfileProxy`, given on the main thread), `getBondedDevices`, `getProfileConnectionState` and AudioManager's lists read it, and
+without a device there is only an empty map, cleared at each start. The order of broadcasts was
+written from AOSP's Bluetooth stack; it was not compared with a phone. The adapter going off disconnects all, before STATE_OFF.
+Each test starts with none (`ClassicBluetoothTest`). A process of the app that starts later gets each device's present state (`states`), not the commands.
+`bluetooth rfcomm [send ADDR[#SOCKET] HEX | close ADDR[#SOCKET]]` and `rfcommwatch`, a connection of its own: RFCOMM
+sockets, whose streams are apksim's (`ShadowSimBluetoothSocket`), without the framework's LocalSocket behind them. Robolectric's
+pipes end when the thread that wrote last does, so an app that writes from a short thread lost its socket. The end of
+the link is read as `BluetoothSocket.read` has it: an IOException, or -1 with the compat change
+MAKE_SOCKET_READ_BEHAVIOR_CONSISTENT (target 37). A program that does not read loses lines past 10,000, and is told so. ART's
+connection ends when its app starts again. `scripts/bluetooth-check.py` drives `apksim://bluetooth?serial=ADDR`.
 In ART, BlePeripheralInput reads a launcher file or a guest file opened by UiAutomation
 (up to 1 MiB). The control socket accepts presets or inline JSON. BlePeripheral validates
 the entire batch before BleScanner installs it. Advertisement filters and ScanFilter.matches

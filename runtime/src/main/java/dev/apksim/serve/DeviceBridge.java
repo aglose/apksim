@@ -436,7 +436,7 @@ public final class DeviceBridge {
   }
 
   /** The first lines of an instance's event connections, none of which a device has. */
-  private static final java.util.Set<String> WATCHES = java.util.Set.of("hostwatch", "audiowatch", "blewatch", "micwatch", "camerawatch", "netwatch", "relaywatch", "fwdwatch", "surfacewatch", "logwatch", "framewatch");
+  private static final java.util.Set<String> WATCHES = java.util.Set.of("hostwatch", "audiowatch", "blewatch", "micwatch", "camerawatch", "rfcommwatch", "netwatch", "relaywatch", "fwdwatch", "surfacewatch", "logwatch", "framewatch");
 
   private static final class PrintLines {
     final OutputStream out;

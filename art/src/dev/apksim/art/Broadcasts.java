@@ -152,6 +152,22 @@ final class Broadcasts {
     registered(action, extras);
   }
 
+  /** With MANIFEST also to the receivers of this process that the manifest declares. */
+  void bluetooth(String action, Map<String, Object> extras, boolean manifest) {
+    registered(action, extras);
+    if (!manifest) return;
+    Intents event = new Intents();
+    event.action = action;
+    event.extras().values.putAll(extras);
+    Obj sent = Intents.peer(event);
+    String process = vm.processes == null ? null : Processes.name(vm);
+    for (var found : Packages.resolve(vm, sent, Kind.RECEIVER, 0)) {
+      if (process != null && !found.info().process().equals(process)) continue;
+      Target target = new Target(vm.framework.app instanceof Obj app ? app : null, null, found.info(), null, 0);
+      Tasks.post(vm, null, () -> run(target, Intents.copy(sent), new Pending(false, false)));
+    }
+  }
+
   synchronized void registered(String action, Map<String, Object> extras) {
     Intents event = new Intents();
     event.action = action;

@@ -35,7 +35,7 @@ STATUS = {
     'wear-measure': ('partial', '--device watch --plugin', 'portable MeasureClient pilot reports heart rate capability only'),
     'firebase': ('partial', 'push', 'offline FCM data messages and optional Messenger acknowledgements, no token service'),
     'ble': ('simulated', '--ble FILE|PRESET, ble, blewatch', 'scripted peripherals through the framework scanner and GATT, or a real one with scripts/ble-bridge.py'),
-    'bluetooth-classic': ('missing', '', 'adapter state only (`bluetooth on|off`); no sockets, A2DP or headset profiles'),
+    'bluetooth-classic': ('partial', 'bluetooth connect, bluetooth rfcomm, rfcommwatch', 'headphones (A2DP, headset) and RFCOMM sockets to devices a test plays; no discovery, server sockets or L2CAP channels'),
     'network-stats': ('partial', '', 'NetworkStatsManager returns empty usage records, TrafficStats thread tags work'),
     'vpn': ('partial', '--cap-add=NET_ADMIN --device /dev/net/tun', 'Linux Docker TUN VpnService with policy routing and protect(fd); macOS and unprivileged containers keep Robolectric\'s stand-in'),
     'nfc': ('missing', '', 'no NFC adapter'),

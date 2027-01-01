@@ -7,7 +7,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** AudioManager of a phone with its speaker, earpiece and microphone, and nothing plugged in or playing elsewhere. */
+/** AudioManager of a phone with its speaker, earpiece and microphone, and the Bluetooth headphones that are connected. */
 final class Sound {
   static final String MANAGER = "Landroid/media/AudioManager;", DEVICE = "Landroid/media/AudioDeviceInfo;", CALLBACK = "Landroid/media/AudioDeviceCallback;";
   private static final String FOCUS = "Landroid/media/AudioManager$OnAudioFocusChangeListener;", REQUEST = "Landroid/media/AudioFocusRequest;";
@@ -17,8 +17,13 @@ final class Sound {
   // Highest volume of each stream: voice call, system, ring, music, alarm, notification, Bluetooth, enforced, DTMF, TTS, accessibility.
   private static final int[] HIGHEST = {5, 7, 7, 15, 7, 7, 15, 7, 15, 15, 15};
 
-  private record Device(int id, int type, boolean sink) {}
+  private record Device(int id, int type, boolean sink, String name, String address) {} // no name: the phone's own
   private record InputProfile(int format) implements Vm.Data {}
+  /** An AudioDeviceCallback, with the handler it is called on. */
+  private static final class Registered {
+    final Object handler;
+    Registered(Object handler) { this.handler = handler; }
+  }
   private record Listener(Object callback, Object executor) {}
 
   private final int[] volume = {4, 5, 5, 5, 6, 5, 7, 5, 11, 5, 5};
@@ -27,7 +32,9 @@ final class Sound {
   // A host-provided route snapshot takes precedence over the profile, including no outputs.
   private volatile List<Obj> outputSnapshot;
   void outputs(List<Obj> ports) { outputSnapshot = ports == null ? null : List.copyOf(ports); }
-  private final Map<Object, Object> callbacks = new IdentityHashMap<>();
+  private final Map<Integer, Obj> bluetooth = new java.util.HashMap<>(); // the guest's object for each of ClassicDevices' outputs
+  private Obj headset; // what a call was sent to
+  private final Map<Object, Registered> callbacks = new IdentityHashMap<>();
   private final List<Listener> listeners = new ArrayList<>();
   private final ArrayDeque<Runnable> routeChanges = new ArrayDeque<>();
   private boolean drainingRoutes;
@@ -41,10 +48,58 @@ final class Sound {
     microphone = port(vm, 3, 15, false);
   }
 
-  private static Obj port(Vm vm, int id, int type, boolean sink) {
+  static Sound of(Vm vm) { return vm.state(Sound.class, Sound::new); }
+
+  private static Obj port(Vm vm, int id, int type, boolean sink) { return port(vm, new Device(id, type, sink, null, null)); }
+
+  private static Obj port(Vm vm, Device device) {
     Obj peer = vm.allocate(DEVICE);
-    peer.data = new Device(id, type, sink);
+    peer.data = device;
     return peer;
+  }
+
+  private synchronized Obj port(Vm vm, dev.apksim.ClassicDevices.Output o) {
+    return bluetooth.computeIfAbsent(o.id(), id -> port(vm, new Device(id, o.profile() == dev.apksim.ClassicDevices.A2DP ? 8 : 7, true, o.name(), o.address())));
+  }
+
+  /** The Bluetooth outputs there are for calls, and with MEDIA those for media. */
+  private List<Obj> bluetooth(Vm vm, boolean media) {
+    if (outputSnapshot != null) return List.of();
+    List<Obj> found = new ArrayList<>();
+    for (var o : Bluetooth.classic(vm).devices.outputs(media)) found.add(port(vm, o));
+    return found;
+  }
+
+  private static List<Obj> with(List<Obj> own, List<Obj> more) {
+    if (more.isEmpty()) return own;
+    List<Obj> all = new ArrayList<>(own);
+    all.addAll(more);
+    return all;
+  }
+
+  /** At a test's end: no Bluetooth output is left. */
+  synchronized void forget() {
+    bluetooth.clear();
+    headset = null;
+  }
+
+  /** A Bluetooth output came or went, by now: the callbacks hear of it, and a call no longer goes to one that went. */
+  void changed(Vm vm, dev.apksim.ClassicDevices.Output o, boolean added) {
+    Obj port = port(vm, o);
+    boolean used;
+    synchronized (this) {
+      used = !added && headset == port;
+      if (!added) bluetooth.remove(o.id());
+    }
+    if (used) route(vm, false, null);
+    Object one = Interpreter.newArray(vm, "[" + DEVICE, 1);
+    Interpreter.arrayPut(vm, one, 0, port);
+    Map<Object, Registered> told;
+    synchronized (this) { told = new IdentityHashMap<>(callbacks); }
+    told.forEach((callback, r) -> Tasks.post(vm, r.handler, () -> {
+      synchronized (this) { if (callbacks.get(callback) != r) return; }
+      vm.call(callback, added ? "onAudioDevicesAdded" : "onAudioDevicesRemoved", "([" + DEVICE + ")V", one);
+    }));
   }
 
   private static boolean hasEarpiece(Vm vm) {
@@ -60,7 +115,7 @@ final class Sound {
 
   private Object devices(Vm vm, int flags) {
     List<Obj> found = new ArrayList<>();
-    if ((flags & 2) != 0) found.addAll(outputs(vm));
+    if ((flags & 2) != 0) found.addAll(with(outputs(vm), bluetooth(vm, true)));
     if ((flags & 1) != 0) found.add(microphone);
     Object array = Interpreter.newArray(vm, "[" + DEVICE, found.size());
     for (int i = 0; i < found.size(); i++) Interpreter.arrayPut(vm, array, i, found.get(i));
@@ -95,12 +150,14 @@ final class Sound {
     return switch (method) {
       case "setCommunicationDevice(" + DEVICE + ")Z" -> {
         if (a[0] == null) throw new Vm.Thrown(new NullPointerException("device"));
-        if (!sound.outputs(vm).contains(a[0])) yield 0;
-        sound.route(vm, a[0] == sound.speakerPort);
+        boolean away = sound.bluetooth(vm, false).contains(a[0]);
+        if (!away && !sound.outputs(vm).contains(a[0])) yield 0;
+        sound.route(vm, a[0] == sound.speakerPort, away ? (Obj) a[0] : null);
         yield 1;
       }
       case "setSpeakerphoneOn(Z)V", "clearCommunicationDevice()V" -> {
-        sound.route(vm, a.length != 0 && (int) a[0] != 0);
+        boolean loud = a.length != 0 && (int) a[0] != 0;
+        sound.route(vm, loud, loud || a.length == 0 ? null : sound.headset); // off ends the speaker's choice only
         yield null;
       }
       default -> sound.manager(vm, method, a);
@@ -113,8 +170,8 @@ final class Sound {
       case "getType()I" -> d.type;
       case "isSink()Z" -> d.sink ? 1 : 0;
       case "isSource()Z" -> d.sink ? 0 : 1;
-      case "getProductName()Ljava/lang/CharSequence;" -> vm.callField("Landroid/os/Build;", "MODEL", "Ljava/lang/String;");
-      case "getAddress()Ljava/lang/String;" -> d.sink ? "" : "bottom";
+      case "getProductName()Ljava/lang/CharSequence;" -> d.name != null ? d.name : vm.callField("Landroid/os/Build;", "MODEL", "Ljava/lang/String;");
+      case "getAddress()Ljava/lang/String;" -> d.address != null ? d.address : d.sink ? "" : "bottom";
       // No fixed profiles on the built-in outputs. The mixer's rate and speaker
       // layout are separate from the list of formats a client may request.
       case "getSampleRates()[I" -> d.sink ? new int[0] : new int[]{SAMPLE_RATE};
@@ -138,16 +195,18 @@ final class Sound {
   }
 
   private Obj communicationDevice(Vm vm) {
+    if (headset != null && outputSnapshot == null) return headset;
     List<Obj> devices = outputs(vm);
     if (devices.isEmpty()) return null;
     Obj preferred = speaker ? speakerPort : earpiece;
     return devices.contains(preferred) ? preferred : devices.get(0);
   }
 
-  private void route(Vm vm, boolean loudspeaker) {
+  private void route(Vm vm, boolean loudspeaker, Obj away) {
     synchronized (this) {
       Obj before = communicationDevice(vm);
       speaker = loudspeaker;
+      headset = away;
       Obj after = communicationDevice(vm);
       if (before == after || listeners.isEmpty()) return;
       // Queue the entire change before any inline listener can select another route.
@@ -233,8 +292,9 @@ final class Sound {
       case "setMicrophoneMute" -> { micMuted = (int) a[0] != 0; return null; }
       case "generateAudioSessionId" -> { return sessions += 8; }
       case "isBluetoothScoAvailableOffCall" -> { return 1; }
-      case "isMusicActive", "isWiredHeadsetOn", "isBluetoothA2dpOn", "isBluetoothScoOn", "isVolumeFixed",
+      case "isMusicActive", "isWiredHeadsetOn", "isBluetoothScoOn", "isVolumeFixed",
            "isCallScreeningModeSupported", "isHapticPlaybackSupported", "isRampingRingerEnabled", "isSurroundFormatEnabled" -> { return 0; }
+      case "isBluetoothA2dpOn" -> { return Bluetooth.classic(vm).devices.media() != null ? 1 : 0; }
       case "getProperty" -> {
         return switch ((String) a[0]) {
           case "android.media.property.OUTPUT_SAMPLE_RATE" -> Integer.toString(SAMPLE_RATE);
@@ -245,7 +305,7 @@ final class Sound {
         };
       }
       case "getDevices" -> { return devices(vm, (int) a[0]); }
-      case "getAvailableCommunicationDevices" -> { return new ArrayList<>(outputs(vm)); }
+      case "getAvailableCommunicationDevices" -> { return new ArrayList<>(with(outputs(vm), bluetooth(vm, false))); }
       case "getCommunicationDevice" -> { return communicationDevice(vm); }
       case "addOnCommunicationDeviceChangedListener" -> {
         if (a[0] == null || a[1] == null) throw new Vm.Thrown(new NullPointerException("executor and listener required"));
@@ -267,6 +327,8 @@ final class Sound {
         int usage = (int) Beans.value((Obj) a[0], "usage", "I");
         List<Obj> devices = outputs(vm);
         if (devices.isEmpty()) return List.of();
+        var headphones = outputSnapshot == null ? Bluetooth.classic(vm).devices.media() : null;
+        if (usage != 2 && headphones != null) return List.of(port(vm, headphones));
         return List.of(usage == 2 ? communicationDevice(vm) : devices.get(0));
       }
       case "getSpatializer" -> { return vm.framework.context.instance("Landroid/media/Spatializer;"); }
@@ -279,7 +341,8 @@ final class Sound {
         return new ArrayList<>(List.of(mic));
       }
       case "registerAudioDeviceCallback" -> {
-        Object callback = a[0], token = new Object();
+        Object callback = a[0];
+        Registered token = new Registered(a[1]);
         if (callback == null || callbacks.putIfAbsent(callback, token) != null) return null;
         Object snapshot = devices(vm, 3);
         Tasks.post(vm, a[1], () -> {

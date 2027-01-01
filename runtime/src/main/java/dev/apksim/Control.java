@@ -141,6 +141,11 @@ final class Control {
           dev.apksim.video.AudioTap.serve(args, in, out);
           return;
         }
+        if (args[0].equals("rfcommwatch")) {
+          // rfcommwatch: this connection is told what the app does on its serial Bluetooth sockets (RfcommSockets).
+          ClassicBluetooth.DEVICES.sockets.serve(socket, in, out);
+          return;
+        }
         if (args[0].equals("relaywatch")) {
           // relaywatch: this connection becomes the tab relay's link, `y ID {json}` lines both ways (dev.apksim.net.TabRelay).
           dev.apksim.net.TabRelay.serve(in, out);

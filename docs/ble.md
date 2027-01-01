@@ -251,6 +251,6 @@ No thread is started and nothing is posted until the app scans or connects; with
   check: `neverForLocation` (read from
   `PackageInfo.requestedPermissionsFlags`; the test app's BLUETOOTH_SCAN is not marked, to check the location rule).
   The stack's filtering of beacon results for `neverForLocation` scans is not done.
-- Classic Bluetooth (RFCOMM sockets, A2DP), L2CAP channels, periodic advertising, LE Audio, the computer's own Bluetooth other than through `scripts/ble-bridge.py`.
+- Headphones and serial (RFCOMM) devices are [another command](bluetooth.md). Not done: L2CAP channels, periodic advertising, LE Audio, the computer's own Bluetooth other than through `scripts/ble-bridge.py`.
 - `serve` and `beam` do not accept `--ble` (it names a file); `ble add PRESET` from a tab is not allowed either.
 - The flight recorder records no BLE traffic.

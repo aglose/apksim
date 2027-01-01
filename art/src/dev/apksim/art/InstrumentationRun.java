@@ -707,7 +707,10 @@ final class InstrumentationRun {
           }
           InstrumentationApi.test(guest, () -> {
             try { suite.test(guest, method); }
-            finally { if (Camera.enabled(guest)) Camera.of(guest).reset(); }
+            finally {
+              if (Camera.enabled(guest)) Camera.of(guest).reset();
+              Bluetooth.forget(guest);
+            }
           });
         } catch (GuestJUnit.Ignored ignored) {
           code = -3;

@@ -1072,7 +1072,8 @@ final class DeviceControls {
         return SysFiles.command(a);
       }
       case "bluetooth" -> {
-        // bluetooth [on|off|toggle]: the adapter's state, with ACTION_STATE_CHANGED broadcasts (Bluetooth).
+        // bluetooth [on|off|toggle]: the adapter's state, with ACTION_STATE_CHANGED broadcasts (Bluetooth); connect ADDR ...:
+        // headphones and other classic devices (ClassicBluetooth).
         return Bluetooth.command(a);
       }
       case "ble" -> {

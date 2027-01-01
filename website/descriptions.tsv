@@ -14,6 +14,7 @@ exit-statuses.md		The exit status apksim gives for each way a run ends (finished
 jvm-client.md		Start an Android APK from a JVM program, drive it over its control channel, take screenshots and learn how it ended: a small client jar with no dependencies.
 multi-app.md	Run several Android apps at once on a Mac	apksim os runs several Android APKs together in one Mac window, each in its own process, with a home screen and intents, services and broadcasts across apps.
 skins.md	Device skin format and commands	The skin format (skin.json, frame and mask images), the apksim skin commands, built-in skins for folding devices and Samsung phones, and how a skin is drawn.
+bluetooth.md	Simulate Bluetooth headphones and serial devices for Android apps	Test an Android app with Bluetooth headphones that connect and disconnect, and with a serial RFCOMM device a script plays, without hardware.
 ble.md	Simulate Bluetooth LE peripherals for Android apps	Test an Android app's Bluetooth LE code without hardware: apksim plays scripted peripherals the app can scan, connect to, read, write and subscribe to.
 health-connect.md	Simulate Health Connect data for Android apps	Give an Android app Health Connect data without a device: apksim stands in for the platform service with steps, heart rate, sleep and workout records.
 scenes.md	Scenes: multi-device scripts for Android apps	A scene runs several linked Android app instances from one ordered script, such as two users of one backend or a phone and its watch, against a shared server.

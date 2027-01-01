@@ -517,7 +517,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   at once. Disabling a set keeps its slot until the app stops it.
   Scans support masked UUID, manufacturer and service data filters, batching, first match,
   match lost and delivery to a PendingIntent.
-  A2DP service listeners receive callbacks on the main looper when the adapter switches on or off.
+  A2DP and headset service listeners receive callbacks on the main looper when the adapter switches on or off.
+  `bluetooth connect ADDR` connects [headphones or a serial device](bluetooth.md), as on the default engine,
+  but for `MediaRouter`'s route.
   Closing the proxy cancels pending callbacks. Central GATT clients can connect, discover services,
   read and write characteristics, subscribe to notifications and request MTU, RSSI and PHY changes.
   `requestConnectionPriority` reports simulated connection parameters asynchronously on a live link.

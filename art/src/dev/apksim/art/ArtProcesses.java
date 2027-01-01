@@ -2247,6 +2247,7 @@ final class ArtProcesses implements AutoCloseable {
         case "network" -> c[1].equals("reconnect") ? null : c[1].matches("wifi|cellular") ? "network " + c[1] + c.length : "network";
         case "sensor" -> c[1].equals("shake") ? null : "sensor " + c[1] + (c.length == 3 && c[2].matches("on|off") ? " there" : "");
         case "settings" -> "settings " + c[2] + " " + c[3];
+        case "bluetooth" -> c.length > 2 ? null : c[0]; // a later process is told of the devices as they are then
         default -> c[0];
       };
       if (kind != null) {
@@ -2288,7 +2289,8 @@ final class ArtProcesses implements AutoCloseable {
       }};
       if (!a[0].matches("hardware|lockout|reset")) return null; // prompt replies are local
     }
-    if (verb.equals("bluetooth")) return new String[]{verb, reply.contains("(on)") ? "on" : "off"};
+    if (verb.equals("bluetooth") && a[0].matches("devices|rfcomm")) return null;
+    if (verb.equals("bluetooth") && !a[0].matches("connect|pair|disconnect|forget|battery")) return new String[]{verb, reply.contains("(on)") ? "on" : "off"};
     if (verb.equals("network")) {
       var radios = Connectivity.radios(vm);
       switch (a[0]) {
@@ -2719,6 +2721,7 @@ final class ArtProcesses implements AutoCloseable {
       snap.addAll(hubNotifs.values());
       synchronized (deviceLock) {
         replay.addAll(deviceState.values());
+        replay.addAll(Bluetooth.classic(vm).devices.states());
         o.node.complete(theirs); // a later change is sent to it
       }
     }

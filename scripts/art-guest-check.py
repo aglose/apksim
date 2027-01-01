@@ -633,6 +633,13 @@ def suite(args, check):
             "z_eachTestStartsWithTheLaunchPeripheralsOnly"),
         "BleFilterTest": "scriptedAdvertisementsMatchMaskedServiceAndManufacturerData",
     })
+    check("Bluetooth headphones and serial sockets", {
+        "ClassicBluetoothTest": (
+            "headphonesConnectAndDisconnectWithADevicesBroadcasts mediaPlaysOnTheHeadphonesWhileTheyAreConnected "
+            "aSerialSocketCarriesBytesBothWays aManifestReceiverHearsOfAConnection "
+            "theServicesOfTheProfilesFollowTheAdapter aDeviceSaysNothingWithoutBluetoothConnect "
+            "nothingIsPairedAtATestsStart"),
+    })
     check("Bluetooth GATT and pairing", {
         "BleTest": (
             "b_aConnectDiscoverReadWriteOnABinderThread "
