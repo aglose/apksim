@@ -16,12 +16,15 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Listens to the microphone and shows what it heard, for scripts/mic-check.py. */
 public class Listen extends Activity {
@@ -56,6 +59,7 @@ public class Listen extends Activity {
       keptFilm = film;
       show("kept");
     });
+    button(rows, "Forget it", this::forget);
     button(rows, "Stop kept", this::stopKept);
     button(rows, "File", this::file);
     button(rows, "Open another", () -> startActivity(new Intent(this, Listen.class)));
@@ -126,6 +130,32 @@ public class Listen extends Activity {
     } catch (IOException | RuntimeException e) {
       show("memo: " + e);
     }
+  }
+
+  /** Leaves the recorder collected and its finalizer not run: the one before it, of {@link #slow}, takes its time. */
+  private void forget() {
+    CountDownLatch began = new CountDownLatch(1);
+    slow(began);
+    boolean collected = false;
+    try {
+      for (int i = 0; i < 10 && !began.await(200, TimeUnit.MILLISECONDS); i++) System.gc();
+      WeakReference<Object> recorder = new WeakReference<>(memo);
+      memo = null;
+      for (int i = 0; i < 10 && !(collected = recorder.get() == null); i++) System.gc();
+    } catch (InterruptedException e) {
+      throw new IllegalStateException(e);
+    }
+    show(began.getCount() == 0 && collected ? "forgotten" : "not collected");
+  }
+
+  private static void slow(CountDownLatch began) {
+    new Object() {
+      @Override
+      protected void finalize() throws Throwable {
+        began.countDown();
+        Thread.sleep(6000);
+      }
+    };
   }
 
   private void draw(int pictures) {

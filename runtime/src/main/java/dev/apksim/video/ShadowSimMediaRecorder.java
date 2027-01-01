@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -32,10 +33,18 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  */
 @Implements(MediaRecorder.class)
 public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
-  /** Those between start() and stop(), whatever they record. One that the app forgot ends as it is collected. */
+  /** Those between start() and stop(), whatever they record. One that the app forgot is not here any more once it is collected. */
   private static final Set<ShadowSimMediaRecorder> STARTED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
+  /**
+   * What {@link #STARTED} hear, and where it is written. A track's thread goes on without its recorder: until that one's
+   * finalizer has run, {@link #appEnds} finds it only here. Nothing in it is the app's, which would be kept with it.
+   */
+  private record Sound(String app, MicTrack track, Mp4Writer writer) {}
+  private static final Set<Sound> SOUNDS = ConcurrentHashMap.newKeySet();
+
   @RealObject private MediaRecorder real;
+  private Sound heard;
   private boolean cut;
   private String app;
   private boolean sound, video, paused;
@@ -165,7 +174,9 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
     startedNanos = System.nanoTime();
     super.start();
     STARTED.add(this);
-    if (mic != null) mic.start();
+    if (mic == null) return;
+    mic.start();
+    SOUNDS.add(heard = new Sound(app, mic, writer));  // not before: appEnds doesn't wait for this start()
   }
 
   /**
@@ -176,6 +187,12 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
     List<ShadowSimMediaRecorder> left;
     synchronized (STARTED) { left = new ArrayList<>(STARTED); }
     for (ShadowSimMediaRecorder r : left) if (pkg == null || pkg.equals(r.app)) r.cut();
+    for (Sound s : SOUNDS) {  // of those that are collected
+      if (pkg != null && !pkg.equals(s.app)) continue;
+      try { s.track.stop(); } catch (IOException ignored) {}
+      try { s.writer.close(); } catch (IOException ignored) {}
+      SOUNDS.remove(s);
+    }
   }
 
   /** For the app it goes on until its own stop(), which a service may still call: only nothing is written any more. */
@@ -341,6 +358,8 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
     encoder = null;
     if (writer != null) try { writer.close(); } catch (IOException ignored) {}
     writer = null;
+    if (heard != null) SOUNDS.remove(heard);
+    heard = null;
   }
 
   private void clear() {

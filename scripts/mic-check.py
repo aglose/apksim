@@ -272,6 +272,20 @@ def kept(d):
         d.check(f"{button}: which leaves the new one's file as it was", before == after and before.startswith("file of"), f"{before}; {after}")
 
 
+def forgotten(d):
+    """A recorder that is collected, and whose finalizer has not run yet, ends with the process too."""
+    a = Program(d)
+    a.wait("mic idle")
+    d.record("Memo")
+    a.wait("mic recording")
+    d.record("Forget it")
+    shown = d.after()
+    d.check("a recorder is forgotten, and goes on until its finalizer runs", shown.endswith("forgotten") and a.said[-1] == "mic recording", f"{shown}; {a.said}")
+    d("process-death")
+    time.sleep(0.3)
+    d.check("process-death ends it before that", a.said[-1] == "mic idle", a.said)
+
+
 def pattern(d):
     a = Program(d)
     a.wait("mic idle")
@@ -345,8 +359,9 @@ parser.add_argument("launcher", nargs="?", default=str(ROOT / "apksim"))
 args = parser.parse_args()
 # Side by side: they mostly wait.
 threads = [threading.Thread(target=run, args=(engine, mic, part)) for engine in ([args.engine] if args.engine else ["apksim", "art"])
-           for mic, part in (("live", live), ("live", memo), ("live", destroyed), ("live", kept), ("synthetic", pattern), ("off", none), ("live", refused), ("off", refused_none))
-           if part not in (memo, destroyed) or engine == "apksim" or sys.platform == "darwin"]  # ART encodes AAC only on a Mac
+           for mic, part in (("live", live), ("live", memo), ("live", destroyed), ("live", kept), ("live", forgotten), ("synthetic", pattern), ("off", none), ("live", refused), ("off", refused_none))
+           if engine == "apksim" or part not in (memo, destroyed, forgotten)
+           or part != forgotten and sys.platform == "darwin"]  # ART encodes AAC only on a Mac, and a recorder's turns there keep it
 for t in threads:
     t.start()
 for t in threads:

@@ -873,7 +873,7 @@ public final class AudioMediaParityTest {
     });
     sourceWhileBehind(vm);
     clockSkips(vm);
-    processDeath(vm);
+    processDeath(vm, 1);
   }
 
   private static void awaitProgramsEnd(Vm vm) throws Exception {
@@ -953,9 +953,9 @@ public final class AudioMediaParityTest {
     vm.call(player, "release", "()V");
   }
 
-  private static Object memoTo(Vm vm, String path) {
+  private static Object memoTo(Vm vm, int source, String path) {
     Object recorder = vm.construct(RECORDER);
-    vm.call(recorder, "setAudioSource", "(I)V", 1);
+    vm.call(recorder, "setAudioSource", "(I)V", source);
     vm.call(recorder, "setOutputFormat", "(I)V", 2);
     vm.call(recorder, "setAudioEncoder", "(I)V", 3);
     vm.call(recorder, "setOutputFile", "(Ljava/lang/String;)V", path);
@@ -964,15 +964,15 @@ public final class AudioMediaParityTest {
   }
 
   /** A recorder that `process-death` ended writes no more: not to the file of the one that takes its place either. */
-  private static void processDeath(Vm vm) throws Exception {
+  private static void processDeath(Vm vm, int source) throws Exception {
     String path = vm.storage.tempDir() + "/again.mp4";
     Microphone.of(vm).command("synthetic");
-    Object forgotten = memoTo(vm, path);
+    Object forgotten = memoTo(vm, source, path);
     vm.call(forgotten, "start", "()V");
     Thread.sleep(300);
     vm.call(forgotten, "getMaxAmplitude", "()I"); // hands the encoder what was heard, and no turn has written any of it
     vm.callStatic(RECORDER, "processDied", "()V");
-    Object next = memoTo(vm, path);
+    Object next = memoTo(vm, 1, path);
     byte[] before = vm.storage.read(path);
     Thread.sleep(200);
     while (vm.framework.loopers.dispatch(vm.framework.clock.getAsLong())) {}
@@ -991,6 +991,7 @@ public final class AudioMediaParityTest {
     vm.call(forgotten, "release", "()V");
     check(java.util.Arrays.equals(before, vm.storage.read(path)), "the old recorder's stop() wrote to the new one's file");
     Microphone.of(vm).command("off");
+    if (!MacCodecs.supported("audio/mp4a-latm", true)) return;
     Object player = vm.construct(PLAYER);
     vm.call(player, "setDataSource", "(Ljava/lang/String;)V", path);
     vm.call(player, "prepare", "()V");
@@ -1096,6 +1097,7 @@ public final class AudioMediaParityTest {
     syncLock(vm);
     playback(vm);
     liveMic(vm);
+    processDeath(vm, 4); // VOICE_CALL: the microphone is not its source, and no encoder is needed
     visualizer(vm);
     mediaPlayerAndSync(vm);
     mediaStore(vm);

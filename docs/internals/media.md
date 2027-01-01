@@ -710,12 +710,13 @@ both engines. A call's sound (VOICE_UPLINK, VOICE_DOWNLINK, VOICE_CALL) and REMO
 `setAudioSource` throws on both engines, as on a device, but only with `--mic`. On a desktop each app needs its own, for an AudioRecord
 too; one that is made on a thread of the app's own is checked against the first app's. At more than 48 kHz, with `--audio off`
 and without an AAC encoder the track stays silence (the default engine says so on stderr). It hears in real time, as an AudioRecord does: in a test run whose
-simulated clock jumps ahead, the rest of the track is silence. A recorder that a test leaves running is stopped before the
+simulated clock jumps ahead, the rest of the track is silence. With `--mic`, a recorder that a test leaves running is stopped before the
 next. `process-death` ends every one of the app's that records, whatever its source, on both engines, and on a desktop
 leaves the other apps' alone: Android's would end with the process. So does the crash of a desktop's app. Their files are finished
 before the app is made again, as it may record to the same ones. For the app such a recorder still records until its own `stop()`,
 which then writes nothing: ART destroys the old activities later, a covered one only when it is uncovered, and on either engine a
-service may hold one. A video recorder's Surface takes pictures until then too, which go nowhere. Checked: `scripts/mic-check.py`, a memo with a pause, which the app decodes itself (ART on a Mac only, as it has no AAC encoder
+service may hold one. A video recorder's Surface takes pictures until then too, which go nowhere. On the
+default engine one that the app forgot ends once its finalizer runs. If it hears the microphone, the process ends it before that too, with its file closed but not finished; ART's own turns keep it. Checked: `scripts/mic-check.py`, a memo with a pause, which the app decodes itself (ART on a Mac only, as it has no AAC encoder
 elsewhere). Not done: AMR, ADTS and Ogg files (`prepare` still throws), `setMaxDuration` and `setMaxFileSize`.
 
 Without `--mic` (issue 1013): `AudioRecordProbeTest` in the test app records the no-input baseline
