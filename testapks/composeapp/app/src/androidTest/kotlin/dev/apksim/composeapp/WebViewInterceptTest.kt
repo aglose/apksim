@@ -257,6 +257,31 @@ class WebViewInterceptTest {
   }
 
   /** Also one the app lets be cached: what it answers itself is not kept, so it is asked again for the next page. */
+  /** A page on a server of the app's own has its icon wherever the page itself is there: under --no-network too. */
+  @Test fun aPageOfThisDevicesServerHasItsIcon() {
+    if (context.checkSelfPermission(android.Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) return
+    val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    servers += server
+    thread(isDaemon = true) {
+      while (!server.isClosed) runCatching {
+        val one = server.accept()
+        thread(isDaemon = true) { runCatching { one.use { socket ->  // WebKit may connect ahead and say nothing
+          val lines = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+          val icon = lines.readLine().startsWith("GET /favicon.ico ")
+          while (!lines.readLine().isNullOrEmpty()) Unit
+          val body = if (icon) png else "<title>own</title><p>page".toByteArray()
+          socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: ${if (icon) "image/png" else "text/html"}\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n").toByteArray() + body)
+        } } }
+      }
+    }
+    val web = web { null }
+    onMain { web.webChromeClient = object : WebChromeClient() { override fun onReceivedIcon(view: WebView, icon: Bitmap) { heard += "icon ${icon.width}" } } }
+    loads(web, "http://127.0.0.1:${server.localPort}/")
+    waitFor("the icon") { heard.any { it.startsWith("icon") || it.startsWith("error") } }
+    assertEquals("$heard", listOf("icon 16"), heard.filter { it.startsWith("icon") || it.startsWith("error") })
+  }
+
   @Test fun anIconTheAppAnswersIsAskedForAgain() {
     val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     val web = web { r ->

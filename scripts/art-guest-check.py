@@ -888,7 +888,7 @@ def suite(args, check):
                                     "aClientThatComesLaterIsAsked thePageThereIsAskedAboutToo aTextsLinkIsAskedAbout "
                                     "filesAreAskedAbout aMethodWhoseClassComesLaterIsThereThen "
                                     "aClientMayNameAClassTheAppLacks anObjectMayNameAClassTheAppLacks "
-                                    "aSiteIsAskedForItsIcon anIconTheAppAnswersIsAskedForAgain",
+                                    "aSiteIsAskedForItsIcon anIconTheAppAnswersIsAskedForAgain aPageOfThisDevicesServerHasItsIcon",
         }, flags=("--webview", "on", "-e", "webview", "true"))
         check("WebView dialogs", {
             "WebViewDialogsTest": "theAppsChromeClientAnswers withoutAChromeClientEachIsCancelled aPageThatAsksAsItLoads "

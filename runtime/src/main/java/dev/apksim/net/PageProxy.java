@@ -750,9 +750,11 @@ public final class PageProxy {
               ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording"
           : null;
     } else {
+      // What is asked here for a page (PageFetch), which WebKit lets go to this Mac's own servers by itself. They have no TLS for it either (webview.m's rules).
+      boolean own = c.here && !way.tls && way.literal != null && way.literal.isLoopbackAddress();
       no = !c.here && way.literal != null && thisMac(way.literal) ? host + " is this Mac, which a page reaches without a proxy"
           : noServer ? "the app has no INTERNET permission"
-          : noNetwork && !local && !answered ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording" : null;
+          : noNetwork && !local && !own && !answered ? "no network (--no-network): " + host + " is neither a --network-host nor in a recording" : null;
     }
     if (no != null) {
       failed(host, port, way.route, Reason.BLOCKED, no);

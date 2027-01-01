@@ -724,6 +724,11 @@ final class PageProxyCheck {
     same("HTTP/1.1 502 Bad Gateway BLOCKED", () -> refused(NO_LOOKUP + "y.test", 80), "any other name");
     same("HTTP/1.1 502 Bad Gateway BLOCKED", () -> refused("203.0.113.9", 80), "any other address");
     same("HTTP/1.1 502 Bad Gateway BLOCKED", () -> refused("127.0.0.1", plain), "this machine by its address");
+    same("200 /i", () -> fetched("http://" + address + "/i"), "but not where the request is made here for a page, which has a server of this machine without the proxy");
+    for (String far : new String[] {"http://203.0.113.9:80/", "http://[::ffff:203.0.113.9]:80/", "https://127.0.0.1:" + local + "/", "http://0.0.0.0:" + plain + "/"}) broken(far, PageProxy.Reason.BLOCKED, far);
+    for (InetAddress a : Collections.list(java.net.NetworkInterface.getNetworkInterfaces()).stream().flatMap(java.net.NetworkInterface::inetAddresses).filter(a -> a instanceof java.net.Inet4Address && !a.isLoopbackAddress()).toList()) {
+      broken("http://" + a.getHostAddress() + ":" + plain + "/", PageProxy.Reason.BLOCKED, "this machine by an address others have for it");
+    }
     check(!Net.command(new String[] {"network", "failures"}).contains("DNS lookup"), "no name was looked up: " + Net.command(new String[] {"network", "failures"}));
     check(got(() -> whose("my_app.test:443", "my_app.test")).contains("Exception") && proxy.failure("my_app.test", 443, 0).reason() == PageProxy.Reason.TLS,
         "a name Java's TLS does not take gets no server's certificate here: " + proxy.failure("my_app.test", 443, 0));

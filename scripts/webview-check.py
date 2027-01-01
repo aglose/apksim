@@ -326,7 +326,7 @@ def web(out, port):
         return settled, " ".join(lines[:2])
 
     with servers(out) as (ports, options, asked):
-        log = suite(out, "web", *options, tests=NETWORK_TEST, least=63, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
+        log = suite(out, "web", *options, tests=NETWORK_TEST, least=65, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
         said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView does not call")
         check(f"and the log says once that shouldInterceptRequest is not called for this machine's own servers ({said})", said == 1)
         check("and once that a page from a file has read what its server does not allow", log.count("which does not allow it (no Access-Control-Allow-Origin)") == 1)
