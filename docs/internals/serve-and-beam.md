@@ -488,6 +488,23 @@ link did not change. The two corrections to the prototype, each found by that ru
   1000 kbps). Floored at a round trip per `--in-flight` frames (6.25 ms at 150 ms / 24: still no pace): keyDrops 2,
   1500-2500 kbps. `PacerCheck` covers both links.
 
+**A late ack at a session's start (issue 1807).** CI's drag on the slow link (`--ack-delay 200`, `--in-flight 4`) gave 10
+frames once, where it gives 15-19, and its stats (window 4, pace 58 ms, 2 drops to a keyframe) were those of a run that
+passes. Two things lose frames and leave such stats, both tried in the x86_64 image:
+- A pace too slow. The tab's busy time was a plain mean, and a settled screen has sent a tab about six frames when a drag
+  begins: one ack 800 ms late made it 133 ms, so the drag's second drop asked for 154 ms a frame where the link carries
+  one per 50 (9 frames). The pace eased to 58 after a second, before the check read it. `Pacer.busyMs` now leaves out the
+  longest of its samples (17-19 frames with the same late ack); `PacerCheck.oneLateAck`.
+- A pause: the container held for 0.35 s in the drag gave 10-11 frames and CI's very stats. CPU load alone
+  did not (never under 13 in 69 drags with 2-8 busy loops on the server's two cores).
+
+Which it was in CI is not known: its log had the frames' count only. `serve-check.py` now prints every frame's gap and
+age on a slow link (`print_drag`), and reads the stats before the finger lifts. Read there, with either process held 0.35 s:
+- A long gap before a keyframe (`K`) is the frames the server dropped until it: 90-260 ms in runs that pass.
+- One longer than a round trip before any other frame is a pause: of the instance when it is between frames drawn
+  (409-413 ms), of the server when only the arrivals have it (364-386 ms, the frames drawn at most 159 ms apart).
+- Even gaps over the link's 50 ms are a pace.
+
 A rejoin also clears the round trips and the frame interval (a tab moving from a 20 ms link to a 150 ms one kept the
 20 ms ping for seconds), and a pong whose echoed time is negative or over 60 s is ignored. Still open: on a 3 Mbit/s cap
 at 80-150 ms, a drag that no longer drops lets `BitrateAdaptor` climb to 12000 kbps, and the Shader tab then bursts

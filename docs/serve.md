@@ -704,7 +704,7 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
   for serve, past 30 waiting). A keyframe is several times a delta, so a tab that decodes a little slower than the
   app draws would repeat that cycle and the video would freeze and jump (issue 232): after a second drop within 2 s serve sends the
   instance `pace MS` (about 1.15 times what a frame costs the path to the tab, at most 250 ms: the larger of the tab's
-  busy time, the mean over its last 16 acks of the time since the later of the previous ack and the frame's arrival
+  busy time, the mean over its last 16 acks, the longest left out (one late ack is not a slow tab), of the time since the later of the previous ack and the frame's arrival
   (its send time plus the quickest ping round trip, so neither the app's idle time nor a slow link's delay counts), and
   the link's, an ack round trip per window of frames; before 4 acks with `--in-flight 1`, the ack round trip)), and the encoder makes at
   most one new frame per MS, the newest at that time, so the stream stays a valid chain at the rate the tab manages.

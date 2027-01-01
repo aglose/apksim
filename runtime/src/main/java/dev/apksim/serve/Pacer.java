@@ -130,8 +130,8 @@ final class Pacer {
   }
 
   /**
-   * The tab's busy time per frame, ms: a ring of the last {@link #SAMPLES}, whose plain mean is used. A frame's work
-   * begins at the later of the previous ack and its own arrival (sent plus the link's round trip, the quickest ping,
+   * The tab's busy time per frame, ms: a ring of the last {@link #SAMPLES}, whose mean is used ({@link #busyMs}). A
+   * frame's work begins at the later of the previous ack and its own arrival (sent plus the link's round trip, the quickest ping,
    * which a tab answers without waiting for its decoder), so neither the app's idle time nor the link's delay counts.
    * Timing every gap between acks while a frame was in flight took, on a 200 ms link where a frame nearly always is,
    * the app's own frame interval (a still screen's ~140 ms) for the tab's time.
@@ -221,12 +221,19 @@ final class Pacer {
     return paceMs;
   }
 
-  /** The mean of the recent busy times in ms, or -1 before there are 4. */
+  /**
+   * The mean of the recent busy times in ms without the longest, or -1 before there are 4. One late ack (a decoder
+   * starting) says nothing of the tab's rate, and a drag that begins after a handful of frames was paced by it: 800 ms
+   * late among 6 acks, 154 ms a frame on a link that carries one per 50 (issue 1807).
+   */
   double busyMs() {
     int n = Math.min(busyCount, SAMPLES);
     if (n < 4) return -1;
-    double sum = 0;
-    for (int i = 0; i < n; i++) sum += busy[i];
-    return sum / n;
+    double sum = 0, longest = 0;
+    for (int i = 0; i < n; i++) {
+      sum += busy[i];
+      longest = Math.max(longest, busy[i]);
+    }
+    return (sum - longest) / (n - 1);
   }
 }

@@ -2,7 +2,8 @@ package dev.apksim.serve;
 
 /**
  * Checks {@link Pacer} on a simulated clock (scripts/check-pacer.sh, CI), the jump to a quicker pace on quick acks included: a slow tab gets a pace from its measured rate,
- * one drop alone gets none, a too-low pace is raised, easing after a quiet spell, a failed trial restoring the pace that
+ * one drop alone gets none, one late ack sets no slower pace, a too-low pace is raised, easing after a quiet spell, a failed
+ * trial restoring the pace that
  * held with a doubling wait (capped), the one-frame window's round-trip fallback, the app's idle time and the link's delay
  * kept out of the tab's busy time, and a link with delay limiting a frame to its round trip per window. Exits 1 if any
  * check fails.
@@ -27,6 +28,7 @@ public final class PacerCheck {
     oneFrameWindow();
     ackGapIgnoresIdle();
     burstyAcks();
+    oneLateAck();
     ackGapIgnoresTheLink();
     stalledTab();
     if (failures > 0) {
@@ -238,6 +240,25 @@ public final class PacerCheck {
     check(frame > 45 && frame < 55, "so a frame costs the link's 50 ms, a round trip per 4 in flight (" + frame + ")");
     p.dropped(t + 2 * S, frame);
     check(p.dropped(t + 2 * S + 100 * MS, frame) <= 60, "and the pace stays near 50 ms, not at a round trip (" + p.paceMs + ")");
+  }
+
+  private static void oneLateAck() {
+    // Issue 1807: a settled screen has sent a tab only a few frames when a drag begins. One of their acks 800 ms late (a
+    // decoder starting) made a mean of 133 ms, so the drag's two drops paced a 20 fps link at 154 ms for a second.
+    for (int late = 0; late < 6; late++) {
+      Pacer p = new Pacer();
+      long t = 100 * S;
+      for (int i = 0; i < 6; i++) p.acked(t + i * S + (i == late ? 1000 : 201) * MS, t + i * S, 200);
+      double frame = Pacer.tabFrameMs(p.busyMs(), 4, 201);
+      p.dropped(t + 8 * S, frame, t + 8 * S - 50 * MS);
+      int pace = p.dropped(t + 8 * S + 60 * MS, frame, t + 8 * S - 50 * MS);
+      check(pace == 58, "ack " + (late + 1) + " of 6 late by 800 ms: the pace is the link's all the same (" + pace + ")");
+    }
+    // A tab whose frames take 60 and 20 ms by turns still takes their mean, near enough.
+    Pacer q = new Pacer();
+    long now = 100 * S;
+    for (int i = 0; i < 20; i++) q.acked(now += (i % 2 == 0 ? 60 : 20) * MS, 100 * S, -1);
+    check(Math.abs(q.busyMs() - 40) < 2, "frames of 60 and 20 ms by turns: about 40 ms busy (" + q.busyMs() + ")");
   }
 
   private static void stalledTab() {
