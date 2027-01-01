@@ -1,0 +1,8 @@
+# The driver starts after the link's screen, whose indeterminate ProgressBar never lets the main thread go idle (issue 1272).
+appId: dev.apksim.composeapp
+---
+- openLink: "apksim://idle-zoo?on=progress"
+- assertVisible: "progress: on.*"
+- stopApp
+- openLink: "apksim://idle-zoo?on=progress"
+- assertVisible: "progress: on.*"

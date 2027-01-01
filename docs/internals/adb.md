@@ -660,6 +660,12 @@ and two started in the same second share a log folder, which the first to end de
 `adb disconnect` it. The device's side is read from AOSP 16's source, not run on an emulator. Not done: on a plain
 `--adb` device `launchApp` after Home stays behind the home screen in those cases; `setLocation` fails (2.2.0 grants the driver's package its
 location permission with `pm grant`, which knows only the app).
+**A spinner on the first screen** (issue 1272): two starts have the app's screen up before the driver, a link after
+`stopApp` and the app's own restart, so a driver that waited for the main thread to go idle never started there. What
+lets it start is `ShadowSimInstrumentation.waitForIdleSync` ("adb device" above); starting the process with no activity
+is not enough. `maestro-lazy-launch-check.py` has both cases: they pass with Maestro 2.2.0 and 2.13.0, and fail
+without that method (2.13.0; the Linux image on x86_64). ART needs nothing: its `apksim maestro` installs no driver, its
+`am instrument` runs the test in a process of its own, and its `waitForIdleSync` has a limit.
 **Typing** (issue 1129): `inputText` and `eraseText` inject a key press per character through UiAutomation, 2.2.0 by
 `UiDevice.pressKeyCode`, 2.13.0 by reflection on the three-argument `injectInputEvent`, whose answer it ignores. Upper
 case is the letter with META_SHIFT_ON, `!` and its like the key with META_SHIFT_LEFT_ON alone, `+` is NUMPAD_ADD.
