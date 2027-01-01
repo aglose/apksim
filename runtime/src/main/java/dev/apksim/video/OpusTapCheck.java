@@ -117,88 +117,127 @@ public final class OpusTapCheck {
     waitFor(() -> false, ms);
   }
 
+  private static void write(int track, short[] pcm, long presented) {
+    OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, pcm, pcm.length, presented));
+  }
+
+  private static boolean has(List<Keeper> list, int n) {
+    return waitFor(() -> list.size() >= n, 10_000);
+  }
+
+  private static int slowTracks = 40;  // the next track slowNeighbour takes
+
   /**
-   * While one track's encoder is slow, what the others wrote waits in the queue. Track 40 + 10 n writes 10 ms, half a
-   * packet; the encoder of 41 + 10 n then holds the thread until the gate opens, 100 ms on.
+   * A track that wrote [pcm] at now, and another whose encoder then holds the thread until [gate] opens, a second write
+   * of its own queued if [second]. The track's sound is not over when the thread is held: a machine that stalls between
+   * the two writes ends it first, as it should, and another pair of tracks is tried.
+   */
+  private record Held(int track, int other, long now, Keeper mine, java.util.concurrent.Semaphore gate) {
+    static Held start(List<String> out, List<Keeper> opened, short[] pcm, short[] others, boolean second) {
+      for (int tries = 0; tries < 50; tries++) {
+        java.util.concurrent.Semaphore gate = new java.util.concurrent.Semaphore(0);
+        java.util.concurrent.CountDownLatch encoding = new java.util.concurrent.CountDownLatch(1);
+        int track = slowTracks++, other = slowTracks++, first = opened.size();
+        OpusTap.opener = ch -> {
+          Keeper e = new Keeper();
+          opened.add(e);
+          return e;
+        };
+        long now = System.currentTimeMillis() * 1000L;
+        write(track, pcm, now);
+        if (!has(opened, first + 1)) break;
+        OpusTap.opener = ch -> {
+          Keeper e = new Keeper() {
+            @Override
+            public int encode(short[] pcm, int offset, byte[] to) {
+              encoding.countDown();
+              gate.acquireUninterruptibly();
+              return super.encode(pcm, offset, to);
+            }
+          };
+          opened.add(e);
+          return e;
+        };
+        write(other, others, now);
+        if (!waitFor(() -> encoding.getCount() == 0, 10_000)) break;
+        if (count(out, track) == 0) {  // and it stays so: the thread is in the other's encoder
+          // The idle check that runs after this one knows how long the track was quiet.
+          if (second) write(other, others, now + 20_000);
+          return new Held(track, other, now, opened.get(first), gate);
+        }
+        gate.release(1000);
+      }
+      throw new IllegalStateException("the encoding thread was never held while the track's sound went on");
+    }
+
+    /** Until the track's first 10 ms and END_US after them are over, and QUIET_NS since any write so far. */
+    void pastTheEnd() {
+      long quiet = System.nanoTime() + OpusTap.QUIET_NS;
+      while (System.currentTimeMillis() * 1000L <= now + 10_000 + OpusTap.END_US || System.nanoTime() <= quiet) sleep(5);
+    }
+  }
+
+  /**
+   * While one track's encoder is slow, what the others wrote waits in the queue. A track writes 10 ms, half a packet; the
+   * encoder of another then holds the thread until the track's sound would be over ({@link Held}).
    */
   private static void slowNeighbour(List<String> out, List<Keeper> opened) {
     short[] half = ones(480), full = ones(960);
-    for (int n = 0; n < 5; n++) {
-      java.util.concurrent.Semaphore gate = new java.util.concurrent.Semaphore(0);
-      java.util.concurrent.atomic.AtomicInteger encoding = new java.util.concurrent.atomic.AtomicInteger();
-      java.util.concurrent.atomic.AtomicBoolean slow = new java.util.concurrent.atomic.AtomicBoolean();
-      OpusTap.opener = ch -> {
-        Keeper e = !slow.getAndSet(false) ? new Keeper() : new Keeper() {
-          @Override
-          public int encode(short[] pcm, int offset, byte[] to) {
-            encoding.incrementAndGet();
-            gate.acquireUninterruptibly();
-            return super.encode(pcm, offset, to);
-          }
-        };
-        opened.add(e);
-        return e;
-      };
-      int track = 40 + 10 * n, other = track + 1, first = opened.size();
-      long now = System.currentTimeMillis() * 1000L;
-      OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now));
-      waitFor(() -> opened.size() > first, 2000);
-      Keeper mine = opened.get(first);
-      slow.set(true);
-      OpusTap.offer(new OpusTap.Chunk(other, 48000, 1, full, 960, now));
-      waitFor(() -> encoding.get() > 0, 2000);  // the thread is in the other's encoder
-      // A second write of the other track: the idle check that runs after it knows how long this track was quiet.
-      if (n != 3) OpusTap.offer(new OpusTap.Chunk(other, 48000, 1, full, 960, now + 20_000));
-      switch (n) {
-        case 0 -> {
-          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 10_000));
-          sleep(100);
-          gate.release(1000);
-          waitFor(() -> count(out, track) >= 1, 2000);
-          sleep(100);
-          check(mine.frames.size() == 2 && mine.frames.get(0)[959] == 1000 && trailingZeros(mine.frames, 1) == 960,
-              "two 10 ms writes, the second queued behind a slow track, share one packet (" + mine.frames.size()
-                  + " packets, 2 wanted: the sound's and the lookahead's)");
-        }
-        case 1 -> {
-          OpusTap.end(track);
-          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 10_000));
-          sleep(100);
-          gate.release(1000);
-          waitFor(() -> count(out, track) >= 2, 2000);
-          check(mine.frames.size() == 2 && mine.frames.get(0)[480] == 0 && mine.frames.get(1)[0] == 1000,
-              "a stop between two queued writes still ends the stream there");
-        }
-        case 2 -> {
-          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 10_000));
-          OpusTap.release(track);
-          sleep(100);
-          gate.release(1000);
-          waitFor(() -> mine.closed, 2000);
-          check(mine.closed && mine.frames.get(0)[959] == 1000, "a release behind a queued write: the write first, then the encoder is closed");
-        }
-        case 3 -> {
-          sleep(100);
-          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 100_000));  // written once the first was long over
-          gate.release(1000);
-          waitFor(() -> count(out, track) >= 2, 2000);
-          List<String> got;
-          synchronized (out) {
-            got = out.stream().filter(l -> l.split(" ")[2].equals("" + track)).toList();
-          }
-          check(got.size() == 2 && time(got.get(0)) == now - 6500 && time(got.get(1)) == now + 100_000 - 6500 && mine.frames.get(0)[480] == 0,
-              "a write that came after the sound had ended starts a stream of its own, however late it is taken");
-        }
-        default -> {
-          for (int i = 0; i < 8; i++) OpusTap.offer(new OpusTap.Chunk(other, 48000, 1, full, 960, now + (i + 2) * 20_000));
-          sleep(100);
-          gate.release(2);  // its first two packets, no more
-          boolean ended = waitFor(() -> count(out, track) >= 1, 2000);
-          check(ended && count(out, other) == 2, "a track with nothing queued ends though another's writes still wait ("
-              + count(out, other) + " of 10 of them done)");
-          gate.release(1000);
-        }
+    {
+      Held h = Held.start(out, opened, half, full, true);
+      write(h.track, half, h.now + 10_000);
+      h.pastTheEnd();
+      h.gate.release(1000);
+      waitFor(() -> count(out, h.track) >= 2, 10_000);
+      OpusTap.release(h.track);  // whatever it still held comes out before its encoder is closed
+      waitFor(() -> h.mine.closed, 10_000);
+      List<short[]> got = h.mine.frames;
+      check(h.mine.closed && got.size() == 2 && got.get(0)[959] == 1000 && trailingZeros(got, 1) == 960,
+          "two 10 ms writes, the second queued behind a slow track, share one packet (" + got.size()
+              + " packets, 2 wanted: the sound's and the lookahead's)");
+    }
+    {
+      Held h = Held.start(out, opened, half, full, true);
+      OpusTap.end(h.track);
+      write(h.track, half, h.now + 10_000);
+      h.pastTheEnd();
+      h.gate.release(1000);
+      waitFor(() -> count(out, h.track) >= 2, 10_000);
+      List<short[]> got = h.mine.frames;
+      check(got.size() == 2 && got.get(0)[480] == 0 && got.get(1)[0] == 1000, "a stop between two queued writes still ends the stream there");
+    }
+    {
+      Held h = Held.start(out, opened, half, full, true);
+      write(h.track, half, h.now + 10_000);
+      OpusTap.release(h.track);
+      h.pastTheEnd();
+      h.gate.release(1000);
+      waitFor(() -> h.mine.closed, 10_000);
+      check(h.mine.closed && h.mine.frames.get(0)[959] == 1000, "a release behind a queued write: the write first, then the encoder is closed");
+    }
+    {
+      // No second write of the other's: the track's own is taken first, before any idle check that would end the sound.
+      Held h = Held.start(out, opened, half, full, false);
+      h.pastTheEnd();
+      write(h.track, half, h.now + 100_000);  // written once the first was long over
+      h.gate.release(1000);
+      waitFor(() -> count(out, h.track) >= 2, 10_000);
+      List<String> got;
+      synchronized (out) {
+        got = out.stream().filter(l -> l.split(" ")[2].equals("" + h.track)).toList();
       }
+      check(got.size() == 2 && time(got.get(0)) == h.now - 6500 && time(got.get(1)) == h.now + 100_000 - 6500 && h.mine.frames.get(0)[480] == 0,
+          "a write that came after the sound had ended starts a stream of its own, however late it is taken");
+    }
+    {
+      Held h = Held.start(out, opened, half, full, true);
+      for (int i = 0; i < 8; i++) write(h.other, full, h.now + (i + 2) * 20_000);
+      h.pastTheEnd();
+      h.gate.release(2);  // its first two packets, no more
+      boolean ended = waitFor(() -> count(out, h.track) >= 1 && count(out, h.other) >= 2, 10_000);
+      check(ended && count(out, h.other) == 2, "a track with nothing queued ends though another's writes still wait ("
+          + count(out, h.other) + " of 10 of them done)");
+      h.gate.release(1000);
     }
   }
 
