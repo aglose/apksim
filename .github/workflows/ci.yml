@@ -100,6 +100,25 @@ jobs:
           fi
           python3 scripts/visual-conformance-check.py
 
+  # A new pull request that changes the default engine covers ART too, or says why not (scripts/engines-gate.py). A job of
+  # its own: after an edit of the description "Re-run failed jobs" runs only this and `linux-smoke`.
+  engines:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read  # the description, labels and files as they are now
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/engines-gate.py
+          sparse-checkout-cone-mode: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 -I scripts/engines-gate.py "$GITHUB_REPOSITORY" "$NUMBER"
+
   # The runtime, the test app and the image, once; the image goes to the legs as an artifact (~0.6 GB with zstd), with the
   # test APKs' classes translated ahead (scripts/ci-load-image.sh). It waits for nothing: it reads for itself whether
   # there is code to build, so a pull request's longest chain is this job, a leg and `linux-smoke`.
@@ -445,7 +464,7 @@ jobs:
   # change, both builds, instrument-checks, quick-checks and every leg did. `affected` may be skipped when the change
   # cannot reach it, not because `affected-apks` failed. A docs-only change needs only the privacy check.
   linux-smoke:
-    needs: [changes, build, minified, instrument-checks, quick-checks, linux, linux-minified, affected]
+    needs: [changes, engines, build, minified, instrument-checks, quick-checks, linux, linux-minified, affected]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -467,6 +486,7 @@ jobs:
       - name: Every Linux check passed
         env:
           CHANGES: ${{ needs.changes.result }}
+          ENGINES: ${{ needs.engines.result }}  # skipped for a push
           CODE: ${{ needs.build.outputs.code }}
           BUILD: ${{ needs.build.result }}
           MINIFIED: ${{ needs.minified.result }}
@@ -477,8 +497,9 @@ jobs:
           AFFECTED: ${{ needs.affected.result }}
           AFFECTED_WANTED: ${{ needs.build.outputs.affected }}
         run: |
-          echo "changes and privacy: $CHANGES, code change: ${CODE:-unknown}, build: $BUILD, minified: $MINIFIED, instrument-checks: $INSTRUMENT, quick-checks: $QUICK, legs: $LEGS, minified leg: $MINIFIED_LEG, affected: $AFFECTED"
+          echo "changes and privacy: $CHANGES, both engines: $ENGINES, code change: ${CODE:-unknown}, build: $BUILD, minified: $MINIFIED, instrument-checks: $INSTRUMENT, quick-checks: $QUICK, legs: $LEGS, minified leg: $MINIFIED_LEG, affected: $AFFECTED"
           for r in "$CHANGES" "$BUILD"; do [ "$r" = success ] || exit 1; done
+          case "$ENGINES" in success|skipped) ;; *) exit 1 ;; esac
           if [ "$CODE" != false ]; then
             [ "$MINIFIED" = success ] || exit 1
             [ "$INSTRUMENT" = success ] || exit 1

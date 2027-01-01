@@ -23,8 +23,9 @@ read an area's file before changing or debugging it. The short rules that apply 
   launch path, the frame loop or memory, or when asked. A bug that is hard to reproduce, a translator change or a
   native loader change deserves as much checking as it needs.
 - **Both engines:** a feature or fix of app or device behaviour covers the default runtime (Robolectric, `runtime/`) and
-  ART (`--engine art`, `art/`) in the same pull request, checked on both. Where one does not need it, the PR says why;
-  where it cannot have it yet, the PR links an issue for it. An issue says which engines it is about.
+  ART (`--engine art`, `art/`) in the same pull request, checked on both. CI enforces ART's half (`scripts/engines-gate.py`):
+  without a change in `art/`, the PR says `ART: shared: WHY` or `ART: not needed: WHY`. Only a maintainer puts ART off
+  (label `art-later`, with an issue linked). An issue says which engines it is about.
 - Think for yourself about what other agents and reviewers report: check a finding against the code before acting on it.
 - When a test passes on the emulator and fails here, find the mechanism with a trace before changing behaviour: two
   guesses broke hundreds of tests, and every fix in docs/ci-testbed.md came from a trace. `scripts/jdi/Trace.java` and

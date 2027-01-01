@@ -80,8 +80,10 @@ On a second review of the same PR, look at what changed since the first and whet
    statements the PR makes false. AGENTS.md is loaded into every session: a PR that adds more than a line or two of
    subsystem detail to it should put that in `docs/internals/` instead.
 9. **Both engines**: a feature or fix of app or device behaviour covers the default runtime (`runtime/`) and ART (`art/`),
-   or the PR says why one does not need it or links an issue for it. Look for the same fault or gap in the other engine's
-   code yourself. One engine left out without a word is a finding (medium).
+   or the PR says why one does not need it. Look for the same fault or gap in the other engine's code yourself. CI
+   (`scripts/engines-gate.py`) sees only that `ART: shared` or `ART: not needed` was written, so check that the reason is
+   true: if ART has the gap, it is a finding (medium), as is a change in `art/` that does not cover it, or a new test
+   added to `scripts/art-suite-known.txt` for a gap of ART's. An issue alone does not do without the label `art-later`.
 10. Simplification and reuse, only where it clearly matters (duplicate of an existing helper, dead code left behind).
    No style nits.
 
