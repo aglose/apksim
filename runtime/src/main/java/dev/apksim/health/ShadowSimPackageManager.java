@@ -386,10 +386,26 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return getApplicationIcon(getApplicationInfo(packageName, 0));
   }
 
-  /** No instant app: no cookie (Robolectric's IPackageManager throws for the question). */
+  private static volatile byte[] cookie = new byte[0];
+
+  /** An app that is not an instant one has a cookie too. This one is gone at the next launch. */
   @Implementation
   protected byte[] getInstantAppCookie() {
-    return new byte[0];
+    return cookie.clone();
+  }
+
+  @Implementation
+  protected void updateInstantAppCookie(byte[] to) {
+    int max = self.getInstantAppCookieMaxBytes();
+    if (to != null && to.length > max) throw new IllegalArgumentException("instant cookie longer than " + max);
+    cookie = to == null ? new byte[0] : to.clone();
+  }
+
+  @Implementation
+  protected boolean setInstantAppCookie(byte[] to) {
+    if (to != null && to.length > self.getInstantAppCookieMaxBytes()) return false;
+    updateInstantAppCookie(to);
+    return true;
   }
 
   /** Null unless a test suspended the app with extras (setPackagesSuspended); Robolectric's IPackageManager throws here too. */
@@ -398,6 +414,338 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     PackageSetting own = getPackageSetting(ownPackage());
     android.os.PersistableBundle extras = own == null ? null : own.getSuspendedAppExtras();
     return extras == null ? null : new android.os.Bundle(extras);
+  }
+
+  // The rest of the public calls that reached Robolectric's IPackageManager, which throws (issue 1794). What the system says
+  // is from ComputerEngine, PackageManagerService and PackageArchiver of android-17.0.0_r1. PackageManagerCallsTest finds the next.
+
+  /** An installed package that this app sees, or null. */
+  private android.content.pm.ApplicationInfo installed(String packageName) {
+    try {
+      return self.getApplicationInfo(java.util.Objects.requireNonNull(packageName), 0);
+    } catch (PackageManager.NameNotFoundException e) {
+      return null;
+    }
+  }
+
+  private android.content.pm.ApplicationInfo target(String packageName, String unknown) {
+    android.content.pm.ApplicationInfo info = installed(packageName);
+    if (info == null) throw new IllegalArgumentException(unknown + packageName);
+    return info;
+  }
+
+  @Implementation(minSdk = 33)
+  protected boolean canPackageQuery(String source, String target) throws PackageManager.NameNotFoundException {
+    return canPackageQuery(source, new String[] {java.util.Objects.requireNonNull(target)})[0];
+  }
+
+  /**
+   * This app sees what it is shown, and another with a target below 30 sees all. What a later one sees is not known here, as its
+   * {@code <queries>} are not read, so that stays unsupported.
+   */
+  @Implementation(minSdk = 34)
+  protected boolean[] canPackageQuery(String source, String[] targets) throws PackageManager.NameNotFoundException {
+    android.content.pm.ApplicationInfo from = installed(source);
+    boolean known = from != null;
+    for (String target : targets) known &= installed(target) != null;
+    if (!known) {
+      throw new PackageManager.NameNotFoundException("Package(s) " + source + " and/or " + java.util.Arrays.toString(targets) + " not found.");
+    }
+    boolean[] seen = new boolean[targets.length];
+    for (int i = 0; i < targets.length; i++) {
+      seen[i] = source.equals(ownPackage()) || source.equals(targets[i]) || from.targetSdkVersion < 30;
+      if (!seen[i]) throw new UnsupportedOperationException("sorry, not supporting canPackageQuery for another app (" + source + ") yet!");
+    }
+    return seen;
+  }
+
+  @Implementation(minSdk = 31)
+  protected int getTargetSdkVersion(String packageName) throws PackageManager.NameNotFoundException {
+    return self.getApplicationInfo(packageName, 0).targetSdkVersion;
+  }
+
+  @Implementation(minSdk = 35)
+  protected boolean isPackageStopped(String packageName) throws PackageManager.NameNotFoundException {
+    return (self.getApplicationInfo(packageName, 0).flags & android.content.pm.ApplicationInfo.FLAG_STOPPED) != 0;
+  }
+
+  /** No app here has a uid in the Private Compute Core. */
+  @Implementation(minSdk = 37)
+  protected int getAppUidForPrivateComputeCoreUid(int uid) {
+    return Process.INVALID_UID;
+  }
+
+  private static dev.apksim.MimeGroups mimeGroups;
+
+  /** Between tests, which each have the app installed anew. */
+  public static void resetSim() {
+    synchronized (ShadowSimPackageManager.class) {
+      mimeGroups = null;
+    }
+    cookie = new byte[0];
+  }
+
+  private static synchronized dev.apksim.MimeGroups mimeGroups() {
+    if (mimeGroups == null) {
+      mimeGroups = new dev.apksim.MimeGroups(Path.of(application().getApplicationInfo().sourceDir), ownPackage(), component -> {
+        for (String kind : new String[] {"activityFilters", "serviceFilters", "receiverFilters", "providerFilters"}) {
+          java.util.Map<android.content.ComponentName, java.util.List<android.content.IntentFilter>> all =
+              org.robolectric.util.ReflectionHelpers.getStaticField(org.robolectric.shadows.ShadowPackageManager.class, kind);
+          if (all.containsKey(component)) return all.get(component);
+        }
+        return java.util.List.of();
+      });
+    }
+    return mimeGroups;
+  }
+
+  @Implementation(minSdk = 30)
+  protected java.util.Set<String> getMimeGroup(String group) {
+    java.util.Set<String> types = mimeGroups().get(group);
+    if (types == null) throw new IllegalArgumentException("Unknown MIME group " + group + " for package " + ownPackage());
+    return new android.util.ArraySet<>(types);
+  }
+
+  @Implementation(minSdk = 30)
+  protected void setMimeGroup(String group, java.util.Set<String> types) {
+    for (String type : types) {
+      if (type.length() > 255) throw new IllegalArgumentException("MIME type length exceeds 255 characters");
+    }
+    if (getMimeGroup(group).equals(types)) return;
+    if (types.size() > 500) {
+      throw new IllegalStateException("Max limit on MIME types for MIME group " + group + " exceeded for package " + ownPackage());
+    }
+    mimeGroups().set(group, types);
+  }
+
+  @Implementation(minSdk = 31)
+  protected void requestChecksums(String packageName, boolean includeSplits, int required,
+      java.util.List<java.security.cert.Certificate> trustedInstallers, PackageManager.OnChecksumsReadyListener listener)
+      throws java.security.cert.CertificateEncodingException, PackageManager.NameNotFoundException {
+    java.util.Objects.requireNonNull(packageName);
+    java.util.Objects.requireNonNull(listener);
+    if (trustedInstallers != PackageManager.TRUST_ALL && trustedInstallers != PackageManager.TRUST_NONE) {
+      if (trustedInstallers.isEmpty()) {
+        throw new IllegalArgumentException("trustedInstallers has to be one of TRUST_ALL/TRUST_NONE or a non-empty list of certificates.");
+      }
+      for (java.security.cert.Certificate each : trustedInstallers) each.getEncoded();
+    }
+    android.content.pm.ApplicationInfo info = self.getApplicationInfo(packageName, 0);
+    java.util.Map<String, String> files = new java.util.LinkedHashMap<>();
+    files.put(null, info.sourceDir);
+    for (int i = 0; includeSplits && info.splitNames != null && i < info.splitNames.length; i++) {
+      files.put(info.splitNames[i], info.splitSourceDirs[i]);
+    }
+    Thread thread = new Thread(() -> {
+      java.util.List<android.content.pm.ApkChecksum> found = new java.util.ArrayList<>();
+      files.forEach((split, file) -> {
+        try {
+          if (file != null) { // null for a package apksim stands in for
+            dev.apksim.ApkDigests.of(Path.of(file), required, android.os.Build.VERSION.SDK_INT)
+                .forEach((type, value) -> found.add(new android.content.pm.ApkChecksum(split, type, value)));
+          }
+        } catch (java.io.IOException | RuntimeException e) {
+          System.err.println("[apksim] checksums of " + file + ": " + e); // the system leaves the file out too
+        }
+      });
+      listener.onChecksumsReady(found);
+    }, "apksim-checksums");
+    thread.setDaemon(true);
+    thread.start();
+  }
+
+  @Implementation
+  protected void setApplicationCategoryHint(String packageName, int category) {
+    target(packageName, "Unknown target package ");
+    if (!ownPackage().equals(installer(packageName))) {
+      throw new IllegalArgumentException("Calling package " + ownPackage() + " is not installer for " + packageName);
+    }
+    getInternalMutablePackageInfo(packageName).applicationInfo.category = category;
+  }
+
+  private java.util.List<android.content.pm.ResolveInfo> mainActivities(String packageName) {
+    return self.queryIntentActivities(new android.content.Intent(android.content.Intent.ACTION_MAIN)
+        .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(packageName), 0);
+  }
+
+  /** What a store installed that can bring the app back. What adb installed has no installer, so it cannot be. */
+  @Implementation(minSdk = 35)
+  protected boolean isAppArchivable(String packageName) throws PackageManager.NameNotFoundException {
+    android.content.pm.ApplicationInfo info = installed(packageName);
+    if (info == null) throw new PackageManager.NameNotFoundException("Package " + packageName + " not found.");
+    int system = android.content.pm.ApplicationInfo.FLAG_SYSTEM | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+    String installer = installer(packageName);
+    return (info.flags & system) == 0 && installer != null && !self.queryBroadcastReceivers(
+        new android.content.Intent(android.content.Intent.ACTION_UNARCHIVE_PACKAGE).setPackage(installer), 0).isEmpty()
+        && !mainActivities(packageName).isEmpty();
+  }
+
+  /** What an archive of the package would keep, of one that is installed too. */
+  @Implementation(minSdk = 35)
+  protected android.content.pm.ArchivedPackageInfo getArchivedPackage(String packageName) {
+    if (installed(packageName) == null) return null;
+    java.util.List<android.content.pm.ArchivedActivityInfo> activities = new java.util.ArrayList<>();
+    int size = RuntimeEnvironment.getApplication().getSystemService(android.app.ActivityManager.class).getLauncherLargeIconSize();
+    for (android.content.pm.ResolveInfo each : mainActivities(packageName)) {
+      android.content.pm.ActivityInfo info = each.activityInfo;
+      android.content.pm.ArchivedActivityInfo one =
+          new android.content.pm.ArchivedActivityInfo(info.loadLabel(self).toString(), info.getComponentName());
+      if (info.getIconResource() != 0) {
+        one.setIcon(new android.graphics.drawable.BitmapDrawable(null,
+            android.content.pm.ArchivedActivityInfo.drawableToBitmap(info.loadIcon(self), size)));
+      }
+      activities.add(one);
+    }
+    if (activities.isEmpty()) throw new IllegalArgumentException("Package does not have a main activity");
+    PackageInfo info;
+    try {
+      info = self.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+    } catch (PackageManager.NameNotFoundException e) {
+      return null;
+    }
+    SigningInfo signers = info.signingInfo == null ? new SigningInfo(SigningDetails.UNKNOWN) : info.signingInfo;
+    return new android.content.pm.ArchivedPackageInfo(packageName, signers, activities)
+        .setVersionCode(info.versionCode)
+        .setVersionCodeMajor(info.versionCodeMajor)
+        .setTargetSdkVersion(info.applicationInfo.targetSdkVersion)
+        .setDefaultToDeviceProtectedStorage(String.valueOf(info.applicationInfo.isDefaultToDeviceProtectedStorage()))
+        .setRequestLegacyExternalStorage(String.valueOf(info.applicationInfo.hasRequestedLegacyExternalStorage()))
+        .setUserDataFragile(String.valueOf(info.applicationInfo.hasFragileUserData()));
+  }
+
+  /** It names no activity for a package without one, or one that is not there, and sending it fails then. */
+  @Implementation(minSdk = 33)
+  protected android.content.IntentSender getLaunchIntentSenderForPackage(String packageName) {
+    android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+        .addCategory(android.content.Intent.CATEGORY_INFO).setPackage(java.util.Objects.requireNonNull(packageName));
+    java.util.List<android.content.pm.ResolveInfo> found = self.queryIntentActivities(intent, 0);
+    if (found.isEmpty()) {
+      intent.removeCategory(android.content.Intent.CATEGORY_INFO);
+      found = self.queryIntentActivities(intent.addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0);
+    }
+    intent.setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+    if (!found.isEmpty()) intent.setPackage(null).setComponent(found.get(0).activityInfo.getComponentName());
+    android.app.PendingIntent made = android.app.PendingIntent.getActivity(
+        RuntimeEnvironment.getApplication(), 1, intent, android.app.PendingIntent.FLAG_IMMUTABLE);
+    android.content.IntentSender sender = made.getIntentSender();
+    if (found.isEmpty()) made.cancel();
+    return sender;
+  }
+
+  /** No package has an update owner here, and the system returns then. */
+  @Implementation(minSdk = 34)
+  protected void relinquishUpdateOwnership(String packageName) {
+    target(packageName, "Unknown target package: ");
+  }
+
+  // Hidden calls that a device lets any app reach by reflection.
+
+  /** The system's handle of this app's signing keys: a KeySet is only that. */
+  private static final android.os.IBinder SIGNING_KEYS = new android.os.Binder();
+
+  @Implementation
+  protected android.content.pm.KeySet getSigningKeySet(String packageName) {
+    target(java.util.Objects.requireNonNull(packageName), "Unknown package: ");
+    if (!packageName.equals(ownPackage())) throw new SecurityException("May not access signing KeySet of other apps.");
+    return new android.content.pm.KeySet(SIGNING_KEYS);
+  }
+
+  /** The manifest's {@code <key-sets>} are not read, so there is none. */
+  @Implementation
+  protected android.content.pm.KeySet getKeySetByAlias(String packageName, String alias) {
+    java.util.Objects.requireNonNull(alias);
+    target(java.util.Objects.requireNonNull(packageName), "Unknown package: ");
+    throw new IllegalArgumentException("Unknown KeySet alias: " + alias + ", aliases = {}");
+  }
+
+  @Implementation
+  protected boolean isSignedBy(String packageName, android.content.pm.KeySet keys) {
+    java.util.Objects.requireNonNull(keys);
+    target(java.util.Objects.requireNonNull(packageName), "Unknown package: ");
+    return keys.getToken() == SIGNING_KEYS && (packageName.equals(ownPackage())
+        || self.checkSignatures(ownPackage(), packageName) == PackageManager.SIGNATURE_MATCH);
+  }
+
+  @Implementation
+  protected boolean isSignedByExactly(String packageName, android.content.pm.KeySet keys) {
+    return isSignedBy(packageName, keys);
+  }
+
+  /** An ordinary app may not choose what opens an intent, in any form of the call. Robolectric let it. */
+  private static void enforcePreferred() {
+    application().enforceCallingOrSelfPermission("android.permission.SET_PREFERRED_APPLICATIONS", null);
+  }
+
+  @Implementation
+  @Override
+  public void addPreferredActivity(android.content.IntentFilter filter, int match, android.content.ComponentName[] set,
+      android.content.ComponentName activity) {
+    enforcePreferred();
+    super.addPreferredActivity(filter, match, set, activity);
+  }
+
+  @Implementation
+  @Override
+  protected void replacePreferredActivity(android.content.IntentFilter filter, int match, android.content.ComponentName[] set,
+      android.content.ComponentName activity) {
+    enforcePreferred();
+    super.replacePreferredActivity(filter, match, set, activity);
+  }
+
+  @Implementation
+  protected void addPreferredActivityAsUser(android.content.IntentFilter filter, int match, android.content.ComponentName[] set,
+      android.content.ComponentName activity, int user) {
+    addPreferredActivity(filter, match, set, activity);
+  }
+
+  @Implementation
+  protected void replacePreferredActivityAsUser(android.content.IntentFilter filter, int match, android.content.ComponentName[] set,
+      android.content.ComponentName activity, int user) {
+    replacePreferredActivity(filter, match, set, activity);
+  }
+
+  // There is one user. Robolectric has these with int flags only, where two of them always answer null and one is always empty.
+  // Those with a UserHandle come here too.
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryBroadcastReceiversAsUser(android.content.Intent intent, int flags, int user) {
+    return self.queryBroadcastReceivers(intent, flags);
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<android.content.pm.ResolveInfo> queryBroadcastReceiversAsUser(
+      android.content.Intent intent, PackageManager.ResolveInfoFlags flags, int user) {
+    return self.queryBroadcastReceivers(intent, (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentServicesAsUser(
+      android.content.Intent intent, PackageManager.ResolveInfoFlags flags, int user) {
+    return self.queryIntentServices(intent, (int) flags.getValue());
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentContentProvidersAsUser(android.content.Intent intent, int flags, int user) {
+    return self.queryIntentContentProviders(intent, flags);
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentContentProvidersAsUser(
+      android.content.Intent intent, PackageManager.ResolveInfoFlags flags, int user) {
+    return self.queryIntentContentProviders(intent, (int) flags.getValue());
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.ProviderInfo resolveContentProviderAsUser(String authority, int flags, int user) {
+    return self.resolveContentProvider(authority, flags);
+  }
+
+  @Implementation(minSdk = 33)
+  protected android.content.pm.ProviderInfo resolveContentProviderAsUser(String authority, PackageManager.ComponentInfoFlags flags, int user) {
+    return self.resolveContentProvider(authority, (int) flags.getValue());
   }
 
   @Implementation(minSdk = 28)

@@ -49,6 +49,8 @@ public final class ArtFilter {
   public record Address(String scheme, String part, String host, int port, String path) {}
 
   public final List<String> actions = new ArrayList<>(), categories = new ArrayList<>(), schemes = new ArrayList<>(), types = new ArrayList<>();
+  /** android:mimeGroup names, whose types the app sets at run time (PackageManager.setMimeGroup). */
+  public final List<String> groups = new ArrayList<>();
   public final List<Authority> authorities = new ArrayList<>();
   public final List<Path> paths = new ArrayList<>(), parts = new ArrayList<>();
   public int priority;

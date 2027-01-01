@@ -24,7 +24,7 @@ final class Packages {
   private static final String P = "Landroid/content/pm/", S = "Ljava/lang/String;", LIST = "Ljava/util/List;";
   private static final String NOT_FOUND = P + "PackageManager$NameNotFoundException;";
   private static final int META = 0x80, DISABLED = 0x200, DEFAULT_ONLY = 0x10000;
-  private static final int UID = 10000;
+  static final int UID = 10000;
   private static final String WEBVIEW = "com.android.webview";
   private static final int WEBVIEW_UID = 10001;
   static final java.util.UUID INTERNAL = java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69"); // StorageManager.UUID_DEFAULT
@@ -127,7 +127,7 @@ final class Packages {
     };
   }
 
-  private static Vm.Thrown missing(Vm vm, Object what) { return Platform.error(vm, NOT_FOUND, String.valueOf(what)); }
+  static Vm.Thrown missing(Vm vm, Object what) { return Platform.error(vm, NOT_FOUND, String.valueOf(what)); }
 
   // Every component of an app runs in the one guest process here, so only another process's provider is out of reach.
   static ArtFilter.Address address(GuestUri uri) {
@@ -163,7 +163,8 @@ final class Packages {
     for (Info info : manifest.components(kind)) {
       if (!(packages == null ? info.enabled() : packages.enabled(info)) && (flags & DISABLED) == 0) continue;
       Found best = null;
-      for (ArtFilter filter : info.filters()) {
+      for (ArtFilter declared : info.filters()) {
+        ArtFilter filter = PackageCalls.of(vm).filter(declared);
         if ((flags & DEFAULT_ONLY) != 0 && !filter.categories.contains("android.intent.category.DEFAULT")) continue;
         if (intent.action == null && filter.actions.isEmpty()) continue;
         int match = filter.match(intent.action, type, intent.data == null ? null : intent.data.scheme(), address, intent.categories);
@@ -802,7 +803,6 @@ final class Packages {
         Intents.of(launch).categories = wanted.categories;
         return launch;
       }
-      case "getLaunchIntentSenderForPackage(" + S + ")Landroid/content/IntentSender;" -> { return Platform.MISSING; }
       case "getComponentEnabledSetting(" + Component.TYPE + ")I" -> { return packages.enabled.getOrDefault(packages.own(a[0]).name(), 0); } // 0 too for a class the manifest lacks
       case "setComponentEnabledSetting(" + Component.TYPE + "II)V" -> {
         String target = packages.known(a[0]);
@@ -903,7 +903,7 @@ final class Packages {
       }
       case "getBackgroundPermissionOptionLabel()Ljava/lang/CharSequence;" -> { return "Allow all the time"; }
     }
-    return Platform.MISSING;
+    return PackageCalls.of(vm).call(method, a);
   }
 
   private Component own(Object peer) {
@@ -912,7 +912,7 @@ final class Packages {
     return target;
   }
 
-  private String known(Object peer) {
+  String known(Object peer) {
     Component target = own(peer);
     if (vm.framework.manifest != null) for (Kind kind : Kind.values())
       if (kind != Kind.APPLICATION && vm.framework.manifest.component(kind, target.name()) != null) return target.name();

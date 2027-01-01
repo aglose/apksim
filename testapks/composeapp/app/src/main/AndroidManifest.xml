@@ -83,7 +83,15 @@
         </activity>
         <!-- Handles size and orientation changes itself (not recreated on rotation): StackWindowsTest. -->
         <activity android:name=".TripChooserActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+            <!-- PackageManagerCallsTest: a filter with a type of its own and a MIME group, whose types the app sets. -->
+            <intent-filter>
+                <action android:name="${applicationId}.OPEN_GROUP" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/x-apksim" />
+                <data android:mimeGroup="${applicationId}.documents" />
+            </intent-filter>
+        </activity>
         <!-- apksim://network: an HTTPS fetch with OkHttp and with HttpURLConnection (docs/network.md "Checks"). -->
         <activity android:name=".NetworkActivity" android:exported="true">
             <intent-filter>

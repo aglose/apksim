@@ -146,6 +146,8 @@ final class AndroidContext {
     boolean tv = vm.framework.tv;
     if (receiver == null && f.owner().equals(GuestUri.TYPE) && f.name().equals("EMPTY")) return GuestUri.peer(GuestUri.EMPTY);
     return switch (f.owner() + "." + f.name()) {
+      case Packages.PM + ".TRUST_ALL" -> PackageCalls.TRUST_ALL;
+      case Packages.PM + ".TRUST_NONE" -> PackageCalls.TRUST_NONE;
       case "Landroid/os/Environment;.DIRECTORY_DCIM" -> "DCIM";
       case "Landroid/os/Environment;.DIRECTORY_DOWNLOADS" -> "Download";
       case "Landroid/os/Environment;.DIRECTORY_PICTURES" -> "Pictures";

@@ -241,6 +241,7 @@ public final class ArtManifest implements Axml.Visitor {
     String value = attrs.get("android:scheme");
     if (value != null) ArtFilter.add(filter.schemes, value);
     if ((value = attrs.get("android:mimeType")) != null) ArtFilter.add(filter.types, value);
+    if ((value = attrs.get("android:mimeGroup")) != null) ArtFilter.add(filter.groups, value);
     if ((value = attrs.get("android:host")) != null) {
       String port = attrs.get("android:port");
       filter.authorities.add(new ArtFilter.Authority(value, port == null ? -1 : integer(port)));

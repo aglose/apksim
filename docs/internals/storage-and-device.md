@@ -592,6 +592,31 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   `/vendor/etc/public.libraries.txt`. Also left out: what system packages that are not installed here declare (`android.ext.shared`, the CTS shim's), and the other packages that depend on a library.
   A watch, TV, car or headset has the phone's list, not its own. Being listed does not put a library's classes on the app's class path
   (issue 1691), and `ApplicationInfo.sharedLibraryFiles` is still null.
+- The public `PackageManager` calls that were still not answered (issue 1794): `canPackageQuery`, `getTargetSdkVersion`, `isPackageStopped`, `getMimeGroup`, `setMimeGroup`,
+  `requestChecksums`, `setApplicationCategoryHint`, `isAppArchivable`, `getArchivedPackage`, `getLaunchIntentSenderForPackage`, `relinquishUpdateOwnership`,
+  `updateInstantAppCookie`, `clearInstantAppCookie` and `getAppUidForPrivateComputeCoreUid`. On the default engine they reached Robolectric's `IPackageManager`, which throws; ART had none of them.
+  `ShadowSimPackageManager` and ART's `PackageCalls` answer as `android-17.0.0_r1` does for an ordinary app that adb installed, with the system's exceptions and their texts:
+  - `canPackageQuery`: an unknown package is a NameNotFoundException. The app itself sees what it is shown, and another app with a target below 30 sees all. The `<queries>` of another app
+    are not read, so the question whether one with a later target sees a third app still throws.
+  - MIME groups (`MimeGroups`; on ART, `PackageCalls.filter`): what `setMimeGroup` says changes which intents the filters with `<data android:mimeGroup>` take. Robolectric's parser drops the names, so the
+    default engine reads the manifest for them when the app first asks. They and the instant app cookie are in memory only: gone at the next launch, where a device keeps them.
+    On ART all guests of a test run share the parsed manifest, so the types go into the guest's own copies of its filters. `MimeGroupsTest` has two tests that each leave a type behind for the other.
+  - `requestChecksums` (`ApkDigests`, on both engines): the 1 MB chunk digest that the APK's v2 or v3 signature states, and those that are asked for, fs-verity's too. No installer gives any
+    here. ART has no split packages.
+  - Nothing here has an installer that can bring an app back, an update owner or a Private Compute Core uid, so those calls say no or refuse. A test that makes the app its own installer
+    (`setInstallerPackageName`) may set its category on the default engine.
+
+  ART lacked 49 more public methods, and such a call ends a test. 30 of them are in `PackageCalls` now: icons, banners and logos by component, intent or package, `setComponentEnabledSettings`, `getChangedPackages`, `getModuleInfo`, `verifyPendingInstall` and others.
+  `PackageManagerCallsTest` calls every public method by reflection and fails on one that is not answered. Its two lists are what it leaves out: hidden methods, and what ART still lacks (permission groups and the permissions an app adds, restricted permissions, instrumentation, `getPackageArchiveInfo`,
+  `parseAndroidManifest`, `setAutoRevokeWhitelisted`, `setInstallerPackageName`).
+
+  Hidden calls, on the default engine: Android 16's `hiddenapi-flags.csv` lists 60 of the `PackageManager` calls that still threw. An app's reflection finds 26 of them. Seven have no API of their own
+  (`unsupported`) and are answered now: `getSigningKeySet` (a token for the app's own keys), `getKeySetByAlias` (always an unknown alias, as `<key-sets>` is not read), `isSignedBy`, `isSignedByExactly`,
+  `addPreferredActivityAsUser`, `replacePreferredActivityAsUser` and `setInstantAppCookie`. All four forms that set a preferred activity refuse an app without
+  SET_PREFERRED_APPLICATIONS, as the system does; Robolectric's two recorded it. The other 19 are `@SystemApi`. Of those, the three queries for a `UserHandle` that take a flags object
+  are answered as the calls for no user, and so is `resolveContentProviderAsUser` with one, which a phone blocks. Robolectric's `queryBroadcastReceiversAsUser` and `resolveContentProviderAsUser` were always null, and `queryIntentContentProvidersAsUser` always empty.
+  ART shows no hidden call to reflection: NoSuchMethodException.
+  Not done: what ART lacks (issue 1813), and 16 `@SystemApi` calls that still throw on the default engine (issue 1814), most of which want a permission that an ordinary app cannot have (`getInstantApps`, `setHarmfulAppWarning`, `canUserUninstall` and others).
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `getResourcesForApplication` (`ShadowSimPackageManager`) of another installed package has that APK's resources: Robolectric's were empty (wear-watch-faces.md).

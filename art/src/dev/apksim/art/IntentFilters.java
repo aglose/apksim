@@ -15,7 +15,7 @@ final class IntentFilters {
 
   static ArtFilter of(Object peer) { return (ArtFilter) ((Obj) peer).data; }
 
-  private static ArtFilter copy(ArtFilter from) {
+  static ArtFilter copy(ArtFilter from) {
     ArtFilter to = new ArtFilter();
     to.actions.addAll(from.actions);
     to.categories.addAll(from.categories);

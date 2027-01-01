@@ -800,7 +800,6 @@ isProfile(Landroid/os/UserHandle;)Z 0
 # No package session of this app is open: nothing installs packages here.
 [android/content/pm/PackageManager]
 getPackageInstaller()Landroid/content/pm/PackageInstaller; one
-getInstantAppCookie()[B []
 getInstantAppCookieMaxBytes()I 16384
 getSuspendedPackageAppExtras()Landroid/os/Bundle; null
 [android/content/pm/PackageInstaller]
