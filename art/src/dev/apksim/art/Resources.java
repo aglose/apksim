@@ -116,6 +116,7 @@ final class Resources {
   /** An AssetManager that the app made, with the APKs it added: how apps load a skin's or a plug-in's resources. */
   static final class Assets {
     final Vm.Obj manager;
+    volatile Scope configured;
     final List<Source> sources = new java.util.concurrent.CopyOnWriteArrayList<>();
     Assets(Vm.Obj manager) { this.manager = manager; }
   }
@@ -346,12 +347,15 @@ final class Resources {
   /** The app changed its own configuration in place. */
   static void units(Units all) { shared = all; }
 
-  private final ThreadLocal<Assets> set = new ThreadLocal<>();
-  private Assets set() { return scoped ? set.get() : null; }
+  private final ThreadLocal<Scope> current = new ThreadLocal<>();
+  private Assets set() {
+    Scope active = scoped ? current.get() : null;
+    return active == null ? null : active.set;
+  }
 
-  record Entered(ResConfig wanted, Units units, Assets set) {}
+  record Entered(ResConfig wanted, Units units, Scope active) {}
   Entered enter(Scope to) {
-    Entered before = new Entered(scope.get(), UNITS.get(), set.get());
+    Entered before = new Entered(scope.get(), UNITS.get(), current.get());
     to.enter();
     return before;
   }
@@ -361,7 +365,7 @@ final class Resources {
 
   /** The app's own resources, whatever is in force. */
   Entered enterOwn() {
-    Entered before = new Entered(scope.get(), UNITS.get(), set.get());
+    Entered before = new Entered(scope.get(), UNITS.get(), current.get());
     leave(new Entered(null, null, null));
     return before;
   }
@@ -369,7 +373,7 @@ final class Resources {
   void leave(Entered before) {
     if (before.wanted == null) scope.remove(); else scope.set(before.wanted);
     if (before.units == null) UNITS.remove(); else UNITS.set(before.units);
-    if (before.set == null) set.remove(); else set.set(before.set);
+    if (before.active == null) current.remove(); else current.set(before.active);
   }
 
   private ResConfig wanted() {
@@ -761,7 +765,8 @@ final class Resources {
 
   /** What a Resources object is for when it is not the app's own configuration. */
   final class Scope {
-    private Vm.Obj config;
+    private volatile Vm.Obj config;
+    private Vm.Obj manager;
     private final Assets set;
     private ResConfig wanted, device;
     private Units units;
@@ -773,6 +778,15 @@ final class Resources {
 
     Vm.Obj config() { return config; }
     Assets set() { return set; }
+
+    /** A configuration context shares APKs, but has its own manager for native resource queries. */
+    synchronized Vm.Obj manager() {
+      if (manager != null) return manager;
+      if (config == Configs.of(vm).shared()) return set == null ? assets : set.manager;
+      manager = new Vm.Obj(ASSETS);
+      manager.data = this;
+      return manager;
+    }
 
     /** Its contexts and themes follow. */
     synchronized void configure(Vm.Obj to) {
@@ -790,7 +804,7 @@ final class Resources {
       scope.set(wanted);
       if (units != shared) mixed = true;
       UNITS.set(units);
-      Resources.this.set.set(set);
+      current.set(this);
     }
   }
 
@@ -824,7 +838,15 @@ final class Resources {
 
   /** What the calls on an AssetManager of the app's are about. */
   Scope scope(Assets set) {
-    return new Scope(Configs.of(vm).shared(), set);
+    Scope configured = set.configured;
+    return configured == null ? new Scope(Configs.of(vm).shared(), set) : configured;
+  }
+
+  /** Native callers can query a manager on a different thread, outside the original context. */
+  Vm.Obj assetConfiguration(Vm.Obj manager) {
+    if (manager.data instanceof Scope own) return own.config;
+    if (manager.data instanceof Assets made && made.configured != null) return made.configured.config;
+    return Configs.of(vm).shared();
   }
 
   Vm.Obj scoped(Vm.Obj config, Assets set) {
@@ -844,12 +866,22 @@ final class Resources {
 
   /** Resources an app makes for a configuration. With the app's own they stay the app's, and follow it. */
   void make(Vm.Obj self, Vm.Obj from, Vm.Obj metrics, Vm.Obj config) {
-    Assets set = from != null && from.data instanceof Assets given ? given : null;
+    Assets set = from == null ? null : from.data instanceof Assets given ? given
+        : from.data instanceof Scope scope ? scope.set : null;
     Vm.Obj own = vm.allocate(Configs.CONFIG);
     Configs all = Configs.of(vm);
     own.fields = new java.util.HashMap<>((config == null ? all.shared() : config).fields);
-    if (metrics != null && (int) own.fields.getOrDefault("densityDpi", 0) == 0) own.fields.put("densityDpi", metrics.fields.get("densityDpi"));
-    if (set != null || !all.settings(own, null).equals(all.wanted()) || !Configs.units(own).equals(shared)) self.data = scoped(own, set).data;
+    if (metrics != null && (int) own.fields.getOrDefault("densityDpi", 0) == 0) own.fields.put("densityDpi", metrics.fields.getOrDefault("densityDpi", 0));
+    if (set != null || !all.settings(own, null).equals(all.wanted()) || !Configs.units(own).equals(shared)
+        || Configs.grammaticalGender(own) != Configs.grammaticalGender(all.shared())) {
+      scoped = true;
+      Scope scope = new Scope(own, set);
+      if (set != null && from == set.manager) {
+        scope.manager = from;
+        set.configured = scope;
+      }
+      self.data = scope;
+    }
   }
 
   /** The language of the resources asked, whose rules their plurals and formats follow. */
@@ -878,7 +910,7 @@ final class Resources {
       case "getApkAssets()[" + APK -> {
         List<Object> all = new ArrayList<>();
         all.add("/system/framework/framework-res.apk");
-        if (self.data instanceof Assets made) for (Source s : made.sources) all.add(s.path());
+        if (set() != null) for (Source s : set().sources) all.add(s.path());
         else for (Source s : installed) all.add(s.path());
         Object[] out = (Object[]) Interpreter.newArray(vm, "[" + APK, all.size());
         for (int i = 0; i < out.length; i++) ((Vm.Obj) (out[i] = vm.allocate(APK))).data = all.get(i);
@@ -904,7 +936,10 @@ final class Resources {
           identifier((String) a[0], (String) a[1], (String) a[2]);
       case "getResourcePackageName(I)Ljava/lang/String;", "getResourceEntryName(I)Ljava/lang/String;",
            "getResourceTypeName(I)Ljava/lang/String;", "getResourceName(I)Ljava/lang/String;" -> name((int) a[0], method);
-      case "getAssets()Landroid/content/res/AssetManager;" -> set() != null ? set().manager : assets;
+      case "getAssets()Landroid/content/res/AssetManager;" -> {
+        Scope active = scoped ? current.get() : null;
+        yield active == null ? assets : active.manager();
+      }
       case "list(Ljava/lang/String;)[Ljava/lang/String;" -> asset((String) a[0], true);
       case "open(Ljava/lang/String;)Ljava/io/InputStream;", "open(Ljava/lang/String;I)Ljava/io/InputStream;" ->
           asset((String) a[0], false);

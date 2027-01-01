@@ -55,6 +55,7 @@ public final class ResourcesTest {
       } catch (Vm.Thrown e) {
         if (!(e.value instanceof FileNotFoundException)) throw e;
       }
+      configuredAssets(vm);
       kept(vm, apk);
     } finally {
       Files.deleteIfExists(apk);
@@ -62,6 +63,32 @@ public final class ResourcesTest {
     index();
     variants();
     System.out.println("Asset checks passed");
+  }
+
+  private static void configuredAssets(Vm vm) {
+    String res = "Landroid/content/res/Resources;", get = "()" + Resources.ASSETS;
+    Vm.Obj base = vm.allocate(Contexts.TYPE), delta = vm.construct(Configs.CONFIG);
+    vm.call(delta, "setGrammaticalGender", "(I)V", 2);
+    vm.call(delta, "setLocale", "(Ljava/util/Locale;)V", Locale.FRANCE);
+    vm.call(delta, "setLayoutDirection", "(Ljava/util/Locale;)V", Locale.forLanguageTag("ar-EG"));
+    Object derived = vm.call(base, "createConfigurationContext", "(" + Configs.CONFIG + ")" + Contexts.TYPE, delta);
+    Object resources = vm.call(derived, "getResources", "()" + res);
+    Vm.Obj manager = (Vm.Obj) vm.call(derived, "getAssets", get);
+    if (manager == vm.call(base, "getAssets", get) || manager != vm.call(resources, "getAssets", get))
+      throw new AssertionError("asset manager identity");
+    Vm.Obj own = vm.resources.assetConfiguration(manager);
+    if (!vm.call(own, "getGrammaticalGender", "()I").equals(2) || !vm.call(own, "getLayoutDirection", "()I").equals(1))
+      throw new AssertionError("configuration lost an explicit override");
+    Vm.Obj clear = vm.construct(Configs.CONFIG);
+    vm.call(clear, "setGrammaticalGender", "(I)V", 0);
+    vm.call(resources, "updateConfiguration", "(" + Configs.CONFIG + Configs.METRICS + ")V", clear, null);
+    if (Configs.grammaticalGender(vm.resources.assetConfiguration(manager)) != 0)
+      throw new AssertionError("manager did not follow configuration change");
+    Vm.Obj custom = vm.construct(Resources.ASSETS);
+    Object made = vm.construct(res, "(" + Resources.ASSETS + Configs.METRICS + Configs.CONFIG + ")V",
+        custom, vm.construct(Configs.METRICS), delta);
+    if (custom != vm.call(made, "getAssets", get) || Configs.grammaticalGender(vm.resources.assetConfiguration(custom)) != 2)
+      throw new AssertionError("app-created manager configuration");
   }
 
   private static void dimensions(Vm vm) {

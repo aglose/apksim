@@ -45,6 +45,11 @@ void assets_init(void *jenv) {
   JNIEnv *env = jenv;
   if (helper) return;
   (*env)->GetJavaVM(env, &vm);
+#ifdef APKSIM_STANDALONE_ART
+  // The standalone Linux ELF loader sees a VM-local peer, not the default Android framework.
+  jclass c = (*env)->FindClass(env, "android/content/res/AssetManager");
+  m_config = c ? (*env)->GetMethodID(env, c, "$apksim$configuration", "()[I") : NULL;
+#else
   jclass c = (*env)->FindClass(env, "dev/apksim/NativeAssets");
   jclass afd = c ? (*env)->FindClass(env, "android/content/res/AssetFileDescriptor") : NULL;
   jclass fd = afd ? (*env)->FindClass(env, "java/io/FileDescriptor") : NULL;
@@ -63,11 +68,17 @@ void assets_init(void *jenv) {
   m_afd_fd = !m_afd_length ? NULL : (*env)->GetMethodID(env, afd, "getFileDescriptor", "()Ljava/io/FileDescriptor;");
   m_afd_close = m_afd_fd ? (*env)->GetMethodID(env, afd, "close", "()V") : NULL;
   f_fd = m_afd_close ? (*env)->GetFieldID(env, fd, "fd", "I") : NULL;
+#endif
   if ((*env)->ExceptionCheck(env)) {
     (*env)->ExceptionDescribe(env);
     return;
   }
+#ifdef APKSIM_STANDALONE_ART
+  // This peer's loader owns the guest VM and the library. Do not pin all three after the app exits.
+  helper = (*env)->NewWeakGlobalRef(env, c);
+#else
   helper = (*env)->NewGlobalRef(env, c);
+#endif
 }
 
 // A Java exception from a call of ours is reported and cleared: native code calling the NDK does not expect one.
@@ -100,6 +111,13 @@ static JNIEnv *env_for_call(void) {
 
 static Manager *am_from_java(JNIEnv *env, jobject am) {
   if (!env || !am || !helper) return NULL;
+#ifdef APKSIM_STANDALONE_ART
+  jclass type = (*env)->NewLocalRef(env, helper);
+  if (!type) return NULL;
+  jboolean valid = (*env)->IsInstanceOf(env, am, type);
+  (*env)->DeleteLocalRef(env, type);
+  if (!valid) return NULL;
+#endif
   pthread_mutex_lock(&lock);
   Manager *m = managers;
   while (m && !(*env)->IsSameObject(env, m->java, am)) m = m->next;  // a collected one matches no live object
@@ -129,8 +147,12 @@ int assets_read_configuration(void *am_ptr, int32_t out[ACONFIG_WIRE_INTS]) {
   if (!env || !m_config) return 0;
   int ok = 0;
   jobject am = (*env)->NewLocalRef(env, m->java);
+#ifdef APKSIM_STANDALONE_ART
+  jintArray arr = am ? (*env)->CallObjectMethodA(env, am, m_config, NULL) : NULL;
+#else
   jvalue args[1] = {{.l = am}};
   jintArray arr = am ? (*env)->CallStaticObjectMethodA(env, helper, m_config, args) : NULL;
+#endif
   if (arr && !threw(env, "AConfiguration_fromAssetManager") && (*env)->GetArrayLength(env, arr) >= ACONFIG_WIRE_INTS) {
     (*env)->GetIntArrayRegion(env, arr, 0, ACONFIG_WIRE_INTS, out);
     ok = !threw(env, "AConfiguration_fromAssetManager");
@@ -143,7 +165,7 @@ int assets_read_configuration(void *am_ptr, int32_t out[ACONFIG_WIRE_INTS]) {
 
 static Asset *am_open(Manager *m, const char *name, int mode) {
   (void)mode;  // every asset is read whole (AASSET_MODE_BUFFER): the others only hint at how it will be read
-  if (!m || !name) return NULL;
+  if (!m || !name || !m_read) return NULL;
   JNIEnv *env = env_for_call();
   if (!env) return NULL;
   Asset *a = NULL;
@@ -179,7 +201,7 @@ out:
 }
 
 static Dir *am_open_dir(Manager *m, const char *name) {
-  if (!m || !name) return NULL;
+  if (!m || !name || !m_files) return NULL;
   JNIEnv *env = env_for_call();
   if (!env) return NULL;
   Dir *d = calloc(1, sizeof *d);
@@ -255,7 +277,7 @@ static off_t asset_remaining(Asset *a) { return (off_t)asset_remaining64(a); }
 static int asset_is_allocated(Asset *a) { return a != NULL; }  // always read into memory of ours
 
 static int asset_fd64(Asset *a, int64_t *start, int64_t *length) {
-  if (!a) return -1;
+  if (!a || !m_fd) return -1;
   JNIEnv *env = env_for_call();
   if (!env) return -1;
   int r = -1;

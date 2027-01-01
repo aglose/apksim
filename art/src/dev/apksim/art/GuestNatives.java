@@ -18,6 +18,7 @@ import java.util.zip.ZipFile;
  * Host JNI builds load only with --allow-native, with the simulator's host access. The guest cannot give the JVM an arbitrary load path.
  */
 final class GuestNatives {
+  private static final String ASSET_MANAGER = "Landroid/content/res/AssetManager;";
   private final Vm vm;
   private volatile Libraries libraries;
   private volatile Path translated; // the APK whose ARM64 code is interpreted
@@ -364,7 +365,10 @@ final class GuestNatives {
     @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
       String internal = name.replace('.', '/');
       String owner = "L" + internal + ";";
-      Map<String, Integer> methods = vm.bridgeMethods(owner);
+      // Only the Linux ELF shim needs this platform peer. It holds the guest object and provides
+      // the current configuration to native/assets.c, even from an attached native thread.
+      Map<String, Integer> methods = elf != null && owner.equals(ASSET_MANAGER)
+          ? Map.of("$apksim$configuration()[I", 0) : vm.bridgeMethods(owner);
       if (methods == null) throw new ClassNotFoundException(name);
       Map<String, MethodType> signatures = new LinkedHashMap<>();
       List<MethodHandle> callbacks = new ArrayList<>();
@@ -412,7 +416,10 @@ final class GuestNatives {
       boolean isStatic = Modifier.isStatic(flags);
       String name = NativeClass.peerMethodName(key.substring(0, start), isStatic);
       MethodType signature = MethodType.fromMethodDescriptorString(key.substring(start), this);
-      for (Class<?> param : signature.parameterArray()) supported(param);
+      for (Class<?> param : signature.parameterArray()) {
+        if (elf != null && param.getClassLoader() == this && param.descriptorString().equals(ASSET_MANAGER)) continue;
+        supported(param);
+      }
       supported(signature.returnType());
       MethodHandles.Lookup lookup = MethodHandles.publicLookup();
       MethodHandle handle = isStatic ? lookup.findStatic(type, name, signature) : lookup.findVirtual(type, name, signature);
@@ -465,6 +472,8 @@ final class GuestNatives {
       for (int i = 0; i < args.length; i++)
         args[i] = Core.guest(vm, args[i], type.parameterType(i).descriptorString());
       try {
+        if (owner.equals(ASSET_MANAGER) && name.equals("$apksim$configuration") && receiver instanceof Vm.Obj manager)
+          return ArtConfiguration.snapshot(vm, manager);
         Object result;
         if (isStatic) result = vm.callStatic(owner, name, descriptor, args);
         else if (receiver instanceof Vm.Obj peer) result = vm.call(peer, name, descriptor, args);
@@ -490,7 +499,10 @@ final class GuestNatives {
       for (int i = 0; i < signature.parameterCount(); i++) {
         String desc = signature.parameterType(i).descriptorString();
         Object value = words[word];
-        args[index++] = Vm.reference(desc) ? Vm.ref(value) : Core.host(value, desc);
+        if (desc.equals(ASSET_MANAGER) && Vm.ref(value) != null) {
+          if (!(value instanceof Vm.Obj manager) || !manager.type.equals(ASSET_MANAGER)) throw failure("expected AssetManager");
+          args[index++] = l.peer(manager, signature.parameterType(i));
+        } else args[index++] = Vm.reference(desc) ? Vm.ref(value) : Core.host(value, desc);
         word += Vm.wide(desc) ? 2 : 1;
       }
       Object result;

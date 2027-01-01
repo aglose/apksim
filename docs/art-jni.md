@@ -26,6 +26,10 @@ An APK's own ARM64 libraries run in one of two ways:
 | [Natively](#arm64-android-libraries-on-an-apple-silicon-mac) | The Mac's processor | Your account's, inside the sandbox | Apple silicon Macs, the default there |
 | [Interpreted](#arm64-android-libraries-in-the-interpreter) | The engine, in Java | None | macOS, Linux amd64 and Windows x64 |
 
+ARM64 libraries can use the NDK's `AConfiguration_*` functions to read the configuration of a particular
+asset manager, including the locale, density, layout direction and grammatical gender of an override context.
+Matching compares explicit locale fields. It does not use Android's full likely-script and region-distance tables.
+
 ## ARM64 Android libraries on an Apple silicon Mac
 
 With `--engine art`, an APK's `lib/arm64-v8a` libraries run on the Mac's processor. The default engine's ELF

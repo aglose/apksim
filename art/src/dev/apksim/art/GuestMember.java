@@ -51,6 +51,8 @@ final class GuestMember implements Dynamic.Target {
       new GuestMember(Modifier.PUBLIC, Resources.ASSETS, "addAssetPath", "I", STRING),
       new GuestMember(Modifier.PUBLIC, Resources.ASSETS, "getApkAssets", "[" + Resources.APK),
       new GuestMember(Modifier.PUBLIC, Resources.APK, "getAssetPath", STRING),
+      new GuestMember(Modifier.PUBLIC, Configs.CONFIG, "getGrammaticalGender", "I"),
+      new GuestMember(Modifier.PUBLIC, Configs.CONFIG, "setGrammaticalGender", "V", "I"),
       // Not public API, but every device answers it and native library loaders ask.
       new GuestMember(Modifier.PUBLIC, "Ldalvik/system/BaseDexClassLoader;", "getLdLibraryPath", STRING),
       new GuestMember(Modifier.PUBLIC, "Landroid/content/pm/ApplicationInfo;", "isOnBackInvokedCallbackEnabled", "Z"),

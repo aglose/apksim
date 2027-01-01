@@ -15,7 +15,7 @@ trap 'rm -f "$out"' EXIT
   -I"$jdk/include" -I"$jdk/include/linux" -o "$out" \
   native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_signals.c \
   native/bionic_libc.c native/bionic_fts.c native/bionic_wchar.c native/linux/jnibridge_linux.c \
-  native/jnigraphics.c native/nativegl.c native/externaltex.c native/hwbuffer.c native/assets.c \
+  native/jnigraphics.c native/nativegl.c native/externaltex.c native/hwbuffer.c native/assets.c native/aconfig.c \
   native/alooper.c native/atrace.c native/sharedmem.c native/crashnotes.c native/rawsyscalls.c \
   native/nativeactivity.c -ldl -lm -lpthread
 mv -f "$out" work/art-elf.so
