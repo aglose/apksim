@@ -644,11 +644,11 @@ Each profile has one set of cookies: what it gives `CookieManager` is in its pag
   WebKit does so for `file:`. For `content:`, an address like any to it, `policy` and `PageTasks` do, by the frame that asks.
 - **Texts with another base** (`loadDataWithBaseURL` with `http:`, `https:`, `about:blank` or a scheme of the app's) may show, frame and link to them too, on a phone and here: `AwContents.loadUrl` says so on purpose. `loadData` and a `data:` base
   may not. WebKit refuses such a page `file:` before it asks anybody, and what tells it otherwise (`_setCORSDisablingPatterns:`) holds for the whole process and for good: tried, a server's page after a text had the app's files, and a worker read them.
-  So `PageTexts` writes `apksim-file:` for `file:` in the text's tags and style sheets, not in what it says nor in its scripts, and `webview.m` (`urlString`) and `PageScripts` say `file:` of it again to Java and the app. To WebKit that is another site's: the page Both engines do this with the same code (`SimWebView.load`, ART's `Web.loadNative`); a quote counts only around a tag's value, as in HTML.
+  So `PageTexts` writes `apksim-file:` for `file:` in the text's tags and style sheets, not in what it says nor in its scripts, and `webview.m` (`urlString`) and `PageScripts` say `file:` of it again to Java and the app. To WebKit that is another site's: the page
   shows it, and `fetch`, `XMLHttpRequest`, a worker and a canvas read nothing. `textMayShow` gives it, and `content:`, to the text's own frame and to a frame the text sends there (`sends:to:`), not to somebody else's in it nor to the page before or after.
-  WebKit's memory asks nobody, so these answers are `no-store`. A link's page is loaded by Java, by its own address (`GOES_TEXT`).
+  WebKit's memory asks nobody, so these answers are `no-store`, and so are those to a file or `content:` in the text's frames. A link's page is loaded by Java, by its own address (`GOES_TEXT`).
   They hold for the text as the app loads it. By `reload()`, back, forward and `restoreState` it comes without them, as on a phone (WebView 159): nothing shown, asked or gone to, and no error. A `reload()` before the text has been there keeps them, and so does a text with a
-  file's base, always (`files` of `nativeLoad`).
+  file's base, always (`files` of `nativeLoad`). Both engines do this with the same code (`SimWebView.load`, ART's `Web.loadNative`).
 - **What a page's scripts may read.** On a Mac WebKit lets a page from a file show only what is on the same disk volume, by `stat` in the page's own process, and `/android_asset` is on none: no picture,
   script or link worked. Only universal access is looked at before that, so each view has it (`create`), and `PageScripts.NO_READING` takes from the page what a device does not give: `fetch` and
   `XMLHttpRequest` of a file or content fail, unless the app calls `setAllowFileAccessFromFileURLs` or `setAllowUniversalAccessFromFileURLs`. A server's answer that a device would
@@ -755,7 +755,7 @@ elements without knowing of pages. It was one empty view before.
   only the app's form is filled and submitted when the page above it uses the same labels (`apksim://webview?login`).
 
 ## Not done
-- A text with another base than a file's ("Files"): a file that its script asks for (`img.src = 'file:///android_asset/…'`) is not shown, nor one that a style sheet of the assets names in full, a `<meta refresh>`, a form or a `srcdoc` frame leads to; a script that reads `img.src` or `innerHTML` back finds `apksim-file:`, and of a `fetch` that fails the app hears no
+- A text with another base than a file's ("Files"): a file that its script asks for (`img.src = 'file:///android_asset/…'`) is not shown, nor one that a style sheet of the assets or a page of theirs in a frame names in full, a `<meta refresh>`, a form or a `srcdoc` frame leads to; a script that reads `img.src` or `innerHTML` back finds `apksim-file:`, and of a `fetch` that fails the app hears no
   `onReceivedError`, as it does on a phone. On Linux (WebKitGTK) such a text shows no files at all.
 - `<video>` and `<audio>` from `file:///android_asset/` and `android_res` ("Files").
 - A page from a file may do more than on a device: `import` a module from a file, start a `Worker` from one, reach into its frames, and send another site any request without asking it first.

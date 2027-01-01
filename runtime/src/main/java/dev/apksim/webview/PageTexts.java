@@ -17,15 +17,16 @@ public final class PageTexts {
   private static final Pattern AT_FIRST = Pattern.compile("(?i)^(\\s*)file:(?=/)");
   private static final Pattern IN_SET = Pattern.compile("(?i)(^|[,\\s])file:(?=/)");
   private static final Set<String> MARKUP = Set.of("text/html", "application/xhtml+xml", "text/xml", "application/xml", "image/svg+xml");
-  private static final String[] RAW = {"script", "textarea", "title", "xmp"};  // no tags in them
+  private static final String[] RAW = {"script", "textarea", "title", "xmp", "iframe", "noembed", "noframes"};  // no tags in them
   private static final Set<String> NAMED = Set.of("src", "href", "xlink:href", "poster", "data", "background");
-  private static final Pattern STYLE = Pattern.compile("(?i)(url\\(\\s*(?:[\"']|&quot;|&#39;)?\\s*|@import\\s+[\"'])file:(?=/)");
+  private static final Pattern STYLE = Pattern.compile("(?i)(url\\(\\s*(?:[\"']|&(?:quot|apos|#0*3[49]|#x0*2[27]);)?\\s*|@import\\s+[\"'])file:(?=/)");
 
   private PageTexts() {}
 
   /** Byte for byte the same but for those addresses, in any encoding that has ASCII in it. */
   public static byte[] withFiles(byte[] data, String mime) {
     if (!MARKUP.contains(mime.toLowerCase(Locale.ROOT))) return data;
+    boolean html = mime.equalsIgnoreCase("text/html");  // where <script/> only begins one
     String text = new String(data, StandardCharsets.ISO_8859_1);
     if (!ANY.matcher(text).find()) return data;
     StringBuilder all = new StringBuilder(text.length() + 256);
@@ -33,11 +34,12 @@ public final class PageTexts {
     for (int open; (open = text.indexOf('<', at)) >= 0; ) {
       all.append(text, at, open);
       if (text.startsWith("<!--", open)) {
-        at = past(text, "-->", open + 4);
+        at = html && text.startsWith(">", open + 4) ? open + 5 : html && text.startsWith("->", open + 4) ? open + 6 : past(text, "-->", open + 4);
         all.append(text, open, at);
       } else if (open + 1 < text.length() && Character.isLetter(text.charAt(open + 1))) {
         at = end(text, open + 1);
         all.append(tag(text.substring(open, at)));
+        if (!html && text.startsWith("/>", at - 2)) continue;  // it has nothing in it
         if (named(text, open, "style")) {
           int close = closing(text, "</style", at);
           all.append(STYLE.matcher(text.substring(at, close)).replaceAll("$1" + SCHEME + ":"));

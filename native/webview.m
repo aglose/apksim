@@ -948,7 +948,7 @@ static void toTask(long long key, void (^what)(PageTask *t), dispatch_semaphore_
   long long view;
 }
 @end
-static BOOL textMayShow(long long view, WKFrameInfo *frame, NSURL *url);
+static BOOL textMayShow(long long view, WKFrameInfo *frame, NSURL *url), textWithFiles(long long view);
 
 @implementation PageTasks
 - (void)webView:(WKWebView *)w startURLSchemeTask:(id<WKURLSchemeTask>)task {
@@ -961,7 +961,8 @@ static BOOL textMayShow(long long view, WKFrameInfo *frame, NSURL *url);
   SEL s = NSSelectorFromString(@"_frame");
   WKFrameInfo *frame = [task respondsToSelector:s] ? ((WKFrameInfo * (*)(id, SEL))objc_msgSend)(task, s) : nil;
   BOOL page = [url isEqual:task.request.mainDocumentURL];
-  BOOL ofFile = [@[@"file", @"content", @"apksim-file"] containsObject:frame.securityOrigin.protocol.lowercaseString ?: @""];
+  NSString *of = frame.securityOrigin.protocol.lowercaseString ?: @"";
+  BOOL ofFile = [@[@"file", @"content", @"apksim-file"] containsObject:of];
   BOOL shown = textMayShow(view, frame, url);  // asked for a file's frame too: where it was sent holds once
   if (!page && (ofText(url) || [url.scheme.lowercaseString isEqualToString:@"content"]) && !ofFile && !shown) {
     [task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNoPermissionsToReadFile userInfo:@{NSURLErrorFailingURLErrorKey: url}]];
@@ -972,7 +973,8 @@ static BOOL textMayShow(long long view, WKFrameInfo *frame, NSURL *url);
   t->url = url;
   t->view = view;
   t->page = page;
-  t->once = !page && (!ofFile || ofText(url));
+  // What a file in a text's frame shows too: somebody else's frame may be beside it.
+  t->once = !page && (!ofFile || ofText(url) || [of isEqualToString:@"apksim-file"] || ([of isEqualToString:@"content"] && textWithFiles(view)));
   t->room = dispatch_semaphore_create(8);
   long long key = beginTask(t);
   emit(EV_RESOURCE, view, 0, 0, 0, @[urlString(url)]);
@@ -2296,6 +2298,11 @@ static BOOL textMayShow(long long view, WKFrameInfo *frame, NSURL *url) {
   BOOL sent = [v->framesTo containsObject:there];
   [v->framesTo removeObject:there];
   return sent || frame.isMainFrame;
+}
+
+static BOOL textWithFiles(long long view) {
+  SimWebView *v = views[@(view)];
+  return v && v->thereFiles;
 }
 
 // WebKit sends a key the page had no use for to the app again (WebViewImpl::doneWithKeyEvent).

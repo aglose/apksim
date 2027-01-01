@@ -28,6 +28,10 @@ class SharedProvider : ContentProvider() {
       context!!.resources.openRawResource(R.raw.clip).use { from -> clip.outputStream().use { from.copyTo(it) } }
       return ParcelFileDescriptor.open(clip, ParcelFileDescriptor.MODE_READ_ONLY)
     }
+    if (uri.lastPathSegment == "mark.js") {  // WebViewFilesTest
+      val script = File(context!!.cacheDir, "shared-mark.js").apply { writeText("window.shared = 'read'") }
+      return ParcelFileDescriptor.open(script, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
     if (uri.lastPathSegment == "photo.jpg") {  // where apksim://camera?capture=file has the camera app write
       return ParcelFileDescriptor.open(File(context!!.cacheDir, "photo.jpg"), ParcelFileDescriptor.parseMode(mode))
     }
@@ -44,6 +48,7 @@ class SharedProvider : ContentProvider() {
   override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
   override fun getType(uri: Uri) = when (uri.lastPathSegment) {
     "clip.mp4" -> "video/mp4"
+    "mark.js" -> "text/javascript"
     "photo.command", "..", ".png" -> "image/png"
     "no-type" -> throw UnsupportedOperationException("as the template's getType")
     else -> "text/plain"

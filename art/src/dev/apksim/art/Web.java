@@ -771,7 +771,7 @@ final class Web extends Box.Absolute {
     instead = base != null && scheme(base).equals("javascript") ? base : null;
     // As on a phone: by reload(), back, forward and restoreState() such a text comes without the files it showed.
     boolean files = call.equals("loadDataWithBaseURL");
-    byte[] shows = files && dev.apksim.HostOs.MAC && !WebRequests.local(scheme(base)) ? PageTexts.withFiles(data, mime) : data;
+    byte[] shows = files && dev.apksim.HostOs.MAC && !(base != null && scheme(base).equals("file")) ? PageTexts.withFiles(data, mime) : data;
     p.load(new BrowserProvider.LoadRequest(loads, shows, mime, instead == null ? base : "about:blank", userAgent(), buildScript(),
         jsEnabled(), darkTheme, formId, item, gone != null, sentHeaders, defaultEncoding(), files));
     invalidate();

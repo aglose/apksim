@@ -786,7 +786,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     instead = base != null && scheme(base).equals("javascript") ? base : null;
     // As on a phone: by reload(), back, forward and restoreState() such a text comes without the files it showed.
     boolean files = call.equals("loadDataWithBaseURL");
-    byte[] shows = files && dev.apksim.HostOs.MAC && !PageFiles.local(scheme(base)) ? PageTexts.withFiles(data, mime) : data;
+    byte[] shows = files && dev.apksim.HostOs.MAC && !(base != null && scheme(base).equals("file")) ? PageTexts.withFiles(data, mime) : data;
     loader().load(new BrowserProvider.LoadRequest(loads, shows, mime, instead == null ? base : "about:blank", settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
         settings.getDefaultTextEncodingName(), files));
   }

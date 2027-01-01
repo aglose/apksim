@@ -280,6 +280,12 @@ class WebViewFilesTest {
     text(web, base, "<p title=it's class = x=\"y><style>#s { color: red }</style><img id=s src=$ASSETS/sub/dot.png alt = 'a > b'>")
     waitFor("the picture after quotes that quote nothing") { evaluate(web, "s.naturalWidth") == "3" }
     assertEquals("\"it's|x=\\\"y|a > b\"", evaluate(web, "[document.querySelector('p').title, document.querySelector('p').className, s.alt].join('|')"))
+    text(web, base, "<!--><p style=\"background:url(&#x27;$ASSETS/sub/dot.png&#x27;)\"><iframe><!-- </iframe><img id=s src=$ASSETS/sub/dot.png>")
+    waitFor("the picture after a comment with nothing in it") { evaluate(web, "s.naturalWidth") == "3" }
+    loads(web, base) { it.loadDataWithBaseURL(base, "<html xmlns='http://www.w3.org/1999/xhtml'><head><title/><script src='$ASSETS/sub/page.js'/></head><body><img id='s' src='$ASSETS/sub/dot.png'/></body></html>", "application/xhtml+xml", "utf-8", null) }
+    waitFor("the picture after tags that end in themselves") { evaluate(web, "document.getElementById('s').naturalWidth") == "3" }
+    text(web, "content://${context.packageName}.shared/", "<img id=s src=$ASSETS/sub/dot.png>")
+    waitFor("the picture of a text of a provider's") { evaluate(web, "s.naturalWidth") == "3" }
     loads(web, base) { it.loadDataWithBaseURL(base, "<a href=\"file:///x\">", "text/plain", "utf-8", null) }
     assertEquals("plain text", "\"<a href=\\\"file:///x\\\">\"", evaluate(web, "document.body.textContent").replace("\\u003C", "<"))
   }
@@ -287,23 +293,27 @@ class WebViewFilesTest {
   /** What is of the web has nothing of the app's: a page, also of a text's own site after it, and a frame in a text. */
   @Test fun otherPagesHaveNoFiles() {
     file("web-secret.js", "window.secret = 'read'")
+    val shared = "content://${context.packageName}.shared/mark.js"
+    val card = file("web-card.html", "<script src='$shared'></script><script>parent.postMessage('card ' + window.shared, '*')</script>")
     val client = object : WebViewClient() {
       override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
       override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-        if (request.url.host == "web.invalid" && request.url.path != "/favicon.ico") WebResourceResponse("text/html", "utf-8", ("<!doctype html>" + parts() + parts().replace("file:", "apksim-file:").replace("id=dot", "id=dot2") +
-          "<script>addEventListener('load', () => fetch('$ASSETS/sub/page.js').then(() => 'read', () => 'kept').then(how => parent.postMessage([typeof window.fromAssets, typeof window.secret, dot.naturalWidth, dot2.naturalWidth, how].join(' '), '*')))</script>")
+        if (request.url.host == "web.invalid" && request.url.path != "/favicon.ico") WebResourceResponse("text/html", "utf-8", ("<!doctype html><script src='$shared'></script>" + parts() + parts().replace("file:", "apksim-file:").replace("id=dot", "id=dot2") +
+          "<script>addEventListener('load', () => fetch('$ASSETS/sub/page.js').then(() => 'read', () => 'kept').then(how => parent.postMessage([typeof window.fromAssets, typeof window.secret, typeof window.shared, dot.naturalWidth, dot2.naturalWidth, how].join(' '), '*')))</script>")
           .byteInputStream()) else null
     }
     val web = web()
     onMain { web.settings.allowFileAccess = true; web.webViewClient = client }
-    fun none(what: String) = assertEquals(what, "\"undefined undefined 0 0\"", evaluate(web, "[typeof window.fromAssets, typeof window.secret, dot.naturalWidth, dot2.naturalWidth].join(' ')"))
+    fun none(what: String) = assertEquals(what, "\"undefined undefined undefined 0 0\"", evaluate(web, "[typeof window.fromAssets, typeof window.secret, typeof window.shared, dot.naturalWidth, dot2.naturalWidth].join(' ')"))
     loads(web, "https://web.invalid/page")
     none("a page")
     for (base in listOf("http://example.invalid/", "https://web.invalid/")) {
-      text(web, base, "<script>addEventListener('message', e => window.heard = e.data)</script><iframe src='$ASSETS/index.html'></iframe>" + parts())
+      text(web, base, "<script>addEventListener('message', e => window.heard = e.data)</script><iframe src='$ASSETS/index.html'></iframe><iframe src='file://${card.path}'></iframe>" + parts())
+      if (textsHaveFiles) waitFor("the file in a frame") { evaluate(web, "window.heard") == "\"card read\"" }
+      evaluate(web, "window.heard = null; 0")
       evaluate(web, "document.body.append(Object.assign(document.createElement('iframe'), {src: 'https://web.invalid/frame'})); 0")  // after a file in a frame has had its own parts
       waitFor("the frame") { evaluate(web, "window.heard") != "null" }
-      assertEquals("a frame", "\"undefined undefined 0 0 kept\"", evaluate(web, "window.heard"))
+      assertEquals("a frame", "\"undefined undefined undefined 0 0 kept\"", evaluate(web, "window.heard"))
       evaluate(web, "location.href = 'https://web.invalid/after'; 0")
       waitFor("the page after the text") { heard.contains("finished https://web.invalid/after") }
       none("where a text at $base leads")
