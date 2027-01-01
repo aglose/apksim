@@ -112,6 +112,7 @@ nav:
       - 'Automation': automation.md
       - 'From JVM Code': jvm-client.md
       - 'adb Device': adb-device.md
+      - 'agent-device': agent-device.md
       - 'Debugging': debugging.md
       - 'App Restarts': restart.md
       - 'Exit Statuses and Timeouts': exit-statuses.md

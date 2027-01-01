@@ -80,7 +80,7 @@ read, the console refuses every command. It answers `kill`, `ping`, `avd name`
 battery). The ports are on loopback only, whatever `--control-bind` says. `scripts/adb-emu-check.py` checks it.
 
 Tools that run an on-device server, such as the Android CLI's `android layout`, `input` and `screen capture`, work too.
-`scripts/adb-check.py` checks all of this.
+So does [agent-device](agent-device.md). `scripts/adb-check.py` checks all of this.
 
 **Installing a new build:** `adb install -r app.apk` (or `install-multiple` for splits, `pm install`, Gradle's
 `installDebug`, an Expo or Android Studio run) of another build of the app the instance runs restarts it with that build, as an update on a

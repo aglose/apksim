@@ -26,6 +26,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   restart the app and check for the Home counter. The next Perfetto check taps its button to capture a
   `Host.render` slice. On the chart that tap drew nothing. A stand-in fails
   cleanup commands to check the remaining restores, forward removal and shutdown of the owned child. See adb.md.
+- `scripts/agent-device-check.py APP.apk` (about 20 s) runs agent-device, unmodified, against the Compose test app:
+  open, apps, fill, press, record, screenshot, orientation, relaunch and close. The image's `device` part runs it with
+  `--serial` on an instance in a container. The release is pinned with its npm hash (`VERSION`, `INTEGRITY`): to move to a
+  newer one, try it with `--agent-device FILE` first. Needs Node 22.12, the PATH's or the one in a runner's tool cache.
+  ART is not in it: its adb refuses the helper agent-device installs (issue 1846).
 - `scripts/check-temp-cleanup.py` (CI quick check) checks the EXIT traps in `check-train-status.sh`,
   `check-state-folders.sh`, `check-migrate-state.sh`, `check-sandbox-writes.sh`, `check-avd.sh` and
   `standby-folder-check.sh`. Keep `mktemp -d` in its own assignment under `set -e` and reject an empty
