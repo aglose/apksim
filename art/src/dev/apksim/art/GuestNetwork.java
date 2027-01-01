@@ -2,6 +2,7 @@ package dev.apksim.art;
 
 import dev.apksim.net.HarFile;
 import dev.apksim.net.HarFile.Header;
+import dev.apksim.net.TlsTrust;
 import java.io.*;
 import java.lang.ref.WeakReference;
 import java.net.*;
@@ -39,7 +40,13 @@ final class GuestNetwork {
   private volatile KeyStore mergedTrustStore;
   private volatile X509TrustManager mergedTrustManager;
   private volatile X509TrustManager extraTrustManager;
-  private volatile SSLContext defaultSslContext;
+  private SSLContext defaultSslContext;
+  private SSLSocketFactory defaultSslSocketFactory, defaultHttpsFactory;
+  private final Set<String> missingAuthorities = ConcurrentHashMap.newKeySet();
+  /** This thread fetches what a replay lacks, which counts the request itself when it fails. */
+  final ThreadLocal<Boolean> fetching = ThreadLocal.withInitial(() -> false);
+  /** A handshake of this thread's was refused and counted: the entry of its request is not another failure. */
+  final ThreadLocal<Boolean> refused = ThreadLocal.withInitial(() -> false);
   private final Set<String> loggedTrust = ConcurrentHashMap.newKeySet();
 
   // ---- recording (--network record FILE) ----
@@ -184,16 +191,16 @@ final class GuestNetwork {
     mergedTmf.init(merged);
     X509TrustManager mergedTm = firstX509(mergedTmf.getTrustManagers());
 
-    SSLContext ctx = SSLContext.getInstance("TLS");
-    ctx.init(null, new TrustManager[]{mergedTm}, null);
-
     trustedCerts = List.copyOf(certs);
     mergedTrustStore = merged;
     mergedTrustManager = mergedTm;
     extraTrustManager = extraTm;
-    defaultSslContext = ctx;
+    synchronized (this) {
+      defaultSslContext = TlsTrust.defaultContext(mergedTm, this::handshakeRefused);
+      defaultSslSocketFactory = defaultHttpsFactory = null;
+    }
 
-    vm.webTransport.trust(spec);
+    vm.webTransport.trust(mergedTm, this::handshakeRefused);
     vm.storage.refreshCacerts();
   }
 
@@ -205,23 +212,79 @@ final class GuestNetwork {
   boolean hasTrust() { return !trustedCerts.isEmpty(); }
   List<X509Certificate> trustedCerts() { return trustedCerts; }
   KeyStore mergedTrustStore() { return mergedTrustStore; }
-  SSLContext defaultSslContext() { return defaultSslContext; }
 
-  SSLSocketFactory defaultSslSocketFactory() {
-    SSLContext ctx = defaultSslContext;
-    return ctx != null ? ctx.getSocketFactory() : (SSLSocketFactory) SSLSocketFactory.getDefault();
+  /** The JVM's default TLS, but that a handshake refused for an unknown authority is told; or the app's own, once it has set one. */
+  synchronized SSLContext defaultSslContext() throws NoSuchAlgorithmException {
+    if (defaultSslContext == null) {
+      if (System.getProperty("javax.net.ssl.keyStore") != null) return SSLContext.getDefault(); // the JVM has a client certificate for it
+      try { defaultSslContext = TlsTrust.defaultContext(TlsTrust.ofJvm(), this::handshakeRefused); }
+      catch (GeneralSecurityException e) { return SSLContext.getDefault(); }
+    }
+    return defaultSslContext;
   }
 
-  TrustManager[] wrapTrustManagers(TrustManager[] original) {
+  /** The same one each time: the JDK uses a kept-alive connection again only for the same factory. */
+  synchronized SSLSocketFactory defaultSslSocketFactory() {
+    try {
+      if (defaultSslSocketFactory == null) defaultSslSocketFactory = defaultSslContext().getSocketFactory();
+      return defaultSslSocketFactory;
+    } catch (NoSuchAlgorithmException e) {
+      return (SSLSocketFactory) SSLSocketFactory.getDefault();
+    }
+  }
+
+  synchronized void setDefaultSslContext(SSLContext c) {
+    SSLContext.setDefault(c);
+    defaultSslContext = c;
+    defaultSslSocketFactory = null;
+  }
+
+  /** What an HTTPS connection has when it is opened: what the app set, or the default there was when one was first asked for, as the JDK has it. */
+  synchronized SSLSocketFactory defaultHttpsFactory() {
+    if (defaultHttpsFactory == null) defaultHttpsFactory = defaultSslSocketFactory();
+    return defaultHttpsFactory;
+  }
+
+  synchronized void setDefaultHttpsFactory(SSLSocketFactory f) {
+    HttpsURLConnection.setDefaultSSLSocketFactory(f);
+    defaultHttpsFactory = f;
+  }
+
+  /** `SSLContext.init` in app code. */
+  void initTls(SSLContext c, KeyManager[] keys, TrustManager[] trust, SecureRandom random) throws KeyManagementException {
+    TlsTrust.init(c, keys, wrapTrustManagers(trust), random, new TlsTrust.Owner() {
+      @Override public X509TrustManager platform() throws GeneralSecurityException { return hasTrust() ? mergedTrustManager : TlsTrust.ofJvm(); }
+      @Override public void refused(TlsTrust.Refusal r) { handshakeRefused(r); }
+    });
+  }
+
+  /** Counted each time; the log names an authority once, and only if it can be added from outside. */
+  private void handshakeRefused(TlsTrust.Refusal r) {
+    if (!fetching.get()) noteFailure(r.line());
+    refused.set(true);
+    if (!r.platform() || missingAuthorities.size() >= 100 || !missingAuthorities.add(r.issuer())) return;
+    System.err.println("[apksim] network: " + (r.peer().isEmpty() ? "" : r.peer() + ": ") + "the app does not trust the authority that signed the server's certificate: "
+        + r.issuer() + ". If it is a proxy's or your own, launch with --network-trust FILE, its certificate as PEM or DER");
+  }
+
+  private TrustManager[] wrapTrustManagers(TrustManager[] original) {
     if (!hasTrust()) return original;
     if (original == null) return new TrustManager[]{mergedTrustManager};
     TrustManager[] wrapped = original.clone();
     for (int i = 0; i < wrapped.length; i++) {
       if (wrapped[i] instanceof X509TrustManager xtm && !(xtm instanceof TrustFallback)) {
-        wrapped[i] = new TrustFallback(xtm);
+        TrustFallback with = new TrustFallback(xtm);
+        wrapped[i] = xtm instanceof X509ExtendedTrustManager ? with : new PlainFallback(with);
       }
     }
     return wrapped;
+  }
+
+  /** For a trust manager that is not told the socket: as TlsTrust's Plain it must stay one, so that the JDK's TLS checks the server's name after it. */
+  private record PlainFallback(TrustFallback with) implements X509TrustManager {
+    @Override public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException { with.checkClientTrusted(chain, authType); }
+    @Override public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException { with.checkServerTrusted(chain, authType); }
+    @Override public X509Certificate[] getAcceptedIssuers() { return with.getAcceptedIssuers(); }
   }
 
   private final class TrustFallback extends X509ExtendedTrustManager {
@@ -284,9 +347,9 @@ final class GuestNetwork {
     @Override public X509Certificate[] getAcceptedIssuers() {
       X509Certificate[] base = inner.getAcceptedIssuers();
       List<X509Certificate> extra = trustedCerts;
-      if (extra.isEmpty()) return base;
-      List<X509Certificate> all = new ArrayList<>((base == null ? 0 : base.length) + extra.size());
-      if (base != null) all.addAll(Arrays.asList(base));
+      if (extra.isEmpty() || base == null || base.length == 0) return base; // one that does not tell still does not
+      List<X509Certificate> all = new ArrayList<>(base.length + extra.size());
+      all.addAll(Arrays.asList(base));
       all.addAll(extra);
       return all.toArray(X509Certificate[]::new);
     }

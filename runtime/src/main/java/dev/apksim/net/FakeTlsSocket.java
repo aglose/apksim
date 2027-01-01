@@ -180,7 +180,7 @@ public final class FakeTlsSocket extends SSLSocket {
 
   /** The real handshake with the server, over the bytes the engine relays untouched. */
   private void tunnelHandshake() throws IOException {
-    SSLSocketFactory f = appTls != null ? appTls : (SSLSocketFactory) SSLSocketFactory.getDefault();
+    SSLSocketFactory f = appTls != null ? appTls : (SSLSocketFactory) Net.defaultTlsFactory();
     SSLSocket s;
     // A factory of the app's that wraps another reaches Net.createSocket again with this raw socket: it must get a real one.
     Net.tunnelling.set(raw);

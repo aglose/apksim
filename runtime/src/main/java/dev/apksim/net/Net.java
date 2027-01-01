@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -18,6 +19,10 @@ import java.net.URLConnection;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyManagementException;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -32,10 +37,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import javax.net.SocketFactory;
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 /**
  * The app's network, observed and made controllable (docs/network.md). The translator points app calls to
@@ -1246,6 +1255,113 @@ public final class Net {
     return tls;
   }
 
+  // ------------------------------------------------------------------ certificate authorities (TlsTrust)
+
+  /** For the TLS contexts the app makes: a handshake refused for an unknown authority is counted, and the authority logged. */
+  private static final TlsTrust.Owner TRUST = new TlsTrust.Owner() {
+    @Override public X509TrustManager platform() throws GeneralSecurityException { return TlsTrust.ofJvm(); }
+    @Override public void refused(TlsTrust.Refusal r) { handshakeRefused(r); }
+  };
+  /** On a thread of the engine: where the refusal of its handshake with a server goes, for the engine to tell. */
+  static final ThreadLocal<TlsTrust.Refusal[]> heldRefusal = new ThreadLocal<>();
+  private static final Set<String> missingAuthorities = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+  static void handshakeRefused(TlsTrust.Refusal r) {
+    TlsTrust.Refusal[] held = heldRefusal.get();
+    if (held == null) countRefused(r);
+    else if (held[0] == null) held[0] = r;
+  }
+
+  static void countRefused(TlsTrust.Refusal r) {
+    NetFailures.note(r.line());
+    logAuthority(r);
+  }
+
+  /** Once for each authority, and only if it can be added from outside (a store of the app's own cannot). */
+  static void logAuthority(TlsTrust.Refusal r) {
+    if (!r.platform() || missingAuthorities.size() >= 100 || !missingAuthorities.add(r.issuer())) return;
+    log("network: " + (r.peer().isEmpty() ? "" : r.peer() + ": ") + "the app does not trust the authority that signed the server's certificate: " + r.issuer()
+        + ". If it is a proxy's or your own, import it into a copy of the JDK's lib/security/cacerts and launch with --jvm -Djavax.net.ssl.trustStore=COPY"
+        + " --jvm -Djavax.net.ssl.trustStorePassword=PASSWORD (and -Djavax.net.ssl.trustStoreType if it has another type)");
+  }
+
+  /** The JVM's default TLS is not the app's to have observed: the app set its own, or the JVM has a key store for it. */
+  private static volatile boolean ownTls = System.getProperty("javax.net.ssl.keyStore") != null;
+  private static volatile boolean ownHttpsFactory;
+
+  /** Made when the app first needs it, as the JVM's is. */
+  private static final class DefaultTls {
+    static final SSLContext CONTEXT;
+    static final SSLSocketFactory FACTORY;
+
+    static {
+      SSLContext c = null;
+      try {
+        c = TlsTrust.defaultContext(TlsTrust.ofJvm(), Net::handshakeRefused);
+      } catch (GeneralSecurityException e) {
+        ownTls = true;
+      }
+      CONTEXT = c;
+      FACTORY = c == null ? null : c.getSocketFactory();
+    }
+  }
+
+  /** `context.init(...)` in app code. */
+  public static void initTls(SSLContext c, KeyManager[] keys, TrustManager[] trust, SecureRandom random) throws KeyManagementException {
+    TlsTrust.init(c, keys, trust, random, TRUST);
+  }
+
+  /** `SSLContext.getDefault()` in app code. */
+  public static SSLContext defaultTls() throws NoSuchAlgorithmException {
+    SSLContext c = ownTls ? null : DefaultTls.CONTEXT;
+    return c == null ? SSLContext.getDefault() : c;
+  }
+
+  public static void setDefaultTls(SSLContext c) {
+    SSLContext.setDefault(c);
+    ownTls = true;
+  }
+
+  /** `SSLSocketFactory.getDefault()` in app code. */
+  public static SocketFactory defaultTlsFactory() {
+    SSLSocketFactory f = ownTls ? null : DefaultTls.FACTORY;
+    return f == null ? SSLSocketFactory.getDefault() : f;
+  }
+
+  /** `HttpsURLConnection.getDefaultSSLSocketFactory()` in app code. */
+  public static SSLSocketFactory defaultHttpsFactory() {
+    return ownTls || ownHttpsFactory ? HttpsURLConnection.getDefaultSSLSocketFactory() : (SSLSocketFactory) defaultTlsFactory();
+  }
+
+  public static void setDefaultHttpsFactory(SSLSocketFactory f) {
+    HttpsURLConnection.setDefaultSSLSocketFactory(f);
+    ownHttpsFactory = true;
+  }
+
+  /** The method app code's {@code m.invoke(null, ...)} runs, for the five above: a default the app sets by reflection is its own too. */
+  public static Method reflected(Method m) {
+    String hook = switch (m.getDeclaringClass().getSimpleName() + "." + m.getName()) {
+      case "SSLContext.getDefault" -> "defaultTls";
+      case "SSLContext.setDefault" -> "setDefaultTls";
+      case "SSLSocketFactory.getDefault" -> "defaultTlsFactory";
+      case "HttpsURLConnection.getDefaultSSLSocketFactory" -> "defaultHttpsFactory";
+      case "HttpsURLConnection.setDefaultSSLSocketFactory" -> "setDefaultHttpsFactory";
+      default -> null;
+    };
+    if (hook == null) return m;
+    try {
+      return Net.class.getMethod(hook, m.getParameterTypes());
+    } catch (NoSuchMethodException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  /** A connection the JDK has just made, with the app's default TLS. */
+  private static URLConnection observedTls(URLConnection c) {
+    if (c instanceof HttpsURLConnection https && !ownTls && !ownHttpsFactory) https.setSSLSocketFactory(defaultHttpsFactory());
+    return c;
+  }
+
   public static URLConnection openConnection(URL u) throws IOException {
     return open(u, null);
   }
@@ -1275,7 +1391,7 @@ public final class Net {
         || !asked.getClass().getName().startsWith("sun.net.www.protocol.")) return asked;
     int urlPort = u.getPort() > 0 ? u.getPort() : u.getDefaultPort();
     // An opened loopback port's plain-http URLConnection is not listed (the JDK's client has no socket the tap reads).
-    if (bypass(InetSocketAddress.createUnresolved(host, urlPort)) || isLiteralLoopback(host)) return asked;
+    if (bypass(InetSocketAddress.createUnresolved(host, urlPort)) || isLiteralLoopback(host)) return observedTls(asked);
     // Offline, a connection that fails when used, without the JDK: its cached keep-alive sockets and a numeric address
     // (no lookup to fail) would otherwise still reach the server.
     if (conditions.offline()) return OfflineConnection.of(u, p);
@@ -1284,31 +1400,32 @@ public final class Net {
     // Plain http through the JDK's client has no socket the tap could read: while exchanges are kept it goes through
     // the engine, which reads HTTP/1.1 as it stands (what the JDK's client speaks anyway).
     if (route == Route.DIRECT && proto.equals("http") && !ownProxy && !inMemory && Tap.on) route = Route.MITM;
-    if (route == Route.DIRECT) return trackedTls(asked);
+    if (route == Route.DIRECT) return trackedTls(observedTls(asked));
     if (inMemory && mode != Mode.REPLAY && !ownProxy) {
       // The engine's proxy would be on loopback, which the beam sandbox denies: out directly (read by the tap, if https).
       if (!urlConnectionLogged) {
         urlConnectionLogged = true;
         log("network: HttpURLConnection requests go out directly in the beam sandbox: no rule or condition reaches them");
       }
-      return trackedTls(u.openConnection());
+      return trackedTls(observedTls(u.openConnection()));
     }
     if (ownProxy && mode != Mode.REPLAY) {
       // The app's own proxy is its route out: kept, so the request goes through it as it would have (no rule or
       // condition reaches it). Replaying, nothing goes out, so the engine answers as for any other request.
       log("network: " + u.getHost() + " through the app's proxy " + p + ": no rule or condition reaches it");
-      return trackedTls(u.openConnection(p));
+      return trackedTls(observedTls(u.openConnection(p)));
     }
     URLConnection c = u.openConnection(new Proxy(Proxy.Type.HTTP, engine().address()));
     if (c instanceof HttpsURLConnection https) {
       if (route == Route.MITM) {
         // The factory the connection starts with is the app's if it set a default one (setDefaultSSLSocketFactory):
         // it does the real handshake, so its trust manager decides. The JVM's own default needs no handing on.
+        observedTls(c);
         SSLSocketFactory current = https.getSSLSocketFactory();
         https.setSSLSocketFactory(current == null || current == SSLSocketFactory.getDefault() ? FakeTlsSocket.FACTORY : fakeFor(current));
         https.setHostnameVerifier((name, session) -> true);
       } else {
-        trackedTls(c);  // relayed: its own TLS through the engine's tunnel, read by the tap
+        trackedTls(observedTls(c));  // relayed: its own TLS through the engine's tunnel, read by the tap
       }
     }
     return c;

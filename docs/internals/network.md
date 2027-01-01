@@ -292,6 +292,36 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   fail and the ones through the engine are accounted alike. Two requests failing on different addresses of one host at
   once merge into one. The same address failing again, or a connect later than that, is a request of its own. Not done:
   inspector rows and recordings stay per connect, as they happened.
+- **Certificate authorities** (`TlsTrust`, both engines; issue 1853). An app trusts the JDK's authorities. Behind a company's
+  proxy each HTTPS request fails its handshake, and nothing but the app's own exception said so. `network failures` now has
+  `HOST TLS handshake failed: the certificate's authority is not trusted: ISSUER`, and the log names each authority once with
+  the option that adds it. How: the trust managers of a TLS context are wrapped when it is made (`SSLContext.init`, and the
+  defaults of `SSLContext`, `SSLSocketFactory` and `HttpsURLConnection`: `MethodTranslator.NET_HOOKS`; ART:
+  `GuestSecurity`, `GuestHttp`, `HarReplay`, `JdkHttp`, `WebTransport`), for the JDK's provider alone. A wrapper passes the question and the exception
+  on, so nothing is trusted that was not. An `X509TrustManager` that is not told the socket stays one that is not, with
+  `--network-trust` on ART too (`GuestNetwork.PlainFallback`): the JDK checks the server's name after it, and not after an `X509ExtendedTrustManager`. Only a refusal is looked at: it counts when
+  the PKIX builder found no path (`CertPathBuilderException`) and no accepted authority has the name of an issuer on the way
+  up from the server's certificate (any of them: a server may send a retired authority's signature of a trusted one as well). An
+  expired certificate, another name, a pin and a rule of the app's own are none, and have no line. When the trust manager
+  does not have the JDK's authorities (the app's own store), the line says "by the app's own trust manager" and the log
+  nothing, as no option helps. One whose `getAcceptedIssuers` is empty does not tell, and is taken to ask the JDK's, as most do:
+  a store of its own behind that is told as the JDK's, and not at all when the JDK has the authority. Of the certificate only the issuer's name is printed.
+  A default the app sets (`SSLContext.setDefault`, `HttpsURLConnection.setDefaultSSLSocketFactory`) is the one it gets, with
+  `--network-trust` too, also when it sets it by reflection (`JniNames.method` runs `Net.reflected`'s; on ART a reflective call
+  meets the same hooks). On ART it makes the request also where apksim does (`GuestHttp`, a replay's fetch), and a page's TLS
+  there has the JDK's authorities and the file's, as the default engine's pages do.
+  On ART a request that was sent has an entry with its failure, which is no second one when the reason is a refusal that was
+  counted (`GuestNetwork.refused`: the JDK tries a GET without an answer again, on a connection of its own).
+  The engine's handshakes hold a refusal (`Net.heldRefusal`) until it is final: `--network-trust` may let the server in, a
+  replay's fetch counts its request itself, and for an app on a real device (`DeviceProxy`) the device's own TLS decides. The option to name:
+  `--jvm -Djavax.net.ssl.trustStore` on the default engine, where `--network-trust` is for what the engine carries;
+  `--network-trust` on ART, which takes no such `--jvm` option. A TLS context costs about 3 ms more, once (the JDK's own takes
+  100 ms); a handshake that works, one more call. Not seen: TLS in native code, a client that asks a trust
+  manager itself instead of a TLS context (Ktor's CIO), a JVM given `-Djavax.net.ssl.keyStore` (its default context),
+  on the default engine `SSLContext.init` by reflection. Not done there: a default that an app sets through a `MethodHandle`
+  or from native code is not noticed, and the app gets the JDK's instead.
+  Checked by `scripts/check-net-trust.sh` (`TrustCheck`: direct, inspector, recording, fetch, both options),
+  `check-page-proxy.sh`, `GuestNetworkParityTest` and the test app's `UntrustedAuthorityTest` on both engines.
 - A reply can arrive between `Tap.unfinished` and the recording's copy of completed entries. The first unfinished
   copy gives the exchange (`Tap.Ex`) a token shared with later copies and the final entry. Two requests decoded
   from one chunk can share even their start time. `Recording.appendPending` indexes the pending tokens and drops

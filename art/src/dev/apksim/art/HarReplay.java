@@ -181,7 +181,10 @@ final class HarReplay {
     Fetched kept = null;
     try {
       long wallStart = System.currentTimeMillis();
-      GuestHttp.LiveResult res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, MAX_FETCH_BODY, null);
+      GuestHttp.LiveResult res;
+      vm.net.fetching.set(true);
+      try { res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, MAX_FETCH_BODY, null); }
+      finally { vm.net.fetching.remove(); }
       String site = siteOf(url);
       Boolean hadSecret = site == null ? null : redactedSites.get(site);
       boolean lostCred = hadSecret != null && (res.status() == 401 || (!hadSecret && res.status() == 403));
@@ -504,7 +507,7 @@ final class HarReplay {
   private static final class Secure extends HttpsURLConnection {
     private final Exchange x;
     private SSLSocketFactory customFactory;
-    Secure(Exchange x) { super(x.url); this.x = x; }
+    Secure(Exchange x) { super(x.url); this.x = x; setSSLSocketFactory(x.vm.net.defaultHttpsFactory()); }
     // A null value is ignored, as on a phone.
     @Override public void setRequestProperty(String name, String value) { if (value != null) super.setRequestProperty(name, value); }
     @Override public void addRequestProperty(String name, String value) { if (value != null) super.addRequestProperty(name, value); }
