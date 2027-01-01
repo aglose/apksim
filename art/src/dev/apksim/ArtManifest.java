@@ -28,6 +28,9 @@ public final class ArtManifest implements Axml.Visitor {
   private final Map<String, Integer> permissionFlags = new LinkedHashMap<>();
   /** The permissions, groups and permission trees the app declares. */
   public final PermissionTable declared = new PermissionTable(this::integer);
+  private final Map<String, Info> permissionInfos = new HashMap<>();
+  /** The element that declares a permission. These have no kind. */
+  public Info permission(String name) { return permissionInfos.get(name); }
   private final List<Info> instrumentations = new ArrayList<>();
   private final Set<String> queriedPackages = new LinkedHashSet<>();
   public boolean queriesPackage(String name) {
@@ -44,7 +47,13 @@ public final class ArtManifest implements Axml.Visitor {
   public int networkConfig() { return networkConfig; }
   /** android:usesCleartextTraffic, or its default for the target SDK. */
   public boolean cleartext() { return cleartext != null ? cleartext : targetSdk < 28; }
+  private Info screens; // <supports-screens>
   private int appFlags;
+  private String split;
+  private int revisionCode;
+  /** The name of a split APK, or null of a base. */
+  public String split() { return split; }
+  public int revisionCode() { return revisionCode; }
 
   /** One component, or the application itself. The attributes stay as the manifest wrote them. */
   public final class Info {
@@ -53,6 +62,7 @@ public final class ArtManifest implements Axml.Visitor {
     private final Map<String, String> attrs;
     private final Map<String, Object> metadata = new LinkedHashMap<>(), properties = new LinkedHashMap<>();
     private final List<ArtFilter> filters = new ArrayList<>();
+    private String split; // it is declared in
 
     Info(Kind kind, String name, Map<String, String> attrs) {
       this.kind = kind;
@@ -81,7 +91,15 @@ public final class ArtManifest implements Axml.Visitor {
     public boolean exported() { return flag("exported", kind != Kind.PROVIDER && !filters.isEmpty()); }
     public int theme() { return reference("theme"); }
     public int label() { return reference("label"); }
-    public int configChanges() { return number("configChanges", 0); }
+    /** With those that Android 17 makes no activity again for, unless it names them (ParsedActivityUtils.getActivityConfigChanges). */
+    public int configChanges() { return number("configChanges", 0) | ~number("recreateOnConfigChanges", 0) & 0x407b; }
+    /** ActivityInfo.flags, or those of a service or a provider. */
+    public int flags() {
+      Info target = target() == null ? null : component(kind, target());
+      return ManifestFlags.component(this, target == null ? this : target, appFlags);
+    }
+    /** The split that has it, as its manifest says or as it is in that one's. */
+    public String splitName() { return literal("splitName") == null ? split : literal("splitName"); }
     public String parentActivityName() {
       String parent = attribute("parentActivityName");
       return parent == null ? null : qualify(parent);
@@ -111,6 +129,7 @@ public final class ArtManifest implements Axml.Visitor {
     resources = defaults;
     for (Kind kind : Kind.values()) components.put(kind, new LinkedHashMap<>());
     Axml.parse(bytes, Integer.MAX_VALUE, false, this);
+    if (appInfo != null) appFlags = ManifestFlags.application(appInfo, screens, targetSdk) | 0x800000; // FLAG_INSTALLED
     // Explicit launches can name activities and aliases with no launcher filter. Keep their enabled
     // defaults until the device is configured, without holding the parser's resource table or ZipFile.
     Map<Integer, Integer> enabled = new HashMap<>();
@@ -167,6 +186,21 @@ public final class ArtManifest implements Axml.Visitor {
         Map.of("android:name", name, "android:theme", "@0x" + Integer.toHexString(theme), "android:exported", "false")));
   }
 
+  /** Takes in what the system reads of a split: the components, and the meta-data and properties of the application. */
+  public void add(ArtManifest other) {
+    for (Kind kind : Kind.values()) for (Info from : other.components(kind)) {
+      if (kind == Kind.APPLICATION) current = appInfo;
+      else component(kind, from.name, from.attrs);
+      if (current == null) continue;
+      current.metadata.putAll(from.metadata);
+      current.properties.putAll(from.properties);
+      if (kind == Kind.APPLICATION) continue;
+      current.filters.addAll(from.filters);
+      current.split = other.split;
+    }
+    current = null;
+  }
+
   private void component(Kind kind, String name, Map<String, String> attrs) {
     if (kind != Kind.APPLICATION) name = qualify(name);
     current = new Info(kind, name, attrs);
@@ -179,6 +213,8 @@ public final class ArtManifest implements Axml.Visitor {
     switch (tag) {
       case "manifest" -> {
         pkg = attrs.get("package");
+        split = "".equals(attrs.get("split")) ? null : attrs.get("split");
+        revisionCode = integer(attrs.get("android:revisionCode"));
         versionName = attrs.get("android:versionName");
         versionCode = integer(attrs.get("android:versionCode"));
         versionCodeMajor = integer(attrs.get("android:versionCodeMajor"));
@@ -192,6 +228,9 @@ public final class ArtManifest implements Axml.Visitor {
         }
         instrumentations.add(current = new Info(null, qualify(name), attrs));
       }
+      case "supports-screens" -> screens = new Info(null, null, attrs);
+      // For its meta-data. PermissionTable has the rest.
+      case "permission" -> { if (name != null) permissionInfos.put(name.trim(), current = new Info(null, name, attrs)); }
       case "queries" -> inQueries = true;
       case "package" -> { if (inQueries && name != null) queriedPackages.add(name); }
       case "uses-sdk" -> {
@@ -210,12 +249,6 @@ public final class ArtManifest implements Axml.Visitor {
       case "application" -> {
         component(Kind.APPLICATION, pkg, attrs);
         appInfo = current;
-        if (current.flag("hasCode", true)) appFlags |= 4;
-        if (current.flag("debuggable", false)) appFlags |= 2;
-        if (current.flag("allowBackup", true)) appFlags |= 0x8000;
-        if (current.flag("supportsRtl", false)) appFlags |= 0x400000;
-        if (current.flag("largeHeap", false)) appFlags |= 0x100000;
-        appFlags |= 0x800000; // FLAG_INSTALLED
         networkConfig = resource(attrs.get("android:networkSecurityConfig"));
         if (attrs.containsKey("android:usesCleartextTraffic")) cleartext = "true".equals(attrs.get("android:usesCleartextTraffic"));
         if (name != null) application = qualify(name);
@@ -281,7 +314,7 @@ public final class ArtManifest implements Axml.Visitor {
         filter = null;
       }
       case "activity", "activity-alias", "service", "receiver", "provider" -> { if (!inQueries) current = appInfo; }
-      case "application", "instrumentation" -> current = null;
+      case "application", "instrumentation", "permission" -> current = null;
     }
   }
 

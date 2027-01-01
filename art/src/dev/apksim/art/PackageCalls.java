@@ -5,6 +5,7 @@ import dev.apksim.ArtManifest;
 import dev.apksim.ArtManifest.Info;
 import dev.apksim.ArtManifest.Kind;
 import dev.apksim.PermissionTable;
+import dev.apksim.PlatformPackage;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -267,15 +268,26 @@ final class PackageCalls {
   private int targetSdk() { return vm.framework.manifest == null ? ArtManifest.DEVICE_SDK : vm.framework.manifest.targetSdk(); }
 
   /** A permission of the platform, the app's manifest or addPermission, or null. */
-  private Obj permission(String name) {
+  private Obj permission(String name, int flags) {
     PermissionTable.Item item = SystemPermissions.TABLE.permissions.get(name);
     if (item != null) return Packages.permission(vm, item, "android", PermissionTable.INSTALLED, targetSdk());
     item = declared().permissions.get(name);
-    if (item != null) return Packages.permission(vm, item, own(), PermissionTable.INSTALLED, targetSdk());
+    if (item != null) return Packages.permission(Packages.Origin.own(vm), item, flags, targetSdk());
     Obj made = added().get(name);
-    if (made != null) return Beans.copy(vm, made, made.type);
+    if (made != null) return added(made, flags);
     Integer level = Permissions.level(name); // another system package's, such as Health Connect
     return level == null ? null : Packages.permission(vm, new PermissionTable.Item(name, null, level, 0, 0, 0, 0, 0, null), "android", PermissionTable.INSTALLED, targetSdk());
+  }
+
+  static List<Obj> platformPermissions(Vm vm) {
+    return SystemPermissions.TABLE.permissions.values().stream()
+        .map(each -> Packages.permission(vm, each, PlatformPackage.NAME, PermissionTable.INSTALLED, ArtManifest.DEVICE_SDK)).toList();
+  }
+
+  private Obj added(Obj made, int flags) {
+    Obj copy = Beans.copy(vm, made, made.type);
+    if ((flags & Packages.META) == 0) Beans.set(copy, "metaData", null);
+    return copy;
   }
 
   private Obj group(PermissionTable.Item item, String pkg) {
@@ -293,12 +305,12 @@ final class PackageCalls {
   }
 
   /** The permissions whose declaration names the group, which for the platform's is not the one that a phone shows them in. */
-  private List<Object> inGroup(String group) {
+  private List<Object> inGroup(String group, int flags) {
     if (group != null && permissionGroups(group).isEmpty()) throw Packages.missing(vm, group);
     Map<String, Obj> found = new java.util.LinkedHashMap<>();
     for (PermissionTable table : List.of(SystemPermissions.TABLE, declared())) for (PermissionTable.Item each : table.permissions.values())
-      if (Objects.equals(each.group(), group)) found.putIfAbsent(each.name(), permission(each.name()));
-    for (Obj each : added().all()) if (Objects.equals(Beans.value(each, "group", S), group)) found.put((String) Beans.value(each, "name", S), Beans.copy(vm, each, each.type));
+      if (Objects.equals(each.group(), group)) found.putIfAbsent(each.name(), permission(each.name(), flags));
+    for (Obj each : added().all()) if (Objects.equals(Beans.value(each, "group", S), group)) found.put((String) Beans.value(each, "name", S), added(each, flags));
     return new ArrayList<>(found.values());
   }
 
@@ -319,7 +331,7 @@ final class PackageCalls {
   private void allowlist(Object pkg, Object permission, int lists, boolean add) {
     PermissionTable.allowlist((String) pkg, (String) permission, name -> {
       PermissionTable.Item item = SystemPermissions.TABLE.permissions.get(name);
-      return item != null || permission(name) == null ? item : new PermissionTable.Item(name, null, 0, 0, 0, 0, 0, 0, null);
+      return item != null || permission(name, 0) == null ? item : new PermissionTable.Item(name, null, 0, 0, 0, 0, 0, 0, null);
     }, lists, add, name -> installed(name) != null);
   }
 
@@ -350,7 +362,7 @@ final class PackageCalls {
   private Object answer(String method, Object[] a) {
     switch (method) {
       case "getPermissionInfo(" + S + "I)" + P + "PermissionInfo;" -> {
-        Obj info = permission((String) a[0]);
+        Obj info = permission((String) a[0], (int) a[1]);
         if (info == null) throw Packages.missing(vm, a[0]);
         return info;
       }
@@ -360,7 +372,7 @@ final class PackageCalls {
         if (found.isEmpty()) throw Packages.missing(vm, a[0]);
         return found.get(0);
       }
-      case "queryPermissionsByGroup(" + S + "I)" + LIST -> { return inGroup((String) a[0]); }
+      case "queryPermissionsByGroup(" + S + "I)" + LIST -> { return inGroup((String) a[0], (int) a[1]); }
       case "getPlatformPermissionsForGroup(" + S + CALLBACK -> { return callback(a[1], a[2], PermissionTable.inGroup((String) a[0])); }
       case "getGroupOfPlatformPermission(" + S + CALLBACK -> { return callback(a[1], a[2], PermissionTable.groupOf((String) a[0])); }
       case "addPermission(" + P + "PermissionInfo;)Z", "addPermissionAsync(" + P + "PermissionInfo;)Z" -> { return add((Obj) a[0]) ? 1 : 0; }

@@ -644,7 +644,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   v4 signature is unavailable. `RecoverySystem.verifyPackage` checks an update against a supplied
   certificate ZIP and reports progress. The guest has no default OTA trust store and cannot install an update.
 - `PackageManager` answers all its public methods, as for an ordinary app that adb installed. `getPackageArchiveInfo` and
-  `parseAndroidManifest` read an APK file that the app wrote or downloaded. The platform's permissions and groups are Android 17's,
+  `parseAndroidManifest` read an APK file that the app wrote or downloaded, and the first also a folder of split APKs.
+  The package "android" is known, signed with AOSP's public test certificate, without its components. The platform's permissions and groups are Android 17's,
   with their texts in English. MIME groups, the instant app cookie and permissions added with `addPermission` last for one launch.
 - `ZipFile` and `JarFile` open the installed APKs and the app's own files. `JarFile` uses the JDK's
   signature checks. Read a signed entry to its end before asking for its signers. A relative resource

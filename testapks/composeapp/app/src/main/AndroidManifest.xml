@@ -43,7 +43,9 @@
 
     <!-- PackageManagerCallsTest: what addPermission may add to, and a permission in it that it may not change. -->
     <permission-tree android:name="${applicationId}.tree" android:label="@string/app_name" />
-    <permission android:name="${applicationId}.tree.FIXED" android:label="@string/app_name" android:description="@string/app_name" />
+    <permission android:name="${applicationId}.tree.FIXED" android:label="@string/app_name" android:description="@string/app_name">
+        <meta-data android:name="of" android:value="@string/app_name" />
+    </permission>
 
     <!-- The peer fixture (testapks/composeapp/peer): visible to this app's PackageManager under `apksim os`
          (apksim://crossapp). -->

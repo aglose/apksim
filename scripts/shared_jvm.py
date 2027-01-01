@@ -73,7 +73,8 @@ def cross_apks(folder):
     for pkg, label, suffix in specs[1:]:
         manifest = folder / f"{pkg}.xml"
         manifest.write_text(
-            template
+            template  # beta sees gamma, and alpha beta
+            .replace("dev.apksim.crossbeta", "dev.apksim.crossgamma")
             .replace("dev.apksim.crossalpha", pkg)
             .replace('android:label="Alpha"', f'android:label="{label}"')
             .replace("_ALPHA", f"_{suffix}")

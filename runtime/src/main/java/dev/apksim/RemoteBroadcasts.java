@@ -136,6 +136,7 @@ final class RemoteBroadcasts {
         continue;
       }
       if (w.broadcastPermission != null && (from == null || !from.permissions().contains(w.broadcastPermission))) continue;
+      RemoteBinders.known(new BinderLink.Caller(senderUid, 0, sender));  // getSentFromUid names it
       deliver(w, new Intent(in), senderUid, sender);
       n++;
     }

@@ -174,10 +174,12 @@ final class RemoteBinders {
   }
 
   /** Records another app's uid, and tells this app's PackageManager whose it is (getPackagesForUid, getNameForUid). */
-  private static void known(Caller c) {
+  static void known(Caller c) {
     if (c.pkg().isEmpty() || c.uid() == android.os.Process.myUid() || callers.putIfAbsent(c.uid(), c) != null) return;
     try {
-      var pm = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication().getPackageManager());
+      android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+      SystemLink.met(app, c.pkg(), c.uid());
+      var pm = org.robolectric.Shadows.shadowOf(app.getPackageManager());
       pm.setPackagesForUid(c.uid(), c.pkg());
       pm.setNameForUid(c.uid(), c.pkg());
     } catch (RuntimeException e) {

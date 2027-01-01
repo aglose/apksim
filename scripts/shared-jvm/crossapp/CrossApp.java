@@ -29,6 +29,27 @@ public class CrossApp extends Activity {
     catch (android.content.pm.PackageManager.NameNotFoundException missing) { return false; }
   }
 
+  private int flags(String pkg) {
+    try { return getPackageManager().getApplicationInfo(pkg, 0).flags; }
+    catch (android.content.pm.PackageManager.NameNotFoundException missing) { return 0; }
+  }
+
+  /** Whether another app is signed as this one, in each way to ask for it. */
+  private String signed(String pkg) {
+    android.content.pm.PackageManager pm = getPackageManager();
+    try {
+      int flags = android.content.pm.PackageManager.GET_SIGNATURES | android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES;
+      android.content.pm.PackageInfo info = pm.getPackageInfo(pkg, flags);
+      if (info.signingInfo == null) return "none";
+      byte[] held = info.signingInfo.getApkContentsSigners()[0].toByteArray();
+      boolean listed = false;
+      for (android.content.pm.PackageInfo each : pm.getInstalledPackages(flags)) listed |= each.packageName.equals(pkg)
+          && java.util.Arrays.equals(each.signatures, info.signatures) && each.signingInfo != null;
+      return pm.checkSignatures(pkg, getPackageName()) + ":" + pm.hasSigningCertificate(pkg, held, 0) + ":"
+          + pm.hasSigningCertificate(getPackageName(), held, 0) + ":" + java.util.Arrays.equals(held, info.signatures[0].toByteArray()) + ":" + listed;
+    } catch (android.content.pm.PackageManager.NameNotFoundException hidden) { return "hidden:" + pm.checkSignatures(pkg, getPackageName()); }
+  }
+
   private String me;
   private String nextPkg, nextTag;
   private String otherPkg, otherTag;
@@ -170,7 +191,8 @@ public class CrossApp extends Activity {
                 .putExtra("ask", me + "-fwdsec"), 58));
 
     addRow(this, layout, me + " Finish", v -> finish(), me + " Ping", v -> {
-      status.setText("beta=" + installed(BETA) + " gamma=" + installed(GAMMA));
+      status.setText("beta=" + installed(BETA) + " gamma=" + installed(GAMMA) + " flags=" + Integer.toHexString(flags(BETA))
+          + " signed=" + signed(BETA) + "," + signed(GAMMA));
       sendBroadcast(new Intent("dev.apksim.cross.PING").setClassName(nextPkg, Ping.class.getName())
           .putExtra("message", me));
     });

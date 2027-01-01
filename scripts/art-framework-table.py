@@ -6,7 +6,7 @@
 App themes inherit from android:Theme.* and android:Widget.*, whose values live in the device, not in the APK.
 This keeps the public resource values an app can inherit or name: styles, dimensions, colours, integers, booleans,
 fractions, arrays, strings (those an app can name in every language) and the public row layouts, with the small XML selectors, shapes and curves they refer to,
-and what art/kit's widgets name (run it again after adding one of those), and the texts and icons of the permissions and their groups.
+and what art/kit's widgets name (run it again after adding one of those), and the texts and icons of the permissions, their groups and the package "android" itself.
 It keeps each bitmap once, in the phone's density where there is one. It drops the other translations, the wallpaper and mouse pointers, layouts no app can name, code and device-specific variants. Resource IDs are unchanged.
 The data comes from the Android Open Source Project (Apache License 2.0, see THIRD-PARTY-NOTICES.md).
 """
@@ -131,16 +131,19 @@ def protected(b):
 
 
 def permissions(b):
-    """The permissions and the groups of the platform's own manifest: the lines of permission-table.txt, and the resources they name."""
+    """The permissions and the groups of the platform's own manifest: the lines of permission-table.txt, and the resources they and its <application> name."""
     strings, found, named, at = [], {"permission": [], "permission-group": []}, [], 8
     while at < len(b):
         if u16(b, at) == 1: strings = pool(b, at)
-        if u16(b, at) == 0x102 and strings[u32(b, at + 20)] in found:
+        if u16(b, at) == 0x102 and strings[u32(b, at + 20)] in (*found, "application"):
             q, tag, attrs = at + 16 + u16(b, at + 24), strings[u32(b, at + 20)], {}
             for p in range(q, q + u16(b, at + 28) * u16(b, at + 26), u16(b, at + 26)):
                 attrs[strings[u32(b, p + 4)]] = strings[u32(b, p + 16)] if b[p + 15] == 3 else u32(b, p + 16)
             resources = [attrs.get(key, 0) for key in ("label", "icon", "description")]
             named += resources
+            if tag == "application":
+                at += u32(b, at + 4)
+                continue
             flags = attrs.get("permissionFlags" if tag == "permission" else "permissionGroupFlags", 0)
             numbers = [attrs.get("protectionLevel", 0), attrs.get("priority", 0), flags] + resources
             found[tag].append(" ".join([attrs["name"], attrs.get("permissionGroup", "-")] + [hex(n) if n > 9 else str(n) for n in numbers]))

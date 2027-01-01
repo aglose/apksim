@@ -8,6 +8,7 @@ import android.content.IntentSender
 import android.content.pm.ApkChecksum
 import android.content.pm.ApplicationInfo
 import android.content.pm.Checksum
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.PackageManager.NameNotFoundException
 import android.content.pm.PermissionGroupInfo
@@ -39,6 +40,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -48,7 +50,7 @@ import org.junit.Test
 import org.xmlpull.v1.XmlPullParser
 import org.junit.runner.RunWith
 
-/** Every public call of PackageManager answers, and those that did not (issues 1794 and 1813) as a phone answers an ordinary app. */
+/** Every public call of PackageManager answers, and those that did not (issues 1794, 1813 and 1818) as a phone answers an ordinary app. */
 @SdkSuppress(minSdkVersion = 37)
 @RunWith(AndroidJUnit4::class)
 class PackageManagerCallsTest {
@@ -112,13 +114,14 @@ class PackageManagerCallsTest {
     else -> null
   }
 
+  private val calls = PackageManager::class.java.methods.filter { method ->
+    method.declaringClass == PackageManager::class.java && method.name !in hidden &&
+      !(method.name == "queryContentProviders" && method.parameterCount == 4) && // hidden too
+      method.annotations.none { it.annotationClass.java.name == "android.annotation.SystemApi" }
+  }
+
   @Test
   fun everyPublicCallAnswers() {
-    val calls = PackageManager::class.java.methods.filter { method ->
-      method.declaringClass == PackageManager::class.java && method.name !in hidden &&
-        !(method.name == "queryContentProviders" && method.parameterCount == 4) && // hidden too
-        method.annotations.none { it.annotationClass.java.name == "android.annotation.SystemApi" }
-    }
     assertTrue("only ${calls.size} calls", calls.size > 130)
     val gaps = sortedSetOf<String>()
     for (method in calls) {
@@ -320,8 +323,8 @@ class PackageManagerCallsTest {
   private val undefined = "android.permission-group.UNDEFINED"
 
   /** With null for what the SDK says is never null and the call takes. */
-  private fun inGroup(group: String?): List<PermissionInfo> = @Suppress("UNCHECKED_CAST")
-    (hidden("queryPermissionsByGroup", String::class.java to group, Int::class.javaPrimitiveType!! to 0) as List<PermissionInfo>)
+  private fun inGroup(group: String?, flags: Int = 0): List<PermissionInfo> = @Suppress("UNCHECKED_CAST")
+    (hidden("queryPermissionsByGroup", String::class.java to group, Int::class.javaPrimitiveType!! to flags) as List<PermissionInfo>)
 
   @Test
   fun thePlatformsPermissionsAndGroups() {
@@ -496,6 +499,210 @@ class PackageManagerCallsTest {
       assertNull(pm.getPackageArchiveInfo(junk.path, PackageManager.PackageInfoFlags.of(0)))
     } finally {
       listOf(apk, changed, junk).forEach { it.delete() }
+    }
+  }
+
+  /** Issue 1818. Libraries compare an app's signature with this package's, or ask what it is. */
+  @Test
+  @Suppress("DEPRECATION")
+  fun theSystemItself() {
+    val all = PackageManager.GET_SIGNATURES or PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_PERMISSIONS
+    val info = pm.getPackageInfo("android", all)
+    assertEquals(listOf("android", "android.uid.system", Build.VERSION.SDK_INT), listOf(info.packageName, info.sharedUserId, info.versionCode))
+    assertEquals(Build.VERSION.RELEASE, info.versionName)
+    assertTrue(android.Manifest.permission.CAMERA in info.permissions!!.map { it.name })
+    val app = info.applicationInfo!!
+    for (each in listOf(app, pm.getApplicationInfo("android", 0), pm.getApplicationInfo("android", PackageManager.ApplicationInfoFlags.of(0)))) {
+      assertEquals(listOf("system", "/system/framework/framework-res.apk", "/system/framework/framework-res.apk", "/data/system"),
+        listOf(each.processName, each.sourceDir, each.publicSourceDir, each.dataDir))
+      assertEquals(listOf(Process.SYSTEM_UID, Build.VERSION.SDK_INT, true), listOf(each.uid, each.targetSdkVersion, each.enabled))
+      // SYSTEM, PERSISTENT, INSTALLED, HARDWARE_ACCELERATED and what its manifest leaves as it is, without HAS_CODE
+      assertEquals("30c8be09", Integer.toHexString(each.flags))
+      assertEquals("Android System", each.loadLabel(pm).toString())
+      assertTrue(each.loadIcon(pm).intrinsicWidth > 0)
+      assertEquals("Android System", pm.getResourcesForApplication(each).getString(each.labelRes))
+    }
+
+    val signer = info.signatures!!.single()
+    assertEquals(listOf(signer), info.signingInfo!!.apkContentsSigners.toList())
+    fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+    if (Build.TAGS == "test-keys") // platform.x509.pem of AOSP
+      assertEquals("c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8", digest(signer.toByteArray()).joinToString("") { "%02x".format(it) })
+    assertTrue(pm.hasSigningCertificate("android", signer.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+    assertTrue(pm.hasSigningCertificate("android", digest(signer.toByteArray()), PackageManager.CERT_INPUT_SHA256))
+    assertFalse(pm.hasSigningCertificate(own, signer.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+    assertEquals(PackageManager.SIGNATURE_NO_MATCH, pm.checkSignatures("android", own))
+    assertEquals(PackageManager.SIGNATURE_MATCH, pm.checkSignatures("android", "android"))
+    val plain = pm.getPackageInfo("android", PackageManager.PackageInfoFlags.of(0))
+    assertEquals(listOf(null, null, null), listOf(plain.signatures, plain.signingInfo, plain.permissions))
+
+    assertEquals(Process.SYSTEM_UID, pm.getPackageUid("android", 0))
+    assertTrue("android" in pm.getPackagesForUid(Process.SYSTEM_UID)!!)
+    assertEquals("android.uid.system:1000", pm.getNameForUid(Process.SYSTEM_UID))
+    assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, pm.getApplicationEnabledSetting("android"))
+    assertEquals(Build.VERSION.SDK_INT, pm.getTargetSdkVersion("android"))
+    assertTrue(pm.canPackageQuery(own, "android"))
+    assertFalse(pm.isPackageSuspended("android"))
+    for ((uids, match) in listOf((Process.SYSTEM_UID to Process.myUid()) to PackageManager.SIGNATURE_NO_MATCH,
+      (Process.SYSTEM_UID to Process.SYSTEM_UID) to PackageManager.SIGNATURE_MATCH, (Process.myUid() to Process.myUid()) to PackageManager.SIGNATURE_MATCH,
+      (Process.ROOT_UID to Process.myUid()) to PackageManager.SIGNATURE_UNKNOWN_PACKAGE,
+      (Process.myUid() to 19998) to PackageManager.SIGNATURE_UNKNOWN_PACKAGE)) assertEquals("$uids", match, pm.checkSignatures(uids.first, uids.second))
+
+    assertEquals("root has no package", listOf(null, null), listOf(pm.getPackagesForUid(Process.ROOT_UID)?.toList(), pm.getNameForUid(Process.ROOT_UID)))
+
+    // Nobody installed it.
+    assertNull(pm.getInstallerPackageName("android"))
+    val source = pm.getInstallSourceInfo("android")
+    assertEquals(listOf(null, null, null, null, null), listOf(source.initiatingPackageName, source.initiatingPackageSigningInfo, source.originatingPackageName,
+      source.installingPackageName, source.updateOwnerPackageName))
+    assertEquals(PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED, source.packageSource)
+
+    // A context "for" it is a copy of the one that is asked, with the app's own name and resources.
+    for (name in listOf("android", "system")) context.createPackageContext(name, 0).let {
+      assertEquals(listOf(own, context.getString(R.string.app_name)), listOf(it.packageName, it.getString(R.string.app_name)))
+      assertNotSame(context, it)
+    }
+    assertThrows(PackageManager.NameNotFoundException::class.java) { context.createPackageContext("dev.apksim.no.such", 0) }
+  }
+
+  @Test
+  @Suppress("DEPRECATION")
+  fun theListHasTheSignatures() {
+    val flags = PackageManager.GET_SIGNATURES or PackageManager.GET_SIGNING_CERTIFICATES
+    val held = pm.getPackageInfo(own, flags).signatures!!.toList()
+    for (all in listOf(pm.getInstalledPackages(flags), pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong())))) {
+      val info = all.single { it.packageName == own }
+      assertEquals(listOf(held, held), listOf(info.signatures?.toList(), info.signingInfo?.apkContentsSigners?.toList()))
+    }
+    val plain = pm.getInstalledPackages(0).single { it.packageName == own }
+    assertEquals(listOf(null, null), listOf(plain.signatures, plain.signingInfo))
+  }
+
+  /** Issue 1818: none throws for "android" what it throws for a package that is not there. One that answers false or null is not seen here. */
+  @Test
+  fun everyCallKnowsTheSystem() {
+    val ofSomethingElse = setOf("getPermissionInfo", "getPermissionGroupInfo", "queryPermissionsByGroup", "getModuleInfo", "getProperty", "getMimeGroup")
+    val names = setOf(String::class.java, Array<String>::class.java, VersionedPackage::class.java)
+    val asking = calls.filter { it.name !in ofSomethingElse && it.parameterTypes.any(names::contains) && Regex("(get|is|has|can|query|check)[A-Z].*").matches(it.name) }
+    fun refusal(method: java.lang.reflect.Method, name: String) = try {
+      method.invoke(pm, *method.parameterTypes.map { argument(it, name) }.toTypedArray())
+      null
+    } catch (e: InvocationTargetException) {
+      e.cause!!.takeIf { it is NameNotFoundException || it is IllegalArgumentException }?.let { "${it.message}" }
+    }
+    val unknown = asking.filter { method -> refusal(method, none).let { it != null && it.replace(none, "android") == refusal(method, "android") } }
+    assertEquals("", unknown.joinToString("\n"))
+    assertTrue(asking.count { refusal(it, none) != null } > 10)
+  }
+
+  @Test
+  fun aPermissionsMetaData() {
+    val meta = PackageManager.GET_META_DATA
+    fun of(info: android.content.pm.PackageItemInfo) = info.metaData?.getString("of")
+    val permission = "$own.tree.FIXED"
+    val text = context.getString(R.string.app_name)
+    assertEquals(listOf(null, text), listOf(0, meta).map { of(pm.getPermissionInfo(permission, it)) })
+    assertEquals(text, of(inGroup(null, meta).single { it.name == permission }))
+    val internet = arrayOf(android.Manifest.permission.INTERNET)
+    for (flags in listOf(0, meta)) for (info in listOf(pm.getPackageInfo(own, PackageManager.GET_PERMISSIONS or flags),
+      pm.getPackagesHoldingPermissions(internet, PackageManager.GET_PERMISSIONS or flags).single { it.packageName == own },
+      pm.getPackageArchiveInfo(context.applicationInfo.sourceDir, PackageManager.GET_PERMISSIONS or flags)!!)) {
+      assertEquals(if (flags == 0) null else text, of(info.permissions!!.single { it.name == permission }))
+    }
+    assertNull("the platform's have none", pm.getPermissionInfo(android.Manifest.permission.CAMERA, meta).metaData)
+  }
+
+  private fun splits(folder: File, vararg names: String) = names.forEach { name ->
+    folder.mkdirs()
+    InstrumentationRegistry.getInstrumentation().context.assets.open("splits/$name.apk").use { from -> File(folder, "$name.apk").outputStream().use { from.copyTo(it) } }
+  }
+
+  private val parts = PackageManager.GET_ACTIVITIES or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES or PackageManager.GET_PROVIDERS or
+    PackageManager.GET_META_DATA
+
+  /** The APKs are of scripts/make-split-fixtures.sh. */
+  @Test
+  fun whatTheSystemMakesOfAManifestsFlags() {
+    val folder = File(context.cacheDir, "flags")
+    try {
+      splits(folder, "base")
+      val info = pm.getPackageArchiveInfo("$folder/base.apk", parts)!!
+      assertEquals(3, info.baseRevisionCode)
+      val app = info.applicationInfo!!
+      assertEquals(Integer.toHexString(ApplicationInfo.FLAG_SUPPORTS_NORMAL_SCREENS or ApplicationInfo.FLAG_SUPPORTS_LARGE_SCREENS or
+        ApplicationInfo.FLAG_SUPPORTS_XLARGE_SCREENS or ApplicationInfo.FLAG_RESIZEABLE_FOR_SCREENS or ApplicationInfo.FLAG_SUPPORTS_SCREEN_DENSITIES or
+        ApplicationInfo.FLAG_ALLOW_TASK_REPARENTING or ApplicationInfo.FLAG_ALLOW_BACKUP or ApplicationInfo.FLAG_FULL_BACKUP_ONLY or
+        ApplicationInfo.FLAG_RESTORE_ANY_VERSION or ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC or ApplicationInfo.FLAG_MULTIARCH), Integer.toHexString(app.flags))
+      val components = info.activities!!.map { it to it.flags } + info.receivers!!.map { it to it.flags } + info.services!!.map { it to it.flags } +
+        info.providers!!.map { it to it.flags }
+      assertEquals(mapOf("Base" to "10040", "Flags" to "93c07fbf", "Alias" to "310040", "Receiver" to "10040", "Service" to "10001f", "Provider" to "100000"),
+        components.associate { (each, flags) -> each.name.substringAfterLast('.') to Integer.toHexString(flags) })
+      val (base, flags) = listOf("Base", "Flags").map { name -> info.activities!!.single { it.name.endsWith(".$name") } }
+      // Android 17 makes no activity again for these, unless it asks for that.
+      assertEquals(listOf("40fa", "407b", "0"), listOf(base, flags, info.receivers!![0]).map { Integer.toHexString(it.configChanges) })
+      assertEquals(listOf(3, 8, 0), listOf(base, flags, info.receivers!![0]).map { it.maxRecents })
+    } finally {
+      folder.deleteRecursively()
+    }
+
+    val wanted = ApplicationInfo.FLAG_HARDWARE_ACCELERATED or ApplicationInfo.FLAG_ALLOW_CLEAR_USER_DATA or ApplicationInfo.FLAG_SUPPORTS_NORMAL_SCREENS or
+      ApplicationInfo.FLAG_SUPPORTS_SCREEN_DENSITIES or ApplicationInfo.FLAG_INSTALLED or ApplicationInfo.FLAG_HAS_CODE
+    assertEquals(wanted, context.applicationInfo.flags and wanted)
+    val main = pm.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
+    assertEquals(0x407b, main.configChanges and 0x407b)
+    assertEquals(android.content.pm.ActivityInfo.FLAG_HARDWARE_ACCELERATED, main.flags and android.content.pm.ActivityInfo.FLAG_HARDWARE_ACCELERATED)
+    val receiver = pm.getReceiverInfo(ComponentName(context, ReminderReceiver::class.java), 0)
+    assertEquals(listOf(0, 0), listOf(receiver.configChanges, receiver.flags and android.content.pm.ActivityInfo.FLAG_HARDWARE_ACCELERATED))
+  }
+
+  @Test
+  @Suppress("DEPRECATION")
+  fun aFolderOfSplitsIsOnePackage() {
+    val folder = File(context.cacheDir, "splits")
+    try {
+      splits(folder, "payments", "feature", "config", "base")
+      File(folder, "notes.txt").writeText("not read")
+      val info = pm.getPackageArchiveInfo(folder.path, parts or PackageManager.GET_SIGNATURES or PackageManager.GET_SIGNING_CERTIFICATES)!!
+      assertEquals(listOf("dev.apksim.splits", 5, "1.5", 3), listOf(info.packageName, info.versionCode, info.versionName, info.baseRevisionCode))
+      assertEquals(listOf("config.de", "feature", "payments"), info.splitNames!!.toList())
+      assertEquals(listOf(0, 4, 0), info.splitRevisionCodes.toList())
+      val app = info.applicationInfo!!
+      assertEquals(listOf("$folder/base.apk", "$folder/base.apk"), listOf(app.sourceDir, app.publicSourceDir))
+      for (paths in listOf(app.splitSourceDirs, app.splitPublicSourceDirs)) assertEquals(listOf("config", "feature", "payments").map { "$folder/$it.apk" }, paths!!.toList())
+      assertEquals(listOf("config.de", "feature", "payments"), app.splitNames!!.toList())
+      assertEquals("Splits", app.loadLabel(pm).toString())
+      assertEquals(listOf("feature", "of the split"), listOf("from", "more").map { app.metaData.getString(it) })
+      assertEquals(ApplicationInfo.FLAG_ALLOW_BACKUP, app.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) // the base's alone are read
+      val found = (info.activities!!.toList() + info.services!!).associateBy { it.name.substringAfterLast('.') }
+      assertEquals(mapOf("Base" to null, "Flags" to null, "Alias" to null, "Service" to null, "Feature" to "feature", "Work" to "feature", "Other" to "other", "Pay" to "payments"),
+        found.mapValues { it.value.splitName })
+      for (name in listOf("Work", "Pay")) assertTrue(name, found.getValue(name).enabled) // by a resource of its split
+      assertEquals(1, info.signatures!!.size)
+      assertArrayEquals(info.signatures, info.signingInfo!!.apkContentsSigners)
+
+      val nested = File(folder, "nested")
+      splits(File(nested, "one"), "base", "feature")
+      assertEquals(listOf("feature"), pm.getPackageArchiveInfo("$nested/", 0)!!.splitNames!!.toList())
+
+      // What is no package: no base, a split twice, another version or package, a split alone.
+      File(nested, "one/again.apk").writeBytes(File(folder, "feature.apk").readBytes())
+      assertNull(pm.getPackageArchiveInfo(nested.path, 0))
+      nested.deleteRecursively()
+      assertNull(pm.getPackageArchiveInfo(nested.apply { mkdirs() }.path, 0))
+      splits(nested, "feature", "config")
+      assertNull(pm.getPackageArchiveInfo(nested.path, 0))
+      splits(nested, "base")
+      File(nested, "config.apk").writeBytes(InstrumentationRegistry.getInstrumentation().context.assets.open("signing/v2-ec.apk").use { it.readBytes() })
+      assertNull(pm.getPackageArchiveInfo(nested.path, 0))
+      // The signature is the base's, and nothing looks at a split's before it is installed.
+      splits(nested, "config")
+      fun damage(name: String) = File(nested, name).run { writeBytes(readBytes().also { it[40]++ }) }
+      damage("config.apk")
+      assertNotNull(pm.getPackageArchiveInfo(nested.path, PackageManager.GET_SIGNATURES))
+      damage("base.apk")
+      assertNull(pm.getPackageArchiveInfo(nested.path, PackageManager.GET_SIGNATURES))
+    } finally {
+      folder.deleteRecursively()
     }
   }
 

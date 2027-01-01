@@ -35,6 +35,8 @@ final class Signing {
     }
   }
 
+  static final dev.apksim.PerApk<Details> PEERS = new dev.apksim.PerApk<>(apk -> new Details(scheme(apk), certificates(apk), null));
+
   static List<byte[]> certificates(Path apk) {
     try {
       List<byte[]> found = block(apk);

@@ -11,6 +11,7 @@ import android.content.pm.VersionedPackage;
 import android.os.Process;
 import dev.apksim.InstallState;
 import dev.apksim.PermissionTable;
+import dev.apksim.PlatformPackage;
 import dev.apksim.SystemLibraries;
 import dev.apksim.serve.ApkSigners;
 import java.nio.file.Path;
@@ -36,6 +37,7 @@ import org.robolectric.shadows.ShadowApplicationPackageManager;
 public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   private record CachedSigners(String apkPath, SigningDetails details) {}
   private static volatile CachedSigners cachedSigners;
+  private static final dev.apksim.PerApk<SigningDetails> PEER_SIGNERS = new dev.apksim.PerApk<>(apk -> loadSigningDetails(apk.toString()));
   /** The one asked: in Application.attachBaseContext the application has none of its own yet. */
   @RealObject private ApplicationPackageManager self;
 
@@ -77,26 +79,31 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Implementation
   @Override
   protected PackageInfo getPackageInfo(String packageName, int flags) throws PackageManager.NameNotFoundException {
+    if (isPlatform(packageName)) return platform(flags);
     syncPackageInfo(packageName);
     PackageInfo pi = super.getPackageInfo(packageName, flags);
     applySignatures(packageName, Integer.toUnsignedLong(flags), pi);
-    return ownGids(pi, flags);
+    return asked(pi, flags);
   }
 
   @Implementation
   @Override
   public java.util.List<PackageInfo> getInstalledPackages(int flags) {
-    java.util.List<PackageInfo> all = super.getInstalledPackages(flags);
-    for (PackageInfo pi : all) ownGids(pi, flags);
-    return all;
+    return listed(super.getInstalledPackages(flags), Integer.toUnsignedLong(flags));
   }
 
   @Implementation(minSdk = 33)
   @Override
   protected java.util.List<PackageInfo> getInstalledPackages(
       @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flags) {
-    java.util.List<PackageInfo> all = super.getInstalledPackages(flags);
-    for (PackageInfo pi : all) ownGids(pi, ((PackageManager.PackageInfoFlags) flags).getValue());
+    return listed(super.getInstalledPackages(flags), ((PackageManager.PackageInfoFlags) flags).getValue());
+  }
+
+  private java.util.List<PackageInfo> listed(java.util.List<PackageInfo> all, long flags) {
+    for (PackageInfo pi : all) {
+      applySignatures(pi.packageName, flags, pi);
+      asked(pi, flags);
+    }
     return all;
   }
 
@@ -109,8 +116,12 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
    * or none, as with ART; Robolectric says 0, root's, which no app has. Each answer is a copy, but for MATCH_FACTORY_ONLY,
    * which has the stored object: left as it is.
    */
-  private static PackageInfo ownGids(PackageInfo pi, long flags) {
+  private static PackageInfo asked(PackageInfo pi, long flags) {
     if (pi == null || (flags & MATCH_FACTORY_ONLY) != 0) return pi;
+    // Robolectric does so for the components.
+    if ((flags & PackageManager.GET_META_DATA) == 0 && pi.permissions != null) {
+      for (android.content.pm.PermissionInfo each : pi.permissions) each.metaData = null;
+    }
     if ((flags & PackageManager.GET_GIDS) == 0) pi.gids = null;
     else if (java.util.Arrays.equals(pi.gids, new int[] {0})) {
       boolean internet = pi.requestedPermissions != null
@@ -142,11 +153,107 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       String packageName,
       @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flags)
       throws PackageManager.NameNotFoundException {
+    long flagBits = flags instanceof PackageManager.PackageInfoFlags pif ? pif.getValue() : 0L;
+    if (isPlatform(packageName)) return platform((int) flagBits);
     syncPackageInfo(packageName);
     PackageInfo pi = super.getPackageInfo(packageName, flags);
-    long flagBits = flags instanceof PackageManager.PackageInfoFlags pif ? pif.getValue() : 0L;
     applySignatures(packageName, flagBits, pi);
-    return ownGids(pi, flagBits);
+    return asked(pi, flagBits);
+  }
+
+  // The package "android", the system itself, which Robolectric does not have (issue 1818).
+
+  /** Unless a test installed a package with that name. */
+  private boolean isPlatform(String packageName) {
+    return PlatformPackage.NAME.equals(packageName) && getInternalMutablePackageInfo(packageName) == null;
+  }
+
+  /** The framework reads its own manifest, each time it is asked: about 10 ms. The rest is what the system adds to it when it starts. */
+  private PackageInfo platform(int flags) throws PackageManager.NameNotFoundException {
+    PackageInfo info;
+    try {
+      info = self.getPackageArchiveInfo(InstallState.frameworkJar().toString(), flags & ~(PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES));
+    } catch (java.net.URISyntaxException e) {
+      info = null;
+    }
+    if (info == null) throw new PackageManager.NameNotFoundException(PlatformPackage.NAME);
+    android.content.pm.ApplicationInfo app = info.applicationInfo;
+    app.uid = PlatformPackage.UID;
+    app.flags |= PlatformPackage.FLAGS;
+    app.scanSourceDir = app.scanPublicSourceDir = app.sourceDir = app.publicSourceDir = PlatformPackage.APK;
+    app.dataDir = PlatformPackage.DATA;
+    app.deviceProtectedDataDir = app.credentialProtectedDataDir = null;
+    if (info.permissions != null) for (android.content.pm.PermissionInfo each : info.permissions) each.flags |= PermissionTable.INSTALLED;
+    if ((flags & PackageManager.GET_SIGNATURES) != 0) info.signatures = platformSigner().getSignatures();
+    if ((flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) info.signingInfo = new SigningInfo(platformSigner());
+    return info;
+  }
+
+  private static SigningDetails platformSigner() {
+    try {
+      return new SigningDetails(new Signature[] {new Signature(PlatformPackage.certificate())}, PlatformPackage.SCHEME);
+    } catch (java.security.cert.CertificateException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Robolectric's other calls for the uid of a package come here. */
+  @Implementation
+  @Override
+  protected int getPackageUid(String packageName, int flags) throws PackageManager.NameNotFoundException {
+    return isPlatform(packageName) ? PlatformPackage.UID : super.getPackageUid(packageName, flags);
+  }
+
+  /** None for root, as on a phone: Robolectric gives each package whose uid is not known here, in no order. */
+  @Implementation
+  @Override
+  protected String[] getPackagesForUid(int uid) {
+    if (uid == Process.ROOT_UID) return null;
+    String[] names = super.getPackagesForUid(uid);
+    return names == null && uid == PlatformPackage.UID ? new String[] {PlatformPackage.NAME} : names;
+  }
+
+  @Implementation
+  @Override
+  protected String getNameForUid(int uid) {
+    if (uid == Process.ROOT_UID) return null;
+    String name = super.getNameForUid(uid);
+    return name == null && uid == PlatformPackage.UID ? PlatformPackage.UID_NAME : name;
+  }
+
+  @Implementation
+  @Override
+  protected int getApplicationEnabledSetting(String packageName) {
+    return isPlatform(packageName) ? PackageManager.COMPONENT_ENABLED_STATE_DEFAULT : super.getApplicationEnabledSetting(packageName);
+  }
+
+  @Implementation
+  @Override
+  protected boolean isPackageSuspended(String packageName) throws PackageManager.NameNotFoundException {
+    return !isPlatform(packageName) && super.isPackageSuspended(packageName);
+  }
+
+  /** Robolectric says that any two uids match. Packages that share one are signed alike. */
+  @Implementation
+  @Override
+  protected int checkSignatures(int uid1, int uid2) {
+    String[] first = getPackagesForUid(uid1), second = getPackagesForUid(uid2);
+    return first == null || second == null ? PackageManager.SIGNATURE_UNKNOWN_PACKAGE : checkSignatures(first[0], second[0]);
+  }
+
+  /** Robolectric gives what it stores, whatever the flags. */
+  @Implementation
+  @Override
+  protected java.util.List<PackageInfo> getPackagesHoldingPermissions(String[] permissions, int flags) {
+    java.util.List<PackageInfo> found = new java.util.ArrayList<>();
+    for (PackageInfo each : super.getPackagesHoldingPermissions(permissions, flags)) {
+      try {
+        found.add(getPackageInfo(each.packageName, flags));
+      } catch (PackageManager.NameNotFoundException e) {
+        // one that these flags leave out
+      }
+    }
+    return found;
   }
 
   // API 33 gave each call that takes flags a second form with a type of their own. The framework's int form goes through
@@ -336,6 +443,9 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Override
   protected @org.robolectric.annotation.ClassName("android.content.pm.InstallSourceInfo") Object getInstallSourceInfo(
       String packageName) throws PackageManager.NameNotFoundException {
+    if (isPlatform(packageName)) { // nobody installed it
+      return new android.content.pm.InstallSourceInfo(null, null, null, null, null, android.content.pm.PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED);
+    }
     java.util.Map<String, Object> set = org.robolectric.util.ReflectionHelpers.getStaticField(
         org.robolectric.shadows.ShadowPackageManager.class, "packageInstallSourceInfoMap");
     if (set.containsKey(packageName) || getInternalMutablePackageInfo(packageName) == null) {
@@ -349,7 +459,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Implementation
   @Override
   protected String getInstallerPackageName(String packageName) {
-    if (installer(packageName) == null && getInternalMutablePackageInfo(packageName) != null) return null;
+    if (isPlatform(packageName) || installer(packageName) == null && getInternalMutablePackageInfo(packageName) != null) return null;
     return super.getInstallerPackageName(packageName);
   }
 
@@ -667,19 +777,19 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     info.icon = item.icon();
   }
 
-  /** Robolectric has no package "android", whose resources name the platform's permissions. */
+  /** Robolectric has no package "android", whose resources name the platform's permissions and the system itself. */
   @Implementation
   @Override
   protected CharSequence getText(String packageName, int id, android.content.pm.ApplicationInfo info) {
     CharSequence text = super.getText(packageName, id, info);
-    return text == null && info == null && "android".equals(packageName) ? android.content.res.Resources.getSystem().getText(id, null) : text;
+    return text == null && "android".equals(packageName) ? android.content.res.Resources.getSystem().getText(id, null) : text;
   }
 
   @Implementation
   @Override
   protected android.graphics.drawable.Drawable getDrawable(String packageName, int id, android.content.pm.ApplicationInfo info) {
     android.graphics.drawable.Drawable picture = super.getDrawable(packageName, id, info);
-    if (picture != null || info != null || !"android".equals(packageName)) return picture;
+    if (picture != null || !"android".equals(packageName)) return picture;
     try {
       return android.content.res.Resources.getSystem().getDrawable(id, null);
     } catch (android.content.res.Resources.NotFoundException e) {
@@ -695,7 +805,11 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     PermissionTable.Item item = InstallState.platformPermissions().permissions.get(name);
     if (item != null) return platformPermission(item);
     android.content.pm.PermissionInfo added = addedPermissions == null ? null : addedPermissions.get(name);
-    if (added != null) return new android.content.pm.PermissionInfo(added);
+    if (added != null) {
+      added = new android.content.pm.PermissionInfo(added);
+      if ((flags & PackageManager.GET_META_DATA) == 0) added.metaData = null;
+      return added;
+    }
     android.content.pm.PermissionInfo info = super.getPermissionInfo(name, flags);
     info.flags |= PermissionTable.INSTALLED;
     return info;
@@ -1008,10 +1122,9 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       throw new IllegalArgumentException("Unknown certificate type " + type);
     }
     if (packageName == null || certificate == null) return false;
-    if (packageName.equals(ownPackage())) {
-      SigningDetails details = ownSigningDetails();
-      if (details != null) return matchesCertificate(details, certificate, type);
-    }
+    SigningDetails details = signer(packageName);
+    if (details != null) return matchesCertificate(details, certificate, type);
+    if (isPlatform(packageName)) return matchesCertificate(platformSigner(), certificate, type);
     PackageInfo info = getInternalMutablePackageInfo(packageName);
     if (info == null) return false;
     if (info.signingInfo != null && info.signingInfo.getSigningDetails() != null) {
@@ -1047,19 +1160,27 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
         : details.hasSha256Certificate(certificate);
   }
 
-  private static void applySignatures(String packageName, long flags, PackageInfo pi) {
+  private void applySignatures(String packageName, long flags, PackageInfo pi) {
     if (pi == null || packageName == null) return;
     boolean wantLegacy = (flags & PackageManager.GET_SIGNATURES) != 0;
     boolean wantInfo = (flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0;
     if (!wantLegacy && !wantInfo) return;
-    if (!packageName.equals(ownPackage())) return;
-    SigningDetails details = ownSigningDetails();
+    SigningDetails details = signer(packageName);
     if (details == null) return;
     if (wantLegacy && pi.signatures == null) {
       Signature[] sigs = details.getSignatures();
       if (sigs != null) pi.signatures = sigs.clone();
     }
     if (wantInfo && pi.signingInfo == null) pi.signingInfo = new SigningInfo(details);
+  }
+
+  /** Of the app's own APK, or of another package's (a peer's) that has one here, unless it was installed with signatures. */
+  private SigningDetails signer(String packageName) {
+    if (packageName.equals(ownPackage())) return ownSigningDetails();
+    PackageInfo info = getInternalMutablePackageInfo(packageName);
+    if (info == null || info.signatures != null || info.signingInfo != null || info.applicationInfo == null) return null;
+    String apk = info.applicationInfo.sourceDir;
+    return apk != null && new java.io.File(apk).isFile() ? PEER_SIGNERS.of(Path.of(apk)) : null;
   }
 
   private static SigningDetails ownSigningDetails() {
@@ -1210,6 +1331,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Override
   protected android.content.res.Resources getResourcesForApplication(android.content.pm.ApplicationInfo of)
       throws PackageManager.NameNotFoundException {
+    if (isPlatform(of.packageName)) return android.content.res.Resources.getSystem();
     if (of.sourceDir == null || of.packageName.equals(ownPackage()) || !new java.io.File(of.sourceDir).isFile()) {
       return super.getResourcesForApplication(of);
     }

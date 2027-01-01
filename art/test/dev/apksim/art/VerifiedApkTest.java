@@ -279,6 +279,25 @@ public final class VerifiedApkTest {
     }
   }
 
+  /** Another app's signers, which both engines keep: read once, and again when its APK is replaced. */
+  private static void peers() throws Exception {
+    int[] reads = {0};
+    var kept = new dev.apksim.PerApk<List<byte[]>>(apk -> { reads[0]++; return Signing.certificates(apk); });
+    Path apk = Files.createTempFile("peer", ".apk");
+    try {
+      for (String[] each : new String[][]{{"v2-ec", EC}, {"v1-v2-rsa", RSA}}) {
+        int before = reads[0];
+        Files.write(apk, fixture(each[0]));
+        for (int i = 0; i < 2; i++)
+          expect(each[1], HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(kept.of(apk).get(0))), each[0]);
+        expect(1, reads[0] - before, "reads of " + each[0]);
+        if (Signing.PEERS.of(apk) != Signing.PEERS.of(apk)) throw new AssertionError("read again");
+      }
+    } finally {
+      Files.delete(apk);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     if (!VerifiedApk.available()) throw new AssertionError("no apksig.jar in art.jar");
     schemes();
@@ -287,6 +306,7 @@ public final class VerifiedApkTest {
     changedFiles();
     changedV1();
     unsigned();
+    peers();
     System.out.println("Verified APK tests passed");
   }
 }

@@ -197,7 +197,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   HotSpot's class-load log must show its MainActivity only after `system activate`, with the binding intact.
 - `scripts/art-os-check.py` (by hand, both engines built and the Android SDK installed) builds
   the three CrossApp fixtures in a directory with spaces. Checks headless lazy startup, separate
-  PIDs, nested results and extras, implicit launch, peer death, package visibility, a cold broadcast
+  PIDs, nested results and extras, implicit launch, peer death, package visibility, a visible peer's flags on ART and its signature, a cold broadcast
   and activation in place. On a Mac it attaches the shell's IOSurface client to the first and
   third apps (`surfacewatch-check --still`). It opens no window.
 - `scripts/build-art.sh` compiles the optional DEX engine from `art/src`, `Axml` and `DexFile`, separately
@@ -934,7 +934,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   background, with `EGL_BUFFER_PRESERVED`, after the surface or the context was destroyed, and with OpenGL ES 1, which
   reads each frame),
   `hwui-patch-check.py` (CI quick check: the HWUI in `work/lib` is the build `native/hwuipatch.c` was checked against),
-  `make-media.sh` (test clips), `make-signing-fixtures.sh` (the signed APKs of `VerifiedSigningInfoTest`, by apksigner; it prints the certificate digests the test needs), `docker-build.sh` and `ci-smoke.sh` (Linux image, CI; the image's build stage itself checks `libvtdecoder.so` on a clip per codec, media.md, and `libh264enc.so` with `native/linux/h264enc_bench.c --selftest`: keyframes only when asked, every frame decoding at once, the PSNR floor, the conversion against its reference, opening at 20000 and 100000 kbps, only JNI exports and no OpenH264 or FFmpeg linked; serve-and-beam.md "Linux encoder";
+  `make-media.sh` (test clips), `make-signing-fixtures.sh` (the signed APKs of `VerifiedSigningInfoTest`, by apksigner; it prints the certificate digests the test needs), `make-split-fixtures.sh` (the base and split APKs of `PackageManagerCallsTest`, by aapt2 and apksigner, with a throw-away key), `docker-build.sh` and `ci-smoke.sh` (Linux image, CI; the image's build stage itself checks `libvtdecoder.so` on a clip per codec, media.md, and `libh264enc.so` with `native/linux/h264enc_bench.c --selftest`: keyframes only when asked, every frame decoding at once, the PSNR floor, the conversion against its reference, opening at 20000 and 100000 kbps, only JNI exports and no OpenH264 or FFmpeg linked; serve-and-beam.md "Linux encoder";
   `libvp9enc.so` with `vp9enc_check.c`; `libaudioenc.so` with `native/linux/opusenc_check.c`: a tone per channel decoded
   back with libopus within 0.5% of its pitch, 1 dB of its level and 30 dB SINAD, each packet's TOC, the rate on noise,
   `OPUSENC_MIN_SNR=99` failing, only JNI exports and no libopus linked; serve-and-beam.md "Opus"), `network-check.sh` and
