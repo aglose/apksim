@@ -244,6 +244,13 @@ final class AdbShell {
     return AdbSync.resolve(app.vm, path, transport);
   }
 
+  /** Whether a path is in one of adb's stores, which hold all the files there are here. */
+  boolean stored(String path) {
+    try { location(path); }
+    catch (IOException outside) { return false; }
+    return true;
+  }
+
   private void save(AdbSync.Location path, byte[] data) throws IOException {
     String p = path.path();
     int slash = p.lastIndexOf('/');
@@ -887,7 +894,7 @@ final class AdbShell {
   static String dump(Framework app, boolean compressed) {
     app.tick();
     if (app.behind.away) return "error: app in background: home";
-    StringBuilder xml = new StringBuilder("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">");
+    StringBuilder xml = new StringBuilder("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"").append(app.rotation).append("\">");
     int index = 0;
     for (Win window : app.windows.read()) index = widget(xml, window.root, index, compressed);
     return xml.append("</hierarchy>").toString();

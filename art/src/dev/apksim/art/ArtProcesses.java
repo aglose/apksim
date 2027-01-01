@@ -2323,9 +2323,7 @@ final class ArtProcesses implements AutoCloseable {
             if (!fw.profile.name().equals(c[1])) DisplayControls.command(fw, "device", c[1]);
             ArtFold fold = ArtFold.of(vm);
             if (fold.profileFor(c[1]) != null && fold.angle() != Float.parseFloat(c[3])) fold.command(vm, "angle " + c[3]);
-            int turns = (Integer.parseInt(c[2]) - fw.rotation) & 3;
-            if (turns == 3) DisplayControls.command(fw, "rotate", "left");
-            else for (int i = 0; i < turns; i++) DisplayControls.command(fw, "rotate", "right");
+            DisplayControls.command(fw, "rotate", Integer.toString(Integer.parseInt(c[2]) * 90));
           }
           case "bars" -> reply = ArtSystemBars.of(vm).command(vm, arg);
           case "clock" -> vm.clockOffset = Long.parseLong(arg);

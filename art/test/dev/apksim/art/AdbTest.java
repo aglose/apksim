@@ -491,8 +491,8 @@ public final class AdbTest {
     shell.run("mkdir -p /sdcard/tools/folder");
     try (OutputStream out = vm.storage.create("/sdcard/tools/a")) { out.write("one\ntwo (2)\nThree\n".getBytes(UTF_8)); }
     for (String line : List.of("test -e /sdcard/tools/a", "[ -f /sdcard/tools/a ]", "test -s /sdcard/tools/a", "test -d /sdcard/tools/folder",
-        "test ! -e /sdcard/tools/none", "[ 10 -gt 9 ]", "test a != b", "test -n x")) expect(shell.run(line).length == 0);
-    for (String line : List.of("test -e /sdcard/tools/none", "[ -d /sdcard/tools/a ]", "test", "test 1 -eq 2", "test -z x", "pidof other",
+        "test ! -e /sdcard/tools/none", "test -w /sdcard", "test -w /data/local/tmp", "test -w /sdcard/tools/a", "test -x /sdcard/tools", "[ 10 -gt 9 ]", "test a != b", "test -n x")) expect(shell.run(line).length == 0);
+    for (String line : List.of("test -e /sdcard/tools/none", "[ -d /sdcard/tools/a ]", "test", "test 1 -eq 2", "test -z x", "pidof other", "test -x /system/bin/su", "test -L /sdcard/tools/a",
         "grep four /sdcard/tools/a", "grep -q four /sdcard/tools/a")) exits(shell, line, 1, "");
     exits(shell, "grep -c four /sdcard/tools/a", 1, "0\n");
     for (String line : List.of("[ -e /sdcard/tools/a", "test -u /sdcard/tools/a", "test 1 -eq x", "grep '[' /sdcard/tools/a", "grep x /sdcard/none"))
@@ -507,14 +507,22 @@ public final class AdbTest {
     shell.run("mv -f /sdcard/tools/folder/a /data/local/tmp/b");
     expect(vm.storage.info("/sdcard/tools/folder/a") == null && say(shell, "stat -c %s /data/local/tmp/b").equals("18\n"));
     expect(say(shell, "ls /data/local/tmp").equals("b\n"));
-    for (String line : List.of("stat -c %s /sdcard/none", "stat -c %q /data/local/tmp/b", "stat /data/local/tmp/b", "head /sdcard/none", "head /sdcard/tools",
+    exits(shell, "stat -c %F /sdcard/tools /sdcard/none /data/local/tmp/b", 1,
+        "directory\nstat: '/sdcard/none': No such file or directory\nregular file\n");
+    // A file of the shell's stays one, under a name with no room for a suffix.
+    String moved = "/sdcard/tools/" + "x".repeat(230);
+    long time = Long.parseLong(say(shell, "stat -c %Y /data/local/tmp/b").strip());
+    shell.run("touch /data/local/tmp/c");
+    shell.run("mv /data/local/tmp/c " + moved);
+    expect(vm.storage.getAttr(moved, "apksim.pushed") != null && Long.parseLong(say(shell, "stat -c %Y " + moved).strip()) >= time);
+    for (String line : List.of("stat -c %q /data/local/tmp/b", "stat /data/local/tmp/b", "head /sdcard/none", "head /sdcard/tools",
         "mv /sdcard/none /sdcard/x", "mv /sdcard/tools /data/local/tmp", "test -e /data/private", "ps -o pid=,secret=", "ps -Z x",
         "pm query-activities --user 2", "pm query-activities -d content://a/b", "pm query-activities --unknown x y", "dumpsys battery")) {
       try { shell.run(line); throw new AssertionError(line); }
       catch (IOException expected) { }
     }
     expect(say(shell, "pidof " + pkg).equals(pid + "\n") && say(shell, "ps -A -o pid=,name=").equals(pid + " " + pkg + "\n"));
-    expect(say(shell, "ps").startsWith("USER ") && say(shell, "ps -p " + pid + " -o PID,ARGS").endsWith("\n" + pid + " " + pkg + "\n"));
+    expect(say(shell, "ps").startsWith("USER ") && say(shell, "ps -p " + pid + "," + pid + " -o PID -o ARGS").endsWith("\n" + pid + " " + pkg + "\n"));
     exits(shell, "ps -p 1 -o pid=", 1, "");
     String launcher = pkg + "/.Main", query = "cmd package query-activities ";
     expect(say(shell, query + "--brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER").matches(
@@ -539,10 +547,28 @@ public final class AdbTest {
   }
 
   /** The exit packet alone answers a test, and a count of none is still on standard output. */
-  private void statuses() throws IOException {
+  private void statuses(Control control) throws Exception {
     open("shell,v2,raw:test -e /sdcard/none");
     expect(Arrays.equals(read("WRTE"), new byte[]{3, 1, 0, 0, 0, 1}));
     read("CLSE");
+    // user_rotation turns the display only while auto-rotate is off.
+    for (String auto : List.of("1", "0")) {
+      open("shell,v2,raw:settings put system user_rotation 1");
+      List<String> lines = new ArrayList<>(List.of("settings put system user_rotation 1", "", "settings get system accelerometer_rotation", auto));
+      if (auto.equals("0")) lines.addAll(List.of("settings get system user_rotation", "1", "rotate 90", "ok"));
+      for (int i = 0; i < lines.size(); i += 2) {
+        Control.Request next = control.requests.poll(5, TimeUnit.SECONDS);
+        expect(next != null && next.line().equals(lines.get(i)));
+        next.answer().complete(lines.get(i + 1));
+      }
+      expect(Arrays.equals(read("WRTE"), new byte[]{3, 1, 0, 0, 0, 0}));
+      read("CLSE");
+    }
+    open("shell,v2,raw:dumpsys gfxinfo");
+    Control.Request frames = control.requests.poll(5, TimeUnit.SECONDS);
+    expect(frames != null && frames.line().equals("gfxinfo"));
+    frames.answer().complete("frames");
+    expect(result(0).equals("frames\n") && control.requests.isEmpty());
     open("shell,v2,raw:touch /sdcard/empty");
     expect(Arrays.equals(read("WRTE"), new byte[]{3, 1, 0, 0, 0, 0}));
     read("CLSE");
@@ -575,6 +601,7 @@ public final class AdbTest {
       int width = app.width, height = app.height;
       for (int turn : new int[]{1, 3, 2, 0, 0}) {
         expect(DisplayControls.command(app, "rotate", Integer.toString(turn * 90)).equals("ok"));
+        expect(AdbShell.dump(app).contains("<hierarchy rotation=\"" + turn + "\">"));
         expect(app.rotation == turn && app.width == (turn % 2 == 0 ? width : height) && app.height == (turn % 2 == 0 ? height : width));
       }
       expect(DisplayControls.command(app, "rotate", "45").startsWith("error:"));
@@ -614,7 +641,7 @@ public final class AdbTest {
          Socket socket = new Socket("127.0.0.1", server.port())) {
       AdbTest adb = new AdbTest(socket);
       adb.shell(control);
-      adb.statuses();
+      adb.statuses(control);
       adb.sync(vm.storage);
       adb.forward(vm);
     }

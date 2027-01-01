@@ -91,8 +91,9 @@ final class AdbTools {
   private boolean unary(String op, String value) throws IOException {
     if (op.equals("-z")) return value.isEmpty();
     if (op.equals("-n")) return !value.isEmpty();
-    if (!op.matches("-[edfsrw]")) throw new Exit(2, "unsupported test: " + op);
+    if (!op.matches("-[edfsrwxLh]")) throw new Exit(2, "unsupported test: " + op);
     if (value.isEmpty()) return false;
+    if (op.equals("-x") && !shell.stored(value)) return false; // a probe for a program, as of /system/bin/su
     AdbSync.Location path = shell.location(value);
     GuestFiles.Info info = path.info();
     if (info == null) return false;
@@ -100,7 +101,9 @@ final class AdbTools {
       case "-d" -> info.folder();
       case "-f" -> !info.folder();
       case "-s" -> info.folder() || info.size() > 0;
-      case "-w" -> path.files().mayWrite(path.path());
+      case "-w" -> info.folder() || path.files().mayWrite(path.path()); // adb may write in every folder it reaches
+      case "-x" -> info.folder() || (info.mode() & 0111) != 0;
+      case "-L", "-h" -> info.symlink();
       default -> true;
     };
   }
@@ -126,9 +129,14 @@ final class AdbTools {
     if (a.size() < 3 || !a.get(0).equals("-c")) throw new IOException("usage: stat -c FORMAT FILE... (%s %n %Y %F)");
     String format = a.get(1);
     StringBuilder out = new StringBuilder();
+    boolean missing = false;
     for (String name : a.subList(2, a.size())) {
       GuestFiles.Info info = shell.location(name).info();
-      if (info == null) throw new IOException("stat: " + name + ": No such file or directory");
+      if (info == null) {
+        missing = true;
+        out.append("stat: '").append(name).append("': No such file or directory\n");
+        continue;
+      }
       for (int i = 0; i < format.length(); i++) {
         char c = format.charAt(i);
         if (c != '%' || ++i == format.length()) {
@@ -146,6 +154,7 @@ final class AdbTools {
       }
       out.append('\n');
     }
+    if (missing) throw Exit.answer(1, out.toString());
     return out.toString();
   }
 
@@ -245,9 +254,12 @@ final class AdbTools {
     }
     // Between the app's storage and adb's own folder: two stores, so a copy, and the source goes only after it is whole.
     if (source.folder() || target != null && target.folder()) throw new IOException("mv: cannot move a folder between /data/local/tmp and /sdcard");
-    String whole = to.path(), part = whole + "." + UUID.randomUUID() + ".adbmove";
+    String whole = to.path(), part = whole.substring(0, whole.lastIndexOf('/') + 1) + "." + UUID.randomUUID() + ".adbmove";
     try {
       try (InputStream in = from.open(); OutputStream out = to.files().create(part)) { in.transferTo(out); }
+      to.files().modified(part, source.modified());
+      // The shell's file, as one pushed straight there: the app sees it only with the media permission.
+      if (to.files() == app.vm.storage) to.files().setAttr(part, "apksim.pushed", new byte[]{1});
       if (!to.files().move(part, whole)) throw new IOException("mv: cannot move " + a.get(0));
     } finally { to.files().remove(part); }
     if (!from.remove()) throw new IOException("mv: cannot remove " + a.get(0));
@@ -273,18 +285,21 @@ final class AdbTools {
 
   private String ps(List<String> args) throws IOException {
     List<String> columns = new ArrayList<>(List.of("USER", "PID", "PPID", "VSZ", "RSS", "S", "NAME"));
-    boolean header = true;
+    boolean header = true, chosen = false;
     Set<String> only = null;
     for (int i = 0; i < args.size(); i++) {
       String word = args.get(i);
       if (word.matches("-[AefT]+")) continue;
       if (i + 1 == args.size()) throw new IOException("usage: ps [-A] [-p PID,...] [-o FIELD,...]");
       String value = args.get(++i);
-      if (word.equals("-p")) only = Set.of(value.split(",+"));
+      if (word.equals("-p")) only = new HashSet<>(List.of(value.split(",+")));
       else if (word.equals("-o")) {
         // As in toybox, `pid=` is a column without a title. All without titles means no title line.
-        columns = new ArrayList<>();
-        header = false;
+        if (!chosen) {
+          columns = new ArrayList<>();
+          header = false;
+          chosen = true;
+        }
         for (String field : value.split(",")) {
           header |= !field.endsWith("=");
           columns.add(field.replace("=", "").toUpperCase(Locale.ROOT));

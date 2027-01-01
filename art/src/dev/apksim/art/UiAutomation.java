@@ -372,11 +372,7 @@ final class UiAutomation implements Dynamic.Target {
         // -2 unfreezes, -1 freezes at the current angle. The simulated phone has no
         // automatic orientation sensor, so both leave the current rotation unchanged.
         if (to >= 0) {
-          int turns = (to - vm.framework.rotation + 4) % 4;
-          for (int i = 0; i < (turns == 3 ? 1 : turns); i++) {
-            String result = DisplayControls.command(vm.framework, "rotate", turns == 3 ? "left" : "right");
-            if (!result.equals("ok")) return 0;
-          }
+          if (!DisplayControls.command(vm.framework, "rotate", Integer.toString(to * 90)).equals("ok")) return 0;
           InstrumentationApi.idle(vm);
         }
         return 1;

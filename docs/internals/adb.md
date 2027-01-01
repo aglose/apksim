@@ -519,7 +519,7 @@ ART also accepts a leading `/system/bin/`, `touch`, `ls -a` and `ls -A` within t
 `dumpsys display|meminfo|gfxinfo`, in the forms and layouts of the default engine's (`ShellTools`, `Dumpsys`). Files are
 the guest's two adb stores, and `ps` lists the app's own processes only, never the host's.
 - `AdbTools.Exit` carries an exit status: 1 with no output for a false `test`, no match or no process, 2 for a wrong
-  call. `AdbServer` puts what such a command printed on standard output and the status in the exit packet.
+  `test` or `grep`. `AdbServer` puts what such a command printed on standard output and the status in the exit packet.
   UiAutomation's shell has no status to give, so a test reads only the output there.
 - `rotate 0|90|180|270` sets the display's rotation. `settings put system user_rotation 0-3` does the same over adb once
   `accelerometer_rotation` is 0, as on a device. UiAutomation's shell only writes the row.
