@@ -120,7 +120,7 @@ try (ApksimAudio audio = app.audio()) {
 - With no stream open the mixer makes no copy for listeners. A stream ends as one of frames does.
 - The client receives decoded PCM only, and nothing of a file whose format apksim does not decode (AMR, MIDI). It has no call for the microphone or the cameras: a program sends those over a control connection of its own (`micwatch` and `camerawatch`, docs/internals/media.md).
 
-[`client/examples/LiveView.java`](https://github.com/aglose/apksim/blob/main/client/examples/LiveView.java) is a whole viewer in one file: the app in a Swing window, with
+[`client/examples/LiveView.java`](https://github.com/aglose/apksim/blob/main/apksim/client/examples/LiveView.java) is a whole viewer in one file: the app in a Swing window, with
 the mouse and the keyboard. From a checkout, with the jar's path (`work/dist/apksim-launcher.jar` if you built it):
 
 ```bash

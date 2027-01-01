@@ -1,9 +1,10 @@
 ---
 paths:
-  - "/apksim"
+  - "/apksim/apksim"
   - "scripts/**"
+  - "apksim/scripts/**"
   - ".github/**"
-  - "docker/**"
+  - "apksim/docker/**"
   - "docs/**"
   - "website/**"
 ---

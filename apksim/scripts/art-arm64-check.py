@@ -171,7 +171,7 @@ def main():
     if args.compare and (args.windows or sys.platform != "linux" or platform.machine() != "x86_64"):
         parser.error("--compare needs the default Linux x86-64 runtime")
     shell = args.windows or ("powershell" if os.name == "nt" else None)
-    launcher = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ROOT / "apksim.ps1"] if shell else [ROOT / "apksim"]
+    launcher = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ROOT.parent / "apksim.ps1"] if shell else [ROOT / "apksim"]
     check_apk(launcher)
     with tempfile.TemporaryDirectory(dir=ROOT / "work", prefix="arm64 checks ") as directory:
         tmp = Path(directory)

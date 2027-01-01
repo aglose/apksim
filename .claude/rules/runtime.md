@@ -1,7 +1,7 @@
 ---
 paths:
-  - "runtime/**"
-  - "testapks/**"
+  - "apksim/runtime/**"
+  - "apksim/testapks/**"
 ---
 
 # Rules for `runtime/` and the test APKs

@@ -67,4 +67,4 @@ runs:
         [[ -n "$BASE_APK" ]] && args+=(--base-apk "$BASE_APK")
         [[ -n "$AUTHOR" ]] && args+=(--author "$AUTHOR")
         [[ -n "$PR" ]] && args+=(--repo "$GITHUB_REPOSITORY" --pr "$PR")
-        python3 "${{ github.action_path }}/../../../scripts/pr-preview.py" "${args[@]}"
+        python3 "${{ github.action_path }}/../../../apksim/scripts/pr-preview.py" "${args[@]}"

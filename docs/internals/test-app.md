@@ -213,7 +213,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity, one
   with its own EGL code on a SurfaceView, one that checks what TextureViews and SurfaceViews show of it, one that notes what a SurfaceView's callbacks hear, one that plays a movie with each rotation into both kinds of view, and a test APK that uses three of them in a test run and waits for idle while a thread draws into a TextureView; both APKs are committed.
   `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
-- [Notification permission probe](../../testapks/notification-permission/README.md) (#1016): an unsigned target-33
+- [Notification permission probe](../../apksim/testapks/notification-permission/README.md) (#1016): an unsigned target-33
   app requests permission and posts once. Its `check.py` compares the callback, enabled state, active notification
   and simulator listing on fresh allow and deny runs. Android API 32 and 33 comparisons are still open.
 - `testapks/push-fixture`: a receiver for `push` that logs how important its process is, asked on a worker thread as a push

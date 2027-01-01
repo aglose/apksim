@@ -885,7 +885,7 @@ def main():
     if args.min_saving is not None and (not args.compare or not 0 <= args.min_saving < 100):
         parser.error("--min-saving needs --compare and a percentage in [0, 100)")
     os.chdir(ROOT)
-    launcher = ([args.windows, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "apksim.ps1")]
+    launcher = ([args.windows, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT.parent / "apksim.ps1")]
                 if args.windows else [str(ROOT / "apksim")])
     with tempfile.TemporaryDirectory(dir=ROOT / "work", prefix="art checks ") as temp:
         tmp = Path(temp)

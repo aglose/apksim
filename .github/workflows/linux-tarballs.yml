@@ -21,6 +21,10 @@ concurrency:
 env:
   TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.event.release.tag_name }}
 
+defaults:
+  run:
+    working-directory: apksim
+
 jobs:
   # Runs the packaged software, so nothing here can write to the release, and no token is left when it does: the checkout
   # keeps none, only the steps that read GitHub have one, and the registry's sign-in is dropped after the pull.
@@ -67,7 +71,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: tarball-${{ matrix.name }}
-          path: dist/
+          path: apksim/dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
@@ -80,7 +84,7 @@ jobs:
         if: always()
         with:
           name: check-${{ matrix.arch }}
-          path: check
+          path: apksim/check
           if-no-files-found: ignore
 
   # The only job that can write to the release. It runs nothing of the tarballs and of the repository. Both or none.
@@ -100,6 +104,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        working-directory: .
         run: |
           cd dist
           FILES=()

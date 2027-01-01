@@ -17,3 +17,4 @@ __pycache__/
 
 # Windows wrapper test output
 /out/
+/apksim/out/

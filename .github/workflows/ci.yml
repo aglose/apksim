@@ -40,6 +40,10 @@ permissions:
   actions: read  # scripts/ci-fetch-artifact.py
   contents: read
 
+defaults:
+  run:
+    working-directory: apksim
+
 jobs:
   # What a pull request or push to main changed (scripts/ci-changes.sh), so that only the checks it can affect run (manual
   # runs run all). A job skipped this way counts as passed for the required checks (a path filter on the workflow would
@@ -94,8 +98,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git cat-file -e "$BASE:scripts/visual-budget.json" 2>/dev/null; then
-            BASE_VISUAL_BUDGET=$(git show "$BASE:scripts/visual-budget.json")
+          budget=apksim/scripts/visual-budget.json
+          if ! git cat-file -e "$BASE:$budget" 2>/dev/null; then budget=scripts/visual-budget.json; fi
+          if git cat-file -e "$BASE:$budget" 2>/dev/null; then
+            BASE_VISUAL_BUDGET=$(git show "$BASE:$budget")
             export BASE_VISUAL_BUDGET
           fi
           python3 scripts/visual-conformance-check.py
@@ -150,15 +156,15 @@ jobs:
         with:
           name: testapp
           path: |
-            testapks/composeapp/app/build/outputs/apk
-            testapks/composeapp/app/build-t28/outputs/apk
-            testapks/composeapp/uiserver/build/outputs/apk
-            testapks/composeapp/peer/build/outputs/apk
-            testapks/composeapp/probe/build/outputs/apk
-            testapks/composeapp/webrtc/build/outputs/apk
-            testapks/composeapp/car/build/outputs/apk
-            testapks/composeapp/xr/build/outputs/apk
-            testapks/composeapp/glasses/build/outputs/apk
+            apksim/testapks/composeapp/app/build/outputs/apk
+            apksim/testapks/composeapp/app/build-t28/outputs/apk
+            apksim/testapks/composeapp/uiserver/build/outputs/apk
+            apksim/testapks/composeapp/peer/build/outputs/apk
+            apksim/testapks/composeapp/probe/build/outputs/apk
+            apksim/testapks/composeapp/webrtc/build/outputs/apk
+            apksim/testapks/composeapp/car/build/outputs/apk
+            apksim/testapks/composeapp/xr/build/outputs/apk
+            apksim/testapks/composeapp/glasses/build/outputs/apk
           retention-days: 1
       - name: Build the image
         if: steps.diff.outputs.code != 'false'
@@ -210,7 +216,7 @@ jobs:
         if: steps.diff.outputs.code != 'false'
         with:
           name: minified
-          path: testapks/composeapp/app/build/outputs/apk/minified
+          path: apksim/testapks/composeapp/app/build/outputs/apk/minified
           retention-days: 1
       # The Wear Compose fixture (scripts/wear-check.sh and the other wear-*-check.sh, health-services-check.sh), a build of its own:
       # here, as only the leg that waits for this job reads it. Beside it, in its artifact, the tile host that draws its
@@ -220,13 +226,13 @@ jobs:
         if: steps.diff.outputs.code != 'false'
         uses: actions/cache@v4
         with:
-          path: testapks/wearapp/build/outputs/apk
-          key: apksim-wearapp-v1-${{ hashFiles('testapks/wearapp/**', '!testapks/wearapp/build/**', '!testapks/wearapp/watchface/build/**', '!testapks/wearapp/formatface/build/**', '!testapks/wearapp/.gradle/**', 'testapks/composeapp/gradle/wrapper/**', 'wear-tile-host/**', '!wear-tile-host/build/**', '!wear-tile-host/.gradle/**', '!wear-tile-host/local.properties', 'scripts/build-tile-host.sh') }}
+          path: apksim/testapks/wearapp/build/outputs/apk
+          key: apksim-wearapp-v1-${{ hashFiles('apksim/testapks/wearapp/**', '!apksim/testapks/wearapp/build/**', '!apksim/testapks/wearapp/watchface/build/**', '!apksim/testapks/wearapp/formatface/build/**', '!apksim/testapks/wearapp/.gradle/**', 'apksim/testapks/composeapp/gradle/wrapper/**', 'apksim/wear-tile-host/**', '!apksim/wear-tile-host/build/**', '!apksim/wear-tile-host/.gradle/**', '!apksim/wear-tile-host/local.properties', 'apksim/scripts/build-tile-host.sh') }}
       - uses: gradle/actions/setup-gradle@v4
         if: steps.diff.outputs.code != 'false' && steps.wear.outputs.cache-hit != 'true'
       - name: Build the Wear Compose fixture and the tile host
         if: steps.diff.outputs.code != 'false' && steps.wear.outputs.cache-hit != 'true'
-        working-directory: testapks/wearapp
+        working-directory: apksim/testapks/wearapp
         # Maven Central answers 429 to busy runner pools now and then: again after a pause, as linux-build's libraries.
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"  # (the runner's own variable: no `env` context has it)
@@ -243,7 +249,7 @@ jobs:
         if: steps.diff.outputs.code != 'false'
         with:
           name: wearapp
-          path: testapks/wearapp/build/outputs/apk
+          path: apksim/testapks/wearapp/build/outputs/apk
           retention-days: 1
 
   # instrument.py and what sizes its runs, against a stand-in apksim: no build needed, but a runner of their own, as they
@@ -277,7 +283,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - name: Build the runtime
         uses: ./.github/actions/linux-build
         with:
@@ -321,24 +327,24 @@ jobs:
           name: smoke-${{ matrix.leg }}
           if-no-files-found: ignore
           path: |
-            smoke/*.log
-            smoke/*/*.png
-            smoke/*/*.log
-            smoke/*/serve*-sessions/**
-            smoke/*/serve*-hs_err/**
-            smoke/*/network/*.log
-            smoke/*/network/rec.har
-            smoke/*/snapshots/*.log
-            smoke/*/snapshots/*/report.html
-            smoke/*/snapshots/*/results.json
-            smoke/*/snapshots/*/actual/**
-            smoke/*/snapshots/*/golden/**
-            smoke/*/snapshots/*/diff/**
-            tests/junit*.xml
-            tests/lane-*.log
-            tests/bundle-check/**
-            tests/observer-gate/**
-            tests28/junit.xml
+            apksim/smoke/*.log
+            apksim/smoke/*/*.png
+            apksim/smoke/*/*.log
+            apksim/smoke/*/serve*-sessions/**
+            apksim/smoke/*/serve*-hs_err/**
+            apksim/smoke/*/network/*.log
+            apksim/smoke/*/network/rec.har
+            apksim/smoke/*/snapshots/*.log
+            apksim/smoke/*/snapshots/*/report.html
+            apksim/smoke/*/snapshots/*/results.json
+            apksim/smoke/*/snapshots/*/actual/**
+            apksim/smoke/*/snapshots/*/golden/**
+            apksim/smoke/*/snapshots/*/diff/**
+            apksim/tests/junit*.xml
+            apksim/tests/lane-*.log
+            apksim/tests/bundle-check/**
+            apksim/tests/observer-gate/**
+            apksim/tests28/junit.xml
 
   # The test app with three source files broken, for `affected`: built beside `build`, so that nobody waits for it.
   affected-apks:
@@ -355,7 +361,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/broken
-          key: apksim-broken-v1-${{ hashFiles('testapks/composeapp/**', '!testapks/composeapp/*/build/**', '!testapks/composeapp/*/build-*/**', '!testapks/composeapp/build/**', '!testapks/composeapp/.gradle/**', '!testapks/composeapp/.kotlin/**', 'scripts/affected-check.py', '.github/actions/linux-build/action.yml') }}
+          key: apksim-broken-v1-${{ hashFiles('apksim/testapks/composeapp/**', '!apksim/testapks/composeapp/*/build/**', '!apksim/testapks/composeapp/*/build-*/**', '!apksim/testapks/composeapp/build/**', '!apksim/testapks/composeapp/.gradle/**', '!apksim/testapks/composeapp/.kotlin/**', 'apksim/scripts/affected-check.py', '.github/actions/linux-build/action.yml') }}
       - uses: gradle/actions/setup-gradle@v4
         if: steps.broken.outputs.cache-hit != 'true'
       - name: Build the broken test app
@@ -415,11 +421,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: minified
-          path: testapks/composeapp/app/build/outputs/apk/minified
+          path: apksim/testapks/composeapp/app/build/outputs/apk/minified
       - uses: actions/download-artifact@v4
         with:
           name: wearapp
-          path: testapks/wearapp/build/outputs/apk
+          path: apksim/testapks/wearapp/build/outputs/apk
       - name: Checks (minified, wear, share)
         env:
           SHIPPED_IMAGE: apksim:shipped
@@ -433,13 +439,13 @@ jobs:
           name: smoke-minified
           if-no-files-found: ignore
           path: |
-            smoke/*.log
-            smoke/*/*.log
-            smoke/wear/wear*/*.png
-            smoke/wear/wear*/*.log
-            smoke/wear/health-services/*.log
-            smoke/share/serve*-sessions/**
-            smoke/share/serve*-hs_err/**
+            apksim/smoke/*.log
+            apksim/smoke/*/*.log
+            apksim/smoke/wear/wear*/*.png
+            apksim/smoke/wear/wear*/*.log
+            apksim/smoke/wear/health-services/*.log
+            apksim/smoke/share/serve*-sessions/**
+            apksim/smoke/share/serve*-hs_err/**
 
   # The required check (the ruleset names it): passes when `changes` (with the privacy check) passed and, for a code
   # change, both builds, instrument-checks, quick-checks and every leg did. `affected` may be skipped when the change
@@ -508,7 +514,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - name: Collect debug app coverage in three shards
         id: suite
         shell: bash
@@ -537,14 +543,14 @@ jobs:
           partial=()
           if [[ "$OUTCOME" != success ]]; then partial=(--partial "the debug suite did not finish successfully"); fi
           python3 scripts/coverage-diff.py tests/cov-{0,1,2} --expect-shards 3 "${partial[@]}" \
-            --base HEAD^1 --source-prefix testapks/composeapp/app/src/main/kotlin/ \
+            --base HEAD^1 --source-prefix apksim/testapks/composeapp/app/src/main/kotlin/ \
             --link-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA" \
             --title "Test app coverage of changed lines" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:
           name: coverage-diff
-          path: coverage-diff/
+          path: apksim/coverage-diff/
 
   # CPU-seconds of a slice of the test app's suite with this commit's image against the anchor release's, in turns
   # (docs/test-cpu-gate.md). On a pull request only when it changes what most of that CPU goes to (scripts/ci-changes.sh `cpu`),
@@ -564,7 +570,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - name: Load the image
         env:
           GH_TOKEN: ${{ github.token }}
@@ -584,7 +590,7 @@ jobs:
         with:
           name: test-cpu-gate
           if-no-files-found: ignore
-          path: test-cpu-gate.json
+          path: apksim/test-cpu-gate.json
 
   # The test app's screens on a pull request against main's (docs/visual-diff.md, scripts/ci-visual-diff.sh). Main draws
   # the baseline on each push and keeps it in Actions' cache, never in the repository. The report (baseline, candidate and
@@ -607,7 +613,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - name: Load the image
         env:
           GH_TOKEN: ${{ github.token }}
@@ -616,7 +622,7 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@v4
         with:
-          path: base
+          path: apksim/base
           key: visual-baseline-v1-newest  # never saved: the newest of the prefix is what is wanted
           restore-keys: visual-baseline-v1-
       - name: Draw the pull request against main
@@ -633,7 +639,7 @@ jobs:
       - uses: actions/cache/save@v4
         if: github.event_name == 'push'
         with:
-          path: base
+          path: apksim/base
           key: visual-baseline-v1-${{ github.sha }}
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -641,11 +647,11 @@ jobs:
           name: visual-diff
           if-no-files-found: ignore
           path: |
-            visual-diff
-            cand/run/report.html
-            cand/run/actual
-            cand/run/golden
-            cand/run/diff
+            apksim/visual-diff
+            apksim/cand/run/report.html
+            apksim/cand/run/actual
+            apksim/cand/run/golden
+            apksim/cand/run/diff
           retention-days: 14
 
   # The Flutter fixture's release APKs (testapks/flutter-fixture), for `linux-flutter` and an arm64 leg. From Actions' cache
@@ -671,8 +677,8 @@ jobs:
         id: cached
         uses: actions/cache/restore@v4
         with:
-          path: work/flutter-fixture
-          key: apksim-flutter-fixture-v1-${{ hashFiles('testapks/flutter-fixture/**') }}
+          path: apksim/work/flutter-fixture
+          key: apksim-flutter-fixture-v1-${{ hashFiles('apksim/testapks/flutter-fixture/**') }}
       # The runner's image has what build.sh asks for: platform 36, build tools, an NDK.
       - name: Build the Flutter fixture
         id: built
@@ -686,13 +692,13 @@ jobs:
       - uses: actions/cache/save@v4
         if: steps.built.outputs.ready == 'true'
         with:
-          path: work/flutter-fixture
+          path: apksim/work/flutter-fixture
           key: ${{ steps.cached.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: steps.cached.outputs.cache-hit == 'true' || steps.built.outputs.ready == 'true'
         with:
           name: flutter-fixture
-          path: work/flutter-fixture
+          path: apksim/work/flutter-fixture
           if-no-files-found: error
           retention-days: 1
 
@@ -711,7 +717,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: flutter-fixture
-          path: work/flutter-fixture
+          path: apksim/work/flutter-fixture
       - name: Load the image and the test app
         env:
           GH_TOKEN: ${{ github.token }}
@@ -725,9 +731,9 @@ jobs:
           name: smoke-flutter
           if-no-files-found: ignore
           path: |
-            smoke/*/*.log
-            smoke/flutter/flutter-*/*.log
-            smoke/flutter/flutter-*/*.png
+            apksim/smoke/*/*.log
+            apksim/smoke/flutter/flutter-*/*.log
+            apksim/smoke/flutter/flutter-*/*.png
 
   # The arm64 image (linux/arm64: the APK's arm64-v8a libraries, no Rosetta on Apple Silicon) built on an arm64 runner
   # once `linux-smoke` is done (it is not required, and a pull request waiting for its required checks needs the runners),
@@ -757,7 +763,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - name: Build the image
         env:
           WRITE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -795,22 +801,22 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - uses: actions/download-artifact@v4
         if: matrix.leg == 'app'
         with:
           name: minified
-          path: testapks/composeapp/app/build/outputs/apk/minified
+          path: apksim/testapks/composeapp/app/build/outputs/apk/minified
       - uses: actions/download-artifact@v4
         if: matrix.leg == 'app'
         with:
           name: wearapp
-          path: testapks/wearapp/build/outputs/apk
+          path: apksim/testapks/wearapp/build/outputs/apk
       - uses: actions/download-artifact@v4
         if: matrix.leg == 'crawl' && needs.flutter-apk.outputs.ready == 'true'
         with:
           name: flutter-fixture
-          path: work/flutter-fixture
+          path: apksim/work/flutter-fixture
       - name: Load the image
         env:
           GH_TOKEN: ${{ github.token }}
@@ -839,19 +845,19 @@ jobs:
           name: smoke-arm64-${{ matrix.leg }}
           if-no-files-found: ignore
           path: |
-            smoke/*.png
-            smoke/*.log
-            smoke/serve*-sessions/**
-            smoke/serve*-hs_err/**
-            smoke/network/*.log
-            smoke/snapshots/*/report.html
-            smoke/snapshots/*/results.json
-            smoke/wear*/*.png
-            smoke/wear*/*.log
-            smoke/health-services/*.log
-            smoke/flutter-*/*.log
-            smoke/flutter-*/*.png
-            tests/junit.xml
+            apksim/smoke/*.png
+            apksim/smoke/*.log
+            apksim/smoke/serve*-sessions/**
+            apksim/smoke/serve*-hs_err/**
+            apksim/smoke/network/*.log
+            apksim/smoke/snapshots/*/report.html
+            apksim/smoke/snapshots/*/results.json
+            apksim/smoke/wear*/*.png
+            apksim/smoke/wear*/*.log
+            apksim/smoke/health-services/*.log
+            apksim/smoke/flutter-*/*.log
+            apksim/smoke/flutter-*/*.png
+            apksim/tests/junit.xml
 
   linux-smoke-arm64:
     needs: [changes, build-arm64, linux-arm64]
@@ -863,6 +869,7 @@ jobs:
         env:
           BUILD: ${{ needs.build-arm64.result }}
           LEGS: ${{ needs.linux-arm64.result }}
+        working-directory: .
         run: |
           echo "build-arm64: $BUILD, linux-arm64: $LEGS"
           test "$BUILD" = success && test "$LEGS" = success
@@ -878,8 +885,8 @@ jobs:
       - uses: actions/cache@v4
         id: clients
         with:
-          path: testapks/*-fixture/build/outputs/apk/debug/*.apk
-          key: portable-clients-v1-${{ hashFiles('testapks/fusedloc-fixture/**', 'testapks/wearable-fixture/**', 'testapks/portable-fixture/**', 'testapks/composeapp/gradle/wrapper/**') }}
+          path: apksim/testapks/*-fixture/build/outputs/apk/debug/*.apk
+          key: portable-clients-v1-${{ hashFiles('apksim/testapks/fusedloc-fixture/**', 'apksim/testapks/wearable-fixture/**', 'apksim/testapks/portable-fixture/**', 'apksim/testapks/composeapp/gradle/wrapper/**') }}
       - uses: gradle/actions/setup-gradle@v4
         if: steps.clients.outputs.cache-hit != 'true'
       - name: Build portable service clients
@@ -892,7 +899,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: portable-clients
-          path: testapks/*-fixture/build/outputs/apk/debug/*.apk
+          path: apksim/testapks/*-fixture/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 1
 
@@ -913,6 +920,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.number }}
+        working-directory: .
         run: |
           key="mac-native-$PR-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           for i in {1..7}; do
@@ -959,8 +967,8 @@ jobs:
         uses: actions/cache@v4
         if: runner.environment == 'github-hosted'
         with:
-          path: work/jdk-24
-          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+          path: apksim/work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('apksim/scripts/fetch-jdk.sh') }}
       - name: Cache Gradle
         uses: actions/cache@v4
         if: runner.environment == 'github-hosted'
@@ -968,7 +976,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: mac-arm64-gradle-${{ hashFiles('build.gradle.kts', 'testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
+          key: mac-arm64-gradle-${{ hashFiles('apksim/build.gradle.kts', 'apksim/testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             mac-arm64-gradle-
       - name: Build
@@ -978,7 +986,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - name: Hidden simulator windows and menu handoff
         run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
       # Each of these runs after a failure too, so that one run shows which of them fail: a Mac is long to wait for.
@@ -989,7 +997,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: wearapp
-          path: testapks/wearapp/build/outputs/apk
+          path: apksim/testapks/wearapp/build/outputs/apk
       - name: ART interpreter, framework and fixture tests
         env:
           APKSIM_TEST_ART_WEBVIEW: "1"
@@ -1033,7 +1041,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: portable-clients
-          path: testapks
+          path: apksim/testapks
       - name: Portable services with real Android clients on both engines
         if: ${{ !cancelled() }}
         run: python3 scripts/portable-pilot-check.py
@@ -1102,5 +1110,5 @@ jobs:
         if: always()
         with:
           name: mac-native
-          path: work/native-check
+          path: apksim/work/native-check
           if-no-files-found: ignore

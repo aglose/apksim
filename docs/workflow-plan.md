@@ -45,10 +45,10 @@ its guide and source. Peach's claims come from its site. Neither competitor was 
 
 | Command | Contract | Regression check |
 |---|---|---|
-| [`apksim smoke`](smoke.md) | A new process per APK and device. Ordered HTML and JSON with hashes, timing, screenshots and links to logs. A failed expectation still yields a capture when possible. | [smoke-check.py](../scripts/smoke-check.py) covers duplicate basenames, isolation, escaped names, hang, crash, missing target, stopped activity and late exit. |
-| [`apksim layout PORT --out FILE.html`](ui-inspection.md#save-an-interactive-layout) | Search and select a node on the image or with the keyboard, inspect properties and switch px/dp after disconnecting. No server or external assets. | [layout-check.py](../scripts/layout-check.py) checks authentication, temporary files, hostile labels and changing revisions. Its optional browser check exercises navigation and overlapping bounds. |
-| [MCP `state`](mcp.md#read-the-screen-in-one-call) | Up to 30 visible node refs and activity after one bounded wait. Optional image, bounds and five recent events. | [mcp-state-check.py](../scripts/mcp-state-check.py) plus [mcp-check.py](../scripts/mcp-check.py) against ComposeApp, including subsequent input. |
-| [`conformance.py --gate`](conformance.md#compare-saved-test-results-in-ci) | Local Markdown and JSON. Require nonempty paired passes. Distinguish test failures from incomplete evidence or invalid input. | [conformance-check.py](../scripts/conformance-check.py) exercises raw instrumentation, missing, skipped, duplicate, retry, empty and failing cases. |
+| [`apksim smoke`](smoke.md) | A new process per APK and device. Ordered HTML and JSON with hashes, timing, screenshots and links to logs. A failed expectation still yields a capture when possible. | [smoke-check.py](../apksim/scripts/smoke-check.py) covers duplicate basenames, isolation, escaped names, hang, crash, missing target, stopped activity and late exit. |
+| [`apksim layout PORT --out FILE.html`](ui-inspection.md#save-an-interactive-layout) | Search and select a node on the image or with the keyboard, inspect properties and switch px/dp after disconnecting. No server or external assets. | [layout-check.py](../apksim/scripts/layout-check.py) checks authentication, temporary files, hostile labels and changing revisions. Its optional browser check exercises navigation and overlapping bounds. |
+| [MCP `state`](mcp.md#read-the-screen-in-one-call) | Up to 30 visible node refs and activity after one bounded wait. Optional image, bounds and five recent events. | [mcp-state-check.py](../apksim/scripts/mcp-state-check.py) plus [mcp-check.py](../apksim/scripts/mcp-check.py) against ComposeApp, including subsequent input. |
+| [`conformance.py --gate`](conformance.md#compare-saved-test-results-in-ci) | Local Markdown and JSON. Require nonempty paired passes. Distinguish test failures from incomplete evidence or invalid input. | [conformance-check.py](../apksim/scripts/conformance-check.py) exercises raw instrumentation, missing, skipped, duplicate, retry, empty and failing cases. |
 
 Keep smoke, task and parity results separate. A launch-only pass says nothing about saving a draft.
 A matching JUnit pair cannot prove that the right APKs were selected. Preserve the build hashes, Android API level,
@@ -61,7 +61,7 @@ and the standalone layout captured the Trips screen after a tap. A browser check
 inspector at 320, 390 and 1350 pixels wide.
 
 With the source-built runtime in the same Linux image, the phone assertion gave the same two outcomes.
-The [pinned OpenCalc build](../scripts/corpus.json) completed the five-step multiplication task twice
+The [pinned OpenCalc build](../apksim/scripts/corpus.json) completed the five-step multiplication task twice
 with fresh state on Linux x86_64. Requiring 43 in place of 42 failed at step four both times. The comparison
 tests used constructed JUnit and instrumentation results. Mac launch cost and live Android parity remain
 unmeasured.

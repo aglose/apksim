@@ -1,9 +1,9 @@
 ---
 paths:
-  - "native/**"
-  - "runtime/src/main/java/dev/apksim/ElfLoader.java"
-  - "scripts/native-*"
-  - "testapks/loader-fixture/**"
+  - "apksim/native/**"
+  - "apksim/runtime/src/main/java/dev/apksim/ElfLoader.java"
+  - "apksim/scripts/native-*"
+  - "apksim/testapks/loader-fixture/**"
 ---
 
 # Rules for `native/`

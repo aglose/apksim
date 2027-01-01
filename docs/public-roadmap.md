@@ -14,7 +14,7 @@ implementations. Compare observable results with `scripts/art-issues.py --engine
 `--engine art`, including Parcel cursor behavior (#1565 and #1566). Add the smallest case you
 can run on both. A first frame alone leaves storage, input and lifecycle behavior untested.
 
-Use the [portable plugin example](../examples/service-plugin/README.md) when a package and a bound
+Use the [portable plugin example](../apksim/examples/service-plugin/README.md) when a package and a bound
 service suffice. More work remains on richer Android service APIs, native activity surfaces and
 input, separate app processes, network replay, media, and AndroidX test automation. Keep tests for
 those features on each engine where they work and record gaps separately.
@@ -25,8 +25,8 @@ those features on each engine where they work and record gaps separately.
 
 | Starting point | Try this | What to share |
 |---|---|---|
-| An Android device or emulator | Follow [MuPDF's document picker steps](../scripts/journeys/mupdf/picker.json) on the [pinned build](https://apksim.dev/compatibility/#mupdf). | [Report the Android result (#1008)](https://github.com/aglose/apksim/issues/1008) with the API level, initial screen, whether “Show roots” opens the drawer and which sources appear. |
-| A Mac or an Android phone | Run [OpenCalc's journey](../scripts/journeys/opencalculator/multiply.json) on the [pinned build](https://apksim.dev/compatibility/#opencalculator). | [Add your host to the comparison (#1027)](https://github.com/aglose/apksim/issues/1027), with the APK's hash and whether the result reads 42. On Android, repeat the steps by hand or use the [comparison runner](device-parity.md) on a dedicated test phone. |
+| An Android device or emulator | Follow [MuPDF's document picker steps](../apksim/scripts/journeys/mupdf/picker.json) on the [pinned build](https://apksim.dev/compatibility/#mupdf). | [Report the Android result (#1008)](https://github.com/aglose/apksim/issues/1008) with the API level, initial screen, whether “Show roots” opens the drawer and which sources appear. |
+| A Mac or an Android phone | Run [OpenCalc's journey](../apksim/scripts/journeys/opencalculator/multiply.json) on the [pinned build](https://apksim.dev/compatibility/#opencalculator). | [Add your host to the comparison (#1027)](https://github.com/aglose/apksim/issues/1027), with the APK's hash and whether the result reads 42. On Android, repeat the steps by hand or use the [comparison runner](device-parity.md) on a dedicated test phone. |
 
 Check the issue and [open pull requests](https://github.com/aglose/apksim/pulls) for work in progress.
 To [claim an issue](../CONTRIBUTING.md#claim-an-issue), post `/claim` by itself on GitHub.
@@ -46,7 +46,7 @@ project forward. The linked issues track current work and discussion.
 | Area | Milestone | A first test |
 |---|---|---|
 | WebView | An embedded page renders, accepts input, runs JavaScript and shares cookies with the app. | Pages from text and from web addresses work on both Apple Silicon Macs (WKWebView) and in the Linux Docker image (WebKitGTK 4.1), take touches and typing, share cookies with the app, go back and forward, load from the app's assets and files, hand downloads to the app, let the app answer their requests, and appear in the accessibility tree (`nodes`, `tap-text`, UiAutomator). An app's own pages at `localhost` (Capacitor, Cordova) load too. Next are bad certificates, sign-in prompts, and opt-in plugin-based Chromium WebView support ([#916](https://github.com/aglose/apksim/issues/916)). |
-| Flutter | A [LocalSend](https://apksim.dev/compatibility/#localsend) user can open Send and see its offline choices. | Release builds start on a Mac with ANGLE and in the Linux image and take typed text, and the [Send tab](../scripts/journeys/localsend/send.json) can be read and tapped by its labels ([what is missing](internals/native.md)). Next, scroll and compare its frames with a device. |
+| Flutter | A [LocalSend](https://apksim.dev/compatibility/#localsend) user can open Send and see its offline choices. | Release builds start on a Mac with ANGLE and in the Linux image and take typed text, and the [Send tab](../apksim/scripts/journeys/localsend/send.json) can be read and tapped by its labels ([what is missing](internals/native.md)). Next, scroll and compare its frames with a device. |
 | Native graphics | Show [Java and native GLES frames](#visible-gles-and-native-egl) in the app and in headless captures. | [Post a known pattern to a SurfaceView](https://github.com/aglose/apksim/issues/899) and check the pixels. |
 | Android framework | Apps can trust file operations, permissions and text entry. | [Compare notification permissions on API 32 and 33 (#1016)](https://github.com/aglose/apksim/issues/1016) on Android and apksim. |
 | Google Play services | Test whether one opt-in simulation can serve an unmodified client. | Try [fused location (#1011)](https://github.com/aglose/apksim/issues/1011) with the [pilot setup](../CONTRIBUTING.md#suggested-google-play-services-pilot). Check a known fix, no fix and permission denial. With the simulation off, the client must still see missing services. |
@@ -67,7 +67,7 @@ a graphics context and present frames. On an Apple Silicon Mac with ANGLE and in
 | Keep frames visible under load | Compare a recorded animation with the live view and browser preview. Measure missed frames at 60 and 120 Hz on a Mac, input latency and memory after repeated surface recreation. Keep startup and UI test costs stable for apps that never use GLES. |
 
 **First app target.** On a Mac, a Flutter release build takes text and scrolls, and
-[LocalSend's offline Send task](../scripts/journeys/localsend/send.json) passes. The first frame takes about a second on a
+[LocalSend's offline Send task](../apksim/scripts/journeys/localsend/send.json) passes. The first frame takes about a second on a
 cold start, and lists and animations keep close to 120 Hz. Next, compare both with a device.
 
 **What this opens up.** Check a rendered map in Organic Maps, video playback in mpv and a
@@ -82,7 +82,7 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
   Check that frames follow the host clock through resize and rotation, and check thread stacks,
   signal handling and crash reports. Debug builds run with `flutter run` and hot reload on a Mac, checked with one
   Flutter version so far.
-- **Flutter regression test.** [flutter-check.py](../scripts/flutter-check.py) runs a small app with a
+- **Flutter regression test.** [flutter-check.py](../apksim/scripts/flutter-check.py) runs a small app with a
   scrolling list, text fields and an animation, on a Mac by hand and in the Linux image in CI. Next, set
   a memory budget for the fixture.
 - **WebView pages.** On Apple Silicon Macs (WKWebView) and in the Linux Docker image (WebKitGTK 4.1), pages given as text or as a web address load, run JavaScript, appear in headless screenshots,
@@ -129,7 +129,7 @@ current assignee and how to verify the result. There are no promised release dat
 | [Simulated eSIM](#simulated-esim) | Switch between two test profiles and check how the app handles a failed activation. |
 | AI and automation — agents that can explore several paths from one saved state | Drive a sample flow through [MCP](mcp.md), using [UI details](ui-inspection.md) after the screen changes. |
 | Distribution and collaboration — instant previews and shared debugging sessions | Try the [same recorded task on two builds](bug-to-pr.md). [Show the first visible difference (#1025)](https://github.com/aglose/apksim/issues/1025) a reviewer can use to verify a fix. |
-| Platform and ecosystem — a stable API for reusable integrations | Try the [experimental service plugin](https://github.com/aglose/apksim/tree/main/examples/service-plugin) with an independent client. Report missing capabilities and the cost with the plugin off and on in [#1051](https://github.com/aglose/apksim/issues/1051). |
+| Platform and ecosystem — a stable API for reusable integrations | Try the [experimental service plugin](https://github.com/aglose/apksim/tree/main/apksim/examples/service-plugin) with an independent client. Report missing capabilities and the cost with the plugin off and on in [#1051](https://github.com/aglose/apksim/issues/1051). |
 
 ### Simulated eSIM
 

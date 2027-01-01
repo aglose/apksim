@@ -3,7 +3,7 @@
   apksim on Windows runs the Linux image in Docker Desktop by default.
 
 .DESCRIPTION
-  .\apksim.ps1 --engine art [options] app.apk      experimental local DEX interpreter (JDK 17+, scripts\build-art.ps1)
+  .\apksim.ps1 --engine art [options] app.apk      experimental local DEX interpreter (JDK 17+, apksim\scripts\build-art.ps1)
 
   Docker Desktop (WSL2 backend):
   .\apksim.ps1 [apksim options] app.apk            run an APK headless (e.g. --exit-after-first-frame --shot out\app.png)
@@ -80,10 +80,15 @@ if ($localArt) {
     exit 2
   }
   # Avoid loading the PowerShell Management module just to check local files on each launch.
-  $jar = [IO.Path]::Combine($PSScriptRoot, 'work', 'art.jar')
-  $options = [IO.Path]::Combine($PSScriptRoot, 'art', 'jvm.options')
+  # A source archive has an apksim subdirectory. Standalone kits keep work beside this file.
+  $AndroidRoot = $PSScriptRoot
+  if ([IO.File]::Exists([IO.Path]::Combine($PSScriptRoot, 'apksim', 'art', 'jvm.options'))) {
+    $AndroidRoot = [IO.Path]::Combine($PSScriptRoot, 'apksim')
+  }
+  $jar = [IO.Path]::Combine($AndroidRoot, 'work', 'art.jar')
+  $options = [IO.Path]::Combine($AndroidRoot, 'art', 'jvm.options')
   if (-not [IO.File]::Exists($jar) -or -not [IO.File]::Exists($options)) {
-    [Console]::Error.WriteLine('Missing local engine. Run .\scripts\build-art.ps1 from the source checkout first.')
+    [Console]::Error.WriteLine('Missing local engine. Run .\apksim\scripts\build-art.ps1 from the source checkout first.')
     exit 2
   }
   $java = if ($env:OS -eq 'Windows_NT') { 'java.exe' } else { 'java' }
@@ -101,10 +106,10 @@ if ($localArt) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell may report stderr output as an error
   $state = if ($env:APKSIM_HOME) { $env:APKSIM_HOME } elseif ($env:LOCALAPPDATA) {
     [IO.Path]::Combine($env:LOCALAPPDATA, 'apksim')
-  } else { [IO.Path]::Combine($PSScriptRoot, 'work') }
+  } else { [IO.Path]::Combine($AndroidRoot, 'work') }
   $vm = @("@$options", "-Dapksim.state=$state")
   # The build's class archive (ClassArchive.java). A JVM it was not made by ignores it.
-  $archive = [IO.Path]::Combine($PSScriptRoot, 'work', 'art.options')
+  $archive = [IO.Path]::Combine($AndroidRoot, 'work', 'art.options')
   if ([IO.File]::Exists($archive)) { $vm += "@$archive" }
   # An APK's ARM64 libraries need no option (Main.chooseNative), and a larger heap. The JVM's optimizing compiler pays
   # where native code draws every frame (Flutter), or compiles a bundle of plain JavaScript (React Native without Hermes
@@ -157,8 +162,8 @@ if ($localArt) {
     }
   }
   if ($native -and -not $noNative) {
-    $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-native.options')
-    if ($heavy) { $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-c2.options') }
+    $vm += '@' + (Join-Path $AndroidRoot 'art/jvm-native.options')
+    if ($heavy) { $vm += '@' + (Join-Path $AndroidRoot 'art/jvm-c2.options') }
     # A loaded DLL stays locked until java.exe exits, past the JVM's deleteOnExit hook.
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('apksim-art-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null

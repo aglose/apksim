@@ -22,6 +22,16 @@ def archive(report):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_manifest_across_android_move(self):
+        with patch.object(c.subprocess, "run") as probe, patch.object(
+                c.subprocess, "check_output", return_value=b'{"apps": []}') as show:
+            for rc, folder in [(1, "scripts"), (0, "apksim/scripts")]:
+                commit = str(rc + 3) * 40
+                probe.return_value.returncode = rc
+                c.manifest(commit)
+                self.assertEqual(show.call_args.args[0][-1], f"{commit}:{folder}/corpus.json")
+        c.scripts_at.cache_clear()
+
     def setUp(self):
         self.seed = json.loads((c.SOURCE / "seed.json").read_text())
         self.apps = self.seed["apps"]

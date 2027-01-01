@@ -57,6 +57,9 @@ else
     fi
   fi
 fi
+# Git reports names relative to the repository. The Android rules below also
+# accept the old layout when a diff crosses the directory move.
+files="$(printf '%s\n' "$files" | sed 's|^apksim/||')"
 docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
 linux_only='^(ipasim/|licenses/|testapks/|wear-tile-host/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(ci|release|linux-tarballs|corpus|main-commits|retry-hosted-runner|throughput|visual-diff)\.yml$|scripts/hooks/|scripts/jdi/|scripts/crash-capture/[^/]+\.java$|scripts/native-(tmpfile|maps)-check\.c$)|^scripts/([^/]+\.(py|java|json)|layout\.html|appmap(\.html|\.woff2|-font-OFL\.txt))$|^scripts/(ci-[a-z-]+|docker-build|package-linux|build-tile-host|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
 arm='^(native/|runtime/src/main/java/dev/apksim/(Libc|LinuxVpn)\.java$|docker/Dockerfile$|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/(loader|bitmap|media|fd|flutter|nativeactivity)-fixture/|scripts/((docker-build|ci-(smoke|lanes|load-image|builder|class-apks|flutter-apk))\.sh|(ci-fetch-artifact|flutter-check)\.py)$)'

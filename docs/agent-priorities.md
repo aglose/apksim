@@ -21,7 +21,7 @@ and data slot. A checkpoint lasts for the server session. Drop it when finished.
   its newer value. Quit the source and fork again. A second test renames a SQLite row, forks
   and reopens the source list to check that branch writes stayed local. Refuse a changed APK,
   a deleted ID or a launch beyond the instance limit. Run
-  [mcp-check.py](../scripts/mcp-check.py) and [mcp-state-check.py](../scripts/mcp-state-check.py).
+  [mcp-check.py](../apksim/scripts/mcp-check.py) and [mcp-state-check.py](../apksim/scripts/mcp-state-check.py).
 - Fidelity boundary — capture invokes lifecycle callbacks. Files and Android saved state can
   survive. Unsaved memory, running threads and outside effects cannot be rewound. A restored
   branch uses empty HTTP replay. See [replay limits](replay.md) before using an online task.
@@ -58,7 +58,7 @@ They do not establish a speed ranking or a regression threshold.
 - **Still open for Android parity.** The [device comparison](device-parity.md) with `--capture` on
   the default engine showed 42 on screen both times the control asked for 43. Compare those
   screenshots with the same step on Android, including the result and key placement.
-  The [API 36 emulator run](../scripts/journeys/opencalculator/README.md) checked the task.
+  The [API 36 emulator run](../apksim/scripts/journeys/opencalculator/README.md) checked the task.
   No matching Android screenshot pair or physical-device result is claimed here. Collect a
   corresponding Markor reference before extending that claim to onboarding.
 
@@ -140,7 +140,7 @@ and busy. These samples do not establish a speed ranking.
 
 ### How much state does the interpreter need?
 
-The [test-only DEX experiment](../art/test/dev/apksim/art/RollbackTest.java) runs a
+The [test-only DEX experiment](../apksim/art/test/dev/apksim/art/RollbackTest.java) runs a
 three-cell editor on the existing ART interpreter. Each branch owns five integers,
 one per glyph plus the insertion point and a logical clock that advances once per key.
 The snapshot is taken between calls. Guest code has no Android objects, running stacks

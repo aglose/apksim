@@ -80,8 +80,9 @@ scripts/build-art.sh
 ```
 
 ```powershell
+# Run from the apksim subdirectory of the repository.
 .\scripts\build-art.ps1
-.\apksim.ps1 --engine art --headless --control 7400 app.apk
+..\apksim.ps1 --engine art --headless --control 7400 app.apk
 ```
 
 On Linux and Windows an APK with ARM64 libraries takes this path. A Mac takes it for the reasons above. With `--allow-native`
@@ -274,8 +275,9 @@ Use the host's JNI headers and linker. Only the selected host asset is extracted
 must already be available to the host. The Android ARM64 libraries of an APK need no such build, as described above.
 
 ```powershell
+# Run from the apksim subdirectory of the repository.
 .\scripts\build-art.ps1
-.\apksim.ps1 --engine art --allow-native --headless --control 7400 app.apk
+..\apksim.ps1 --engine art --allow-native --headless --control 7400 app.apk
 ```
 
 ## Supported calls on the host JNI path

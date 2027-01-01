@@ -13,10 +13,10 @@ on:
   push:
     branches: [main]
     paths:
-      - 'scripts/corpus.json'
-      - 'scripts/journeys/**'
-      - 'scripts/corpus_journeys.py'
-      - 'scripts/journey.py'
+      - 'apksim/scripts/corpus.json'
+      - 'apksim/scripts/journeys/**'
+      - 'apksim/scripts/corpus_journeys.py'
+      - 'apksim/scripts/journey.py'
   schedule:
     - cron: '17 4 * * *'
     - cron: '17 5 * * 0'
@@ -28,6 +28,10 @@ on:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: apksim
 
 jobs:
   corpus:
@@ -44,8 +48,8 @@ jobs:
         id: apks
         uses: actions/cache/restore@v4
         with:
-          path: work/corpus
-          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+          path: apksim/work/corpus
+          key: corpus-apks-${{ hashFiles('apksim/scripts/corpus.json') }}
       - name: The check's own proof (translator fixtures)
         run: python3 scripts/corpus.py --selftest --stale-ok  # a new or updated APK: this run makes its baseline
       - name: Corpus
@@ -64,13 +68,13 @@ jobs:
         if: success() && steps.apks.outputs.cache-hit != 'true' && github.event.inputs.only == ''
         uses: actions/cache/save@v4
         with:
-          path: work/corpus
-          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+          path: apksim/work/corpus
+          key: corpus-apks-${{ hashFiles('apksim/scripts/corpus.json') }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: corpus-report
-          path: out/
+          path: apksim/out/
           retention-days: 30
       - name: New findings
         if: steps.corpus.outputs.status == '3'
@@ -92,8 +96,8 @@ jobs:
       - name: Downloaded APKs
         uses: actions/cache/restore@v4
         with:
-          path: work/corpus
-          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+          path: apksim/work/corpus
+          key: corpus-apks-${{ hashFiles('apksim/scripts/corpus.json') }}
       - name: Imports against the Mac shim
         id: imports
         shell: bash
@@ -110,7 +114,7 @@ jobs:
         if: always()
         with:
           name: corpus-mac-imports
-          path: out/
+          path: apksim/out/
           retention-days: 30
       - name: New findings
         if: steps.imports.outputs.status == '3'
@@ -131,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp/app/build/outputs/apk
+          path: apksim/testapks/composeapp/app/build/outputs/apk
           retention-days: 1
 
   # Weekly, after catalog changes and by hand: 50 launches of 15 s each (one more for an app below its baseline). On an arm64 runner and the linux/arm64 image: most of the
@@ -149,7 +153,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp/app/build/outputs/apk
+          path: apksim/testapks/composeapp/app/build/outputs/apk
       - uses: ./.github/actions/linux-build
         with:
           test-app: 'false'
@@ -157,8 +161,8 @@ jobs:
         id: apks
         uses: actions/cache/restore@v4
         with:
-          path: work/corpus
-          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+          path: apksim/work/corpus
+          key: corpus-apks-${{ hashFiles('apksim/scripts/corpus.json') }}
           # A changed list still shares most builds with the last one. fetch() checks every SHA-256.
           restore-keys: corpus-apks-
       - name: The runner's own proof (its parsing of a launch's output)
@@ -191,8 +195,8 @@ jobs:
         if: success() && steps.apks.outputs.cache-hit != 'true' && github.event.inputs.only == ''
         uses: actions/cache/save@v4
         with:
-          path: work/corpus
-          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+          path: apksim/work/corpus
+          key: corpus-apks-${{ hashFiles('apksim/scripts/corpus.json') }}
       # Advisory. Each completed pair survives a later timeout or tool failure.
       - name: Run reviewed journeys twice
         continue-on-error: true
@@ -207,7 +211,7 @@ jobs:
         if: always()
         with:
           name: corpus-run-report
-          path: out/
+          path: apksim/out/
           retention-days: 30
       - name: Apps that dropped
         if: steps.launch.outputs.status == '3'

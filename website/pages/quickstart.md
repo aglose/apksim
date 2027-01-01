@@ -26,7 +26,7 @@ Go from zero to running an Android APK on your Apple Silicon Mac, driving it fro
 === "From source"
 
     ```bash
-    git clone https://github.com/aglose/apksim && cd apksim
+    git clone https://github.com/aglose/apksim && cd apksim/apksim
     scripts/setup.sh
     ./apksim app.apk
     ```

@@ -31,10 +31,10 @@ dated reports until reproduced in the project checks. Static findings belong in 
 ## How a report reaches the site
 
 1. **Collect.** The weekly and catalog-triggered `launch` job uploads `corpus-run-report/corpus-run.json` for 30 days.
-   It compares against [expected outcomes](../scripts/corpus-run-baseline.json). A green check can contain
+   It compares against [expected outcomes](../apksim/scripts/corpus-run-baseline.json). A green check can contain
    known failures. A red check can contain a complete, important regression. Use the observed JSON and
-   the matching [app list](../scripts/corpus.json) at the run commit. Never render the baseline as live data.
-2. **Validate.** [The importer](../scripts/compatibility.py) accepts completed upstream
+   the matching [app list](../apksim/scripts/corpus.json) at the run commit. Never render the baseline as live data.
+2. **Validate.** [The importer](../apksim/scripts/compatibility.py) accepts completed upstream
    main schedule and push runs of `corpus.yml`. It checks the launch job and artifact, run attempt, time, commit, host,
    15-second test window and the exact set of names and hashes against the app list at the tested commit.
    A failed final regression comparison is valid evidence. A partial run, skipped app, incomplete retry or

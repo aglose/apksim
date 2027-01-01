@@ -13,6 +13,8 @@ want() {  # want "FILE..." "OUTPUT[=VALUE]...": those outputs and no others, for
 exists() { local f; for f in "$@"; do [[ -e "$f" ]] || { echo "FAIL no file $f: this check is out of date" >&2; failed=1; }; done; }
 
 want "docs/linux-docker.md README.md website/mkdocs.yml" ""
+want "apksim/runtime/src/main/java/dev/apksim/serve/Serve.java" "code startup"
+want "apksim/scripts/startup-gate.json" "code startup"
 want "runtime/src/main/java/dev/apksim/serve/Serve.java" "code startup"
 want "docs/linux-docker.md runtime/src/main/java/dev/apksim/serve/Serve.java" "code startup"
 want "runtime/src/main/java/dev/apksim/dex/ClassTranslator.java" "code startup affected cpu"
@@ -202,7 +204,7 @@ exists scripts/crash-capture/CrashCapture.java runtime/src/main/java/dev/apksim/
 exists testapks/flutter-fixture/lib/main.dart testapks/flutter-fixture/build.sh scripts/ci-flutter-apk.sh scripts/flutter-check.py native/gpushader.m \
   runtime/src/main/java/dev/apksim/{Host,DeviceControls,Control,video/ShadowSimSurface}.java
 exists docker/Dockerfile docker/scripts.list docker/playground/check.py scripts/ci-load-image.sh scripts/compat-stubs.tsv native/elfloader.c \
-  .github/workflows/startup-gate.yml .github/workflows/main-commits.yml scripts/shipped-scripts-check.sh .github/actions/linux-build/action.yml scripts/share-check.py scripts/startup-gate.json \
+  ../.github/workflows/startup-gate.yml ../.github/workflows/main-commits.yml scripts/shipped-scripts-check.sh ../.github/actions/linux-build/action.yml scripts/share-check.py scripts/startup-gate.json \
   testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt
 # A diff that cannot be read, and a run by hand: everything.
 all="$(GITHUB_OUTPUT=/dev/null scripts/ci-changes.sh workflow_dispatch refs/heads/x "" "" | grep -vc '=true$' || true)"

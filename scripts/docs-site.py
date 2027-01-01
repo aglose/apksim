@@ -1259,7 +1259,7 @@ def build_tree(args, work, tool, publishing):
                            page_about(site.describe(descriptions([])), configs["dev"], release), configs,
                            last_changed(newest, rels))
     # Build this once, outside the releases. CI refreshes before the separate deploy step.
-    dashboard = [sys.executable, os.path.join(ROOT, "scripts", "compatibility.py"),
+    dashboard = [sys.executable, os.path.join(ROOT, "apksim", "scripts", "compatibility.py"),
                  "--out", os.path.join(tree, "compatibility")]
     if subprocess.call(dashboard + (["--refresh"] if args.deploy else []), env=env):
         return 1

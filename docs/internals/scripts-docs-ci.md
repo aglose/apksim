@@ -4,6 +4,12 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Layout notes
+- Run Android builds and checks from `apksim/`. The repository entry point `bin/apksim` links to
+  `apksim/apksim`. Installed releases keep their original flat layout. Git hooks, review automation,
+  documentation and the website live at the repository root.
+- Android workflows set the shell working directory to `apksim/`. Action inputs, cache keys, path
+  filters and Git tree lookups still use repository-relative paths. For diffs across the move,
+  `ci-changes.sh` and `ci-pr.py` accept both layouts. Compatibility reports use the tested commit's layout.
 - On Windows with the JDK 22+ adapters, `scripts/art-check.py` runs `WindowsPdfTest` against WinRT.
   Set `APKSIM_TEST_ART_FFMPEG` to an FFmpeg executable with the libopus decoder to require
   the portable Opus path in an isolated copy of the jar. The Mac job does this when its runner has

@@ -28,5 +28,5 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GOLDENS: ${{ vars.VISUAL_DIFF_GOLDENS || 'testapks/composeapp/snapshots/goldens' }}
         run: |
-          git diff --no-renames --name-only "$BASE...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
-          python3 scripts/visual-diff.py guard --changed "$RUNNER_TEMP/changed.txt" --goldens "$GOLDENS" --labels "$LABELS"
+          git diff --no-renames --name-only "$BASE...$HEAD_SHA" | sed 's|^apksim/||' > "$RUNNER_TEMP/changed.txt"
+          python3 apksim/scripts/visual-diff.py guard --changed "$RUNNER_TEMP/changed.txt" --goldens "$GOLDENS" --labels "$LABELS"

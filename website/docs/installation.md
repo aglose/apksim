@@ -91,7 +91,7 @@ To build apksim from a source checkout instead, see [Building from source](build
 
 ## Measure time to the first successful tap
 
-Run the [first-use benchmark](https://github.com/aglose/apksim/blob/main/scripts/first-use.py) from a source
+Run the [first-use benchmark](https://github.com/aglose/apksim/blob/main/apksim/scripts/first-use.py) from a source
 checkout with Python 3.9+ and the prerequisites below. It downloads a published release, installs it into
 a temporary directory and starts the pinned keyboard fixture headlessly. It checks the initial status,
 taps **Check keyboard** once, and reads the updated visibility flag from the app. A first frame or a

@@ -7,7 +7,7 @@ description: "Build apksim from a source checkout on an Apple Silicon Mac, rebui
 Browse the [roadmap](https://apksim.dev/roadmap/) or [pick a first contribution](public-roadmap.md#pick-a-first-contribution). See the [contribution guide](https://github.com/aglose/apksim/blob/main/CONTRIBUTING.md) for ways to help, a task template for AI agents and local checks by subsystem. You can [propose an app journey](https://github.com/aglose/apksim/issues/new?template=journey.yml) without building apksim.
 
 ```bash
-git clone https://github.com/aglose/apksim && cd apksim
+git clone https://github.com/aglose/apksim && cd apksim/apksim
 scripts/setup.sh          # once: finds or fetches JDK 24, builds the runtime and the test app, trains the cache
 ./apksim app.apk
 ```

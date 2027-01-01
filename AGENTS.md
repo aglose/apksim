@@ -11,6 +11,11 @@ read an area's file before changing or debugging it. The short rules that apply 
 `runtime/`, `native.md` before `native/`, and `checks.md` before the launcher (`apksim`), `scripts/`,
 `.github/`, `docker/`, `docs/` or `website/`.
 
+## Repository layout
+Run Android commands from `apksim/` in the repository. Paths to Android sources, scripts and work files
+below are relative to that directory. From the repository root use `bin/apksim`. Shared documentation,
+the website, Git hooks and review scripts stay at the repository root.
+
 ## Owner's goals (in order asked)
 1. Launch as fast as possible: done, and CI's `startup-gate` holds it (docs/startup-gate.md).
 2. Run real APKs, including the owner's own app: done.

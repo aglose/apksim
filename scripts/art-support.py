@@ -24,8 +24,8 @@ _spec.loader.exec_module(approval)
 CONTEXT = "art-support"
 SINCE = "2027-01-02T00:00:00Z"
 LABEL = "art-later"
-ART = re.compile(r"^(art/(?!test/)|native/art(bridge\.c|metal\.m)$)")
-BEHAVIOUR = re.compile(r"^(runtime/src/|runtime/stubs/|native/(?!art(bridge\.c|metal\.m)$)|apksim(\.ps1)?$|build\.gradle\.kts$)")
+ART = re.compile(r"^(?:apksim/)?(art/(?!test/)|native/art(bridge\.c|metal\.m)$)")
+BEHAVIOUR = re.compile(r"^(?:apksim/)?(runtime/src/|runtime/stubs/|native/(?!art(bridge\.c|metal\.m)$)|apksim(\.ps1)?$|build\.gradle\.kts$)")
 ASIDE = r"(?:\s*\([^)]*\))?"
 HEADING = re.compile(r"^\s*(?:#+\s+\S.*|\*\*[^*]+\*\*" + ASIDE + r":?\s*)$")
 BOTH = re.compile(r"^\s*(?:#+\s+|\*\*)both engines\b", re.I)

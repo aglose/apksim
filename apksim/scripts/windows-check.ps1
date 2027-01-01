@@ -14,7 +14,7 @@
   Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-check.ps1   (or pwsh -File ...)
 #>
 $ErrorActionPreference = 'Stop'
-$Script = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\apksim.ps1')).ProviderPath
+$Script = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\apksim.ps1')).ProviderPath
 $Temp = [IO.Path]::GetTempPath()
 if ($IsMacOS) {
   # A child process sees the physical working directory (/private/var when TMPDIR starts with /var).
