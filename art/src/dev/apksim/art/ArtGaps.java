@@ -28,7 +28,7 @@ final class ArtGaps {
   /** Whether {@code e} says that this very call has no implementation: an inner call's, or a feature's, has its own words. */
   boolean covers(UnsupportedOperationException e, String owner, MethodKey called, Obj self) {
     String message = e.getMessage();
-    if (!on || message == null || !Bridge.engine(e) || !message.endsWith("." + called.text())) return false;
+    if (!on || message == null || !vm.bridge.engine(e) || !message.endsWith("." + called.text())) return false;
     // An app's class that extends a hidden one (an AIDL stub, say) was loaded, so Android has its parent.
     if (!Hierarchy.known(owner)) return called.name.equals("<init>") && self != null && !self.type.equals(owner);
     // Every object has the last three, and the callers fall back to the plain ones.

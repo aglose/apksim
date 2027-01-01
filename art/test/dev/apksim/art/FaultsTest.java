@@ -34,6 +34,46 @@ public final class FaultsTest {
     }
   }
 
+  /** A JDK forEach must pass back the app's exception, even if the platform created it. */
+  private static void callbacks() {
+    Vm vm = new Vm(List.of(), "fixture");
+    try (var threads = vm.threads) {
+      String consumer = "Ljava/util/function/Consumer;", each = "(" + consumer + ")V";
+      Object uri = vm.callStatic("Landroid/net/Uri;", "parse", "(" + TEXT + ")Landroid/net/Uri;", "mailto:a@b");
+      Object list = new java.util.ArrayList<>(List.of("key"));
+      Vm.Obj query = Guest.callback(consumer, (name, args) -> vm.call(uri, "getQueryParameter", "(" + TEXT + ")" + TEXT, args[0]));
+      try {
+        vm.call(list, "forEach", each, query);
+        throw new AssertionError("queried an opaque URI");
+      } catch (Vm.Thrown t) {
+        if (!(t.value instanceof UnsupportedOperationException e && e.getMessage().contains("hierarchical"))) throw t;
+      }
+      // JDK code must still see the original object, e.g. an assertion from the instrumentation API.
+      AssertionError check = new AssertionError("guest");
+      Vm.Obj assertion = Guest.callback(consumer, (name, args) -> { throw new Vm.Thrown(check); });
+      try {
+        vm.call(list, "forEach", each, assertion);
+        throw new AssertionError("missed the assertion");
+      } catch (Vm.Thrown t) {
+        if (t.value != check) throw t;
+      }
+      threads.checkFailure();
+      Vm.Obj gap = Guest.callback(consumer, (name, args) -> vm.call(uri, "notAnswered", "()V"));
+      try {
+        vm.call(list, "forEach", each, gap);
+        throw new AssertionError("answered a missing method");
+      } catch (UnsupportedOperationException e) {
+        if (!e.getMessage().endsWith(".notAnswered()V")) throw e;
+        try {
+          threads.checkFailure();
+          throw new AssertionError("lost the engine failure in a callback");
+        } catch (UnsupportedOperationException fatal) {
+          if (fatal != e) throw fatal;
+        }
+      }
+    }
+  }
+
   /** What a run that ends leaves for a report: an app's exception as the app sees it, the engine's with the engine's frames. */
   private static void records() throws Exception {
     for (boolean app : new boolean[]{true, false}) {
@@ -63,6 +103,7 @@ public final class FaultsTest {
     List<String> lines = Files.readAllLines(folder.resolve("faults.txt"));
     Vm vm = new Vm(List.of(new DexFile(ByteBuffer.wrap(Files.readAllBytes(folder.resolve("faults.dex"))))), "fixture");
     if (args.length != 0) end(vm, args[0].equals("app"));
+    callbacks();
     records();
     int wrong = 0;
     try (var workers = vm.threads) {

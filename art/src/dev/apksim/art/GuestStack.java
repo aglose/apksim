@@ -121,6 +121,9 @@ final class GuestStack {
     else if (thrown instanceof Throwable t && !(t instanceof Vm.Thrown)) noted.computeIfAbsent(t, k -> now());
   }
 
+  /** Even a platform exception with no interpreted frames can have crossed the guest boundary. */
+  boolean noted(Throwable t) { return noted.containsKey(t); }
+
   /** Whether guest code was running where it was noted. */
   boolean inApp(Throwable noted) {
     DexMethod[] interpreted = this.noted.get(noted);

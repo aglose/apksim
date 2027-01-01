@@ -224,7 +224,7 @@ final class Bridge {
     // The engine's own limits are not app exceptions, wherever they come from.
     if (t instanceof UnsupportedOperationException e && engine(e)) return e;
     if (t instanceof VirtualMachineError e && !(t instanceof OutOfMemoryError || t instanceof StackOverflowError)) throw e;
-    if (t instanceof AssertionError && !(t instanceof HostPeer) && engine(t)) throw (AssertionError) t;
+    if (t instanceof AssertionError e && engine(e)) throw e;
     return app(t);
   }
 
@@ -236,9 +236,10 @@ final class Bridge {
     return new Vm.Thrown(guest);
   }
 
-  /** Raised by this engine's classes rather than by the JDK, e.g. for a call it does not implement. */
-  static boolean engine(Throwable t) {
-    if (t instanceof HostPeer) return false;
+  /** A callback gives the JDK the original throwable, so its catch clauses match. Vm.thrown already
+   * noted it as the guest's, even when a platform method in this package created it. */
+  boolean engine(Throwable t) {
+    if (t instanceof HostPeer || vm.stack.noted(t)) return false;
     StackTraceElement[] trace = t.getStackTrace();
     return trace.length != 0 && trace[0].getClassName().startsWith("dev.apksim.");
   }

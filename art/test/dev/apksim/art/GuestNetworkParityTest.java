@@ -10,6 +10,10 @@ import java.nio.file.*;
 import java.security.*;
 import java.security.cert.Certificate;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.*;
 
@@ -652,6 +656,9 @@ public final class GuestNetworkParityTest {
       check(!replayed.getRequestProperties().containsKey("X-App"), "a null header");
       check(replayed.getHeaderFields().containsKey("set-COOKIE"), "no cookie in " + replayed.getHeaderFields());
 
+      checkRedirectHops(dir, site, asked);
+      checkDisconnect(srv, site);
+
       // A form that a replay fetches has its type and length too.
       Vm fetch = new Vm(List.of(), "dev.apksim.test");
       Connectivity.Profile.ONLINE.initialize(fetch);
@@ -961,6 +968,106 @@ public final class GuestNetworkParityTest {
       check(wrong.isEmpty(), wrong.size() + " unlike a phone's:\n" + String.join("\n", wrong));
     } finally {
       srv.stop(0);
+    }
+  }
+
+  /** A recorded sign-in must replay the redirect's cookie, not just its final page. */
+  private static void checkRedirectHops(Path dir, String site, List<String> asked) throws Exception {
+    Path har = dir.resolve("redirect.har");
+    MatchConfig cfg = new MatchConfig(Set.of("method", "url", "body", "headers"), Set.of(),
+        Set.of("user-agent"), MatchConfig.parseRedact("-Cookie,-Set-Cookie"), false, true, false);
+    for (String mode : List.of("record", "replay")) {
+      Vm vm = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(vm);
+      if (mode.equals("record")) vm.net.startRecord(har, cfg);
+      else HarReplay.install(vm, HarReplay.load(har, cfg, HarReplay.UnmatchedPolicy.FAIL, null));
+      CookieManager cookies = new CookieManager();
+      cookies(vm, cookies);
+      asked.clear();
+      HttpURLConnection login = (HttpURLConnection) GuestNet.url(vm, null, site + "/login302").openConnection();
+      login.setDoOutput(true);
+      login.setRequestProperty("X-App", "mine");
+      login.setRequestProperty("Authorization", "Bearer test");
+      login.connect();
+      expect("mine", login.getRequestProperty("x-app"));
+      expect("Bearer test", login.getRequestProperty("Authorization"));
+      try (OutputStream out = login.getOutputStream()) { out.write(1); }
+      expect(200, login.getResponseCode());
+      expect("/home", new String(login.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+      if (mode.equals("record")) {
+        expect(2, asked.size());
+        check(asked.get(1).startsWith("GET /home ") && asked.get(1).contains("sid=in-302"), "missing login cookie");
+        String saved = Connectivity.command(vm, "save");
+        check(saved.startsWith("saved 2 entries"), saved);
+      } else {
+        expect(0, asked.size());
+        expect("replay, 2 replayed, 0 unmatched", vm.replay.status());
+      }
+      expect(site + "/home", login.getURL().toExternalForm());
+      check(cookies.getCookieStore().getCookies().stream().anyMatch(c -> c.getName().equals("sid") && c.getValue().equals("in-302")),
+          mode + " lost the redirect's cookie");
+    }
+
+    Vm vm = new Vm(List.of(), "dev.apksim.test");
+    Connectivity.Profile.ONLINE.initialize(vm);
+    vm.net.inspector.configure(true, 16);
+    String location = Base64.getEncoder().encodeToString("Location: /home\n".getBytes(StandardCharsets.US_ASCII));
+    Connectivity.command(vm, "rule add GET */start 302 0 - - " + location);
+    asked.clear();
+    expect("302 ", send(vm, "GET", site + "/start", null, c -> c.setInstanceFollowRedirects(false)));
+    expect("200 /home", send(vm, "GET", site + "/start", null));
+    expect(1, asked.size());
+    Connectivity.command(vm, "rule add GET */home 302 0 - - " + location);
+    try {
+      send(vm, "GET", site + "/start", null);
+      throw new AssertionError("redirect loop returned a response");
+    } catch (IOException expected) {
+      expect("Too many follow-up requests: 21", expected.getMessage());
+    }
+
+    expect("ok", Connectivity.command(vm, "rule clear"));
+    // A 302 after a streamed POST becomes a GET without the upload, as in JdkHttp.
+    for (boolean inspect : new boolean[]{false, true}) for (boolean chunked : new boolean[]{false, true}) {
+      vm.net.inspector.configure(inspect, 16);
+      HttpURLConnection upload = (HttpURLConnection) GuestNet.url(vm, null, site + "/login302").openConnection();
+      upload.setDoOutput(true);
+      if (chunked) upload.setChunkedStreamingMode(32);
+      else upload.setFixedLengthStreamingMode(1);
+      asked.clear();
+      try (OutputStream out = upload.getOutputStream()) { out.write(1); }
+      expect(200, upload.getResponseCode());
+      expect(site + "/home", upload.getURL().toExternalForm());
+      upload.getInputStream().close();
+      expect(2, asked.size());
+      check(asked.get(1).startsWith("GET /home body= "), asked.toString());
+    }
+  }
+
+  /** Disconnect while the application thread is waiting for the first response byte. */
+  private static void checkDisconnect(HttpServer srv, String site) throws Exception {
+    CountDownLatch sent = new CountDownLatch(1), answer = new CountDownLatch(1);
+    srv.createContext("/wait", ex -> {
+      sent.countDown();
+      try {
+        if (answer.await(20, TimeUnit.SECONDS)) ex.sendResponseHeaders(200, -1);
+      } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+      finally { ex.close(); }
+    });
+    Vm vm = new Vm(List.of(), "dev.apksim.test");
+    Connectivity.Profile.ONLINE.initialize(vm);
+    vm.net.inspector.configure(true, 16);
+    HttpURLConnection c = (HttpURLConnection) GuestNet.url(vm, null, site + "/wait").openConnection();
+    FutureTask<Integer> read = new FutureTask<>(c::getResponseCode);
+    new Thread(read, "apksim-test-http-disconnect").start();
+    try {
+      check(sent.await(5, TimeUnit.SECONDS), "server never received request");
+      c.disconnect();
+      throw new AssertionError("disconnected request got " + read.get(5, TimeUnit.SECONDS));
+    } catch (ExecutionException e) {
+      if (!(e.getCause() instanceof IOException)) throw e;
+    } finally {
+      answer.countDown();
+      c.disconnect();
     }
   }
 

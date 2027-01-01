@@ -494,6 +494,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   header is sent only while recorded or inspected.
 - `--network record FILE.har`, `--network replay FILE.har`, `--network-inspect`, `--network-host` and
   `--network-trust` work across `HttpURLConnection`, OkHttp, raw sockets, native sockets and `--webview on`.
+  For `HttpURLConnection`, each redirect is a separate HAR entry. Replay follows the recorded
+  responses and passes their headers to the app's cookie handler. Redacted cookie values stay
+  redacted. A 302 after a streamed POST leads to a GET without the upload body.
   Replay supports `--network-match`, `--network-loose`, `--network-redact`, `--network-ignore-header`,
   `--network-ignore-query`, `--network-replay-mark`, `--network-replay-timing`, and
   `--network-unmatched fail|respond|fetch:OUT` (with `.secrets`), plus live inspector rules

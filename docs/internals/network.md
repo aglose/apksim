@@ -143,18 +143,18 @@ Not done, unlike a phone:
 - The default engine has the JDK's connection as it is, and so all of issue 1789 (issue 1819).
 
 Not done, a difference between the run with nothing on and the others (issue 1788):
-- `getURL()` after a redirect is still the first address in `GuestHttp`, where it is the last in `JdkHttp` and on a
-  phone.
 - The app's `java.net.Authenticator` and `java.net.ResponseCache` are asked only by the JDK, so only in `JdkHttp`. The
   JDK answers a 401 with the `Authenticator`'s password by itself, and the app's `CookieHandler` does not hear of the
   cookies that came with that 401.
 - `GuestHttp` sends a body in a streaming mode whole, with its length. Its `connect()` and `getOutputStream()` connect
   to nothing, so a server that cannot be reached shows at the app's next question.
-- `GuestHttp` does not look for a `disconnect()` from another thread during a request: that goes on, and the app gets the
-  answer.
-- `getRequestProperty` throws once `GuestHttp`'s or `HarReplay`'s connection is connected.
-- A recording has one entry for a chain of redirects, with the first address and the last answer, so a cookie that a
-  302 set is not in it. A replay hands a recorded 30x, and the inspector a rule's 30x, to the app.
+- A disconnect closes the active live socket. It cannot interrupt a separate inspector forward or a shared replay fetch.
+
+Each redirect gets its own inspector match and HAR entry. A followed redirect closes the stream
+without reading its body. The final URL is visible through `getURL()`. After connection a single
+request property comes from the app's captured headers. `GuestNetworkParityTest.checkRedirectHops`
+uses synthetic cookies with redaction off for those headers and checks that replay of both hops
+makes no live request. `checkDisconnect` stops a request waiting for headers.
 
 ## Standalone ART replay
 

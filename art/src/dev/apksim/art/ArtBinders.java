@@ -195,7 +195,7 @@ final class ArtBinders implements AutoCloseable {
             reply == null ? null : Parcels.peer(vm, reply), flags) != 0;
       } catch (Throwable e) {
         // As Binder.execTransact: the caller gets the kinds of exception that a Parcel can hold.
-        Throwable t = e instanceof Vm.Thrown || e instanceof UnsupportedOperationException u && Bridge.engine(u) ? e : vm.bridge.toGuest(e);
+        Throwable t = vm.bridge.toGuest(e);
         if (reply == null || !(t instanceof Vm.Thrown thrown) || !vm.isInstance(thrown.value, "Ljava/lang/RuntimeException;")) throw t;
         reply.close();
         reply = new Parcels();

@@ -27,6 +27,7 @@ final class GuestRequest {
   private static final int MAX_FOLLOW_UPS = 20;
   private final CookieHandler handler; // the one there was when the app opened the connection
   private List<Header> headers = List.of(); // without the kept cookies
+  private List<Header> properties = List.of();
   private int followed;
   private ProtocolException tooMany;
   /** The request being made. */
@@ -36,6 +37,30 @@ final class GuestRequest {
   GuestRequest(Vm vm, URL url) {
     this.url = url;
     handler = vm.system.cookies == null ? null : (CookieHandler) vm.bridge.toHost(vm.system.cookies, CookieHandler.class);
+  }
+
+  void capture(HttpURLConnection c) {
+    List<Header> captured = new ArrayList<>();
+    c.getRequestProperties().forEach((k, vs) -> {
+      if (k != null && vs != null) for (String v : vs) captured.add(new Header(k, v));
+    });
+    properties = List.copyOf(captured);
+  }
+
+  String property(String name) {
+    for (Header h : properties) if (h.name().equalsIgnoreCase(name)) return h.value();
+    return null;
+  }
+
+  List<Header> first(HttpURLConnection c, byte[] body) throws IOException {
+    return first(c, properties, body);
+  }
+
+  /** Save the final answer's cookies too. redirect itself handles intermediate answers. */
+  List<Header> next(HttpURLConnection c, int status, List<Header> response) throws IOException {
+    List<Header> next = c.getInstanceFollowRedirects() ? redirect(status, response) : null;
+    if (next == null) answer(response);
+    return next;
   }
 
   /** The first request's headers, from the APP's. BODY is null when the app never asked for the output stream, or when the JDK sends it. */

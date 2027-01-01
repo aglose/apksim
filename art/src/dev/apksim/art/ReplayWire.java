@@ -110,7 +110,7 @@ final class ReplayWire extends InputStream {
     }
     if (in.available() != 0) throw new ProtocolException("pipelined HTTP requests are unsupported");
     Reply reply = liveRules
-        ? GuestHttp.dispatchLive(vm, words[0], url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false, null)
+        ? GuestHttp.dispatchLive(vm, words[0], url, reqHeaders, body, sslFactory, null, 30_000, 30_000, null)
         : vm.replay.request(vm, words[0], url, reqHeaders, body, sslFactory);
     StringBuilder out = new StringBuilder("HTTP/1.1 ").append(reply.status()).append(' ').append(reply.reason()).append("\r\n");
     boolean noBody = "HEAD".equalsIgnoreCase(words[0]) || reply.status() == 204 || reply.status() == 304;

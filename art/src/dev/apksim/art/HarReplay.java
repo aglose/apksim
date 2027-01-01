@@ -175,7 +175,7 @@ final class HarReplay {
     Reply result = null;
     try {
       long wallStart = System.currentTimeMillis();
-      GuestHttp.LiveResult res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false, MAX_FETCH_BODY, null);
+      GuestHttp.LiveResult res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, MAX_FETCH_BODY, null);
       String site = siteOf(url);
       Boolean hadSecret = site == null ? null : redactedSites.get(site);
       boolean lostCred = hadSecret != null && (res.status() == 401 || (!hadSecret && res.status() == 403));
@@ -333,7 +333,7 @@ final class HarReplay {
     final GuestRequest request;
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     boolean output; // the app asked for OUT
-    List<Header> reqHeaders = List.of();
+    private IOException failure;
     Reply reply;
     Traffic traffic;
     InputStream in;
@@ -347,11 +347,7 @@ final class HarReplay {
     }
     void connect(HttpURLConnection connection) throws IOException {
       check();
-      List<Header> captured = new ArrayList<>();
-      connection.getRequestProperties().forEach((k, vs) -> {
-        if (k != null && vs != null) for (String v : vs) captured.add(new Header(k, v));
-      });
-      reqHeaders = List.copyOf(captured);
+      request.capture(connection);
       if (!Connectivity.track(vm, connection)) throw new UnknownHostException(url.getHost());
       traffic = Connectivity.traffic(vm, connection);
       if (traffic != null) traffic.connect(connection.getConnectTimeout());
@@ -362,16 +358,31 @@ final class HarReplay {
 
     synchronized Reply answer(HttpURLConnection connection, SSLSocketFactory sf) throws IOException {
       check();
-      if (reply == null) {
+      if (failure != null) throw failure;
+      if (reply == null) try {
         connection.connect();
-        if (traffic != null) traffic.reply(connection.getReadTimeout());
-        check();
-        List<Header> sent = request.first(connection, reqHeaders, output ? out.toByteArray() : null);
-        reply = vm.replay.request(vm, connection.getRequestMethod(), url.toExternalForm(), sent, out.toByteArray(), sf);
-        in = new ByteArrayInputStream(reply.body());
-        if (traffic != null) in = traffic.input(in, connection.getReadTimeout());
-        request.answer(reply.headers());
+        byte[] body = output ? out.toByteArray() : null;
+        List<Header> sent = request.first(connection, body);
+        while (true) {
+          if (traffic != null) traffic.reply(connection.getReadTimeout());
+          check();
+          Reply response = vm.replay.request(vm, request.method, request.url.toExternalForm(), sent,
+              body == null ? new byte[0] : body, sf);
+          check();
+          sent = request.next(connection, response.status(), response.headers());
+          body = null;
+          if (sent == null) {
+            reply = response;
+            in = new ByteArrayInputStream(reply.body());
+            if (traffic != null) in = traffic.input(in, connection.getReadTimeout());
+            break;
+          }
+        }
+      } catch (IOException e) {
+        failure = e;
+        throw e;
       }
+      request.tooMany();
       return reply;
     }
     String header(HttpURLConnection connection, SSLSocketFactory sf, String name) {
@@ -408,6 +419,10 @@ final class HarReplay {
     // A null value is ignored, as on a phone.
     @Override public void setRequestProperty(String name, String value) { if (value != null) super.setRequestProperty(name, value); }
     @Override public void addRequestProperty(String name, String value) { if (value != null) super.addRequestProperty(name, value); }
+    @Override public URL getURL() { return x.request.url; }
+    @Override public String getRequestProperty(String key) {
+      return connected ? x.request.property(key) : super.getRequestProperty(key);
+    }
     @Override public void connect() throws IOException {
       if (connected) x.check();
       else { x.connect(this); connected = true; }
@@ -423,7 +438,7 @@ final class HarReplay {
     @Override public int getResponseCode() throws IOException { return x.answer(this, null).status(); }
     @Override public String getResponseMessage() throws IOException { return x.answer(this, null).reason(); }
     @Override public InputStream getInputStream() throws IOException {
-      if (getResponseCode() >= 400) throw new FileNotFoundException(url.toString());
+      if (getResponseCode() >= 400) throw new FileNotFoundException(getURL().toString());
       return x.in;
     }
     @Override public InputStream getErrorStream() { return x.reply != null && x.reply.status() >= 400 ? x.in : null; }
@@ -441,6 +456,10 @@ final class HarReplay {
     @Override public void setRequestProperty(String name, String value) { if (value != null) super.setRequestProperty(name, value); }
     @Override public void addRequestProperty(String name, String value) { if (value != null) super.addRequestProperty(name, value); }
     @Override public void setSSLSocketFactory(SSLSocketFactory sf) { super.setSSLSocketFactory(sf); customFactory = sf; }
+    @Override public URL getURL() { return x.request.url; }
+    @Override public String getRequestProperty(String key) {
+      return connected ? x.request.property(key) : super.getRequestProperty(key);
+    }
     @Override public void connect() throws IOException {
       if (connected) x.check();
       else { x.connect(this); connected = true; }
@@ -456,7 +475,7 @@ final class HarReplay {
     @Override public int getResponseCode() throws IOException { return x.answer(this, customFactory).status(); }
     @Override public String getResponseMessage() throws IOException { return x.answer(this, customFactory).reason(); }
     @Override public InputStream getInputStream() throws IOException {
-      if (getResponseCode() >= 400) throw new FileNotFoundException(url.toString());
+      if (getResponseCode() >= 400) throw new FileNotFoundException(getURL().toString());
       return x.in;
     }
     @Override public InputStream getErrorStream() { return x.reply != null && x.reply.status() >= 400 ? x.in : null; }
@@ -466,6 +485,6 @@ final class HarReplay {
     @Override public Map<String, List<String>> getHeaderFields() { return x.headers(this, customFactory); }
     @Override public String getCipherSuite() { throw new UnsupportedOperationException("cipher suite not stored in HAR"); }
     @Override public Certificate[] getLocalCertificates() { return null; }
-    @Override public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException { return x.vm.replay.certificates(url.getHost()); }
+    @Override public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException { return x.vm.replay.certificates(getURL().getHost()); }
   }
 }

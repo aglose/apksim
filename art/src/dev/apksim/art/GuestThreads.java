@@ -316,9 +316,7 @@ final class GuestThreads implements AutoCloseable {
 
   private void report(Obj self, Throwable t) {
     if (closed) return;
-    if (!(t instanceof Vm.Thrown) && !(t instanceof UnsupportedOperationException e && Bridge.engine(e))) {
-      try { t = vm.bridge.toGuest(t); } catch (Error engine) { t = engine; }
-    }
+    try { t = vm.bridge.toGuest(t); } catch (Error engine) { t = engine; }
     Object callback = ((State) self.data).handler;
     if (callback == null) callback = handler;
     if (callback != null && t instanceof Vm.Thrown thrown) {

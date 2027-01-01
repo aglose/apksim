@@ -177,6 +177,11 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   the app sees). An `ArrayIndexOutOfBoundsException` ends with status 2 and only its message in the log, as every
   `IndexOutOfBoundsException` of the engine does (`Main.die`). Its crash record has the frames. `FaultsTest` (a JVM's
   answers, and the records of two processes that end), `ArmJniTest`, and `ReflectedExceptionsTest` on both engines.
+- A JDK callback (`Bridge.fromHost`) unwraps a guest exception for the library's catch clauses.
+  On the return trip `Bridge.engine` checks the weak record in `GuestStack` before using the host
+  trace. An opaque URI queried inside `List.forEach` throws a catchable `UnsupportedOperationException`
+  even though its first frame is in the engine (issue 1823). A missing implementation has no
+  guest record and still ends the run. `FaultsTest.callbacks` checks both and an assertion.
 - `DexClass.Methods` indexes a class's declarations by signature hash in one flat table. A hit resolves
   the full per-VM key. The first thread to publish a target owns its shared execution counters and compiled
   code. Reading stats visits resolved entries only. Native and bridge enumeration still visits all matching
