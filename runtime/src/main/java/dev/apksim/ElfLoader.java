@@ -615,6 +615,10 @@ final class ElfLoader {
   /** The descriptors of a class's native methods of that name. */
   private static List<String> nativeMethods(Class<?> cls, String name) {
     List<String> out = new ArrayList<>();
+    if (name.startsWith("<")) {  // <clinit> or <init>, which are no Methods
+      AppClasses.Definition at = AppClasses.definition(cls);
+      return at == null ? out : at.dex().nativeMethods(at.def(), name);
+    }
     try {
       for (Method m : cls.getDeclaredMethods()) {
         if (Modifier.isNative(m.getModifiers()) && m.getName().equals(name)) out.add(descriptor(m));

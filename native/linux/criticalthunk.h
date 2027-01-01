@@ -130,16 +130,19 @@ done:
 }
 
 // RegisterNatives (HotSpot's is orig), whether ELF code (JNI_OnLoad) or nativeBind asks: a @CriticalNative method gets its
-// thunk for its function. One that cannot have it is refused, and the others with it.
+// thunk for its function. One that cannot have it is refused, and the others with it. A native "<clinit>" gets its name.
 static jint critical_register(JNIEnv *env, jclass c, const JNINativeMethod *methods, jint n,
                               jint(JNICALL *orig)(JNIEnv *, jclass, const JNINativeMethod *, jint)) {
   char *critical = NULL;
   if (methods && !critical_list(env, c, methods, n, &critical)) return critical_refuse(env, NULL, "out of memory");
-  if (!critical) return orig(env, c, methods, n);
+  jint i = 0;
+  while (methods && i < n && hotspot_name(methods[i].name) == methods[i].name) i++;
+  if (!critical && (!methods || i >= n)) return orig(env, c, methods, n);
   JNINativeMethod *copy = malloc(sizeof *copy * (size_t)n);
   jint r = copy ? JNI_OK : critical_refuse(env, NULL, "out of memory");
-  for (jint i = 0; i < n && r == JNI_OK; i++) {
+  for (i = 0; i < n && r == JNI_OK; i++) {
     copy[i] = methods[i];
+    copy[i].name = hotspot_name(copy[i].name);
     if (!copy[i].fnPtr || !critical_has(critical, copy[i].name, copy[i].signature)) continue;
     copy[i].fnPtr = critical_thunk(copy[i].signature, copy[i].fnPtr);
     if (!copy[i].fnPtr) r = critical_refuse(env, &methods[i], "no memory for the code that calls it");

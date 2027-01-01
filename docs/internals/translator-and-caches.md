@@ -9,6 +9,20 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Follow known app classes, stopping at the first declaration or a Java or Android parent. A missing class outside
   that chain leaves the call unchanged. No constructor is added for reflection. Checked on Android 13 and the JVM
   with `elided-init.dex` (two missing levels, a declared overload, arguments and a platform parent).
+- Methods without code (issue 1836, MT Manager 2.26.2: 53 native `<clinit>`, left by its protector). HotSpot keeps
+  only `static` of a `<clinit>`'s flags, and looks for a missing Code attribute only in classes it verifies. apksim's are
+  not verified, so the interpreter ran what memory held and the process ended in `MacroAssembler::debug64` (134) or a
+  SIGSEGV. Android 16 (android-16.0.0_r1) takes a native `<clinit>` or `<init>` in DEX files below version 037
+  (`dex_file_verifier.cc`, `CheckMethodAccessFlags`) and runs the first as any native method (`class_linker.cc`).
+  `ClassTranslator` makes a native `<clinit>` a method that calls the native `$apksim$clinit`. Without a library that has
+  it, the class fails to initialize with an UnsatisfiedLinkError that names it ([native.md](native.md), "A native `<clinit>`").
+  Any other method with neither code nor a `native` or `abstract` flag, or an abstract `<clinit>`, throws an
+  AbstractMethodError that names it, as on the ART engine. Code that falls or branches to its end throws a VerifyError
+  there (`MethodTranslator.leavesCode`, ART's `Interpreter.outside`). In a split method the driver throws it: a chunk
+  returned -1, for done, or block 0, which ran the method again. A phone refuses the whole DEX file of the former and the class of
+  the latter; here the call fails. `no-code.dex` (shapes that no compiler writes, made by `no-code/Patch.java`) checks each
+  on both engines (`scripts/check-translator.sh`, `InterpreterTest`). Not done: a native `<clinit>` in a DEX file of
+  version 037 or later, which a phone refuses, is taken; `$apksim$clinit` shows in reflection and stack traces.
 - DEX `const-class` for a primitive emits the wrapper's `TYPE` field. An `ldc` of the descriptor would make
   HotSpot look for a class named e.g. `I`. `primitive-class.dex` exercises a primitive literal passed to
   `Array.newInstance` to make a multidimensional array.

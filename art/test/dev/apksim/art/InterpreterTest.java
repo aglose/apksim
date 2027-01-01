@@ -84,6 +84,8 @@ public final class InterpreterTest {
     expect("", elided.callStatic("Lfixture/Checks;", "run", "()Ljava/lang/String;"));
     Vm primitive = new Vm(List.of(fixture("primitive-class.dex")), "fixture");
     expect("", primitive.callStatic("Lfixture/Checks;", "run", "()Ljava/lang/String;"));
+    Vm codeless = new Vm(List.of(fixture("no-code.dex")), "fixture");
+    expect("", codeless.callStatic("Lfixture/Checks;", "run", "()Ljava/lang/String;"));
     // Including hot interface calls, iterator edits, forEachRemaining, overrides and super calls.
     Vm lists = new Vm(List.of(fixture("list-iterators.dex")), "fixture");
     for (int i = 0; i < 60; i++) expect("", lists.callStatic("Lfixture/Checks;", "run", "()Ljava/lang/String;"));

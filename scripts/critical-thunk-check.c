@@ -73,6 +73,7 @@ static int seven_of_nothing(void) { return 7; }
 static char thrown[512];
 static jint registered;
 static void *function;  // what HotSpot was given for two
+static void *init;      // and for the name of a native <clinit>
 static jthrowable JNICALL e_occurred(JNIEnv *e) { return thrown[0] ? (jthrowable)thrown : NULL; }
 static jboolean JNICALL e_check(JNIEnv *e) { return thrown[0] != 0; }
 static void JNICALL e_clear(JNIEnv *e) { thrown[0] = 0; }
@@ -88,7 +89,10 @@ static void JNICALL e_release(JNIEnv *e, jstring s, const char *chars) {}
 static void JNICALL e_delete(JNIEnv *e, jobject o) {}
 static jint JNICALL hotspot_register(JNIEnv *e, jclass c, const JNINativeMethod *m, jint n) {
   registered = n;
-  for (jint i = 0; i < n; i++) if (!strcmp(m[i].name, "two")) function = m[i].fnPtr;
+  for (jint i = 0; i < n; i++) {
+    if (!strcmp(m[i].name, "two")) function = m[i].fnPtr;
+    if (!strcmp(m[i].name, "$apksim$clinit")) init = m[i].fnPtr;
+  }
   return JNI_OK;
 }
 static jlong two(jlong a, jint b) { return a * 1000 + b; }
@@ -127,6 +131,10 @@ static void registering(void) {
   thrown[0] = 0, function = NULL;
   if (critical_register(&env, (jclass) "C", &m, 1, hotspot_register) || !function ||
       ((jlong(*)(JNIEnv *, jclass, jlong, jint))function)(&env, (jclass) "C", 4100, 2) != 4100002) bad = 1, printf("FAIL: two, registered\n");
+  // Not in the array of the library, and with nothing @CriticalNative beside it.
+  JNINativeMethod clinit = {"<clinit>", "()V", (void *)plain};
+  if (critical_register(&env, (jclass) "C", &clinit, 1, hotspot_register) || init != (void *)plain || strcmp(clinit.name, "<clinit>"))
+    bad = 1, printf("FAIL: a native <clinit>\n");
 }
 
 int main(void) {

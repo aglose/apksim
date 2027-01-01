@@ -90,6 +90,7 @@ final class MethodTranslator implements Opcodes {
   private int[] blockOf;
   private int[] blockStart;
   private int blockCount;
+  private boolean leavesCode; // Something reachable goes on past the last instruction, to "block" blockCount.
   private int[][] normalSucc; // successors by flow (exception handlers aside)
   // Registers live into each block: block b's words at [b * liveWords, (b + 1) * liveWords).
   private long[] liveIn;
@@ -766,6 +767,7 @@ final class MethodTranslator implements Opcodes {
       blockOf[i] = bc - 1;
     }
     starts[bc] = count;
+    blockOf[count] = bc;
     blockStart = starts;
     blockCount = bc;
     normalSucc = new int[bc][];
@@ -782,7 +784,7 @@ final class MethodTranslator implements Opcodes {
         for (int k = 0; k < targets.length; k++) s[k] = blockOf[insnAt(targets[k])];
         s[targets.length] = blockOf[last + 1];
         normalSucc[bl] = s;
-      } else if (!isReturnOrThrow(o) && last + 1 < count) {
+      } else if (!isReturnOrThrow(o)) {
         normalSucc[bl] = new int[] {blockOf[last + 1]};
       } else {
         normalSucc[bl] = NONE;
@@ -953,7 +955,7 @@ final class MethodTranslator implements Opcodes {
   private void computeLiveness() {
     int words = (regs + 64) >>> 6; // a wide use of the last register names one past it
     liveWords = words;
-    liveIn = new long[blockCount * words];
+    liveIn = new long[(blockCount + 1) * words]; // Nothing is live past the end.
     if (blockCount == 0 || (blockCount == 1 && normalSucc[0].length == 0 && tries.isEmpty())) return; // single block with no outgoing edges or handlers: no block entry merges or live-out
     // Per block: reads before any write in it (gen), writes (kill), writes before its first instruction that can throw
     // to a handler (killPre), and those handlers. A handler's live registers join at a throwing instruction, after its
@@ -1190,7 +1192,7 @@ final class MethodTranslator implements Opcodes {
         } else if (isSwitch(o)) {
           for (int t : switchTargets(last)) flow(blockOf[insnAt(t)], s);
           flow(blockOf[last + 1], s);
-        } else if (!isReturnOrThrow(o) && last + 1 < count) {
+        } else if (!isReturnOrThrow(o)) {
           flow(blockOf[last + 1], s);
         }
       }
@@ -1232,6 +1234,10 @@ final class MethodTranslator implements Opcodes {
   }
 
   private void flow(int target, int[] s) {
+    if (target == blockCount) {
+      leavesCode = true;
+      return;
+    }
     int[] in = blockState[target];
     boolean changed = false;
     if (in == null) {
@@ -1818,6 +1824,7 @@ final class MethodTranslator implements Opcodes {
       if (storeElide != null) storeElide.flush();
     }
     mv.visitLabel(labels[count]);
+    if (leavesCode) failPastEnd();
     if (counted != null) coveredTries(labels, counted, stubs);
     if (lr != null) lr.finish();
     tracking = null;
@@ -1855,7 +1862,7 @@ final class MethodTranslator implements Opcodes {
     int[] hs = handlersOf(i);
     if (hs == null) return false;
     for (int h : hs) {
-      int[] in = blockState[h];
+      int[] in = h < blockCount ? blockState[h] : null; // (a handler at the code's end is no block)
       if (in == null) return true; // Nothing that throws leads there, so it has no code of its own.
       for (int r = 0; r < regs; r++) {
         if (in[r] >= 0 && resolved(in[r]) == K_OBJ && (s[r] < 0 || resolved(s[r]) != K_OBJ)) return true;
@@ -1998,6 +2005,7 @@ final class MethodTranslator implements Opcodes {
       main.visitJumpInsn(GOTO, loop);
       main.visitLabel(next);
     }
+    if (leavesCode) failPastEnd();
     main.visitLabel(done);
     int[] monitors = new int[count]; // Last instruction first: its request is the lowest.
     int n = 0;
@@ -2096,6 +2104,20 @@ final class MethodTranslator implements Opcodes {
     main.visitEnd();
   }
 
+  /** A phone refuses a class with such a method (VerifyError). HotSpot would run what memory holds after the code. */
+  private void failPastEnd() {
+    fail(mv, "java/lang/VerifyError", "L" + owner + ";." + methodName + ": execution left the code");
+  }
+
+  /** Code that throws {@code error}. */
+  static void fail(MethodVisitor mv, String error, String message) {
+    mv.visitTypeInsn(NEW, error);
+    mv.visitInsn(DUP);
+    mv.visitLdcInsn(message);
+    mv.visitMethodInsn(INVOKESPECIAL, error, "<init>", "(Ljava/lang/String;)V", false);
+    mv.visitInsn(ATHROW);
+  }
+
   private void emitChunk(int index, int[] range) {
     inChunk = true;
     mv = splitInto.visitMethod(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, chunkName(index), CHUNK_DESC, null, null);
@@ -2142,8 +2164,8 @@ final class MethodTranslator implements Opcodes {
       // Falling out of a dead block is impossible, but the code after it must still be well formed.
     }
     mv.visitLabel(chunkEnd);
-    // Falling off the end continues with the next chunk's first block.
-    pushInt(range[1] < blockCount ? range[1] : -1);
+    // Falling off the end continues with the next chunk's first block, or in the driver past the last one.
+    pushInt(range[1] < blockCount || leavesCode ? range[1] : -1);
     mv.visitInsn(IRETURN);
     for (var e : stubs.entrySet()) {
       int target = insnAt(e.getKey());

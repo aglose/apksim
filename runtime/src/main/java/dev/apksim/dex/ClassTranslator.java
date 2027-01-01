@@ -374,6 +374,8 @@ public final class ClassTranslator implements Opcodes {
   }
 
   private static final String COVERAGE_CLASS = "dev/apksim/dex/Coverage";
+  /** A native {@code <clinit>}: HotSpot has none, so the class's calls this one (native/criticalnative.h has the name too). */
+  private static final String NATIVE_CLINIT = "$apksim$clinit";
 
   private void readMethods(DexFile.Cursor cur, int n) {
     int idx = 0;
@@ -386,8 +388,14 @@ public final class ClassTranslator implements Opcodes {
       // Jetpack XR's natives, whose libraries need a headset: answered in Java.
       boolean xr = (access & ACC_NATIVE) != 0 && xrNatives(name) && "ZIJFVL[".indexOf(m.ret().charAt(0)) >= 0;
       if (xr) access &= ~ACC_NATIVE;
-      boolean init = hiddenApis && m.name().equals("<clinit>");
       String hidden = hiddenApis ? HiddenApiShape.answer(m, (access & ACC_STATIC) != 0) : null;
+      // HotSpot runs what memory holds for a method that has no code and is not native or abstract to it. Unverified, it
+      // loads the class all the same, and of a <clinit>'s flags it keeps only static.
+      boolean clinit = m.name().equals("<clinit>");
+      boolean codeless = code == 0 && !xr && hidden == null && (clinit || (access & (ACC_NATIVE | ACC_ABSTRACT)) == 0);
+      boolean nativeInit = codeless && (access & ACC_NATIVE) != 0;
+      if (nativeInit) cw.visitMethod(ACC_PRIVATE | ACC_STATIC | ACC_NATIVE | ACC_SYNTHETIC, NATIVE_CLINIT, "()V", null, null).visitEnd();
+      if (codeless) access &= ~(ACC_NATIVE | ACC_ABSTRACT);
       if (hidden != null) code = 0;
       String sig = null;
       String[] exceptions = null;
@@ -417,7 +425,7 @@ public final class ClassTranslator implements Opcodes {
       if (code != 0) {
         try {
           Integer chunkUnits = split.get(m.name() + m.descriptor());
-          MethodTranslator mt = new MethodTranslator(dex, init ? HiddenApis.initializer(mv) : mv, chunkUnits != null ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);
+          MethodTranslator mt = new MethodTranslator(dex, hiddenApis && clinit ? HiddenApis.initializer(mv) : mv, chunkUnits != null ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);
           if (annots != null && pa != null && isAdvice(annots)) mt.parametersInPlace(writableParams(pa, m.params().length));
           mt.superInterfaces(itf -> {
             if (addedInterfaces.add(itf)) interfacesGrew = true;
@@ -434,6 +442,7 @@ public final class ClassTranslator implements Opcodes {
         }
       } else {
         if (xr) xrNative(mv, m, (access & ACC_STATIC) != 0);
+        if (codeless) codeless(mv, m, nativeInit);
         if (hidden != null) HiddenApis.body(mv, m, hidden); else mv.visitEnd();
       }
       if (node != null) {
@@ -444,6 +453,18 @@ public final class ClassTranslator implements Opcodes {
         else node.accept(cw);
       }
     }
+  }
+
+  /** The body of a method without code: a call of the native initializer, or the AbstractMethodError of the other engine. */
+  private void codeless(MethodVisitor mv, DexFile.MethodRef m, boolean nativeInit) {
+    mv.visitCode();
+    if (nativeInit) {
+      mv.visitMethodInsn(INVOKESTATIC, name, NATIVE_CLINIT, "()V", isIface);
+      mv.visitInsn(RETURN);
+    } else {
+      MethodTranslator.fail(mv, "java/lang/AbstractMethodError", "L" + name + ";." + m.name() + m.descriptor());
+    }
+    mv.visitMaxs(3, org.objectweb.asm.Type.getArgumentsAndReturnSizes(m.descriptor()) >> 2);
   }
 
   /** Jetpack XR's classes whose native methods XrNatives answers: here, as the class cache's key covers this package. */

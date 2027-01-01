@@ -49,6 +49,12 @@ final class Interpreter {
     }
   }
 
+  /** A phone refuses a class with a method that can run past its end. Here the method says so once it does. */
+  private static RuntimeException outside(DexMethod m, int pc) {
+    String why = "execution left the code at " + pc;
+    return m == null ? new IllegalArgumentException(why) : new Vm.Thrown(new VerifyError(m + ": " + why));
+  }
+
   /** One frame of this name per interpreted method: GuestStack counts them. */
   static Object interpret(Vm vm, DexMethod m, long[] p, Object[] r) {
     return run(vm, m, m.owner.links, m.code, m.insns(), p, r);
@@ -67,7 +73,7 @@ final class Interpreter {
             count++;
             switch (op) {
               case 0x00:
-                if (aa != 0 || pc == c.length - 1) throw new IllegalArgumentException("execution left the code at " + pc);
+                if (aa != 0 || pc == c.length - 1) throw outside(m, pc);
                 pc++;
                 continue;
               case 0x01: case 0x07: p[aa & 15] = p[aa >>> 4]; r[aa & 15] = r[aa >>> 4]; pc++; continue;

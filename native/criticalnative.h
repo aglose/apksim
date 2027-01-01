@@ -59,3 +59,7 @@ static int critical_has(const char *list, const char *name, const char *sig) {
   }
   return 0;
 }
+
+// The name HotSpot knows a native method by. It has no native "<clinit>", which a DEX file may: ClassTranslator
+// (NATIVE_CLINIT) makes that one a method of this name, which the class's initializer calls.
+static char *hotspot_name(char *name) { return name && !strcmp(name, "<clinit>") ? "$apksim$clinit" : name; }

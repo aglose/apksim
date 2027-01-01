@@ -204,7 +204,7 @@ and dependency lookup. The same file cannot be loaded by a second class loader.
 
 The Compose sample tests include two loaders with the same class names, nested callbacks
 from JNI_OnLoad, and a lookup of an already loaded library. After building both sample APKs, run
-`python3 scripts/art-guest-check.py --offline-child-only` to check all seven cases in this mode.
+`python3 scripts/art-guest-check.py --offline-child-only` to check all eight cases in this mode.
 The full suite keeps its default launch policy and reports those refusals separately.
 Hidden shared-library APIs,
 dependencies on the app's private libraries and process-wide ELF symbol groups are gaps.

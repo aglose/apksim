@@ -373,7 +373,7 @@ static jint JNICALL s_register_natives(JNIEnv *env, jclass cls, const JNINativeM
     if (!methods[i].name || !methods[i].signature) continue;
     int is_elf = elf_module_for(methods[i].fnPtr) != NULL;
     if (!is_elf && elf_natives_empty()) continue;
-    elf_natives_set(env, cls, methods[i].name, methods[i].signature, is_elf);
+    elf_natives_set(env, cls, hotspot_name(methods[i].name), methods[i].signature, is_elf);
   }
   return r;
 }

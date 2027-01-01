@@ -200,7 +200,8 @@ def offline_child_libraries(check):
         "DexLoadingTest": (
             "aLoadersLibraryPathIsLookedIn aLibraryInsideTheApkIsLoaded aLibraryIsLoadedByItsPath "
             "aLibraryNotOnTheLoadersPathIsNotFound oneLoaderHasALibraryAtATime "
-            "aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses aPluginsPathDlopenDistinguishesDirectories"),
+            "aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses aPluginsPathDlopenDistinguishesDirectories "
+            "nativeInitializersRun"),
     }, flags=("--translate-arm64",))
 
 

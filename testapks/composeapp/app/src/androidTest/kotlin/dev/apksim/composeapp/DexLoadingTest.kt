@@ -606,6 +606,23 @@ class DexLoadingTest {
   }
 
   /**
+   * Static initializers and a constructor that the DEX file declares native, as a protector leaves them (issue 1836), with
+   * their code registered by JNI_OnLoad or exported. Android's DexFileVerifier takes them below version 037, as this file is.
+   */
+  @Test
+  fun nativeInitializersRun() {
+    val dex = File(dir, "native-init.dex")
+    instrumentation.context.assets.open("native-init.dex").use { from -> dex.outputStream().use { from.copyTo(it) } }
+    assertTrue(dex.setReadOnly())
+    ZipFile(instrumentation.targetContext.applicationInfo.sourceDir).use { zip ->
+      val library = zip.getEntry("lib/$ABI/libinitfixture.so")
+      File(dir, "libinitfixture.so").outputStream().use { to -> zip.getInputStream(library).use { it.copyTo(to) } }
+    }
+    val loader = DexClassLoader(dex.path, null, dir.path, host)
+    assertEquals("1 1 face 7", loader.loadClass("fixture.NativeInit").getMethod("run").invoke(null))
+  }
+
+  /**
    * A plugin's library needs one of the app's that nobody has loaded: that one is the app's as ever, and finds nothing of the plugin's.
    * Here only: on a device the plugin's namespace may not reach the app's libraries at all (not checked on one).
    */

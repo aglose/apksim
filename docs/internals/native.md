@@ -669,6 +669,14 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   Not done: classes of an instrumentation installed over adb (`LiveInstrumentation`), an array whose functions are all outside the
   app's libraries (libc's, or code made at run time), whose class is not asked about, and natives registered without a
   signature that matches the DEX file's, which fail anyway.
+- **A native `<clinit>`** (issue 1836): protectors leave static initializers native in the DEX file and register them in
+  `JNI_OnLoad`. HotSpot has no native `<clinit>`, so the translated one calls `$apksim$clinit` (translator-and-caches.md "Code
+  notes"), and both bridges give HotSpot that name for it (`hotspot_name` in `native/criticalnative.h`). Before, `RegisterNatives`
+  refused it. An exported `Java_..._0003cclinit_0003e` or `..._0003cinit_0003e` is bound too:
+  `ElfLoader.nativeMethods` reads these two from the DEX file, as reflection does not list them. ART's ARM64 interpreter took all
+  of these already; with `--allow-native`, code run on the processor does not have them (`GuestNatives.findClass`). Tests: `initfixture.c` /
+  `DexLoadingTest.nativeInitializersRun` on both engines (ART needs `--translate-arm64 --no-network`), `scripts/critical-thunk-check.sh`
+  for the name on Linux. The Mac's bridge was not built for this change.
 - `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: TIOCOUTQ/SIOCOUTQ
   (0x5411, SO_NWRITE on sockets and host TIOCOUTQ on other descriptors, checked on TCP and a pseudo-terminal by `tiocoutq.c`), FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
   FIONCLEX as `fcntl(F_SETFD)` without reading the third argument, which those two do not take (libuv's `uv__cloexec`

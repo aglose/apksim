@@ -436,3 +436,32 @@ javac --release 11 -nowarn -cp "$ANDROID_JAR" -d "$OUT/hiddenapis/classes" "$HER
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
   --output "$OUT/hiddenapis/dex" $(find "$OUT/hiddenapis/classes" -name "*.class")
 cp "$OUT/hiddenapis/dex/classes.dex" "$HERE/hidden-apis.dex"
+
+# Methods without code (issue 1836). Android takes a native <clinit> or <init> in DEX files below version 037, which
+# --min-api 21 writes. The second file is the test APK's: a library has the code of its native ones (DexLoadingTest).
+mkdir -p "$OUT/nocode/classes" "$OUT/nocode/dex" "$OUT/nocode/init"
+for name in LongFallsOff LongJumpsOff; do
+  # Calls with 40 arguments, as in wide-calls.dex: over the JVM's limit from little DEX code.
+  {
+    params="int[] calls"; args="calls"
+    for ((i=1; i<40; i++)); do params+=", int p$i"; args+=", $((i % 6))"; done
+    echo "package fixture; final class $name {"
+    echo '  static final int CALLS = 1000;'
+    echo "  static void call($params) { calls[0]++; }"
+    echo '  static void odd(int[] calls) {'; for ((i=0; i<1000; i++)); do echo "    call($args);"; done; echo '  }'
+    echo '}'
+  } > "$OUT/nocode/$name.java"
+done
+javac --release 8 -nowarn -g:none -d "$OUT/nocode/classes" "$HERE/no-code/Checks.java" "$OUT/nocode"/Long*.java
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 21 --lib "$ANDROID_JAR" \
+  --output "$OUT/nocode/dex" "$OUT/nocode/classes"/fixture/*.class
+java "$HERE/no-code/Patch.java" "$OUT/nocode/dex/classes.dex" 'NativeInit.<clinit>=native' 'NativeFace.<clinit>=native' \
+  'NativeNew.<init>=native' 'AbstractInit.<clinit>=abstract' Unmarked.odd=none FallsOff.odd=open JumpsOff.odd=jump \
+  LongFallsOff.odd=open LongJumpsOff.odd=jump
+cp "$OUT/nocode/dex/classes.dex" "$HERE/no-code.dex"
+javac --release 8 -nowarn -d "$OUT/nocode/init" "$HERE/no-code/init/NativeInit.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 21 --lib "$ANDROID_JAR" \
+  --output "$OUT/nocode/init" "$OUT/nocode/init"/fixture/*.class
+java "$HERE/no-code/Patch.java" "$OUT/nocode/init/classes.dex" 'Registered.<clinit>=native' 'Exported.<clinit>=native' \
+  'Face.<clinit>=native' 'Made.<init>=native'
+cp "$OUT/nocode/init/classes.dex" "$HERE/../composeapp/app/src/androidTest/assets/native-init.dex"

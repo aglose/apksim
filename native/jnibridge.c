@@ -369,6 +369,7 @@ static jint s_register_natives(JNIEnv *env, jclass c, const JNINativeMethod *met
   }
   for (jint i = 0; i < n; i++) {
     copy[i] = methods[i];
+    copy[i].name = hotspot_name(copy[i].name);
     uintptr_t f = (uintptr_t)methods[i].fnPtr;
     int is_critical = f && critical_has(critical, methods[i].name, methods[i].signature);
     if (is_critical || (f >= elf_arena_lo && f < elf_arena_hi)) {
