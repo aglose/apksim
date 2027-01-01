@@ -1600,7 +1600,7 @@ The machine needs what the jobs take from `ubuntu-latest`, but no `sudo`:
 
 - the Android SDK with `ANDROID_HOME`, its licences accepted (Gradle fetches a platform that is missing);
 - JDK 17 as `JAVA_HOME_17_X64`;
-- on the `PATH`: a C compiler, `git`, `curl`, `python3`, `node`, `unzip`, `zstd` and `gh`;
+- on the `PATH`: a C compiler, `git`, `curl`, `python3`, `node`, `unzip`, `xz`, `zstd` and `gh`;
 - Chrome (or `APKSIM_CHROME`): without it `appmap-check.py` skips its page and still passes, so the required check says
   less than on GitHub's runner;
 - memory for `minified`, whose R8 may take 6 GB: an 8 GB virtual machine without swap had a process killed (the build

@@ -22,6 +22,7 @@ import java.util.zip.ZipFile;
  * files. A deflated one (the framework jar's; APKs built for older Android versions) is inflated once into a file
  * named by the entry's CRC and length and mapped from there: the framework's in `STATE/cache/framework/`, which a
  * standby with no APK can reach, any other in the APK's cache entry (`arsc/`, beside `dex/`), swept with it.
+ * A packaged Mac release stores the framework jar's entries (scripts/store-jars.py), so its table is mapped in place.
  *
  * <p>Whatever fails (no cache folder known, zip64, a mapping refused) answers null and the caller reads the table into
  * an array as before; a table inflated for a cache folder that cannot be written is handed over as that array. Old

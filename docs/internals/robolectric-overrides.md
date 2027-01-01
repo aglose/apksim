@@ -414,7 +414,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   now asks `MappedResources.table` first. A stored table (an APK's) is mapped where it lies in the APK
   (`ZipArchiveHandle.dataOffset`), as AppClasses maps DEX files; a deflated one is inflated once into a file named
   by the entry's CRC and length and mapped from there: the framework's in `STATE/cache/framework/` (a standby has no
-  APK), another APK's in its cache entry (`arsc/`, swept with it). The buffer is read-only and direct, so the copy
+  APK), another APK's in its cache entry (`arsc/`, swept with it). A packaged Mac release stores the framework's table too
+  (`scripts/store-jars.py`), so it is mapped where it lies in the jar and no file is written. The buffer is read-only and direct, so the copy
   of `ResourceString.decodeString`, the only reader that asked a buffer for its array, copies a string's bytes out
   first when there is none. Anything that fails answers null and the table is read as before; a beamed instance may
   read `cache/framework` (the launcher's profile) and never writes it, so it maps the table once any other launch

@@ -23,6 +23,10 @@ for f in native/{artbridge,elfloader,bionic,rawsyscalls,crashnotes}.c native/alt
 done
 want "scripts/native-tmpfile-check.c" "code loader"
 want "scripts/native-maps-check.c" "code loader"
+# The Mac package's jars, which the startup gate launches from.
+exists scripts/store-jars.py scripts/store-jars-check.py
+want "scripts/store-jars.py" "code startup package"
+want "scripts/store-jars-check.py" "code package"
 # Cross-engine checks and the installed Mac package.
 for f in art/src/runtime-sources.args art/src/dev/apksim/art/Main.java art/res/dev/apksim/art/kit.dex art/kit/build.sh art/jvm.options scripts/{art-jdk,art-sandbox,build-art,build-native}.sh \
          runtime/src/main/java/dev/apksim/{BinderLink,SharedSurface,plugin/PortablePlugin,webview/{BrowserProvider,NativeBrowser,PageScripts}}.java; do

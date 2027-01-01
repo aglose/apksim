@@ -7,7 +7,8 @@
 #   Without it no job runs but `linux-smoke`, which still holds the privacy check.
 # - startup: anything a packaged Mac launch is built from or reads (not the test app, the Linux image, Linux-only
 #   natives, CI's own check scripts or Python tools: the gate launches the anchor's test app). Else no Mac runner.
-#   (scripts/relocate-libs.java is no tool: build.sh makes work/runtime/lib with it.)
+#   (scripts/relocate-libs.java is no tool: build.sh makes work/runtime/lib with it. Nor is store-jars.py: it writes the
+#   jars that the startup gate's package launches from.)
 # - arm64: on pull requests, what can differ on arm64 Linux (natives, Libc's flags, the image, the Gradle build, the Linux build
 #   action, the native and Flutter fixtures) and the scripts its jobs run; on main, every code change runs arm64.
 # - loader: on pull requests, what the Mac's ELF loader and bionic shim are made of and tested with (native/, the
@@ -72,14 +73,14 @@ image_re='^(\.github/workflows/release\.yml|docker/Dockerfile|scripts/(docker-bu
 compat_re='^scripts/(compat-stubs\.tsv|(compat|compat-check|so-imports|subsystem-audit)\.py)$'
 # The installed Mac package runs AndroidX tests from these source files via scripts/art-guest-check.py.
 art_guest_re='^testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/(AppTask|AppWidget|AudioDevices|AudioRecordProbe|BindService|Biometrics|Ble|BleFilter|BroadcastQueue|CaFolder|Camera|CameraLeftOpen|Cipher|CompatChange|ComposeEspressoIdle|Connectivity|ContentProviderStartup|CookieManager|CoveredWindows|DescriptorOwnership|DeviceIdentity|DexLoading|DialogFocus|DisplayDetails|FileObserver|FinishLifecycle|Fold|FrameOrder|Gles|HealthConnect|HomeScreen|Inotify|InputConnection|InputMethodManager|InstrumentationInput|KeyStore|LocationUpdates|MediaCapture|MediaCodecs|MediaFiles|MediaPlayerParams|MediaStore|MediaStoreTarget|Microphone|NativeBitmap|NativeEgl|NativeLoader|NativeLog|NetworkDetails|NetworkReplay|NoSimTelephony|OnceOnlyProvider|OsDescriptors|OsEnv|OsFiles|OsLinuxFd|OsMemory|PermissionGuards|Pinch|ProcFiles|Radios|RealTimeClock|RealTimeSwipe|Sensors|ServiceAnswers|SlotState|StackWindows|SurfaceProducer|SystemBars|SystemServiceManagers|SystemSources|Thermal|TlsAlpn|ToastListener|TouchMode|TouchModeInput|TrafficStats|TrustManagerExtensions|UiaEngine|Visualizer|WearAmbient|WebViewDialogs|WebViewFiles|WebViewInput|WebViewIntercept|WebViewLocalhost|WebViewNavigation|WebViewNetwork|WebViewPage|WebViewProvider|WebViewTree|WindowDraw|conformance/(Activity|ChoreographerThread|ComposeFoundation|ComposeUi|DataStore|Espresso|Fragment|Latch|Lifecycle|Material3|Navigation|NavigationCompose|RecyclerView|Room|Rotation|UiAutomator|ValueAnimator|WorkManager)Conformance|upgrade/(AppJourney|AppUiAutomator)Upgrade)Test[.]kt$'
-package_re='^(\.github/workflows/release\.yml|scripts/(build-native|build-client|client-check|package-release|shipped-scripts-check|notarize-release|release-local|setup|train|jdk|use|gles)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|throughput|affected|accounting|suites|suitetimes|workers|coverage|snapshot|smoke|layout|crawl|appmap|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|sign-macos-check|promote-release)\.py|scripts/notices\.py|scripts/layout\.html|scripts/appmap(\.html|\.woff2|-font-OFL\.txt))$|^(packaging|licenses|client/src|scripts/client-check)/'
+package_re='^(\.github/workflows/release\.yml|scripts/(build-native|build-client|client-check|package-release|shipped-scripts-check|notarize-release|release-local|setup|train|jdk|use|gles)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|throughput|affected|accounting|suites|suitetimes|workers|coverage|snapshot|smoke|layout|crawl|appmap|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|sign-macos-check|store-jars|store-jars-check|promote-release)\.py|scripts/notices\.py|scripts/layout\.html|scripts/appmap(\.html|\.woff2|-font-OFL\.txt))$|^(packaging|licenses|client/src|scripts/client-check)/'
 if [[ -n "$files" ]]; then
   has() { grep -qE "$1" <<<"$files"; }
   # (licenses/*.txt too are compared with what ships, by the quick checks and the packages.)
   # Text resources in art/res are runtime inputs, and expected.txt files are assertions.
   grep -qvE "$docs" <<<"$files" || has '^licenses/|^art/res/|^testapks/(view|platform|manifest)-fixture/expected\.txt$' || code=false
   mac="$(grep -vE "$docs" <<<"$files" | grep -vE "$linux_only" || true)"
-  [[ -n "$mac" ]] || has '^scripts/((startup|footprint)-gate|relocate-libs\.java$)' || startup=false
+  [[ -n "$mac" ]] || has '^scripts/((startup|footprint)-gate|relocate-libs\.java$|store-jars\.py$)' || startup=false
   has '^testapks/composeapp/app/src/main/' || app=false
   if [[ -n "$pr" ]]; then
     has "$arm" || arm64=false
