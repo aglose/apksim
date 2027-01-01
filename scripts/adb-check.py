@@ -890,6 +890,7 @@ def exit_statuses(serial):
             (1, f"{view} nosuchscheme:///home -p {APP}", "unable to resolve"),
             (1, "am start -n com.example.other/.Main", "does not exist"),
             (1, f"am startservice -n {APP}/.NoSuchService", "no service started"),
+            (1, "am startservice -n com.example.other/.Service", "no service started"),
             (1, "pm path com.example.other", ""),
             # Finding none is an answer: a device exits 0 for this one.
             (0, "cmd package resolve-activity --brief -a nosuch.ACTION", "No activity found")):

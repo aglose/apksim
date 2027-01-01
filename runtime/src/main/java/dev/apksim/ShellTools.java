@@ -2,6 +2,7 @@ package dev.apksim;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,12 +48,12 @@ final class ShellTools {
     return AdbShell.Paths.host(file, cwd);
   }
 
-  /** The file's bytes, or null when there is none to read. */
-  private byte[] read(String file) throws IOException {
+  /** The file, or null when there is none to read. */
+  private InputStream read(String file) throws IOException {
     byte[] proc = ShellJobs.proc(AdbShell.Paths.normalize(file, cwd), appStopped);
-    if (proc != null) return proc;
+    if (proc != null) return new java.io.ByteArrayInputStream(proc);
     Path p = host(file);
-    return p == null || !Files.isRegularFile(p) ? null : Files.readAllBytes(p);
+    return p == null || !Files.isRegularFile(p) ? null : new java.io.BufferedInputStream(Files.newInputStream(p));
   }
 
   private int test(String cmd, List<String> args) throws IOException {
@@ -180,12 +181,14 @@ final class ShellTools {
       }
     }
     if (files.size() != 1) return say(1, "apksim shell: head [-c BYTES | -n LINES] FILE");
-    byte[] data = read(files.get(0));
-    if (data == null) return say(1, "head: " + files.get(0) + ": No such file or directory");
-    int end = 0;
-    if (bytes) end = (int) Math.min(count, data.length);
-    else for (long left = count; end < data.length && left > 0; end++) if (data[end] == '\n') left--;
-    out.write(data, 0, end);
+    try (InputStream in = read(files.get(0))) {
+      if (in == null) return say(1, "head: " + files.get(0) + ": No such file or directory");
+      if (bytes) out.writeBytes(in.readNBytes((int) count));
+      for (int b; !bytes && count > 0 && (b = in.read()) != -1;) {
+        out.write(b);
+        if (b == '\n') count--;
+      }
+    }
     return 0;
   }
 
@@ -195,8 +198,6 @@ final class ShellTools {
     String flags = "";
     while (!a.isEmpty() && a.get(0).matches("-[cqivFE]+")) flags += a.remove(0).substring(1);
     if (a.size() != 2) return say(2, "apksim shell: grep [-cqivFE] PATTERN FILE; or pipe on the Mac (adb shell CMD | grep ...)");
-    byte[] data = read(a.get(1));
-    if (data == null) return say(2, "grep: " + a.get(1) + ": No such file or directory");
     String pattern = flags.contains("F") || flags.contains("E") ? a.get(0) : extended(a.get(0));
     Pattern p;
     try {
@@ -205,10 +206,16 @@ final class ShellTools {
       return say(2, "grep: bad pattern '" + a.get(0) + "'");
     }
     int found = 0;
-    for (String line : (Iterable<String>) new String(data, StandardCharsets.UTF_8).lines()::iterator) {
-      if (p.matcher(line).find() == flags.contains("v")) continue;
-      found++;
-      if (!flags.contains("c") && !flags.contains("q")) say(0, line);
+    try (InputStream in = read(a.get(1))) {
+      if (in == null) return say(2, "grep: " + a.get(1) + ": No such file or directory");
+      // A reader that replaces what is not UTF-8, as a file may be anything.
+      var lines = new java.io.BufferedReader(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
+      for (String line; (line = lines.readLine()) != null;) {
+        if (p.matcher(line).find() == flags.contains("v")) continue;
+        found++;
+        if (flags.contains("q")) break;
+        if (!flags.contains("c")) say(0, line);
+      }
     }
     if (flags.contains("c") && !flags.contains("q")) say(0, String.valueOf(found));
     return found > 0 ? 0 : 1;

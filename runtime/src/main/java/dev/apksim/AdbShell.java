@@ -111,7 +111,7 @@ final class AdbShell {
 
   private int run(String line, int from) throws Exception {
     int status = 0;
-    List<Command> commands = parse(line);
+    List<Command> commands = parse(line, stream != null);
     for (int i = from; i < commands.size(); i++, goingOn = false) {
       Command c = commands.get(i);
       this.line = line;
@@ -403,6 +403,11 @@ final class AdbShell {
 
   /** Splits a line into commands at unquoted ; & && ||, with '' "" and \ quoting, and > / >> redirections. */
   static List<Command> parse(String line) {
+    return parse(line, false);
+  }
+
+  /** `sh`: with a shell's comments and `$!` too. UiAutomation.executeShellCommand has no shell on a device, so there # is text. */
+  private static List<Command> parse(String line, boolean sh) {
     List<Command> cmds = new ArrayList<>();
     Command c = new Command();
     StringBuilder word = null;
@@ -460,7 +465,7 @@ final class AdbShell {
         }
         continue;
       }
-      if (word == null && ch == '#') {  // a comment, to the end of the line
+      if (sh && word == null && ch == '#') {  // a comment, to the end of the line
         int eol = line.indexOf('\n', i);
         i = (eol < 0 ? line.length() : eol) - 1;
         continue;
@@ -475,7 +480,7 @@ final class AdbShell {
       } else if (ch == '"') {
         int j = i + 1;
         while (j < line.length() && line.charAt(j) != '"') {
-          if (line.startsWith("$!", j)) {
+          if (sh && line.startsWith("$!", j)) {
             word.append(JOB);
             j += 2;
             continue;
@@ -486,7 +491,7 @@ final class AdbShell {
         i = j;
       } else if (ch == '\\' && i + 1 < line.length()) {
         word.append(line.charAt(++i));
-      } else if (line.startsWith("$!", i)) {
+      } else if (sh && line.startsWith("$!", i)) {
         word.append(JOB);
         i++;
       } else {
@@ -1139,8 +1144,15 @@ final class AdbShell {
         print("Starting service: " + describe(in) + "\n");
         // Robolectric's startService answers with the component asked for, declared or not.
         ComponentName named = in.getComponent();
-        boolean undeclared = named != null && named.getPackageName().equals(pkg())
-            && onMain(() -> app().getPackageManager().resolveService(in, 0)) == null;
+        boolean undeclared = named != null && onMain(() -> {
+          if (named.getPackageName().equals(pkg())) return app().getPackageManager().resolveService(in, 0) == null;
+          try {
+            app().getPackageManager().getPackageInfo(named.getPackageName(), 0);
+            return false;
+          } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return true;
+          }
+        });
         ComponentName c = undeclared ? null : onMain(() -> app().startService(in));
         if (c == null) {
           print("Error: Not found; no service started.\n");
