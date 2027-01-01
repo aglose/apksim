@@ -46,6 +46,7 @@ rm -f "$out/control.log"
 expect 'the start' ok 'logcat on'
 shown 'planes: FLOOR, TABLE, WALL, WALL, WALL'
 expect 'Home Space' 'home space' xr
+expect 'its Home Space button' '[0,522,2048,618] clickable text="Home Space"' nodes
 expect 'no panels there' '"panels":[]' 'xr info'
 expect 'the head' 'head: 0.0 0.0 1.5' nodes
 expect 'the head moved' 'yaw 10' 'xr head 0.5 0.1 1.2 10 5'
@@ -69,8 +70,8 @@ shown 'spatial: true'
 expect 'a press from the side' tapped 'xr view 30 10' 'tap-text Press'
 shown 'pressed 2'
 expect 'the view back' 'view 0 0' 'xr view 0 0' 'settle 5000 300' "shot $shots/panels.png"
-# (500,715) is the room; at those pixels of the window is its Home Space button.
-expect 'a touch in the room' 'text="spatial: true"' 'tap 500 715' 'settle 5000 300' nodes
+# (500,570) is the room; at those pixels of the window is its Home Space button, as seen above.
+expect 'a touch in the room' 'text="spatial: true"' 'tap 500 570' 'settle 5000 300' nodes
 expect 'a panel moved' '"position":[0.2,0.5,0.3]' 'xr move Movable 0.2 0.5 0.3' 'settle 5000 300' 'xr info'
 expect 'and resized' 'resized' 'xr resize Movable 0.6 0.5'
 shown '0.60 x 0.50'
@@ -99,6 +100,23 @@ expect 'as it was' ok 'appearance light'
 shown 'spatial: true'
 expect 'its process killed' ok process-death 'settle 5000 300'
 expect 'in Full Space after that' 'panels: ' xr
+expect 'Home Space again' tapped 'tap-text Home Space'
+shown 'spatial: false'
+expect 'a request as it is made again' tapped 'tap-text Full next time' 'settle 5000 300'
+expect 'its process killed once more' ok process-death 'settle 5000 300'
+expect 'in Full Space by its onCreate' 'panels: ' xr
+expect 'another as it stops' tapped 'tap-text Home on stop' 'settle 5000 300'
+expect 'made again' ok 'appearance dark' 'settle 5000 300'
+expect 'in Home Space by its onStop' 'home space' xr
+expect 'a request for a new process, in its onResume' tapped 'appearance light' 'settle 5000 300' 'tap-text Full next time' 'tap-text Full next time' 'settle 5000 300'
+id="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+drive "kill-restore $id" >>"$out/control.log" 2>&1 || true
+for _ in $(seq 1 240); do
+  if APKSIM_DRIVE_TRIES=1 python3 "$root/scripts/drive.py" "$port" 'kill-restore status' 2>/dev/null | grep -q "$id"; then break; fi
+  sleep 0.25
+done
+expect 'the restored process' "$id" 'logcat on' 'kill-restore status'
+shown 'spatial: true'
 expect 'Home Space again' tapped 'tap-text Home Space'
 shown 'spatial: false'
 

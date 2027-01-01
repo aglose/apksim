@@ -4275,8 +4275,12 @@ public class Host {
   /** Tells the headset's scene which activity is in front. */
   public static void xrFront() {
     Host h = current;
-    dev.apksim.xr.XrScene.front(h == null || h.stack.isEmpty() ? null : h.stack.peek().get());
+    Activity restoring = restored;
+    dev.apksim.xr.XrScene.front(restoring != null ? restoring : h == null || h.stack.isEmpty() ? null : h.stack.peek().get());
   }
+
+  /** The activity that will be in front, while it is created and resumed from its saved state: it is not in the stack yet. */
+  static volatile Activity restored;
 
   /** The headset's space looks otherwise: the loop, which may sleep, draws it. */
   public static void xrChanged() {

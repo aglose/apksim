@@ -485,6 +485,7 @@ public class SimRunner extends RobolectricTestRunner {
       SystemLimits.applicationStarted();
       AppCallbacks.carryOver(RuntimeEnvironment.getApplication());  // its startup is over: what it replaced goes
       RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
+      if (Device.current().glasses()) RuntimeEnvironment.setQualifiers("+night");  // as the ui_night_mode setting has it
       DeviceControls.naturalRotation(RuntimeEnvironment.getApplication(), 0);
       Device.configured = true;
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen

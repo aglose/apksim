@@ -24,7 +24,7 @@ runs in the plain way it has for phones; one that calls its natives all the same
   translated class is shared by all that have the same one; on another device it is one check.
 
 ## The scene (`XrScene`, `SceneNode`)
-A session per activity, whose space an activity made again for a change of configuration keeps: the root node, the window's node, and the tree below them. A transaction's changes are applied
+A session per activity, whose space an activity made again for a change of configuration keeps, as it was left once the one before had stopped (one created from saved state may ask for Full Space in its `onCreate` or `onResume`): the root node, the window's node, and the tree below them. A transaction's changes are applied
 together, on the thread that applies them. A panel is a `SurfaceControlViewHost`'s view: Robolectric has no input channel to give such a
 window, so adding it failed for any app (`ShadowSimWindowlessWindowManager`).
 - A node that was never told whether it is visible shows nothing itself and does not hide what is below it: the rows and

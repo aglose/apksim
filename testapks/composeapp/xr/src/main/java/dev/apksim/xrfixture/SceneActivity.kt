@@ -44,6 +44,9 @@ class SceneActivity : ComponentActivity() {
   private lateinit var anchors: TextView
   private var session: Session? = null
   private var presses = 0
+  private var fullNext = 0  // once: asked for in onCreate, twice: in onResume
+  private var fullOnResume = false
+  private var homeOnStop = false
 
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
@@ -55,6 +58,8 @@ class SceneActivity : ComponentActivity() {
       button("Full Space") { session?.scene?.requestFullSpaceMode() },
       button("Home Space") { session?.scene?.requestHomeSpaceMode() },
       button("Anchor") { anchor() },
+      button("Full next time") { fullNext++ },
+      button("Home on stop") { homeOnStop = true },
       button("New intent") { intent = Intent(this, SceneActivity::class.java) },
       button("Compose") { startActivity(Intent(this, ComposeActivity::class.java)) }))
     val made = Session.create(this)
@@ -63,6 +68,26 @@ class SceneActivity : ComponentActivity() {
       return
     }
     open(made.session)
+    when (state?.getInt("full")) {
+      1 -> made.session.scene.requestFullSpaceMode()
+      2 -> fullOnResume = true
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (fullOnResume) session?.scene?.requestFullSpaceMode()
+    fullOnResume = false
+  }
+
+  override fun onSaveInstanceState(state: Bundle) {
+    super.onSaveInstanceState(state)
+    state.putInt("full", fullNext)
+  }
+
+  override fun onStop() {
+    if (homeOnStop) session?.scene?.requestHomeSpaceMode()
+    super.onStop()
   }
 
   private fun open(session: Session) {

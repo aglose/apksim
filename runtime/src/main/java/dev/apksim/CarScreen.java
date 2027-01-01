@@ -188,6 +188,9 @@ final class CarScreen {
     private java.util.Set<String> typed = java.util.Set.of();
     private LinearLayout results;
     private boolean panning;
+    /** The tabs as they are on the screen, and the one they show. */
+    private HorizontalScrollView tabs;
+    private String tab;
     /** The car's own navigation or phone, over the app's template. */
     private View carApp;
 
@@ -249,6 +252,7 @@ final class CarScreen {
     public void onConfigurationChanged(Configuration configuration) {
       super.onConfigurationChanged(configuration);
       host.configurationChanged(configuration);
+      tabs = null;  // of another width now
       if (template != null && error == null) template(template);
     }
 
@@ -277,6 +281,7 @@ final class CarScreen {
       Node last = template;
       int lastScreens = screens;
       screens = host.screens;
+      if (!same || screens != lastScreens) tabs = null;
       // Pan mode is of the screen that was there, and of a template with a button that can end it.
       if (panning && (screens != lastScreens || !same || !canPan(t))) {
         host.send(panDelegate(last), 2, false);
@@ -709,7 +714,16 @@ final class CarScreen {
       HorizontalScrollView across = new HorizontalScrollView(this);  // four tabs are wider than a phone
       across.setHorizontalScrollBarEnabled(false);
       across.addView(bar);
+      String shown = t.string("mActiveTabContentId");
+      // Where the user scrolled them to, while the same tab is shown; another is brought to the middle.
+      int at = tabs != null && Objects.equals(tab, shown) ? tabs.getScrollX() : -1;
+      tabs = across;
+      tab = shown;
       across.post(() -> {
+        if (at >= 0) {
+          across.scrollTo(at, 0);
+          return;
+        }
         for (int i = 0; i < bar.getChildCount(); i++) {
           View one = bar.getChildAt(i);
           if (one.isSelected()) across.scrollTo((one.getLeft() + one.getRight() - across.getWidth()) / 2, 0);

@@ -1986,13 +1986,18 @@ final class DeviceControls {
         if (Main.HAS_PLUGINS) ServicePlugins.rebuilt(old.get(i), c);
         TestActivities.ShadowSimActivity.replaced(was, c.get());
         if (Device.headset()) dev.apksim.xr.XrScene.madeAgain(was, c.get());
-        c.create(b).start().restoreInstanceState(b).postCreate(b);
-        if (i == old.size() - 1 && hiddenBy == null) {
-          c.resume().visible();
-        } else {
-          c.stop();
+        if (i == old.size() - 1) Host.restored = c.get();
+        try {
+          c.create(b).start().restoreInstanceState(b).postCreate(b);
+          if (i == old.size() - 1 && hiddenBy == null) {
+            c.resume().visible();
+          } else {
+            c.stop();
+          }
+          stack.push(c);
+        } finally {
+          Host.restored = null;
         }
-        stack.push(c);
       }
     });
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);  // those a see-through top shows, too

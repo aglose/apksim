@@ -419,13 +419,18 @@ final class Replay {
         Class<? extends Activity> cls = Class.forName(names.get(i), true, Host.class.getClassLoader()).asSubclass(Activity.class);
         Bundle b = states.get(i);
         ActivityController<? extends Activity> c = Robolectric.buildActivity(cls, intents.get(i));
-        if (b != null) c.create(b).start().restoreInstanceState(b).postCreate(b);
-        else c.create().start().postCreate(null);
-        if (i == names.size() - 1) {
-          if (checkpoint && b != null) selection = FlightRecorder.EditorSelection.capture(c.get());
-          c.resume().visible();
-        } else c.stop();
-        stack.push(c);
+        if (i == names.size() - 1) Host.restored = c.get();
+        try {
+          if (b != null) c.create(b).start().restoreInstanceState(b).postCreate(b);
+          else c.create().start().postCreate(null);
+          if (i == names.size() - 1) {
+            if (checkpoint && b != null) selection = FlightRecorder.EditorSelection.capture(c.get());
+            c.resume().visible();
+          } else c.stop();
+          stack.push(c);
+        } finally {
+          Host.restored = null;
+        }
       }
       Host.arrange(new ArrayList<>(stack), false);
       if (selection != null) selection.restore();

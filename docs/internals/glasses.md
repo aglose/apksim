@@ -6,7 +6,7 @@ Two ways to run an app's screen for AI glasses:
   beside the phone's screen. `glasses connect` and `glasses disconnect` do it while the app runs.
 - `--device glasses`: the glasses' screen (450 x 394 dp at 160 dpi, no touchscreen, D-pad) as the only one, for a Jetpack Compose Glimmer activity launched on its own with `--activity`.
   It is no projected device: the library's own calls throw there "Provided Activity is not running on a Projected device".
-  Night mode is its default at launch, unless `--appearance light`; `device glasses` in a running app keeps the appearance it has.
+  Night mode is its default at launch, unless `--appearance light`. A test run is always dark on it, as it does not read `--appearance` (`NightModeTest`); `device glasses` in a running app keeps the appearance it has.
 
 Without either, nothing of it is made: `GlassesCore`, the virtual device and the renderer are not loaded, and the places in
 `Host` and `TestActivities` that ask read one boolean (`Device.glassesConnected`), so the class `Glasses` is not loaded either.

@@ -343,6 +343,10 @@ EOF
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-square.xml -e class dev.apksim.composeapp.DisplayDetailsTest#aSquareDisplayStartsUpright -- --device watch
   python3 scripts/ci-no-skips.py tests/junit-square.xml 1
+  # AI glasses' own screen, which is dark
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-glasses.xml -e class dev.apksim.composeapp.NightModeTest -e device glasses -- --device glasses
+  python3 scripts/ci-no-skips.py tests/junit-glasses.xml 2
   # Animation scale
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-animscale.xml -e class dev.apksim.composeapp.AnimScaleOptionTest -e animScale 0 -- --anim-scale 0

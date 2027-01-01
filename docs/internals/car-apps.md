@@ -33,7 +33,7 @@ actions, toggles, spans (distance, duration, colour, icon, click), alerts and to
   told from it by a first text that was never in the field, and by nothing without one: each template has a new id, a refresh too.
 - **The session** starts, resumes, pauses and stops with the car's screen (`home`, `lock`, another activity over it).
 - **A turn, or its lanes, without a picture of the app's** is said in words, such as `Roundabout, exit 2`. A car draws its own.
-- **A list** stays where it was scrolled to while its own screen sends templates. A screen pushed or popped starts at its top, the one below too, and so does another tab, or a pane in the place of a list. The tabs themselves stay, and scroll sideways where they are wider than the screen.
+- **A list** stays where it was scrolled to while its own screen sends templates. A screen pushed or popped starts at its top, the one below too, and so does another tab, or a pane in the place of a list. The tabs themselves stay, and scroll sideways where they are wider than the screen; a template that shows the same tab leaves them where the user scrolled them.
 - **An alert** ends by its button, `dismissAlert`, its time or an alert with another id, and the app hears of it; one with the same id is the
   alert updated. One that is there when the session ends goes with it: no call reaches the app after that.
 - A sign-in's field stays too, while its screen sends templates with the same hint.
