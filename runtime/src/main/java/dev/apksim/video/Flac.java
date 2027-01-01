@@ -47,6 +47,42 @@ final class Flac {
     return f.rate < 1 || f.rate > 384000 || f.bits < 4 || f.block < 1 || f.total < 1 ? null : f;
   }
 
+  /** A FLAC file as MediaExtractor gives it, as Android's own extractor does: one track of raw PCM. Null for another file. */
+  static Mp4 extracted(MediaProbe.Source in) throws IOException {
+    Flac f = of(in);
+    if (f == null) return null;
+    int step = f.channels * 2, chunk = Math.max(1, 4096 / step);
+    // No more than the file has room for: a frame is ten bytes at least.
+    if (f.total > (long) Mp4.SAMPLES_MAX * chunk || f.total / f.block > in.length() / 10) return null;
+    Mp4.Track t = new Mp4.Track();
+    t.id = 1;
+    t.mime = "audio/raw";
+    t.rate = f.rate;
+    t.channels = f.channels;
+    t.durationUs = f.total * 1_000_000 / f.rate;
+    for (long at = 0; at < f.total; at += chunk) t.add(at * step, (int) Math.min(chunk, f.total - at) * step, at * 1_000_000 / f.rate, true);
+    return Mp4.of(new MediaProbe.Source() {
+      @Override public long length() { return f.total * step; }
+      @Override public int read(long pos, byte[] b, int off, int len) throws IOException {
+        f.bytes(pos / step, b, off, len);
+        return len;
+      }
+    }, t);
+  }
+
+  /** The PCM from a sample on, little-endian: what a file that was cut short lacks is silent. */
+  void bytes(long sample, byte[] out, int off, int len) throws IOException {
+    if (place != sample) seek(sample);
+    int step = channels * 2, to = off + len;
+    for (short[] pcm; to - off >= step && (pcm = next((to - off) / step)) != null; ) {
+      for (short s : pcm) {
+        out[off++] = (byte) s;
+        out[off++] = (byte) (s >> 8);
+      }
+    }
+    Arrays.fill(out, off, to, (byte) 0);
+  }
+
   /** The decoder of a MediaCodec, whose configuration (csd-0) is a file's first bytes; null when it is not. */
   static Flac codec(byte[] config) {
     if (config == null || config.length < 42 || config[0] != 'f' || config[1] != 'L' || config[2] != 'a' || config[3] != 'C' || (config[4] & 127) != 0) return null;
@@ -120,10 +156,6 @@ final class Flac {
     return out;
   }
 
-  long place() {
-    return place;
-  }
-
   void seek(long sample) throws IOException {
     sample = Math.max(0, Math.min(sample, total));
     if (sample < end && (size == 0 || sample < start || sample >= start + size)) locate(sample);
@@ -150,12 +182,14 @@ final class Flac {
 
   /**
    * Decodes the next whole frame that begins before [limit]. One that does not decode, or whose checksum is wrong, is passed
-   * over. What looks like a frame and is none can be read many times over, so there is an end to that.
+   * over. What looks like a frame and is none can be read many times over, and a few bytes of it can make many samples, so
+   * there is an end to both.
    */
   private boolean frame(long limit) throws IOException {
     long most = 8 * (limit - at) + (1 << 20);
-    for (long p = at; p < limit && most > 0; most -= at - p, p++) {
+    for (long p = at; p < limit && most > 0; most -= at - p + made / 8, p++) {
       at = p;
+      made = 0;
       int b = take();
       if (b < 0) break;
       if (b != 0xff) continue;
@@ -257,6 +291,7 @@ final class Flac {
     }
   }
 
+  private long made;  // the samples that decoding has worked out, one that is predicted counting once more for each it is predicted from
   private int assignment;
 
   private int header() throws IOException {
@@ -291,6 +326,7 @@ final class Flac {
     int type = (int) read(6), wasted = read(1) == 0 ? 0 : zeros() + 1;
     width -= wasted;
     if (width < 1) throw DAMAGED;
+    made += n;
     if (type == 0) {
       Arrays.fill(out, 0, n, signed(width));
     } else if (type == 1) {
@@ -307,6 +343,7 @@ final class Flac {
         for (int i = 0; i < order; i++) by[i] = signed(precision);
       }
       residual(out, n, order);
+      made += (long) n * order;
       for (int i = order; i < n; i++) {
         long sum = 0;
         for (int k = 0; k < order; k++) sum += by[k] * out[i - 1 - k];

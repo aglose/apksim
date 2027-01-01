@@ -93,6 +93,33 @@ public final class MediaProbeCheck {
       digest.update(b.array());
     }
     check("flac: a frame at a time, out of an MP4", java.util.Arrays.equals(digest.digest(), java.util.Arrays.copyOfRange(file, 26, 42)), track.count);
+    check("flac: a player's, out of an MP4", java.util.Arrays.equals(all, pcm(movie, 0)), "");
+    boolean there = true;
+    for (int ms : new int[] {599, 100, 333, 0}) {
+      short[] rest = pcm(movie, ms);
+      int off = all.length - ms * 44100 / 1000 * 2 - rest.length;
+      there &= Math.abs(off) <= 2 && java.util.Arrays.equals(rest, java.util.Arrays.copyOfRange(all, all.length - rest.length, all.length));
+    }
+    check("flac: and its seeks, to a sample", there, "");
+    byte[] hurt = movie.clone();
+    for (int i = 0; i < 20; i++) hurt[(int) track.offset[2] + track.size[2] / 2 + i] ^= 0x55;
+    short[] got = pcm(hurt, 0);
+    int differ = 0, still = 0;
+    for (int i = 0; i < Math.min(all.length, got.length); i++) if (got[i] != all[i]) { differ++; if (got[i] == 0) still++; }
+    check("flac: a damaged frame of an MP4 is silent, and the rest in its place", got.length == all.length && differ > 1000 && differ == still && differ <= 2 * 4608,
+        got.length + " samples, " + differ + " wrong, " + still + " silent");
+    byte[] boast = java.util.Arrays.copyOf(file, 4096);
+    boast[21] |= 1;  // 2^32 samples in 4 KB
+    check("flac: an extractor believes no length that the file has no room for", Flac.extracted(source(boast)) == null, "");
+    byte[] high = java.nio.file.Files.readAllBytes(dir.resolve("files/high.mp4"));
+    Mp4.Track above = Mp4.read(source(high)).tracks.get(0);
+    check("flac: an MP4's of 96 kHz", above.rate == 96000
+        && java.util.Arrays.equals(md5(pcm(high, 0)), java.util.Arrays.copyOfRange(above.csd.get(0), 26, 42)), above.rate);
+    Mp4 raw = Flac.extracted(source(file));
+    java.io.ByteArrayOutputStream read = new java.io.ByteArrayOutputStream();
+    for (int i = 0; i < raw.tracks.get(0).count; i++) read.write(raw.sample(raw.tracks.get(0), i));
+    check("flac: an extractor's PCM", java.util.Arrays.equals(java.security.MessageDigest.getInstance("MD5").digest(read.toByteArray()),
+        java.util.Arrays.copyOfRange(file, 26, 42)), raw.tracks.get(0).count);
     boolean same = true;
     for (int ms : new int[] {1, 599, 100, 333, 95, 0, 450, 600}) {
       same &= java.util.Arrays.equals(pcm(file, ms), java.util.Arrays.copyOfRange(all, ms * 44100 / 1000 * 2, all.length));
@@ -144,6 +171,18 @@ public final class MediaProbeCheck {
     boolean none = pcm(trap, 0).length == 0;
     long took = (System.nanoTime() - began) / 1_000_000;
     check("flac: a file of false frames ends soon", none && took < 5000, took + " ms");
+    // And what is a frame but for its checksum, whose few bytes make two channels of 65535 equal samples.
+    byte[] cheap = {-1, -8, 0x79, 0x10, 0, -1, -2, 0, 0, 0, 1, 0, 0, 1, 0x55, 0x55};
+    for (int i = 0, sum = 0; i < 7; i++) {
+      sum ^= cheap[i] & 255;
+      for (int k = 0; k < 8; k++) sum = sum << 1 ^ ((sum & 128) != 0 ? 0x107 : 0);
+      cheap[7] = (byte) sum;
+    }
+    for (int i = 42; i < trap.length; i++) trap[i] = cheap[(i - 42) % 16];
+    began = System.nanoTime();
+    none = pcm(trap, 0).length == 0;
+    took = (System.nanoTime() - began) / 1_000_000;
+    check("flac: and one of false frames that are short and make much", none && took < 500, took + " ms");
   }
 
   private static short[] pcm(byte[] file, int ms) throws Exception {

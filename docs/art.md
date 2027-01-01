@@ -548,7 +548,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   With `--camera fake`, `ACTION_IMAGE_CAPTURE` offers "Take photo". The Mac's own files are outside
   [the sandbox](#the-mac-sandbox): a `pick` of one says which folder of this launch to copy it to. With `--no-sandbox`, a window
   shows the Mac's file panel. A share is written to the log and cancelled: the Mac's share menu does not open.
-- `MediaExtractor` reads local MP4, M4A, 3GP, WebM and Ogg Opus samples. `MediaMuxer` writes
+- `MediaExtractor` reads local MP4, M4A, 3GP, WebM and Ogg Opus samples, and WAV and FLAC files as PCM. `MediaMuxer` writes
   encoded H.264, HEVC, MPEG-4 video and AAC samples into guest MP4 and 3GP files.
   Writing through a file descriptor preserves the caller's file position.
   `MediaMetadataRetriever` reads track information, duration and dimensions from those local
@@ -563,7 +563,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   fit within 640 by 640 pixels. Seeking and frame timing are approximate. Slow decoding can skip frames.
   On Apple Silicon Macs, `MediaCodecList` and `MediaCodec` use VideoToolbox and AudioToolbox directly
   (no FFmpeg required) for H.264 decode and encode (buffer, `Surface` and persistent `Surface` input, sync
-  and async callbacks), HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and
+  and async callbacks), HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. FLAC decodes on every host. On Linux and
   Windows, optional FFmpeg enables H.264 and HEVC `Surface` decoding, H.264 software encoding
   with libx264, mono or stereo Opus decoding with libopus, AAC-LC and HE-AAC decoding, and AAC-LC
   encoding at 8–48 kHz. The runtime probes the encoders and audio decoders separately. Each active

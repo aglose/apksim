@@ -41,10 +41,7 @@ public final class ContainerReader {
 
     int read(int i, byte[] out) throws IOException {
       if (flac == null) return readFully(input, dataOffset + (long) i * chunk, out, out.length);
-      long frame = (long) i * (chunk / blockAlign);
-      if (flac.place() != frame) flac.seek(frame);
-      ByteBuffer b = ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-      for (short[] pcm; b.hasRemaining() && (pcm = flac.next(b.remaining() / blockAlign)) != null; ) for (short s : pcm) b.putShort(s);
+      flac.bytes((long) i * (chunk / blockAlign), out, 0, out.length);
       return out.length; // a file that was cut short ends in silence
     }
 
