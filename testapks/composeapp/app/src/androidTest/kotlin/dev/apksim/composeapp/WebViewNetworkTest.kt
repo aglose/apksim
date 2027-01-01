@@ -878,7 +878,8 @@ class WebViewNetworkTest {
     }
     load(web, "$WEB/ok")
     evaluate(web, "for (let n = 0; n < 2000; n++) { document.cookie = 'n=' + n + '; path=/'; app.look(n) } 1")
-    assertTrue("${wrong.get()} of 2000 came late", wrong.get() <= 10)  // WebKit's page process hands it on by itself: 1 or 2 on a busy Mac
+    val allowed = if (cookiesMayBeLate) 10 else 0
+    assertTrue("${wrong.get()} of 2000 came late", wrong.get() <= allowed)
   }
 
   // ---------------------------------------------------------------- back and forward

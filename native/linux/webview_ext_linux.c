@@ -8,6 +8,7 @@
 //    Reads <rules_dir>/mark-<page_id> so even a freshly swapped WebProcess has the mark on its very first request.
 // 4. Evaluates JavaScript without forcing user activation via WebKitUserMessage("eval"), and classifies
 //    main-frame vs subframe navigations via WebKitUserMessage("is-subframe").
+// 5. Has a script that sets document.cookie wait until the network process has the cookie (COOKIE_SET).
 
 #include <webkit2/webkit-web-extension.h>
 #include <libsoup/soup.h>
@@ -79,6 +80,35 @@ static void on_watch_world_cleared(WebKitScriptWorld *world, WebKitWebPage *page
     if (r1) g_object_unref(r1);
     if (jsc_context_get_exception(ctx)) jsc_context_clear_exception(ctx);
   }
+  g_object_unref(ctx);
+}
+
+// WebKit sends a script's cookie to the network process from a queue's thread and waits for nothing, so what the page
+// tells the app next (a call, a dialog, an evaluation's value) could overtake it, and CookieManager did not have it yet
+// (issue 1677). The setter waits here, as Chromium's does: a synchronous question on the same connection is answered
+// after the cookie is in. The size of a new Blob is one; document.cookie and navigator.cookieEnabled are answered in the
+// page's own process. Not at each call of the app instead: WebKit goes through all Blobs not yet collected whenever a
+// dialog opens, so those calls would get slower and slower. A Proxy, so that the setter still reads as native code.
+static const char *COOKIE_SET =
+    "(function() {"
+    "  var of = Object.getOwnPropertyDescriptor, apply = Reflect.apply, B = Blob;"
+    "  var d = of(Document.prototype, 'cookie'), size = of(B.prototype, 'size').get;"
+    "  d.set = new Proxy(d.set, { apply: function(set, self, args) {"
+    "    apply(set, self, args);"
+    "    try { apply(size, new B(), []); } catch (e) {}"  // a document whose frame has gone
+    "  } });"
+    "  Object.defineProperty(Document.prototype, 'cookie', d);"
+    "})()";
+
+static void on_page_world_cleared(WebKitScriptWorld *world, WebKitWebPage *page,
+                                  WebKitFrame *frame, gpointer user_data) {
+  (void)page;
+  (void)user_data;
+  JSCContext *ctx = webkit_frame_get_js_context_for_script_world(frame, world);
+  if (!ctx) return;
+  JSCValue *r = jsc_context_evaluate(ctx, COOKIE_SET, -1);
+  if (r) g_object_unref(r);
+  if (jsc_context_get_exception(ctx)) jsc_context_clear_exception(ctx);
   g_object_unref(ctx);
 }
 
@@ -358,5 +388,6 @@ G_MODULE_EXPORT void webkit_web_extension_initialize_with_user_data(WebKitWebExt
   g_pages = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
   g_watch_world = webkit_script_world_new_with_name("apksim");
   g_signal_connect(g_watch_world, "window-object-cleared", G_CALLBACK(on_watch_world_cleared), NULL);
+  g_signal_connect(webkit_script_world_get_default(), "window-object-cleared", G_CALLBACK(on_page_world_cleared), NULL);
   g_signal_connect(ext, "page-created", G_CALLBACK(on_page_created), NULL);
 }

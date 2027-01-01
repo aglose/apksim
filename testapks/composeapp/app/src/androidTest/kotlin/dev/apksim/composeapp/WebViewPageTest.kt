@@ -13,6 +13,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -47,6 +48,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
+
+/**
+ * On a Mac WebKit's page process hands a script's cookie on by itself, and on a busy one 1 or 2 of 2000 have come late (issue 1797).
+ * The ART engine has a WebView only on a Mac, and tells an app that its system is Linux.
+ */
+internal val cookiesMayBeLate =
+  System.getProperty("os.name").orEmpty().startsWith("Mac") || android.os.Build.FINGERPRINT.startsWith("apksim/standalone/")
 
 /**
  * Pages from memory in a WebView (issue 903): loads and their callbacks, the page's script, evaluateJavascript, a
@@ -228,6 +236,53 @@ class WebViewPageTest {
     load(web, "<script>var had = document.cookie; document.cookie = 'left=1; path=/'</script>", "https://local.invalid/")
     assertEquals("\"\"", evaluate(web, "had"))
     waitFor("the page's cookie") { CookieManager.getInstance().getCookie("https://local.invalid/") == "left=1" }
+  }
+
+  /** Issue 1677: whatever a page tells the app right after its script has set a cookie, the app finds that cookie. */
+  @Test fun aScriptsCookieIsThereForWhatThePageSaysNext() {
+    val cookies = CookieManager.getInstance()
+    val late = CopyOnWriteArrayList<String>()
+    fun look(by: String, want: String) {
+      val got = cookies.getCookie("https://local.invalid/")
+      if (got != "n=$want") late += "$by $want: $got"
+    }
+    val web = web()
+    onMain {
+      web.webChromeClient = object : WebChromeClient() {
+        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+          look("alert", message)
+          result.confirm()
+          return true
+        }
+      }
+      web.addJavascriptInterface(object {
+        @JavascriptInterface fun look(n: String) = look("call", n)
+      }, "app")
+    }
+    load(web, "<iframe></iframe><script>function put(d, n) { d.cookie = 'n=' + n + '; path=/' }</script>", "https://local.invalid/")
+    evaluate(web, "for (let n = 0; n < 2000; n++) { put(document, n); app.look('' + n) }")
+    evaluate(web, "let d = frames[0].document; for (let n = 0; n < 500; n++) { Object.getOwnPropertyDescriptor(frames[0].Document.prototype, 'cookie').set.call(d, 'n=f' + n + '; path=/'); app.look('f' + n) }")
+    evaluate(web, "for (let n = 0; n < 500; n++) { put(document, 'a' + n); alert('a' + n) }")
+    for (n in 0 until 500) {
+      val looked = CountDownLatch(1)
+      onMain { web.evaluateJavascript("put(document, 'e$n')") { look("evaluation", "e$n"); looked.countDown() } }
+      assertTrue(looked.await(15, TimeUnit.SECONDS))
+    }
+    val allowed = if (cookiesMayBeLate) 10 else 0
+    assertTrue("${late.size} came late: ${late.groupingBy { it.substringBefore(' ') }.eachCount()} ${late.take(5)}", late.size <= allowed)
+  }
+
+  /** What is done for that on Linux leaves the page the property it knows. */
+  @Test fun aPageFindsTheCookiePropertyAsItIs() {
+    val web = web()
+    load(web, "<p>cookie</p>", "https://local.invalid/")
+    assertEquals("\"true true function,function false\"", evaluate(web,
+      "(d => [d.enumerable, d.configurable, [typeof d.get, typeof d.set], Object.hasOwn(document, 'cookie')].join(' '))(Object.getOwnPropertyDescriptor(Document.prototype, 'cookie'))"))
+    assertEquals("true", evaluate(web, "['get', 'set'].every(k => /\\{\\s*\\[native code\\]\\s*\\}/.test(Object.getOwnPropertyDescriptor(Document.prototype, 'cookie')[k].toString()))"))
+    assertEquals("\"TypeError\"", evaluate(web, "(() => { try { Document.prototype.cookie = 'a=1'; return 'none' } catch (e) { return e.name } })()"))
+    assertEquals("\"one=1\"", evaluate(web, "document.cookie = 'one=1'; document.cookie"))
+    // A page that has changed what the setter could use.
+    assertEquals("\"one=2\"", evaluate(web, "Blob = Reflect = Proxy = undefined; document.cookie = 'one=2'; document.cookie"))
   }
 
   /** What an AndroidView's update does when it runs twice in a row: the last page is the one there. */
