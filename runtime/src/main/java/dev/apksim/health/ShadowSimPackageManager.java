@@ -83,14 +83,14 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     syncPackageInfo(packageName);
     PackageInfo pi = super.getPackageInfo(packageName, flags);
     applySignatures(packageName, Integer.toUnsignedLong(flags), pi);
-    return withoutGids(pi, flags);
+    return ownGids(pi, flags);
   }
 
   @Implementation
   @Override
   public java.util.List<PackageInfo> getInstalledPackages(int flags) {
     java.util.List<PackageInfo> all = super.getInstalledPackages(flags);
-    for (PackageInfo pi : all) withoutGids(pi, flags);
+    for (PackageInfo pi : all) ownGids(pi, flags);
     return all;
   }
 
@@ -99,19 +99,27 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   protected java.util.List<PackageInfo> getInstalledPackages(
       @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flags) {
     java.util.List<PackageInfo> all = super.getInstalledPackages(flags);
-    for (PackageInfo pi : all) withoutGids(pi, ((PackageManager.PackageInfoFlags) flags).getValue());
+    for (PackageInfo pi : all) ownGids(pi, ((PackageManager.PackageInfoFlags) flags).getValue());
     return all;
   }
 
   private static final int MATCH_FACTORY_ONLY = 0x200000; // hidden in PackageManager
+  private static final int INET_GID = 3003; // android.os.Process.INET_GID, hidden
 
   /**
    * PackageInfo.gids is null unless GET_GIDS asks for it; Robolectric parses packages with every flag and answers with
-   * them always. Obtainium's list of apps fails on one that is not null. Each answer is a copy, but for MATCH_FACTORY_ONLY,
+   * them always. Obtainium's list of apps fails on one that is not null. Asked for, they are the group of android.permission.INTERNET
+   * or none, as with ART; Robolectric says 0, root's, which no app has. Each answer is a copy, but for MATCH_FACTORY_ONLY,
    * which has the stored object: left as it is.
    */
-  private static PackageInfo withoutGids(PackageInfo pi, long flags) {
-    if (pi != null && (flags & (PackageManager.GET_GIDS | MATCH_FACTORY_ONLY)) == 0) pi.gids = null;
+  private static PackageInfo ownGids(PackageInfo pi, long flags) {
+    if (pi == null || (flags & MATCH_FACTORY_ONLY) != 0) return pi;
+    if ((flags & PackageManager.GET_GIDS) == 0) pi.gids = null;
+    else if (java.util.Arrays.equals(pi.gids, new int[] {0})) {
+      boolean internet = pi.requestedPermissions != null
+          && java.util.Arrays.asList(pi.requestedPermissions).contains(android.Manifest.permission.INTERNET);
+      pi.gids = internet ? new int[] {INET_GID} : new int[0];
+    }
     return pi;
   }
 
@@ -141,7 +149,121 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     PackageInfo pi = super.getPackageInfo(packageName, flags);
     long flagBits = flags instanceof PackageManager.PackageInfoFlags pif ? pif.getValue() : 0L;
     applySignatures(packageName, flagBits, pi);
-    return withoutGids(pi, flagBits);
+    return ownGids(pi, flagBits);
+  }
+
+  // API 33 gave each call that takes flags a second form with a type of their own. The framework's int form goes through
+  // it; Robolectric has both forms of some calls and only the int one of these, so the other reached its IPackageManager,
+  // which throws (issue 1767). Flags that do not fit an int mean nothing to any of them.
+
+  @Implementation(minSdk = 33)
+  protected android.content.pm.ActivityInfo getActivityInfo(android.content.ComponentName component,
+      PackageManager.ComponentInfoFlags flags) throws PackageManager.NameNotFoundException {
+    return getActivityInfo(component, (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected android.content.pm.ProviderInfo getProviderInfo(android.content.ComponentName component,
+      PackageManager.ComponentInfoFlags flags) throws PackageManager.NameNotFoundException {
+    return getProviderInfo(component, (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected android.content.pm.ProviderInfo resolveContentProvider(String authority, PackageManager.ComponentInfoFlags flags) {
+    return resolveContentProvider(authority, (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<android.content.pm.ProviderInfo> queryContentProviders(String process, int uid,
+      PackageManager.ComponentInfoFlags flags) {
+    return queryContentProviders(process, uid, (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentContentProviders(android.content.Intent intent,
+      PackageManager.ResolveInfoFlags flags) {
+    return queryIntentContentProviders(intent, (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentActivityOptions(android.content.ComponentName caller,
+      java.util.List<android.content.Intent> specifics, android.content.Intent intent, PackageManager.ResolveInfoFlags flags) {
+    return queryIntentActivityOptions(caller, specifics == null ? null : specifics.toArray(new android.content.Intent[0]), intent,
+        (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected int[] getPackageGids(String packageName, PackageManager.PackageInfoFlags flags) throws PackageManager.NameNotFoundException {
+    return getPackageGids(packageName, (int) flags.getValue());
+  }
+
+  @Implementation(minSdk = 33)
+  protected java.util.List<PackageInfo> getPackagesHoldingPermissions(String[] permissions, PackageManager.PackageInfoFlags flags) {
+    return getPackagesHoldingPermissions(permissions, (int) flags.getValue());
+  }
+
+  /** Its int form comes here too. The version chooses among those of a static shared library, and there is none here. */
+  @Implementation(minSdk = 33)
+  protected PackageInfo getPackageInfo(android.content.pm.VersionedPackage wanted, PackageManager.PackageInfoFlags flags)
+      throws PackageManager.NameNotFoundException {
+    return getPackageInfo(wanted.getPackageName(), flags);
+  }
+
+  /**
+   * The enabled providers of [process] and [uid], or every one without a process, by initOrder as an app's own are
+   * created. Robolectric answers null, which the framework never does.
+   */
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ProviderInfo> queryContentProviders(String process, int uid, int flags) {
+    java.util.List<android.content.pm.ProviderInfo> found = new java.util.ArrayList<>();
+    for (PackageInfo pi : getInstalledPackages(flags | PackageManager.GET_PROVIDERS)) {
+      if (pi.providers == null) continue;
+      int owner = pi.packageName.equals(ownPackage()) ? Process.myUid() : pi.applicationInfo == null ? -1 : pi.applicationInfo.uid;
+      for (android.content.pm.ProviderInfo info : pi.providers) {
+        if (process == null || process.equals(info.processName) && owner == uid) found.add(info);
+      }
+    }
+    found.sort((a, b) -> Integer.compare(b.initOrder, a.initOrder));
+    return found;
+  }
+
+  /**
+   * What answers each of [specifics], then the others that [intent] finds, without [caller]. Robolectric answers null.
+   * Not done: the system also leaves out an activity whose filter has an action that an earlier one's has.
+   */
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentActivityOptions(android.content.ComponentName caller,
+      android.content.Intent[] specifics, android.content.Intent intent, int flags) {
+    java.util.List<android.content.pm.ResolveInfo> found = new java.util.ArrayList<>(self.queryIntentActivities(intent, flags));
+    int first = 0;
+    for (int i = 0; specifics != null && i < specifics.length; i++) {
+      android.content.pm.ResolveInfo one = specifics[i] == null ? null : self.resolveActivity(specifics[i], flags);
+      if (one == null) continue;
+      android.content.ComponentName name = one.getComponentInfo().getComponentName();
+      for (int j = found.size() - 1; j >= first; j--) {
+        if (found.get(j).getComponentInfo().getComponentName().equals(name)) found.remove(j);
+      }
+      one.specificIndex = i;
+      found.add(first++, one);
+    }
+    found.removeIf(info -> info.getComponentInfo().getComponentName().equals(caller));
+    return found;
+  }
+
+  /** The ids PackageInfo has with GET_GIDS. Robolectric answers none, for a package that is not installed too. */
+  @Implementation
+  @Override
+  protected int[] getPackageGids(String packageName, int flags) throws PackageManager.NameNotFoundException {
+    int[] gids = getPackageInfo(packageName, flags | PackageManager.GET_GIDS).gids;
+    return gids == null ? new int[0] : gids;
+  }
+
+  @Implementation
+  @Override
+  protected int[] getPackageGids(String packageName) throws PackageManager.NameNotFoundException {
+    return getPackageGids(packageName, 0);
   }
 
   /**

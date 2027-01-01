@@ -506,6 +506,7 @@ final class Packages {
         };
       }
       case "Signature" -> { return signature(method, self, a); }
+      case "VersionedPackage" -> { return versioned(method, self, a); }
       case "SigningInfo" -> {
         if (self == null) return Platform.MISSING;
         Signing.Details info = details(vm, self);
@@ -531,6 +532,26 @@ final class Packages {
       case "PackageItemInfo", "ComponentInfo", "ResolveInfo", "ApplicationInfo" -> { return loaded(vm, type, method, self, a); }
     }
     return Platform.MISSING;
+  }
+
+  private record Versioned(String name, long version) {}
+
+  private static Object versioned(String method, Obj self, Object[] a) {
+    if (method.equals("<init>(" + S + "I)V") || method.equals("<init>(" + S + "J)V")) {
+      self.data = new Versioned((String) a[0], ((Number) a[1]).longValue());
+      return null;
+    }
+    if (self == null || !(self.data instanceof Versioned own)) return Platform.MISSING;
+    return switch (method) {
+      case "getPackageName()" + S -> own.name;
+      case "getLongVersionCode()J" -> own.version;
+      case "getVersionCode()I" -> (int) own.version;
+      case "hashCode()I" -> 31 * own.name.hashCode() + Long.hashCode(own.version);
+      case "equals(Ljava/lang/Object;)Z" -> a[0] instanceof Obj o && own.equals(o.data) ? 1 : 0;
+      case "toString()" + S -> "VersionedPackage[" + own.name + "/" + own.version + "]";
+      case "describeContents()I" -> 0;
+      default -> Platform.MISSING;
+    };
   }
 
   private static Object signature(String method, Obj self, Object[] a) {
@@ -640,6 +661,16 @@ final class Packages {
       }
       case "queryIntentActivityOptions" -> {
         List<Object> found = resolved(vm, a[2], Kind.ACTIVITY, flags);
+        List<?> specifics = a[1] == null ? List.of() : a[1] instanceof Object[] array ? java.util.Arrays.asList(array) : Beans.list(vm, a[1]);
+        int first = 0;
+        for (int i = 0; i < specifics.size(); i++) { // what answers each of these comes first, and once
+          List<Object> one = specifics.get(i) == null ? List.of() : resolved(vm, specifics.get(i), Kind.ACTIVITY, flags);
+          if (one.isEmpty()) continue;
+          Object activity = Beans.value(part(vm, (Obj) one.get(0)), "name", S);
+          found.subList(first, found.size()).removeIf(item -> activity.equals(Beans.value(part(vm, (Obj) item), "name", S)));
+          Beans.set((Obj) one.get(0), "specificIndex", i);
+          found.add(first++, one.get(0));
+        }
         found.removeIf(item -> a[0] != null && Beans.value(part(vm, (Obj) item), "name", S).equals(Component.of(a[0]).name()));
         return found;
       }
@@ -682,6 +713,11 @@ final class Packages {
         if (vm.framework.peers != null) vm.framework.peers.installed(result, app);
         if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app, flags);
         return result;
+      }
+      case "getPackageGids" -> {
+        Object info = vm.call(vm.allocate(PM), "getPackageInfo", "(" + S + "I)" + P + "PackageInfo;", a[0], 0x100); // GET_GIDS
+        Object gids = Beans.value((Obj) info, "gids", "[I");
+        return gids == null ? new int[0] : gids;
       }
       case "getPackagesHoldingPermissions" -> { return new ArrayList<>(List.of(packages.describe(flags))); }
       case "getInstalledModules" -> { return new ArrayList<>(); }

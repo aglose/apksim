@@ -552,6 +552,14 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   `ParsingPackageUtils.parseMetaData` types them. As in the system's `PackageProperty`, a component's and its application's do not
   answer for each other. They are asked for through the `PackageManager` called, so `Application.attachBaseContext` may ask its base
   context before `super.attachBaseContext`, as it may for `getPackageInfo` and the app's signers, which threw a NullPointerException there too; `checkPermission` still does. Not done: another package's: `getProperty` finds only what is installed here, and a query sees the app's own package only.
+- The `PackageManager` calls with flags of a type of their own (API 33: `ComponentInfoFlags` and the like) answer as the older ones with an int
+  (`ShadowSimPackageManager`, issue 1767). Robolectric has only the int form of `getActivityInfo`, `getProviderInfo`, `resolveContentProvider`,
+  `queryContentProviders`, `queryIntentContentProviders`, `queryIntentActivityOptions`, `getPackageGids` and `getPackagesHoldingPermissions`, and neither form
+  of `getPackageInfo(VersionedPackage, ...)`. The others reached its `IPackageManager`, which throws: an app with WonderPush's SDK crashed in `onResume`. Three of
+  the int forms were stubs: `queryContentProviders` and `queryIntentActivityOptions` gave null, and `getPackageGids` no ids, for a package that is not installed too.
+  `PackageInfo.gids` and `getPackageGids` have 3003 for an app with `INTERNET`, else nothing; Robolectric said 0, root's. ART had all of them but
+  `getPackageGids`, the class `VersionedPackage` and the specific intents of `queryIntentActivityOptions`. `PackageManagerFlagsTest`, on both engines. Not done: `getSharedLibraries` and
+  `getDeclaredSharedLibraries` throw in both forms (issue 1782), and `queryIntentActivityOptions` keeps an activity whose filter has an earlier one's action.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `getResourcesForApplication` (`ShadowSimPackageManager`) of another installed package has that APK's resources: Robolectric's were empty (wear-watch-faces.md).
