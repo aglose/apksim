@@ -122,6 +122,34 @@ class WebViewMessageListenerTest {
     assertEquals("\"in time\"", evaluate("said.join()"))
   }
 
+  /** A page that was there before, and kept every name it found, defines them all when it comes again. */
+  @Test fun aReplyIsNotForThePageAfter() {
+    listen(GOOD)
+    val evil = "https://evil.example"
+    val names = "Object.getOwnPropertyNames(window).filter(n => /apksim/.test(n))"
+    pages["$GOOD/"] = "<script>const said = []; app.onmessage = e => said.push(e.data); app.postMessage('hello')</script>"
+    pages["$evil/"] = "<script>localStorage.names = $names.join(); location.href = '$GOOD/'</script>"
+    onMain { web.loadUrl("$evil/") }
+    waitFor("the good page's message") { replies.size == 1 }
+    onMain { replies[0].postMessage("for the good page") }
+    waitFor("the reply") { evaluate("said.join()") == "\"for the good page\"" }
+    load("$evil/again", "<script>const got = []; for (const n of localStorage.names.split(',')) try { window[n] = (...a) => got.push(a.join()) } catch (e) {}</script>")
+    onMain { replies[0].postMessage("secret") }
+    onMain {}
+    assertEquals("\"\"", evaluate("got.filter(g => g.includes('secret')).join()"))
+  }
+
+  /** Nor for one of the same address, whose origin tells nothing. */
+  @Test fun aReplyIsNotForTheNextPageOfTheSite() {
+    listen(GOOD)
+    load("$GOOD/", "<script>localStorage.names = Object.getOwnPropertyNames(window).filter(n => /apksim/.test(n)).join(); app.postMessage('hello')</script>")
+    waitFor("the message") { replies.size == 1 }
+    load("$GOOD/next", "<script>const got = []; for (const n of localStorage.names.split(',')) try { window[n] = (...a) => got.push(a.join()) } catch (e) {}</script>")
+    onMain { replies[0].postMessage("secret") }
+    onMain {}
+    assertEquals("\"\"", evaluate("got.filter(g => g.includes('secret')).join()"))
+  }
+
   @Test fun onlyTheOriginsNamedHaveTheObject() {
     listen(GOOD, "https://*.wild.example:8443", "http://plain.example:80")
     for ((origin, has) in listOf(GOOD to true, "http://good.example" to false, "https://good.example.evil.example" to false, "https://xgood.example" to false,

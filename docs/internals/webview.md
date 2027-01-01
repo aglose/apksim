@@ -167,6 +167,8 @@ calls the one that has it. Three things behind that were null, so an app that as
   A move within the page (`goBack()` over `pushState()`, `loadUrl("#x")`) is a load with a script of its own, but the document keeps its first: loads are kept until another document is there.
   Going back to another document loads it again, with a script of its own: WebKit keeps no pages (`_setUsesPageCache:`, and `enable-page-cache` on Linux).
   A page from a file is under the rule `file://`, and the app is told the origin `null`, as on an API 36 emulator. So does ART (`WebMessages.handle`).
+  A reply is for the document that sent the message (#1890). It is dropped once another document is there, and its script looks at `location.origin` first, which no page can replace, as the next page may have come before Java hears of it. In that moment pages that share an origin, or have none (`data:`, files), are not told apart.
+  The name of the function it calls is only in pages that have an object, and in no frame. Before, a page that had seen the name in one load defined it in the next and read the replies for the page between.
   A document has one reply proxy, for all its messages. Anything but a string throws, as in Chromium. Not here: ports, ArrayBuffers (a feature of their own, not listed), and replies to a frame
   inside the page (said on stderr).
 - `ServiceWorkerController.getInstance()` (`SimServiceWorkers`): the settings are kept, nothing goes by them.
@@ -838,7 +840,7 @@ In the Linux Docker image (`docker/Dockerfile`, `ARG ENABLE_WEBVIEW=1`), `SimRun
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (30 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (24, the same), `WebViewMessageListenerTest` (11, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (65, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (24, the same), `WebViewMessageListenerTest` (13, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (65, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

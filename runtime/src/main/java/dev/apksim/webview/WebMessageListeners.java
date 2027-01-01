@@ -22,6 +22,8 @@ import org.json.JSONObject;
  * are what this script read (origin and not location's, which a srcdoc frame has not) before any of the page's ran. A message without
  * its load's key is dropped. So nothing here may show the key to the page: what a page can
  * replace ({@code prompt}, {@code JSON.stringify}, {@code toJSON}, {@code call}) is taken at the start or not used on an object.
+ * A reply is for the document that sent the message: it is dropped once another has come, and the script it comes by looks at the
+ * page's address first, which no page can replace, as the next one may be there before this side hears of it.
  * It is strict, or the page could read the key from {@code arguments} of the function a reply comes through, and no function
  * the page can reach has the key or the prefix in its text ({@code toString()}).
  *
@@ -80,6 +82,10 @@ final class WebMessageListeners {
     return listeners.isEmpty();
   }
 
+  private synchronized boolean isThere(Load load) {
+    return loads.get(load.key) == load;
+  }
+
   /** Another document is there, with the latest script: nothing of those before is heard. */
   synchronized void committed() {
     loads.values().removeIf(load -> load != latest);
@@ -123,12 +129,12 @@ final class WebMessageListeners {
     // The first is the document's, and the last ones may get one. Those between were moves within the page.
     while (loads.size() > 4) loads.remove(new ArrayList<>(loads.keySet()).get(1));
     // DOC tells this document from the next one the page goes to by itself, which has the same script.
-    StringBuilder b = new StringBuilder("(function(){'use strict';var K='").append(key).append("',B=").append(JSONObject.quote(Mac.BRIDGE)).append(",DOC=''+Math.random(),O=''+window.origin,M=window===window.top,")
+    StringBuilder b = new StringBuilder("(function(){'use strict';var K='").append(key).append("',B=").append(JSONObject.quote(Mac.BRIDGE)).append(",DOC=''+Math.random(),O=''+window.origin,L=''+location.origin,M=window===window.top,")
         .append("send=window.prompt.bind(window),S=JSON.stringify,E=window.MessageEvent,T=window.setTimeout.bind(window),D=Object.defineProperty,all=Object.create(null);")
         .append("function under(s,r){return O.length>s.length+r.length&&O.slice(0,s.length)===s&&O.slice(-r.length)===r;}")
         .append("function make(n){var o={},l=[],h=null;")
         .append("o.postMessage=function(d){if(typeof d!=='string')throw new TypeError('postMessage takes a string');")
-        .append("send(B+'{\"w\":'+S(n)+',\"k\":\"'+K+'\",\"doc\":\"'+DOC+'\",\"o\":'+S(O)+',\"m\":'+M+',\"d\":'+S(d)+'}');};")
+        .append("send(B+'{\"w\":'+S(n)+',\"k\":\"'+K+'\",\"doc\":\"'+DOC+'\",\"o\":'+S(O)+',\"l\":'+S(L)+',\"m\":'+M+',\"d\":'+S(d)+'}');};")
         .append("o.addEventListener=function(t,f){if(t==='message'&&f&&l.indexOf(f)<0)l[l.length]=f;};")
         .append("o.removeEventListener=function(t,f){var i=l.indexOf(f);if(t==='message'&&i>=0)l.splice(i,1);};")
         .append("D(o,'onmessage',{enumerable:true,get:function(){return h;},set:function(f){h=typeof f==='function'?f:null;}});")
@@ -138,7 +144,8 @@ final class WebMessageListeners {
     for (Map.Entry<String, Listener> e : listeners.entrySet()) {
       b.append("if(").append(allowed(e.getValue().rules)).append(")make(").append(JSONObject.quote(e.getKey())).append(");");
     }
-    return b.append("D(window,'").append(hook).append("',{value:function(k,doc,n,d){if(k===K&&doc===DOC&&all[n])all[n](d);}});})();").toString();
+    // The name of the function for replies is not for pages that have no object, nor for frames, which get none.
+    return b.append("for(var any in all)if(M){D(window,'").append(hook).append("',{value:function(k,doc,n,d){if(k===K&&doc===DOC&&all[n])all[n](d);}});break;}})();").toString();
   }
 
   /** {@link #allows} as the page's script has it, for its origin O. */
@@ -181,8 +188,8 @@ final class WebMessageListeners {
         listener = load == null ? null : load.listeners.get(name);
         // Removed, or another in its place: the page still has the object, and nobody hears it.
         if (listener == null || listener != listeners.get(name) || !allows(listener.rules, origin)) return "{}";
-        String doc = c.optString("doc");
-        reply = load.replies.computeIfAbsent(doc + ' ' + name, k -> reply(load, doc, name, main));
+        String doc = c.optString("doc"), at = c.optString("l");
+        reply = load.replies.computeIfAbsent(doc + ' ' + name, k -> reply(load, doc, at, name, main));
       }
       Uri told = Uri.parse(origin.equals("file://") ? "null" : origin);  // the rules know a file's page as file://, the app is told "null"
       Mac.onMain(() -> {
@@ -205,8 +212,8 @@ final class WebMessageListeners {
     };
   }
 
-  /** JsReplyProxyBoundaryInterface: for as long as the document that sent the message is there. */
-  private InvocationHandler reply(Load load, String doc, String name, boolean main) {
+  /** JsReplyProxyBoundaryInterface: for as long as the document that sent the message is there. `at`: its location.origin. */
+  private InvocationHandler reply(Load load, String doc, String at, String name, boolean main) {
     Object[] peer = new Object[1];
     return (self, method, args) -> switch (method.getName()) {
       case "getOrCreatePeer" -> {
@@ -217,9 +224,11 @@ final class WebMessageListeners {
       }
       case "postMessage" -> {
         if (main) {
-          String script = "(function(f){if(f)f('" + load.key + "'," + JSONObject.quote(doc) + ","
+          String script = "if(location.origin===" + JSONObject.quote(at) + ")(function(f){if(f)f('" + load.key + "'," + JSONObject.quote(doc) + ","
               + JSONObject.quote(name) + "," + JSONObject.quote((String) args[0]) + ")})(window['" + load.hook + "'])";
-          Mac.onMain(() -> view.reply(script));  // from any thread, and the page is the main one's
+          Mac.onMain(() -> {  // from any thread, and the page is the main one's
+            if (isThere(load)) view.reply(script);
+          });
         } else {
           System.err.println("[apksim] webview: a reply to a frame inside a page does not reach it");
         }
