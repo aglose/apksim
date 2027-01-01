@@ -23,7 +23,8 @@ final class Configs {
   static final int DPI = 320, UNSET_WEIGHT = Integer.MAX_VALUE;
 
   /** Fields in the order compareTo looks at them, with the ActivityInfo.CONFIG_* bits diff reports. */
-  private static final Object[][] FIELDS = {{"fontScale", 0x40000000}, {"mcc", 1}, {"mnc", 2}, {"touchscreen", 8}, {"keyboard", 0x10},
+  private static final Object[][] FIELDS = {{"fontScale", 0x40000000}, {"mcc", 1}, {"mnc", 2}, {"grammaticalGender", 0x8000},
+      {"touchscreen", 8}, {"keyboard", 0x10},
       {"keyboardHidden", 0x20}, {"hardKeyboardHidden", 0x20}, {"navigation", 0x40}, {"navigationHidden", 0x20}, {"orientation", 0x80},
       {"colorMode", 0x4000}, {"screenLayout", 0x100}, {"uiMode", 0x200}, {"screenWidthDp", 0x400}, {"screenHeightDp", 0x400},
       {"smallestScreenWidthDp", 0x800}, {"densityDpi", 0x1000}, {"fontWeightAdjustment", 0x10000000}};
@@ -53,6 +54,7 @@ final class Configs {
     boolean tv = vm.framework.tv;
     now.put("fontScale", Float.floatToIntBits(vm.framework.fontScale));
     now.put("fontWeightAdjustment", 0);
+    now.put("grammaticalGender", 0);
     now.put("touchscreen", tv ? 1 : 3);
     now.put("keyboard", 1);
     now.put("keyboardHidden", tv ? 1 : 1);
@@ -111,12 +113,16 @@ final class Configs {
 
   private static int value(Map<String, Object> fields, String name) { return (int) fields.getOrDefault(name, 0); }
 
+  Locale resourceLocale(Map<String, Object> f, Resources.Assets set) {
+    List<Locale> locales = locales(f);
+    if (locales.size() > 1) return supported(locales, vm.resources.languages(set));
+    return locales.isEmpty() ? vm.resources.locale() : locales.get(0);
+  }
+
   /** What resource selection asks for with these values. */
   private ResConfig settings(Map<String, Object> f, Resources.Assets set) {
-    List<Locale> locales = locales(f);
-    if (locales.size() > 1) locales = List.of(supported(locales, vm.resources.languages(set)));
     int keys = value(f, "keyboardHidden") == 2 ? 2 : value(f, "hardKeyboardHidden") == 2 ? 3 : 1;
-    return ResConfig.of(locales.isEmpty() ? vm.resources.locale() : locales.get(0), value(f, "orientation"), value(f, "touchscreen"), value(f, "densityDpi"),
+    return ResConfig.of(resourceLocale(f, set), value(f, "orientation"), value(f, "touchscreen"), value(f, "densityDpi"),
         value(f, "keyboard"), value(f, "navigation"), keys | value(f, "navigationHidden") << 2, vm.framework.width, vm.framework.height,
         value(f, "screenLayout") & 255, value(f, "uiMode"), value(f, "smallestScreenWidthDp"), value(f, "screenWidthDp"), value(f, "screenHeightDp"),
         value(f, "colorMode"), value(f, "mcc"), value(f, "mnc"));
@@ -192,10 +198,22 @@ final class Configs {
     Map<String, Object> f = new HashMap<>();
     if (defaults) f.put("fontScale", Float.floatToIntBits(1));
     f.put("fontWeightAdjustment", UNSET_WEIGHT);
+    f.put("grammaticalGender", -1);
     return f;
   }
 
-  private static boolean defined(String name, int value) { return name.equals("fontWeightAdjustment") ? value != UNSET_WEIGHT : value != 0; }
+  private static boolean defined(String name, int value) {
+    return switch (name) {
+      case "fontWeightAdjustment" -> value != UNSET_WEIGHT;
+      case "grammaticalGender" -> value != -1; // zero explicitly clears an inherited gender
+      default -> value != 0;
+    };
+  }
+
+  static int grammaticalGender(Obj config) {
+    int gender = value(config.fields, "grammaticalGender");
+    return gender == -1 ? 0 : gender;
+  }
 
   private static int diff(Map<String, Object> own, Map<String, Object> other) {
     int mask = 0;
@@ -225,7 +243,9 @@ final class Configs {
     }
     if (!locales(d).isEmpty()) {
       f.put("locales", locales(d));
-      f.put("screenLayout", value(f, "screenLayout") & ~0xc0 | direction(locales(d)));
+      // setLayoutDirection can explicitly override the direction inferred by setLocale.
+      if ((value(d, "screenLayout") & 0xc0) == 0)
+        f.put("screenLayout", value(f, "screenLayout") & ~0xc0 | direction(locales(d)));
     }
     return changed;
   }
@@ -301,7 +321,8 @@ final class Configs {
       case "isScreenRound()Z" -> { return (layout & 0x300) == 0x200 ? 1 : 0; }
       case "isScreenHdr()Z" -> { return (value(f, "colorMode") & 12) == 8 ? 1 : 0; }
       case "isScreenWideColorGamut()Z" -> { return (value(f, "colorMode") & 3) == 2 ? 1 : 0; }
-      case "getGrammaticalGender()I" -> { return 0; }
+      case "getGrammaticalGender()I" -> { return grammaticalGender(self); }
+      case "setGrammaticalGender(I)V" -> f.put("grammaticalGender", a[0]);
       default -> { return Platform.MISSING; }
     }
     return null;

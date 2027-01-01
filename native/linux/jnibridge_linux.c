@@ -440,11 +440,11 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
   // The standalone DEX interpreter uses its own class loader. Keep HotSpot's JNI table intact
   // there and leave these bindings to the default runtime's framework classes uninitialized.
   jnigraphics_init(env);
-  assets_init(env);
   alooper_init(env);
   atrace_init(env);
   nativegl_init(env);
 #endif
+  assets_init(env);  // Standalone binds only the configuration peer in this loader.
   const char *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
   strlcpy(search, dir, sizeof search);
   elf_set_search_dir(dir);

@@ -644,6 +644,7 @@ final class ArmLibc {
     if (f == null) f = zlib.bind(name);
     if (f == null) f = zlib.bindFile(name);
     if (f == null) f = bitmaps.bind(name);
+    if (f == null && name.startsWith("AConfiguration_")) f = ArmConfiguration.bind(name, mem, assets);
     if (f == null) f = posix.bind(name);
     return f;
   }

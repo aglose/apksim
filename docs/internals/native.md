@@ -1214,8 +1214,12 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   follows AOSP's `configuration.cpp` direction (`base->isBetterThan(*test, requested)`, answering whether `base` is better
   than `test`). Locale matching and ranking in `match` / `isBetterThan` are an approximation that compares language,
   explicit script, country, variant, and numbering system directly without AOSP's CLDR likely-script or region-distance
-  tables. Default engine only (the standalone ART loader builds without `aconfig.c` under `APKSIM_STANDALONE_ART`).
-  `aconfigfixture.c` / `NativeConfigurationTest`.
+  tables. On ART, `ArmConfiguration` handles the same exports in guest memory for both interpreted ARM64 and
+  Apple silicon processor execution. `ArmAssets` assigns each manager its own handle. `ArtConfiguration.snapshot`
+  packs its resource scope into the same 28 words as the default engine, including on a native worker thread.
+  The optional Linux ELF loader uses `aconfig.c` and a loader-local AssetManager peer for this query. Test with
+  `scripts/build-art-elf.sh` and `python3 scripts/art-jni-check.py --compose` on Linux with the debug APK built.
+  `aconfigfixture.c` / `NativeConfigurationTest` cover the exports, overrides, locale and color precedence.
 - `atrace.c` (Mac and Linux): libandroid's `<android/trace.h>` (`ATrace_isEnabled`, `ATrace_beginSection`, `ATrace_endSection`, `ATrace_beginAsyncSection`, `ATrace_endAsyncSection`, `ATrace_setCounter`), through `NativeTrace` into `PerfettoTracer`; `ATrace_isEnabled` is a single atomic load when tracing is off.
 - `sharedmem.c` (Mac and Linux), "Shared memory" (issue 1173): the NDK's `ASharedMemory_create`, `getSize`, `setProt` and
   `dupFromJava`, all four missing imports before. A region is an unlinked file in the scratch folder (`Storage.scratch`, which

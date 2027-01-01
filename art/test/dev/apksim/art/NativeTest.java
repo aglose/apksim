@@ -102,7 +102,7 @@ public final class NativeTest {
     String abi = GuestNatives.hostEntry("x").contains("-arm64/") ? "arm64-v8a" : "x86_64";
     boolean results = true;
     try (ZipFile zip = new ZipFile(apk.toFile())) {
-      for (String name : new String[]{"fdfixture", "depjavareg", "depjavareguser",
+      for (String name : new String[]{"fdfixture", "aconfigfixture", "depjavareg", "depjavareguser",
           "onloaddepnear", "onloaddepdeep", "onloaddepmid", "onloaddeproot", "onloaddepown",
           "onloadresulterr", "onloadresultversion", "onloadparent", "onloadchild", "onloadgrand"}) {
         String lib = "lib" + name + ".so";
@@ -118,6 +118,20 @@ public final class NativeTest {
     Apk data = Apk.read(apk);
     Vm vm = new Vm(data.files(), data.manifest().packageName());
     vm.natives.enable(apk, GuestNatives.Mode.ALLOW_HOST);
+    expect(false, vm.natives.translates());
+    String configType = "Ldev/apksim/composeapp/AconfigFixture;";
+    Object config = vm.slot(configType, "INSTANCE", configType, null).get();
+    for (String name : new String[]{"checkRoundTrip", "checkDiff", "checkMatchAndIsBetterThan"})
+      expect("ok", vm.call(config, name, "()Ljava/lang/String;"));
+    Vm.Obj manager = vm.allocate("Landroid/content/res/AssetManager;");
+    for (int dpi : new int[]{320, 480}) {
+      Configs.of(vm).shared().fields.put("densityDpi", dpi);
+      for (int worker : new int[]{0, 1}) {
+        int[] snapshot = (int[]) vm.call(config, "snapshotFromAssetManager",
+            "(Landroid/content/res/AssetManager;Z)[I", manager, worker);
+        expect(dpi, snapshot[6]);
+      }
+    }
     Object file = vm.construct("Ldev/apksim/composeapp/FdFixture;");
     Path path = Files.writeString(scratch.resolve("test file"), "reading");
     int fd = (int) vm.call(file, "open", "(Ljava/lang/String;)I", path.toAbsolutePath().toString());
