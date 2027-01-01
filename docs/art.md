@@ -535,8 +535,12 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   On Apple Silicon Macs, `MediaCodecList` and `MediaCodec` use VideoToolbox and AudioToolbox directly
   (no FFmpeg required) for H.264 decode and encode (buffer, `Surface` and persistent `Surface` input, sync
   and async callbacks), HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and
-  Windows, optional FFmpeg enables software H.264 and HEVC `Surface` decoding and mono or stereo
-  Opus decoding when the configured executable includes libopus and passes the decoder probe. After `flush()`,
+  Windows, optional FFmpeg enables H.264 and HEVC `Surface` decoding, H.264 software encoding
+  with libx264, mono or stereo Opus decoding with libopus, AAC-LC and HE-AAC decoding, and AAC-LC
+  encoding at 8–48 kHz. The runtime probes the encoders and audio decoders separately. Each active
+  stream uses a helper process, with limits of eight AAC, eight H.264 encoder and eight Opus sessions.
+  The H.264 encoder accepts YUV420 buffers and surfaces. A bitrate change can start a new group
+  of pictures. Constant bitrate is approximate. After `flush()`,
   asynchronous decoders need a new `start()` before input callbacks resume. If a replacement Opus
   decoder cannot acquire one of the eight process slots, retry `flush()` when a slot becomes free
   or reset the codec. A `TextureView` or

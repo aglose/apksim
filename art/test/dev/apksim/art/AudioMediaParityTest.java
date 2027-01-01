@@ -98,7 +98,8 @@ public final class AudioMediaParityTest {
   }
 
   private static void mediaRecorder(Vm vm) throws Exception {
-    if (!MacCodecs.supported("video/avc", true)) return;
+    // FFmpeg can give a host the H.264 encoder alone.
+    if (!MacCodecs.supported("video/avc", true) || !MacCodecs.supported("audio/mp4a-latm", true)) return;
     String outPath = vm.storage.tempDir() + "/recorded.mp4";
     Object mr = vm.construct(RECORDER);
     vm.call(mr, "setVideoSource", "(I)V", 2); // SURFACE

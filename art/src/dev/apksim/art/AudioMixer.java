@@ -343,6 +343,9 @@ final class AudioMixer {
     if (reader.read(ByteBuffer.wrap(bytes), 0) != size) throw new IOException("Short audio packet");
     if (v.decoder != null) {
       v.decoder.queue(bytes, reader.time(), 0);
+      // The first AAC packet can reveal SBR or parametric stereo after opening or seeking.
+      v.rate = v.decoder.rate;
+      v.channels = v.decoder.channels;
       var packet = v.decoder.poll();
       bytes = packet == null ? new byte[0] : packet.bytes();
     }

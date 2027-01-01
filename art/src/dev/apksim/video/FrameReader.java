@@ -117,7 +117,7 @@ public final class FrameReader {
   // Older FFmpeg uses -vsync. Newer versions removed it. Probe the host executable once,
   // without media, so a bad stream can never trigger another decode or change the option.
   private static String syncOption;
-  private static synchronized String syncOption(String exe) throws IOException {
+  static synchronized String syncOption(String exe) throws IOException {
     if (syncOption != null) return syncOption;
     for (String option : new String[]{"-fps_mode", "-vsync"}) {
       Process probe = command(exe, "-nostdin", "-v", "error", option, "passthrough", "-version")

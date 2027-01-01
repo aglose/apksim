@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import dev.apksim.dex.DexFile.FieldRef;
+import dev.apksim.video.FrameReader;
 import dev.apksim.video.MacCodecs;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -219,7 +220,7 @@ public final class MediaCodecParityTest {
   }
 
   private static void h264RoundTrip(Vm vm) {
-    if (!MacCodecs.supported("video/avc", true) || !MacCodecs.supported("video/avc", false)) return;
+    if (!MacCodecs.supported("video/avc", true) || !FrameReader.available("video/avc")) return;
     int w = 160, h = 120, frames = 15;
     for (int colorFormat : new int[]{19, 21, 0x7f420888, 0x7f000789}) {
       Object encFmt = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/avc", w, h);
@@ -229,6 +230,9 @@ public final class MediaCodecParityTest {
       vm.call(encFmt, "setInteger", "(Ljava/lang/String;I)V", "i-frame-interval", 1);
 
       Object encoder = vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
+      Object details = vm.call(encoder, "getCodecInfo", "()Landroid/media/MediaCodecInfo;");
+      expect(MacCodecs.nativeAvcEncoder() ? 1 : 0, vm.call(details, "isHardwareAccelerated", "()Z"));
+      expect(MacCodecs.nativeAvcEncoder() ? 0 : 1, vm.call(details, "isSoftwareOnly", "()Z"));
       vm.call(encoder, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", encFmt, null, null, 1);
       Object inSurface = colorFormat == 0x7f000789 ? vm.call(encoder, "createInputSurface", "()Landroid/view/Surface;") : null;
       vm.call(encoder, "start", "()V");
@@ -350,7 +354,7 @@ public final class MediaCodecParityTest {
       }
 
       // Also verify raw ByteBuffer + getOutputImage decode on the first colorFormat.
-      if (colorFormat == 19) {
+      if (colorFormat == 19 && MacCodecs.supported("video/avc", false)) {
         Object rawDec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
         vm.call(rawDec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", outFmt, null, null, 0);
         vm.call(rawDec, "start", "()V");
@@ -647,6 +651,78 @@ public final class MediaCodecParityTest {
     }
   }
 
+  private static void aacPipe(Vm vm) throws Exception {
+    boolean required = Boolean.getBoolean("apksim.test.requirePipeAac");
+    String mime = "audio/mp4a-latm";
+    for (boolean encode : new boolean[]{true, false}) {
+      if (!MacCodecs.supported(mime, encode)) {
+        check(!required, "the configured FFmpeg did not pass the AAC probe, encoder=" + encode);
+        return;
+      }
+      try (var codec = MacCodecs.open(mime, encode, 0, 0, 64000, 0, 0, 0, 0, 48000, 1, false, null, null, 0, false)) {
+        if (!codec.helper()) {
+          check(!required, "expected the portable AAC backend");
+          return;
+        }
+      }
+    }
+    byte[] silence = {1, 24, 32, 7};
+    var sessions = new ArrayList<MacCodecs>();
+    try {
+      for (int i = 0; i <= 8; i++) {
+        var codec = MacCodecs.open(mime, false, 0, 0, 0, 0, 0, 0, 0, 96000, 1, false, null, null, 0, false);
+        sessions.add(codec);
+        if (i == 8) {
+          try {
+            codec.queue(silence, 0, 0);
+            throw new AssertionError("Opened a ninth AAC process");
+          } catch (IllegalStateException expected) {}
+          sessions.get(0).close();
+        }
+        codec.queue(silence, i, 0);
+        expect(2048, codec.poll().bytes().length);
+      }
+      var codec = sessions.get(8);
+      try {
+        codec.queue(new byte[8185], 0, 0);
+        throw new AssertionError("Accepted oversized AAC");
+      } catch (IllegalArgumentException expected) {}
+      // Replace a live stream at the process limit. No PCM for the configuration.
+      codec.queue(new byte[]{0x11, (byte) 0x88}, 0, 2);
+      expect(48000, codec.rate);
+      expect(null, codec.poll());
+      codec.queue(silence, 1234, 4);
+      expect(1234L, codec.poll().time());
+      expect(4, codec.poll().flags());
+      expect(null, codec.poll(-1));
+    } finally { for (var codec : sessions) codec.close(); }
+
+    // ADTS only advertises the core. Consume the initial format before the first packet
+    // and require the new rate and channel count to arrive before its PCM.
+    for (String asset : List.of("aac-he-v2.adts", "aac-he-24k.adts", "aac-lc-22k.adts")) {
+      Extracted track = extract(vm, asset);
+      boolean he = asset.contains("-he");
+      Object decoder = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, mime);
+      try {
+        vm.call(decoder, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", track.format, null, null, 0);
+        vm.call(decoder, "start", "()V");
+        expect(-2, vm.call(decoder, "dequeueOutputBuffer", "(" + INFO + "J)I", vm.construct(INFO), 0L));
+        for (int start : new int[]{0, 6}) {
+          if (start != 0) vm.call(decoder, "flush", "()V");
+          var out = feedAndDrain(vm, decoder, track.packets.subList(start, track.packets.size()), false);
+          Object fmt = vm.call(decoder, "getOutputFormat", "()" + FORMAT);
+          expect(he ? 44100 : 22050, vm.call(fmt, "getInteger", "(Ljava/lang/String;)I", "sample-rate"));
+          expect(2, vm.call(fmt, "getInteger", "(Ljava/lang/String;)I", "channel-count"));
+          expect(track.packets.size() - start, out.size());
+          for (int j = 0; j < out.size(); j++) {
+            expect(track.packets.get(start + j).ptsUs, out.get(j).ptsUs);
+            expect(he ? 8192 : 4096, out.get(j).bytes.length);
+          }
+        }
+      } finally { vm.call(decoder, "release", "()V"); }
+    }
+  }
+
   /** The first callback restarts the decoder while its original pump is still on the stack. */
   private static void restartInCallback(Vm vm) {
     Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/opus");
@@ -891,6 +967,143 @@ public final class MediaCodecParityTest {
     }
   }
 
+  private static MacCodecs avc(int bitrate, int interval, int profile, int color) {
+    return MacCodecs.open("video/avc", true, 176, 144, bitrate, 30, interval, profile, color, 0, 0, false, null, null, 0, false);
+  }
+
+  private static byte[] noise(java.util.Random random) {
+    byte[] picture = new byte[176 * 144 * 3 / 2];
+    Arrays.fill(picture, (byte) 128);
+    for (int i = 0; i < 176 * 144; i++) picture[i] = (byte) (88 + random.nextInt(80));
+    return picture;
+  }
+
+  private static List<Integer> nalTypes(byte[] unit) {
+    List<Integer> types = new ArrayList<>();
+    for (int i = 0; i + 4 < unit.length; i++)
+      if (unit[i] == 0 && unit[i + 1] == 0 && unit[i + 2] == 0 && unit[i + 3] == 1) types.add(unit[i + 4] & 31);
+    return types;
+  }
+
+  /** One packet a picture, at once. [sync] asks for a key frame, [rates] sets a bit rate before each picture. */
+  private static List<MacCodecs.Packet> encodeNoise(MacCodecs encoder, int pictures, int sync, java.util.function.IntUnaryOperator rates) {
+    var random = new java.util.Random(7);
+    List<MacCodecs.Packet> out = new ArrayList<>();
+    for (int i = 0; i < pictures; i++) {
+      if (i == sync) encoder.parameters(true, 0);
+      if (rates != null) encoder.parameters(false, rates.applyAsInt(i));
+      encoder.queue(noise(random), i * 33_333L, 0);
+      if (i == 0) {
+        MacCodecs.Packet config = encoder.poll();
+        expect(2, config.flags());
+        expect(List.of(7, 8), nalTypes(config.bytes()));
+      }
+      MacCodecs.Packet packet = encoder.poll();
+      check(packet != null, "picture " + i + " was held back");
+      expect(i * 33_333L, packet.time());
+      expect(List.of((packet.flags() & 1) != 0 ? 5 : 1), nalTypes(packet.bytes()));
+      expect(null, encoder.poll());
+      out.add(packet);
+    }
+    return out;
+  }
+
+  private static List<Integer> keys(List<MacCodecs.Packet> packets) {
+    return java.util.stream.IntStream.range(0, packets.size()).filter(i -> (packets.get(i).flags() & 1) != 0).boxed().toList();
+  }
+
+  private static int bytes(List<MacCodecs.Packet> packets) { return packets.stream().mapToInt(p -> p.bytes().length).sum(); }
+
+  private static void avcPipe(Vm vm) throws Exception {
+    boolean required = Boolean.getBoolean("apksim.test.requirePipeAvc");
+    if (!MacCodecs.supported("video/avc", true)) {
+      check(!required, "the configured FFmpeg did not pass the libx264 probe");
+      return;
+    }
+    byte[] first, sets;
+    try (MacCodecs encoder = avc(1_000_000, 30, 1, 19)) {
+      if (!encoder.helper()) {
+        check(!required, "expected the portable H.264 backend");
+        return;
+      }
+      try {
+        encoder.queue(new byte[100], 0, 0);
+        throw new AssertionError("Accepted part of a picture");
+      } catch (IllegalArgumentException expected) {}
+      List<MacCodecs.Packet> packets = encodeNoise(encoder, 75, 45, null);
+      expect(List.of(0, 30, 45), keys(packets)); // One a second, and a second after the one asked for.
+      ByteArrayOutputStream all = new ByteArrayOutputStream();
+      for (var p : packets) all.writeBytes(p.bytes());
+      first = all.toByteArray();
+      all.reset();
+      all.writeBytes(encoder.config(0));
+      all.writeBytes(encoder.config(1));
+      sets = all.toByteArray();
+      encoder.queue(new byte[0], 75 * 33_333L, 4);
+      MacCodecs.Packet eos = encoder.poll();
+      expect(4, eos.flags());
+      expect(75 * 33_333L, eos.time());
+      expect(null, encoder.poll(-1));
+      check(!encoder.room(), "H.264 encoder accepted input after EOS");
+      try {
+        encoder.queue(new byte[176 * 144 * 3 / 2], 0, 0);
+        throw new AssertionError("Queued a picture after EOS");
+      } catch (IllegalStateException expected) {}
+    }
+    // The same pictures give the same packets, and a decoder takes all of them.
+    try (MacCodecs encoder = avc(1_000_000, 30, 1, 19)) {
+      ByteArrayOutputStream all = new ByteArrayOutputStream();
+      for (var p : encodeNoise(encoder, 75, 45, null)) all.writeBytes(p.bytes());
+      check(Arrays.equals(first, all.toByteArray()), "two runs differ");
+      ByteArrayOutputStream stream = new ByteArrayOutputStream();
+      stream.writeBytes(sets);
+      stream.writeBytes(first);
+      expect(75, FrameReader.group(false, stream.toByteArray(), 176, 144, 0, 75).length);
+    }
+    // No key frames but the first and those asked for.
+    try (MacCodecs encoder = avc(1_000_000, -1, 8, 21)) {
+      expect(List.of(0, 40), keys(encodeNoise(encoder, 70, 40, null)));
+      expect(100, encoder.config(0)[5] & 255);
+    }
+    int low, high;
+    try (MacCodecs encoder = avc(400_000, 30, 1, 19)) { low = bytes(encodeNoise(encoder, 60, -1, null)) * 4; }
+    try (MacCodecs encoder = avc(4_000_000, 30, 1, 19)) { high = bytes(encodeNoise(encoder, 60, -1, null)) * 4; }
+    check(high > low * 5 / 2 && high < 6_500_000, low + " and " + high + " bits a second for 400,000 and 4,000,000");
+    // The last rate set holds, and setting it for each picture does not start a process for each.
+    try (MacCodecs encoder = avc(4_000_000, 1000, 1, 19)) {
+      List<MacCodecs.Packet> packets = encodeNoise(encoder, 90, -1, i -> 4_000_000 - i * 40_000);
+      expect(List.of(0, 15, 30, 45, 60, 75), keys(packets));
+      check(bytes(packets.subList(75, 90)) * 2 < bytes(packets.subList(0, 15)), "the bit rate did not go down");
+    }
+
+    // Flush at the session limit must replace the old encoder without asking for a ninth slot.
+    var encoders = new ArrayList<MacCodecs>();
+    try {
+      for (int i = 0; i < 7; i++) encoders.add(avc(500_000, 30, 1, 19));
+      Object format = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/avc", 64, 64);
+      vm.call(format, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 500_000);
+      vm.call(format, "setInteger", "(Ljava/lang/String;I)V", "color-format", 19);
+      Object codec = vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
+      vm.call(codec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 1);
+      vm.call(codec, "start", "()V");
+      try {
+        avc(500_000, 30, 1, 19).close();
+        throw new AssertionError("Opened a ninth encoder");
+      } catch (IllegalStateException expected) {}
+      Object info = vm.construct(INFO);
+      for (int run = 0; run < 3; run++) {
+        int index = (int) vm.call(codec, "dequeueInputBuffer", "(J)I", 0L);
+        vm.call(codec, "queueInputBuffer", "(IIIJI)V", index, 0, 64 * 64 * 3 / 2, 1000L, 0);
+        List<Packet> out = new ArrayList<>();
+        drainPackets(vm, codec, info, out, null);
+        expect(List.of(2, 1), out.stream().map(p -> p.flags).toList());
+        vm.call(codec, "flush", "()V");
+      }
+      vm.call(codec, "release", "()V");
+    } finally { for (MacCodecs encoder : encoders) encoder.close(); }
+    check(ProcessHandle.current().children().noneMatch(ProcessHandle::isAlive), "an encoder process is left");
+  }
+
   private static boolean nonZeroBytes(byte[] data) {
     int min = 255, max = 0;
     for (int i = 0; i < data.length; i += 17) {
@@ -1000,9 +1213,11 @@ public final class MediaCodecParityTest {
     discovery(vm);
     h264RoundTrip(vm);
     asyncSurfaceEncode(vm);
+    aacPipe(vm);
     aacRoundTrip(vm);
     hevcVp9OpusDecode(vm);
     opusPipe(vm);
+    avcPipe(vm);
     errorPaths(vm);
     System.out.println("MediaCodec parity checks passed");
   }

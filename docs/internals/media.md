@@ -52,6 +52,33 @@ A second check flushes and restarts inside an input callback. Reset blocks new p
 and a superseded pump leaves an undelivered format change for its successor. A separate teardown
 lock lets a concurrent release wait for reset without holding the callback lock over disposal.
 
+When native AAC is unavailable, `PipeAac` probes the same executable separately for the decoder
+and encoder. Each session starts its process at the first complete frame. Eight AAC processes can
+run at once, with a five-second timeout per transfer. One FLV audio tag per access unit keeps
+the AudioSpecificConfig and avoids the raw PCM demuxer's rate-dependent buffering. The first
+short AAC packet gets an ignorable data element to meet FFmpeg's 32-byte minimum probe size.
+The streaming WAV header reports the actual output format, including SBR and parametric stereo.
+MediaCodec retains the latest queued AAC configuration for flush. AudioMixer also picks up
+the first packet's format after a seek. This assumes one 1024-sample LC core per packet, mono
+or stereo, with any in-band extension present from the first packet. A new configuration starts
+a new stream. Input access units are limited to 8184 bytes and configurations to 64 bytes.
+The encoder sets the PCM rate with asetrate, strips the ADTS headers and drains one frame of
+encoder delay at EOS. MediaCodecParityTest covers the process limit, silent first packet,
+HE-AAC format changes, seeking, timestamps and round trips.
+
+When VideoToolbox is missing, `PipeAvc` encodes H.264 with the configured FFmpeg's libx264. Before the encoder
+is listed, a probe encodes three pictures and needs a key frame first and on request, each returned at once. Each encoder keeps one process, with a limit of eight encoders. Pictures go in as I420 in an IVF stream. The IVF
+timestamps count in even milliseconds. An odd timestamp marks a key frame for
+`-force_key_frames expr:mod(round(t*1000),2)`. FFmpeg subtracts the first timestamp, so that one is always 0.
+Packets come out as FLV tags, which carry their lengths and the parameter sets. Each packet is read before the next picture
+goes in, with a five-second timeout (15 for the first), so nothing is left to drain at the end of the stream. `-fflags nobuffer` loses the
+first picture, and the default probe sizes hold pictures back. A new bit rate starts a new process with a key frame, at most
+twice in a second of video. x264 chooses the SPS level by the bit rate, so later processes are given the first one's
+level and a changed SPS or PPS is an error. One thread and a constant frame rate give the same packets for the same pictures.
+Without VBV, a constant bit rate only narrows x264's rate tolerance. `Surface` pictures become limited-range BT.709 in Java.
+The encoder uses a host session for both buffer and surface input, but reports software encoding.
+The portable tests check its key frames, parameter sets, bitrate changes, session limits and round trips.
+
 ART MediaPlayer presents local video to a Surface on a Handler, using the extractor's presentation
 index and batches of at most eight frames scaled to fit within 640 by 640. VideoView uses this player.
 Prepare checks the first frame, including when no Surface is attached. Decoding
@@ -65,7 +92,7 @@ A rendered buffer posts the caller's nanosecond timestamp to ImageReader or Surf
 boolean overload uses the sample presentation time converted to nanoseconds.
 Flush drops outstanding buffers and queued pictures. On both backends a callback decoder waits for
 another start before returning input buffers. A synchronous decoder resumes without another start.
-The FFmpeg video path has no secure mode, encoder or raw output mode.
+The FFmpeg video decoder has no secure mode or raw output mode.
 Run MediaSamplesTest both with APKSIM_ART_FFMPEG unset and with a trusted FFmpeg path to check
 discovery, errors, playback pixels, seek and completion, extractor-to-codec output and buffer ownership.
 

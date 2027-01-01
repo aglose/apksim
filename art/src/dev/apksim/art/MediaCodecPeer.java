@@ -53,11 +53,11 @@ final class MediaCodecPeer {
         skip = (int) (Math.min(10_000_000_000L, Math.max(0, ns)) * 48 / 1_000_000);
       } else if (flushing) skip = 3840;
       else if (header != null && header.length >= 12) skip = (header[10] & 255) | (header[11] & 255) << 8;
-      // Release the old Opus pipe's slot before opening its replacement at the session limit.
-      if (session != null) {
-        session.close();
-        session = null;
-      }
+    }
+    // Opus and the portable AVC encoder reserve their slots at open, even before the first packet.
+    if (session != null && (mime.equals("audio/opus") || session.helper())) {
+      session.close();
+      session = null;
     }
     int fps = Math.max(1, (int) Math.round(numberDouble("frame-rate", 30.0)));
     double interval = numberDouble("i-frame-interval", 1.0);
@@ -118,7 +118,9 @@ final class MediaCodecPeer {
         String mime = (String) Interpreter.identity(a[0]);
         boolean encoder = (int) a[1] != 0;
         if (mime != null && mime.startsWith("audio/") && "off".equals(vm.framework.context.identity.audio())) return 0;
-        if (MacCodecs.supported(mime, encoder)) return 2;
+        // Both 2 and 3 use a host session. The portable AVC encoder (3) runs in software.
+        if (MacCodecs.supported(mime, encoder))
+          return encoder && "video/avc".equals(mime) && !MacCodecs.nativeAvcEncoder() ? 3 : 2;
         return !encoder && ("video/avc".equals(mime) || "video/hevc".equals(mime)) && FrameReader.available() ? 1 : 0;
       }
       if (key.startsWith("decode("))

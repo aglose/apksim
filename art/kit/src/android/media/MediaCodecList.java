@@ -22,7 +22,7 @@ public final class MediaCodecList {
   private static void add(ArrayList<MediaCodecInfo> list, String shortName, String mime, boolean encoder) {
     int backend = MediaCodec.backend(mime, encoder);
     if (backend != 0) list.add(new MediaCodecInfo("c2.apksim." + shortName + (encoder ? ".encoder" : ".decoder"),
-        mime, encoder, backend == 2));
+        mime, encoder, backend));
   }
 
   public MediaCodecList(int kind) {}

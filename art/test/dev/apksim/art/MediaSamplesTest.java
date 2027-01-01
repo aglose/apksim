@@ -44,7 +44,8 @@ public final class MediaSamplesTest {
       expect(all[i], info);
       boolean isEncoder = (int) vm.call(info, "isEncoder", "()Z") != 0;
       String type = ((String[]) vm.call(info, "getSupportedTypes", "()[Ljava/lang/String;"))[0];
-      boolean nativeVideo = type.startsWith("video/") && dev.apksim.video.MacCodecs.supported(type, isEncoder);
+      boolean nativeVideo = type.startsWith("video/") && (isEncoder
+          ? dev.apksim.video.MacCodecs.nativeAvcEncoder() : dev.apksim.video.MacCodecs.supported(type, false));
       expect(nativeVideo ? 1 : 0, vm.call(info, "isHardwareAccelerated", "()Z"));
       expect(nativeVideo ? 0 : 1, vm.call(info, "isSoftwareOnly", "()Z"));
       String name = (String) vm.call(info, "getName", "()Ljava/lang/String;");

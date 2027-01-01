@@ -593,9 +593,14 @@ public final class MediaCodec {
       boolean audioDecoder = !encoder && mimeType.startsWith("audio/");
       int prevRate = audioDecoder ? sampleRate() : 0;
       int prevChannels = audioDecoder ? channelCount() : 0;
-      if ((flags & BUFFER_FLAG_CODEC_CONFIG) != 0 && size > 0) queuedConfigs.add(data.clone());
       submit(data, presentationTimeUs, flags);
-      if (audioDecoder && (flags & BUFFER_FLAG_CODEC_CONFIG) != 0) {
+      if ((flags & BUFFER_FLAG_CODEC_CONFIG) != 0 && size > 0) {
+        // Each AAC AudioSpecificConfig replaces the previous one, including on flush.
+        if (audioDecoder && MediaFormat.MIMETYPE_AUDIO_AAC.equals(mimeType)) queuedConfigs.clear();
+        queuedConfigs.add(data.clone());
+      }
+      // HE-AAC can first signal SBR or parametric stereo in a media packet.
+      if (audioDecoder) {
         int nextRate = sampleRate(), nextChannels = channelCount();
         if (nextRate != prevRate || nextChannels != prevChannels) {
           outputFormat.setInteger(MediaFormat.KEY_SAMPLE_RATE, nextRate);

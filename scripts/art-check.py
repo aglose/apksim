@@ -159,9 +159,22 @@ def test_jar(tmp):
         portable.mkdir()
         standalone = portable / JAR.name
         shutil.copyfile(JAR, standalone)
-        subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", "-Dapksim.test.requirePipeOpus=true",
-                        "-cp", os.pathsep.join(map(str, [standalone, tmp])), "dev.apksim.art.MediaCodecParityTest"],
-                       env=dict(os.environ, APKSIM_ART_FFMPEG=ffmpeg), check=True, timeout=90)
+        # The Mac job requires libopus. Some distributions omit libx264 or individual AAC codecs.
+        def codecs(kind):
+            result = subprocess.run([ffmpeg, "-hide_banner", kind], capture_output=True, text=True,
+                                    errors="replace", timeout=10, check=True)
+            return set(re.findall(r"^\s*[AV]\S+\s+(\S+)", result.stdout, re.M))
+
+        encoders = codecs("-encoders")
+        required = ["-Dapksim.test.requirePipeOpus=true"]
+        if "aac" in encoders and "aac" in codecs("-decoders"):
+            required.append("-Dapksim.test.requirePipeAac=true")
+        if "libx264" in encoders:
+            required.append("-Dapksim.test.requirePipeAvc=true")
+        for test in ("MediaCodecParityTest", "MediaSamplesTest"):
+            subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", *required,
+                            "-cp", os.pathsep.join(map(str, [standalone, tmp])), "dev.apksim.art." + test],
+                           env=dict(os.environ, APKSIM_ART_FFMPEG=ffmpeg), check=True, timeout=90)
     if angle:
         # Match the launcher's library search and keep the software GraphicsTest as well.
         metal = os.environ.get("APKSIM_TEST_ART_METAL")

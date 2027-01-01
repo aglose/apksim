@@ -8,18 +8,20 @@ public final class MediaCodecInfo {
   final String mime;
   final boolean nativeCodec;
   private final String name;
+  private final boolean hardware;
   private final boolean encoder;
-  MediaCodecInfo(String name, String mime, boolean encoder, boolean nativeCodec) {
+  MediaCodecInfo(String name, String mime, boolean encoder, int backend) {
     this.name = name;
     this.mime = mime;
     this.encoder = encoder;
-    this.nativeCodec = nativeCodec;
+    this.nativeCodec = backend == 2 || backend == 3;
+    this.hardware = backend == 2 && mime.startsWith("video/");
   }
   public String getName() { return name; }
   public String getCanonicalName() { return name; }
   public boolean isEncoder() { return encoder; }
   public boolean isAlias() { return false; }
-  public boolean isHardwareAccelerated() { return nativeCodec && mime.startsWith("video/"); }
+  public boolean isHardwareAccelerated() { return hardware; }
   public boolean isSoftwareOnly() { return !isHardwareAccelerated(); }
   public boolean isVendor() { return false; }
   public String[] getSupportedTypes() { return new String[]{mime}; }

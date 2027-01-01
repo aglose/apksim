@@ -38,7 +38,10 @@ Oracle JDK 22.0.2 ran the interpreter but rejected the test app's unsigned ciphe
 For video playback and thumbnails, set `$env:APKSIM_ART_FFMPEG` to the full path of a trusted,
 current FFmpeg executable before launch. The H.264 checks need raw H.264 input and rawvideo output.
 Some builds omit these formats. Mono and stereo Opus require FFmpeg with the libopus decoder
-and a successful startup probe. H.264 encoding, AAC codecs, MP3 decoding and the WebKit provider remain unavailable on Windows.
+and a successful startup probe. For H.264 encoding, choose a build with libx264, IVF input and FLV
+output. For AAC-LC and HE-AAC playback and AAC-LC recording, the helper needs FLV input, the AAC
+codecs, WAV and ADTS output and the asetrate filter. Each codec is advertised only after its probe
+succeeds. MP3 decoding and the WebKit provider remain unavailable on Windows.
 
 On 64-bit Windows, build and run with JDK 22 or newer to use `PdfRenderer` and `PdfRendererPreV`.
 They use Windows.Data.Pdf, including for password-protected files. A document can be up to 64 MiB.

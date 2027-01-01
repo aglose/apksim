@@ -59,11 +59,13 @@ public abstract class MacCodecs implements AutoCloseable {
     }
   }
 
+  public static boolean nativeAvcEncoder() { return Support.ENCODE; }
+
   public static boolean supported(String mime, boolean encoder) {
-    if (mime.equals("audio/mp4a-latm")) return encoder ? Support.AAC_ENCODE : Support.AAC;
+    if (mime.equals("audio/mp4a-latm")) return (encoder ? Support.AAC_ENCODE : Support.AAC) || PipeAac.available(encoder);
     if (mime.equals("audio/mpeg")) return !encoder && Support.MP3;
     if (mime.equals("audio/opus")) return !encoder && (Support.OPUS || PipeOpus.available());
-    if (encoder) return mime.equals("video/avc") && Support.ENCODE;
+    if (encoder) return mime.equals("video/avc") && (Support.ENCODE || PipeAvc.available());
     int type = videoType(mime);
     return type >= 0 && Support.VIDEO_TYPES[type];
   }
@@ -136,6 +138,8 @@ public abstract class MacCodecs implements AutoCloseable {
   }
   abstract void input(byte[] data, long pts, int flags);
   void finish() {}
+  /** Whether a process of its own does the work. There is a limit on those: close one before opening its replacement. */
+  public boolean helper() { return false; }
   public void parameters(boolean sync, int bitrate) { throw new IllegalStateException(); }
   public void surface(BufferedImage image, long nanos) { throw new IllegalStateException(); }
 
@@ -147,13 +151,16 @@ public abstract class MacCodecs implements AutoCloseable {
       if (rate < 8000 || rate > 96000 || channels < 1 || channels > 2) throw new IllegalArgumentException("Audio format");
       if (!encoder && mime.equals("audio/opus") && severalStreams(config)) throw new IllegalArgumentException("Opus of several streams");
       if (mime.equals("audio/opus") && !Support.OPUS) return new PipeOpus(channels, config, skip);
+      if (mime.equals("audio/mp4a-latm") && !(encoder ? Support.AAC_ENCODE : Support.AAC))
+        return new PipeAac(encoder, rate, channels, bitrate, floats, config, skip);
       return new Audio(mime.equals("audio/opus") ? 2 : mime.equals("audio/mpeg") ? 1 : 0, encoder, rate, channels, bitrate, floats, config, skip);
     }
     if (width < 1 || height < 1 || width > 4096 || height > 4096 || (long) width * height > 4096 * 2160)
       throw new IllegalArgumentException("Video size");
     if (encoder) {
       if (width < 16 || height < 16 || ((width | height) & 1) != 0) throw new IllegalArgumentException("4:2:0 size");
-      return new Avc(width, height, bitrate, fps, interval, profile, color, constant);
+      return Support.ENCODE ? new Avc(width, height, bitrate, fps, interval, profile, color, constant)
+          : new PipeAvc(width, height, bitrate, fps, interval, profile, color, constant);
     }
     return new Decoder(videoType(mime), width, height, color != 0x7f000789, config, second);
   }
@@ -249,20 +256,23 @@ public abstract class MacCodecs implements AutoCloseable {
     }
   }
 
-  private static final class Avc extends MacCodecs {
+  static class Avc extends MacCodecs {
     final int w, h, interval, color;
     int sinceKey;
     boolean sync = true;
     long last = Long.MIN_VALUE;
     Avc(int w, int h, int bitrate, int fps, int interval, int profile, int color, boolean constant) {
-      this.w = w;
-      this.h = h;
-      this.interval = interval;
-      this.color = color;
+      this(w, h, interval, color);
       int nativeProfile = switch (profile) { case 1 -> 2; case 2 -> 4; case 8 -> 8; default -> 1; };
       int standard = color == 0x7f000789 ? 1 : 0;
       own(H264Encoder.nativeOpenYuv(w, h, bitrate, fps, nativeProfile, constant, false, standard, standard, standard),
           H264Encoder::nativeClose);
+    }
+    Avc(int w, int h, int interval, int color) {
+      this.w = w;
+      this.h = h;
+      this.interval = interval;
+      this.color = color;
     }
     @Override public synchronized void parameters(boolean request, int bitrate) {
       if (handle == 0) throw new IllegalStateException();
@@ -272,13 +282,22 @@ public abstract class MacCodecs implements AutoCloseable {
     }
     private boolean key() { return sync || interval > 0 && sinceKey >= interval; }
     @Override void input(byte[] data, long pts, int flags) {
+      if (data.length != w * h * 3 / 2) throw new IllegalArgumentException("Expected a complete YUV420 frame");
+      long vtPts = last == Long.MIN_VALUE ? pts : Math.max(last + 1, pts);
+      emit(yuv(data, vtPts, key()), pts, vtPts);
+    }
+    /** One picture's packet: a key frame flag, then Annex B with the parameter sets in front of a key frame. */
+    byte[] yuv(byte[] data, long time, boolean key) {
       int y = w * h;
       boolean planar = color == 19;
-      if (data.length != y * 3 / 2) throw new IllegalArgumentException("Expected a complete YUV420 frame");
       ByteBuffer src = ByteBuffer.allocateDirect(data.length).put(data);
-      long vtPts = last == Long.MIN_VALUE ? pts : Math.max(last + 1, pts);
-      emit(H264Encoder.nativeEncodeYuv(handle, src, 0, w, y, y + (planar ? y / 4 : 1),
-          planar ? w / 2 : w, planar ? 1 : 2, vtPts, key()), pts, vtPts);
+      return H264Encoder.nativeEncodeYuv(handle, src, 0, w, y, y + (planar ? y / 4 : 1),
+          planar ? w / 2 : w, planar ? 1 : 2, time, key);
+    }
+    byte[] argb(int[] pixels, long time, boolean key) {
+      byte[] bytes = new byte[w * h * 4];
+      ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(pixels, 0, w * h);
+      return H264Encoder.nativeEncode(handle, bytes, w * 4, true, time, key);
     }
     @Override public synchronized void surface(BufferedImage image, long nanos) {
       if (image.getWidth() != w || image.getHeight() != h) throw new IllegalArgumentException("Input surface size");
@@ -289,10 +308,7 @@ public abstract class MacCodecs implements AutoCloseable {
       if (handle == 0) return;
       long pts = nanos / 1000;
       if (last != Long.MIN_VALUE && pts <= last) return;
-      int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
-      byte[] bytes = new byte[w * h * 4];
-      ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(pixels, 0, w * h);
-      emit(H264Encoder.nativeEncode(handle, bytes, w * 4, true, pts, key()), pts, pts);
+      emit(argb(((DataBufferInt) image.getRaster().getDataBuffer()).getData(), pts, key()), pts, pts);
     }
     private static int next(byte[] unit, int from) {
       for (int i = from; i + 4 < unit.length; i++)
