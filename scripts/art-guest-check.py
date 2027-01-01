@@ -888,8 +888,12 @@ def suite(args, check):
                                     "aClientThatComesLaterIsAsked thePageThereIsAskedAboutToo aTextsLinkIsAskedAbout "
                                     "filesAreAskedAbout aMethodWhoseClassComesLaterIsThereThen "
                                     "aClientMayNameAClassTheAppLacks anObjectMayNameAClassTheAppLacks "
-                                    "aSiteIsAskedForItsIcon anIconTheAppAnswersIsAskedForAgain aPageOfThisDevicesServerHasItsIcon",
+                                    "aSiteIsAskedForItsIcon anIconTheAppAnswersIsAskedForAgain",
         }, flags=("--webview", "on", "-e", "webview", "true"))
+        # --no-network closes loopback too on ART.
+        check("WebView icon of a page on this device's server", {
+            "WebViewInterceptTest": "aPageOfThisDevicesServerHasItsIcon",
+        }, flags=("--webview", "on", "-e", "webview", "true"), network=True)
         check("WebView dialogs", {
             "WebViewDialogsTest": "theAppsChromeClientAnswers withoutAChromeClientEachIsCancelled aPageThatAsksAsItLoads "
                                   "aDestroyedViewsDialogIsOver aMoveWithinThePageKeepsItsDialogs "

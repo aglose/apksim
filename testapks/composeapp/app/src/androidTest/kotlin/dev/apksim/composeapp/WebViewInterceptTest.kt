@@ -256,7 +256,6 @@ class WebViewInterceptTest {
     visit(first, true)
   }
 
-  /** Also one the app lets be cached: what it answers itself is not kept, so it is asked again for the next page. */
   /** A page on a server of the app's own has its icon wherever the page itself is there: under --no-network too. */
   @Test fun aPageOfThisDevicesServerHasItsIcon() {
     if (context.checkSelfPermission(android.Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) return
@@ -282,6 +281,7 @@ class WebViewInterceptTest {
     assertEquals("$heard", listOf("icon 16"), heard.filter { it.startsWith("icon") || it.startsWith("error") })
   }
 
+  /** Also one the app lets be cached: what it answers itself is not kept, so it is asked again for the next page. */
   @Test fun anIconTheAppAnswersIsAskedForAgain() {
     val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     val web = web { r ->
