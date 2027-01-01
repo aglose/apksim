@@ -65,12 +65,18 @@ class NetworkDetailsTest {
   fun a_theLeaseIsTheWifiNetworks() {
     val link = cm.getLinkProperties(cm.activeNetwork)!!
     val lease = wm.dhcpInfo
+    // scripts/ci-tests.sh: the interface that is the app's network, then the others it is shown
+    InstrumentationRegistry.getArguments().getString("link")?.split(",")?.let { names ->
+      assertEquals(names.first(), link.interfaceName)
+      assertEquals(names.toSet(), cm.allNetworks.mapNotNull { cm.getLinkProperties(it)?.interfaceName }.toSet())
+    }
     assertTrue(link.linkAddresses.any { it.address is Inet4Address && it.address.hostAddress == address(lease.ipAddress) })
     assertEquals(link.dhcpServerAddress!!.hostAddress, address(lease.serverAddress))
     assertEquals(link.dnsServers.first().hostAddress, address(lease.dns1))
     val default = link.routes.single { it.isDefaultRoute }
     assertEquals(default.gateway!!.hostAddress, address(lease.gateway))
     assertEquals(link.interfaceName, default.`interface`)
+    assertTrue("a way to the router: ${link.routes}", link.routes.any { !it.isDefaultRoute && it.matches(default.gateway) })
     shell("apksim network wifi off")
     assertEquals(0, wm.dhcpInfo.ipAddress)
     assertEquals(0, wm.dhcpInfo.gateway)
