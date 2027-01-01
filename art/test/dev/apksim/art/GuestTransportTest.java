@@ -119,7 +119,7 @@ public final class GuestTransportTest {
       check(saved.startsWith("saved 5 entries"), saved);
       String text = Files.readString(har);
       check(text.contains("redirect body"), "missing followed body");
-      check(text.contains("_apksimTruncated"), "unfinished redirect marked complete");
+      check(text.contains("_apksimRedirectBodyTruncated"), "unfinished redirect marked complete");
       check(text.contains("/wait") && text.contains("_apksimError") && text.contains("closed by the app"),
           "missing cancellation");
     } finally {
@@ -129,6 +129,7 @@ public final class GuestTransportTest {
     }
     Vm replay = online();
     HarReplay.install(replay, HarReplay.load(har, MatchConfig.DEFAULT, HarReplay.UnmatchedPolicy.FAIL, null));
+    check(open(replay, site + "/stall").getResponseCode() == 204, "stalled redirect did not replay");
     HttpURLConnection c = open(replay, site + "/redirect");
     c.setInstanceFollowRedirects(false);
     c.connect();

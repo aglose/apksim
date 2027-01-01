@@ -94,7 +94,8 @@ art_sandbox() {
   if [[ -d "$apk" ]]; then
     files+=("$apk")
     for e in "$apk"/*.[aA][pP][kK] "$apk"/.*.[aA][pP][kK]; do
-      [[ -f "$e" && ! -L "$e" ]] || continue
+      [[ ! -L "$e" ]] || art_sandbox_die "a split APK cannot be a symbolic link: $e"
+      [[ -f "$e" ]] || continue
       files+=("$e")
     done
   fi

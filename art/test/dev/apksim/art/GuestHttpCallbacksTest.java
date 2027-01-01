@@ -84,7 +84,8 @@ public final class GuestHttpCallbacksTest {
         calls.incrementAndGet();
         if (exchange.getRequestURI().getPath().equals("/jump")) {
           exchange.getResponseHeaders().add("Location", "/mock");
-          exchange.sendResponseHeaders(302, -1);
+          exchange.sendResponseHeaders(302, 0);
+          exchange.getResponseBody().write(42);
           return;
         }
         if (exchange.getRequestURI().getPath().equals("/auth") &&
@@ -114,7 +115,10 @@ public final class GuestHttpCallbacksTest {
       partial.disconnect();
       expect(1, cache.aborts);
       expect(null, cache.saved);
-      expect("loopback", read(open(vm, url + "/cache")));
+      try (InputStream exact = open(vm, url + "/cache").getInputStream()) {
+        expect("loopback", new String(exact.readNBytes(8), StandardCharsets.UTF_8));
+      }
+      expect(1, cache.aborts);
       HttpURLConnection hit = open(vm, url + "/cache");
       expect("loopback", read(hit));
       expect("Cached", hit.getResponseMessage());
@@ -173,8 +177,21 @@ public final class GuestHttpCallbacksTest {
       expect(2, prompts.get()); // same callback object, separate JDK auth cache
       expect(hostAuth, Authenticator.getDefault());
       expect(hostCache, ResponseCache.getDefault());
+      set(vm, AUTH, app);
+      server.stop(0);
+      try {
+        open(vm, url + "/refused").getResponseCode();
+        throw new AssertionError("expected a refused connection");
+      } catch (ConnectException expected) {}
       Connectivity.command(vm, "save");
       String text = Files.readString(har);
+      expect(true, text.contains("ConnectException"));
+      Vm replay = guest();
+      HarReplay.install(replay, HarReplay.load(har, HarFile.MatchConfig.DEFAULT, HarReplay.UnmatchedPolicy.FAIL, null));
+      HttpURLConnection jump = open(replay, url + "/jump");
+      jump.setInstanceFollowRedirects(false);
+      expect(302, jump.getResponseCode());
+      expect("/mock", jump.getHeaderField("Location"));
       expect(true, text.contains("/auth"));
       expect(false, text.contains(token) || text.contains("synthetic"));
       System.out.println("GuestHttpCallbacksTest passed");

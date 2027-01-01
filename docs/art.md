@@ -23,7 +23,10 @@ For a split app, pass one local `.apks`, `.xapk`, unencrypted `.apkm` or folder 
 For example, `apksim --engine art --headless --locale de-DE app.apks` uses the German resources when available.
 ART selects the base and features by manifest, keeps language and density splits, and selects ARM64 for Android
 libraries. The app sees one class loader and the installed paths in `ApplicationInfo.splitSourceDirs`.
-Split launches start cold. Only the base manifest supplies components. Isolated splits, on-demand delivery and
+Split launches start cold and skip automatic C2 tuning for Flutter and plain JavaScript React Native apps.
+On macOS use regular APK files in a split folder. The sandbox rejects symbolic links.
+An abrupt exit, including a halted child process, can leave unpacked splits in temporary storage.
+Only the base manifest supplies components. Isolated splits, on-demand delivery and
 OBB files are unsupported.
 
 For a source checkout, use a HotSpot JDK 17 or newer. No Android SDK, Gradle build or apksim setup is needed.
@@ -510,6 +513,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   For `HttpURLConnection`, each redirect is a separate HAR entry. Replay follows the recorded
   responses and passes their headers to the app's cookie handler. Redacted cookie values stay
   redacted. A 302 after a streamed POST leads to a GET without the upload body.
+  When a followed redirect body stalls or cannot be read in full, the recorder keeps the redirect
+  and marks its body as omitted. Replay serves the redirect with an empty body. Socket clients such
+  as OkHttp can still loop on a redirect to the same URL during fetch replay.
   Replay supports `--network-match`, `--network-loose`, `--network-redact`, `--network-ignore-header`,
   `--network-ignore-query`, `--network-replay-mark`, `--network-replay-timing`, and
   `--network-unmatched fail|respond|fetch:OUT` (with `.secrets`), plus live inspector rules

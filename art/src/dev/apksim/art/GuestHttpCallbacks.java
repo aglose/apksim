@@ -106,7 +106,10 @@ final class GuestHttpCallbacks {
       request = cache.put(uri, connection);
       if (request == null) return body;
       OutputStream sink = request.getBody();
-      if (sink != null) return new Copy(body, request, sink);
+      if (sink != null) {
+        long length = connection.getHeaderField("Transfer-Encoding") == null ? connection.getContentLengthLong() : -1;
+        return new Copy(body, request, sink, "HEAD".equals(connection.getRequestMethod()) ? 0 : length);
+      }
     } catch (IOException ignored) {
       if (request != null) request.abort();
     }
@@ -119,10 +122,14 @@ final class GuestHttpCallbacks {
     final OutputStream sink;
     boolean done;
 
-    Copy(InputStream source, CacheRequest request, OutputStream sink) {
+    long remaining;
+
+    Copy(InputStream source, CacheRequest request, OutputStream sink, long length) {
       this.source = source;
       this.request = request;
       this.sink = sink;
+      remaining = length;
+      if (length == 0) copy(null, 0, -1);
     }
 
     private synchronized void abort() {
@@ -132,8 +139,12 @@ final class GuestHttpCallbacks {
     private synchronized void copy(byte[] bytes, int offset, int count) {
       if (done) return;
       try {
-        if (count < 0) { sink.close(); done = true; }
-        else sink.write(bytes, offset, count);
+        if (count < 0 && remaining > 0 || remaining >= 0 && count > remaining) { abort(); return; }
+        if (count > 0) {
+          sink.write(bytes, offset, count);
+          if (remaining >= 0) remaining -= count;
+        }
+        if (count < 0 || remaining == 0) { sink.close(); done = true; }
       } catch (IOException ignored) { abort(); }
     }
 

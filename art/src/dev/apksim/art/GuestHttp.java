@@ -623,7 +623,11 @@ final class GuestHttp {
       }
       HarFile.Entry e = makeEntry(wallStart, (System.nanoTime() - t0) / 1_000_000L, method, url,
           reqHeaders, reqBody, status, reason, respHeaders, decoded, decodedGzip);
-      e.truncated = truncated;
+      // A followed redirect is replayable from its headers. Never serve a partial entity.
+      if (truncated) {
+        e.redirectBodyTruncated = true;
+        e.respBody = new byte[0];
+      }
       vm.net.record(e, certs, ruleId, addedMs, forwarded, null, status < 500);
     }
   }
@@ -715,6 +719,9 @@ final class GuestHttp {
           finish();
           tee = null;
           in = null;
+          certs = null;
+          cipherSuite = null;
+          authenticating = null;
           status = -1;
           body = null;
         }
@@ -833,6 +840,12 @@ final class GuestHttp {
           in = InputStream.nullInputStream();
         }
         handedOff = true;
+      } catch (ConnectException | UnknownHostException | NoRouteToHostException e) {
+        URL targetUrl = request.url;
+        if (!closed) vm.net.recordConnectFailure(targetUrl.getHost(),
+            targetUrl.getPort() < 0 ? targetUrl.getDefaultPort() : targetUrl.getPort(), e,
+            start, (System.nanoTime() - t0) / 1_000_000L);
+        throw e;
       } finally {
         if (!handedOff) hop.disconnect();
       }

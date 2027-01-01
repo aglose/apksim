@@ -90,6 +90,7 @@ public final class HarFile {
     public byte[] respBody = new byte[0];
     public boolean gzip;
     public boolean truncated;
+    public boolean redirectBodyTruncated;
     public long connect = -1, send, wait, receive;
     public String error;
     public boolean unfinished;
@@ -467,7 +468,8 @@ public final class HarFile {
         if (HOP_REPLY.contains(lower)) continue;
         if (lower.equals("content-length") && !method.equals("HEAD")) continue;
         // Decoded by the recorder. Serve identity bytes with the new length.
-        if (lower.equals("content-encoding") && content != null && Boolean.TRUE.equals(content.get("_apksimGzip"))) continue;
+        if (lower.equals("content-encoding") && content != null &&
+            (Boolean.TRUE.equals(content.get("_apksimGzip")) || Boolean.TRUE.equals(content.get("_apksimRedirectBodyTruncated")))) continue;
         headers.add(new Header(name, value));
       }
       headers.addAll(secretHeaders);
@@ -673,6 +675,7 @@ public final class HarFile {
       content.put("encoding", "base64");
     }
     if (e.gzip) content.put("_apksimGzip", true);
+    if (e.redirectBodyTruncated) content.put("_apksimRedirectBodyTruncated", true);
     if (e.truncated) content.put("_apksimTruncated", true);
     resp.put("content", content);
     resp.put("redirectURL", "");
