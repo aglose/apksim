@@ -47,7 +47,7 @@ APKs that omit JUnit use the engine's assertion and fixture support and run on t
 the APK, the instrumentation thread and the application's main looper run on separate host threads.
 `InstrumentationApi.main` hands synchronous work to that looper, including launches and idle waits when there
 is no activity yet. The registry supplies the target, arguments and a separate test context with the test APK's
-resources. A runner subclass's newApplication and onCreate run in the guest. AndroidX lifecycle monitors hear
+resources. A runner subclass's newApplication, onCreate, onStart and finish run in the guest. AndroidX lifecycle monitors hear
 the application and activity events, and ActivityScenario can launch helpers declared in the test manifest.
 
 `InstrumentationApi` counts matching launches for class and intent-filter monitors. A blocking monitor can
@@ -189,21 +189,34 @@ test manifest, finds the test classes (library packages are not searched), and r
 (`@RunWith(AndroidJUnit4)` is pointed there by `android.junit.runner`). Tests run the Robolectric way, not the device
 way: the test body on the main thread, Espresso/ActivityScenario through Robolectric's in-process `LocalUiController`
 and `LocalActivityInvoker`, a simulated clock that jumps over idle time, and no window or Host loop. The
-instrumentation class itself (AndroidJUnitRunner or a subclass) is not run, except its `newApplication`: when it is
+run's instrumentation is an instance of the class the manifest names (`SuiteRunner`, below), but the tests do not run in
+its onStart. Its `newApplication` is asked ahead: when it is
 not plain AndroidJUnitRunner, `RunnerApplication` first runs a probe test (with a plain Application, so the app's
-onCreate does not run) that creates the runner and calls its newApplication with the manifest's class; the
+onCreate does not run) that makes the runner and calls its newApplication with the manifest's class; the
 Instrumentation shadow records the class it hands on to Instrumentation.newApplication and stops there, and every test
 then gets that Application (`SimTestEnvironment` sets `Config.application`; Robolectric's global config is fixed
 before the probe). If the runner's newApplication fails with the probe's context, the manifest's is kept, with a
 line in the log; `--jvm -Dapksim.runnerApplication=false` skips the probe. The test app's `HarnessRunner` swaps in
-`HarnessTestApplication` (`RunnerApplicationTest`). The runner's onCreate runs too, once a process at the first
-test's setup (`TestRunnerSetup`): up to its `super.onCreate(arguments)`, which the translator sends to
-`TestRunnerSetup.superOnCreate` so it keeps the arguments the runner passes on instead of starting a run. The
+`HarnessTestApplication` (`RunnerApplicationTest`). The runner's onCreate runs too, once a process at the first test's
+setup, between the app's providers and its onCreate (`TestRunnerSetup.createRunner`), up to AndroidJUnitRunner's,
+which keeps the arguments the runner passes on and returns instead of starting a run: the translator puts
+`TestRunnerSetup.superOnCreate` at its start, so this also holds for a runner with a class between the two. The
 listeners those arguments name (`listener`, which a report library's runner adds to) and any `-e listener` hear the
-run through `TestRunnerSetup.LISTENERS`, as AndroidJUnitRunner registers them; they join at the first test, which
-they hear started (tests ignored before it are replayed to them), and the arguments the runner passed on are the run's
-from then on. Only a runner's own onCreate runs (AndroidJUnitRunner's would start a run), after `Instrumentation.init`
-with the test APK's and the target's contexts. A listener that throws stops hearing the run and the run fails (exit
+run through `TestRunnerSetup.LISTENERS`, as AndroidJUnitRunner registers them; they join at the first test, which they
+hear started (tests ignored before it are replayed to them), and the arguments the runner passed on are the run's from
+then on. Only a runner's own onCreate runs (AndroidJUnitRunner's would start a run), with the test APK's and the
+target's contexts in place. Its own onStart follows, in the same way up to AndroidJUnitRunner's, where a device runs
+the tests. `SuiteRunner.superOnStart` unwinds it from that method's start: inside it, its own try would catch that,
+call `finish` before any test and return. A `finally` or a `catch (Throwable)` of the suite's around `super.onStart()`
+does run then, ahead of the tests. `-Dapksim.runnerOnStart=false` leaves onStart out. Its own `finish` is called last,
+after the results and the coverage are written, so one that hangs or ends the process loses neither. It is on the main
+thread, in an environment of its own (`SuiteRunner.Finish`): the last test's is gone by then, and off the main thread
+`runOnMainSync` and `waitForIdleSync` threw. So for a runner that has one the app starts once more in each process,
+which with `--isolate` is once more per test. An app that cannot start twice in a process leaves `finish` uncalled,
+with a line on stderr, and the run's status as it was. As in onStart, a `Future.get()` there for work posted to the
+main thread never returns. `-Dapksim.runnerFinish=false` leaves finish out.
+An argument that selects tests (`annotation`, `filter`,
+`runnerBuilder` and the others), set by the onCreate, comes after the selection: a line on stderr names it. A listener that throws stops hearing the run and the run fails (exit
 status), as JUnit drops a failing listener. A suite whose every test is ignored reaches no test setup, so its runner
 and listeners are not set up. A class's `@ClassRule` and `@BeforeClass` run before its first test's setup, so
 `SimRunner.configureSandbox` registers the run's arguments ahead of them (`TestRunnerSetup.registerArguments`): in the
@@ -223,6 +236,50 @@ without a name when the setup is over. `instrument.py` takes that test as the on
 process that dies or hangs there fails it, and the rest run in a new process. One that dies later, in the fixtures, has no
 test to blame, as ever (`instrument-check.py`, the *ahead* scenarios).
 `ClassFixtureArgumentsTest` (ci-tests.sh and `exit-check.py`), `scripts/manifest-fixture-check.sh`.
+
+`SuiteRunner` (issue 1869): `InstrumentationRegistry.getInstrumentation()` gives the tests one instance of the suite's
+runner per process, as on a device, so a suite may cast it to its own class and use the fields and methods it added.
+Before, they got Robolectric's `RoboMonitoringInstrumentation`, a new one for each test, and throwaway runners were made for
+newApplication and for onCreate. Robolectric still makes its own for each test. Just before the test's
+Application is made (`ShadowSimActivityThread`), the runner takes its place in the ActivityThread and the registry with a
+copy of all its fields and its shadow's (`SuiteRunner.take`), so it starts each test in the state Robolectric's would, and
+its overrides (`callActivityOnCreate` and the like) are called. Not in the probe: a runner that casts the Application in
+`callApplicationOnCreate` threw there for the probe's plain one, and every test lost the runner's Application. Robolectric has
+picked its own by then to start the Application with, which gives the place for the order of Android 17's
+`ActivityThread.handleBindApplication`: newApplication, providers, the runner's onCreate, its `callApplicationOnCreate`
+(`SuiteRunner.startApplication`). A runner may read in the last what it kept in onCreate. A runner's own `newActivity`
+makes the activities, through a wrapper of the app's AppComponentFactory, which Robolectric and `ActivityController` ask;
+they take only the class asked for or a subclass of it. At teardown Robolectric's is put back first, as Robolectric then calls `finish`. UiAutomator's `UiDevice` singleton lasts as
+long as the instrumentation is the same object and holds the display manager of the test that made it:
+`UiAutomatorTest#rotationTurnsTheDisplayAndTheApp` read the old display's size after another test. So at each test's setup the
+one there gets the new display manager, and Robolectric's instrumentation for its own (`SuiteRunner.refreshDevice`), so that
+`getInstance(instrumentation)` makes a new one. It must not be dropped: `UiObject`, `UiScrollable` and `getInstance()` then
+threw in a suite that gets its device once, in `@BeforeClass` (`RunnerUiDeviceTest`). All this
+needs the runner to be a `RoboMonitoringInstrumentation`, which Robolectric's `LocalActivityInvoker` casts to, so apksim
+has its own `androidx.test.runner.MonitoringInstrumentation` (and `ExposedInstrumentationApi`) that extends it, ahead of
+the monitor library's on the class path; AndroidJUnitRunner stays the test APK's. Its `start()` does nothing, so no
+runner starts a second run. `interceptActivityUsing` (ActivityTestRule's `SingleActivityFactory`) is not supported and
+says so, where it was ignored silently. An instrumentation started over adb keeps its APK's own class.
+A `@Parameters` method may ask for the runner too. It runs as the runners of the classes are made, when the probe has
+already made a suite's own; in a listing (`-e log true`), or with plain AndroidJUnitRunner, apksim's
+`InstrumentationRegistry` makes it when first asked (`SuiteRunner.wanted`, one plain environment), so a listing that does
+not ask costs nothing. No app is up at that point: see "Not done" below. A runner that throws in its constructor, onCreate, onStart or
+finish gives a `[apksim] ... failed:` line and the run fails (exit 1), though the tests run, where a device's
+instrumentation crashes. One that does not extend androidx.test's classes is not used, with a line.
+On ART `InstrumentationApi.make` constructs the runner in each guest and, new, in the one that lists the tests.
+`newActivity`, `callApplicationOnCreate`, the `callActivityOn...` methods, onStart and finish go through a suite's own
+runner there too, in the same order (`Framework.create` and `startApplication`)
+(finish once per guest, as a guest is a process of its own). `RunnerInstanceTest` and `RunnerParametersTest` run on both
+engines; `exit-check.py` has the runners that throw.
+Not done: on both engines no app runs while a `@Parameters` method does (Patrol starts its app there and waits for it,
+[flutter.md](../recipes/flutter.md)), and a runner's `onException`, `callActivityOnNewIntent`, `callActivityOnPostCreate`
+(ART does call this one) and `callActivityOnPictureInPictureRequested` are not called. On ART its `execStartActivity` and
+`execStartActivities` are not either, as starts do not go through the instrumentation there. On the default engine a runner's
+`newApplication` ends at its super call, so it cannot keep the Application it gets. There its onStart is on the app's main
+thread, like the tests, where a device and ART have it on the instrumentation's. A latch and `runBlocking` with
+`Dispatchers.Main` work in it, as in a test (the main queue runs meanwhile), but a `Future.get()` for work posted to the main
+thread never returns, with no message, and `Looper.prepare()` throws. `--jvm -Dapksim.runnerOnStart=false` leaves such
+an onStart out.
 
 ART's `InstrumentationRun` uses the test APK's own JUnit when present. Without it, one static
 `ExternalResource` field can wrap the class fixtures. Start it after the run's arguments are
@@ -892,7 +949,8 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - StrictMode's incorrect-context check (`detectIncorrectContextUse`) passes for a context whose wrapper chain holds an Activity or a DecorContext (`TestActivities.ShadowSimStrictMode`, running instances too): a device's activity base is an activity-type ContextImpl, Robolectric's is the application's, so every View logged a violation (issue 341). Only the two StrictMode checks: `Context.isUiContext()` on an activity still answers false, and shadowing `ContextWrapper` for it throws ClassCastException (a superclass shadow must be the base of ShadowActivity's chain). `UiContextTest`.
 - `Activity.getDisplay()` answers the default display, the one `getWindowManager().getDefaultDisplay()` gives (running instances too): the same shared base made `ContextImpl.getDisplay()` throw UnsupportedOperationException ("not associated with one"), as for a service (issue 810). `TestActivities.ShadowSimContextImpl.getDisplay` returns `getDisplayNoVerify()` when the ContextImpl is the application's base and calls the real method otherwise, so package, configuration and attribution contexts made from it keep the check (`UiContextTest` checks they still throw, and that a display context answers its display). The shadow cannot see which wrapper asked, so the Application's and a Service's `getDisplay()` (Robolectric attaches services to the same base) answer the display too where a device throws; giving each activity an activity-type ContextImpl (`robolectric.createActivityContexts`) would be exact, but changes per-activity Resources and configuration changes. `UiContextTest`.
 - `getInstrumentation().getContext()` is the test APK's own context (its package and assets: JSON fixtures), through
-  the translator (`TestActivities.instrumentationContext`).
+  the translator (`TestActivities.instrumentationContext`) and, on the suite's own runner type,
+  `MonitoringInstrumentation.getContext`, which gives Robolectric's own code the app's.
 - Every runner a class names in `@RunWith` runs inside a test environment, as every runner on a device runs inside the
   instrumentation (`SimRunnerBuilder`, androidx's AndroidRunnerBuilder here; issue 1206). Only a SimRunner sets one
   up, so a class left to JUnit's own runner saw what was there from before: the plain `android.app.Application` of

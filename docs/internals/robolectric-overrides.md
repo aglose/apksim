@@ -300,6 +300,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `isTtyModeSupported`, `dataNetworkType`, `voiceNetworkType`, `networkType`, `callState`), `ShadowSubscriptionManager`
   (`throwException`, `subscriptionList`), and `ShadowTelecomManager` (`accounts`). Re-check those field names at every
   Robolectric upgrade (`PermissionGuardsTest`, `Target28Test`).
+- `androidx.test.runner.MonitoringInstrumentation`, `androidx.test.internal.runner.hidden.ExposedInstrumentationApi` and
+  `androidx.test.platform.app.InstrumentationRegistry` (apksim's own, ahead of monitor 1.8.0's on the class path): the
+  suite's runner as the run's instrumentation (instrumentation-tests.md, `SuiteRunner`). The first extends
+  `RoboMonitoringInstrumentation` and has every public and protected method of the library's. Compare them at an upgrade of
+  the monitor library, and the fields that `SuiteRunner.take` copies need no list: it copies all.
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
   class path), eight changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
   Robolectric collects there after destroying the old activity (its activities share one base context, and

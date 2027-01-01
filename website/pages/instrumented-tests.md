@@ -177,7 +177,7 @@ On the default engine, a run without `--isolate` is one process, as `am instrume
 <div class="beam-sec-col" markdown>
 <div class="sim-card-label">Supported out of the box</div>
 
-- **Frameworks:** Compose UI (`createComposeRule`, `createAndroidComposeRule`), Espresso, `ActivityScenario`, UiAutomator, AndroidX Test rules, Hilt, custom `AndroidJUnitRunner.newApplication`, and any JUnit runner in `@RunWith` (`JUnit4`, `Parameterized`, `Suite`, TestParameterInjector, a suite's own).
+- **Frameworks:** Compose UI (`createComposeRule`, `createAndroidComposeRule`), Espresso, `ActivityScenario`, UiAutomator, AndroidX Test rules, Hilt, a custom `AndroidJUnitRunner` (the tests get its instance from `InstrumentationRegistry`; `newApplication`, `onCreate`, `onStart` and `finish` run), and any JUnit runner in `@RunWith` (`JUnit4`, `Parameterized`, `Suite`, TestParameterInjector, a suite's own).
 - **Rendering:** Offscreen GLES 2.0/3.0, EGL14, and legacy EGL10 via ANGLE/Metal (macOS, with [`apksim gles install`](installation.md#flutter-apps-on-a-mac) or the Android SDK's emulator) or Mesa (Linux).
 - **Device environment:** `ANDROID_ID`, granted normal permissions, AndroidX Startup providers, validated network, test APK assets, `--start-activities`, and `UiAutomation` shell commands (`settings`, `getprop`, `logcat`, `am broadcast`).
 - **Clock modes:** Robolectric-style simulated clock by default (skips idle time); pass `--realtime-clock` for UI with real-time delays or timeouts.

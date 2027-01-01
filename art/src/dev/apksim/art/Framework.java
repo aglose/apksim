@@ -152,6 +152,12 @@ final class Framework {
   }
 
   void application(String descriptor) {
+    create(descriptor);
+    startApplication();
+  }
+
+  /** The application, attached: all that Instrumentation.newApplication does. */
+  void create(String descriptor) {
     app = descriptor == null ? vm.construct(APPLICATION)
         : Factory.make(vm, ArtManifest.Kind.APPLICATION, descriptor.substring(1, descriptor.length() - 1).replace('/', '.'), null);
     Obj base = vm.allocate("Landroid/content/Context;");
@@ -160,12 +166,18 @@ final class Framework {
       Themes.set((Obj) app, manifest.appInfo().theme());
     }
     vm.call(app, "attachBaseContext", "(Landroid/content/Context;)V", base);
+  }
+
+  /** Its providers and its onCreate, and between them a test run's own runner's, as ActivityThread.handleBindApplication has it. */
+  void startApplication() {
     if (plugins != null) plugins.install();
     if (guestPlugins != null) guestPlugins.install();
     Providers.start(vm);
     if (vm.processes != null) vm.processes.ready();
+    if (vm.instrumentation != null) vm.instrumentation.created(vm);
     if (vm.instrumentation != null) vm.instrumentation.application(vm, app, "PRE_ON_CREATE");
-    vm.call(app, "onCreate", "()V");
+    if (vm.instrumentation == null || !vm.instrumentation.calls(vm, "callApplicationOnCreate", "(Landroid/app/Application;)V", app))
+      vm.call(app, "onCreate", "()V");
     if (vm.instrumentation != null) vm.instrumentation.application(vm, app, "CREATED");
   }
 
@@ -199,7 +211,7 @@ final class Framework {
       if (s.leaving) {
         s.leaving = false;
         vm.call(s.activity, "onUserInteraction", "()V");
-        vm.call(s.activity, "onUserLeaveHint", "()V");
+        s.lifecycle.call("UserLeaving", null);
       }
       s.windowFocus(false);
       s.lifecycle.run("Pause", null);
@@ -235,7 +247,7 @@ final class Framework {
   /** An activity that was stopped is shown again. */
   void restart(Screen s) {
     if (s.started || s.finishing || s.remote != null) return;
-    vm.call(s.activity, "onRestart", "()V");
+    s.lifecycle.call("Restart", null);
     s.lifecycle.run("Start", null);
     s.started = true;
     s.shown(true);
@@ -311,8 +323,8 @@ final class Framework {
       if (!screen.finishing) {
         screen.lifecycle.run("Start", null);
         screen.started = true;
-        if (saved != null) vm.call(activity, "onRestoreInstanceState", "(Landroid/os/Bundle;)V", saved);
-        vm.call(activity, "onPostCreate", "(Landroid/os/Bundle;)V", saved);
+        if (saved != null) screen.lifecycle.call("RestoreInstanceState", saved);
+        screen.lifecycle.call("PostCreate", saved);
         resume(screen);
       }
     }

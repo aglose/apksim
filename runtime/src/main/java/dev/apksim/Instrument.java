@@ -35,9 +35,9 @@ import org.w3c.dom.NodeList;
  * <p>Tests run the way Robolectric runs androidx.test tests: the test body on the Android main thread, with Espresso
  * and ActivityScenario served by Robolectric's in-process implementations, and a simulated clock that jumps ahead
  * whenever the main thread is idle. So nothing is drawn in a window and no test waits for real time. The test APK's
- * instrumentation class (AndroidJUnitRunner or a subclass) is read from its manifest but not run; each test class
- * runs under {@link SimRunner}. Arguments are am instrument's {@code -e} ones: class, notClass, package, notPackage,
- * annotation, notAnnotation and log (list the tests without running them), and numShards/shardIndex
+ * instrumentation class (AndroidJUnitRunner or a subclass) is the tests' instrumentation ({@link SuiteRunner}), but does
+ * not run them; each test class runs under {@link SimRunner}. Arguments are am instrument's {@code -e} ones: class,
+ * notClass, package, notPackage, annotation, notAnnotation and log (list the tests without running them), and numShards/shardIndex
  * (AndroidJUnitRunner's sharding: a test runs in shard {@code abs(description.hashCode() % numShards)}, so N processes
  * given 0..N-1 run every test exactly once).
  * A name of {@code -e class} that matches no test is one failed test of its own ({@link Unmatched}).
@@ -52,6 +52,12 @@ final class Instrument {
 
   /** AndroidJUnitRunner's other arguments that select tests, none of which apksim reads. */
   private static final String[] UNSUPPORTED_SELECTORS = {
+    "size", "filter", "tests_regex", "testFile", "notTestFile", "runnerBuilder",
+  };
+
+  /** Every argument of AndroidJUnitRunner that selects tests (TestRunnerSetup names those a runner's onCreate sets). */
+  static final String[] SELECTORS = {
+    "class", "notClass", "package", "notPackage", "annotation", "notAnnotation", "numShards", "shardIndex",
     "size", "filter", "tests_regex", "testFile", "notTestFile", "runnerBuilder",
   };
 
@@ -89,6 +95,7 @@ final class Instrument {
     if (TestWorker.requested()) return TestWorker.run(instr[0], app, tests);
     // A pooled process (instrument.py --isolate's pool): boots what does not depend on the test, then is handed it.
     if (TestPool.requested()) TestPool.await();
+    SuiteRunner.named(instr[0]);
     Map<String, String> args = arguments();
 
     long t0 = System.nanoTime();
@@ -305,6 +312,7 @@ final class Instrument {
       CoverageDump.write(Path.of(System.getProperty("apksim.coverage.dir")), app, tests);
     }
     raw.finish(r, r.getRunTime());
+    SuiteRunner.finish();  // last: one that hangs or ends the process loses no result
     if (!TestRunnerSetup.LISTENERS.failures.isEmpty()) {
       System.err.println("[apksim] " + TestRunnerSetup.LISTENERS.failures.size() + " runner or listener failure(s): the run fails");
     }
@@ -314,7 +322,12 @@ final class Instrument {
   /** Each test class's JUnit runner, in order; a class none can be made for fails by itself, as on a device. */
   static List<Runner> runners(List<Class<?>> classes) {
     List<Runner> runners = new ArrayList<>();
-    for (Class<?> c : classes) runners.add(new SimRunnerBuilder().safeRunnerForClass(c));
+    SuiteRunner.makingRunners = true;
+    try {
+      for (Class<?> c : classes) runners.add(new SimRunnerBuilder().safeRunnerForClass(c));
+    } finally {
+      SuiteRunner.makingRunners = false;
+    }
     return runners;
   }
 

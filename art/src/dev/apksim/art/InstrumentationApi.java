@@ -81,6 +81,31 @@ final class InstrumentationApi {
     return owner.equals(RUNNER) || owner.equals("Landroid/support/test/runner/AndroidJUnitRunner;");
   }
 
+  /** What AndroidJUnitRunner extends in its library, for a test that casts to it. */
+  static boolean aboveRunner(String type) {
+    return type.equals("Landroidx/test/runner/MonitoringInstrumentation;")
+        || type.equals("Landroidx/test/internal/runner/hidden/ExposedInstrumentationApi;");
+  }
+
+  /** The runner's super.onStart(), in which the tests run on a device: unwinds its onStart. */
+  private static final class Started extends RuntimeException {
+    Started() { super(null, null, false, false); }
+  }
+
+  /** The runner is the suite's own class: what an instrumentation does goes through it, as it may override it. */
+  private boolean own;
+
+  /** An instance of the manifest's runner, which the tests get from InstrumentationRegistry and may cast to its class. */
+  void make(Vm vm, String runner) {
+    String type = "L" + runner.replace('.', '/') + ";";
+    if (!isRunner(type)) {
+      if (!vm.assignable(type, INSTRUMENTATION)) throw new UnsupportedOperationException("unsupported instrumentation " + runner);
+      instrumentation = vm.construct(type);
+      own = true;
+    } else instrumentation = new Obj(type);
+    publish(vm);
+  }
+
   private static final List<String> REGISTRIES = List.of("Landroidx/test/platform/app/InstrumentationRegistry;", "Landroidx/test/InstrumentationRegistry;",
       "Landroid/support/test/InstrumentationRegistry;");
   private static final String REGISTER = "(Landroid/app/Instrumentation;Landroid/os/Bundle;)V";
@@ -132,20 +157,68 @@ final class InstrumentationApi {
       intentMonitor = vm.construct(monitor);
       vm.callStatic(INTENTS + "IntentMonitorRegistry;", "registerInstance", "(" + INTENTS + "IntentMonitor;)V", intentMonitor);
     }
-    String type = "L" + runner.replace('.', '/') + ";";
-    if (type.equals(RUNNER) || type.equals("Landroid/support/test/runner/AndroidJUnitRunner;")) {
-      publish(vm);
+    make(vm, runner);
+    if (!own) {
       vm.framework.application(application);
       return;
     }
-    if (!vm.assignable(type, RUNNER) && !vm.assignable(type, INSTRUMENTATION))
-      throw new UnsupportedOperationException("unsupported instrumentation " + runner);
-    instrumentation = vm.construct(type);
-    publish(vm);
     String name = application == null ? "android.app.Application" : vm.binaryName(application);
     Object app = vm.call(instrumentation, "newApplication", NEW_APP, vm.loaders.app(), name, vm.allocate("Landroid/content/Context;"));
     if (app == null || app != vm.framework.app) throw new UnsupportedOperationException("runner must delegate newApplication to Instrumentation");
+    vm.framework.startApplication();
+  }
+
+  /** The app's providers are made and its onCreate is next: the onCreate of the suite's own runner. */
+  void created(Vm vm) {
+    if (!own) return;
+    Map<String, Object> given = new HashMap<>(argumentMap());
     vm.call(instrumentation, "onCreate", "(Landroid/os/Bundle;)V", arguments);
+    for (String key : SELECTORS) {
+      if (Objects.equals(argumentMap().get(key), given.get(key)) || !late.add(key)) continue;
+      System.err.println("[apksim] " + vm.binaryName(instrumentation.type) + ".onCreate set the argument " + key
+          + ", after the tests were selected: it selects nothing (give it with -e)");
+    }
+  }
+
+  /** AndroidJUnitRunner's arguments that select tests, and those a runner's onCreate set too late, each said once. */
+  private static final List<String> SELECTORS = List.of("class", "notClass", "package", "notPackage", "annotation",
+      "notAnnotation", "numShards", "shardIndex", "size", "filter", "tests_regex", "testFile", "notTestFile", "runnerBuilder");
+  private static final Set<String> late = ConcurrentHashMap.newKeySet();
+
+  /** The suite's runner's own onStart, on the instrumentation's thread, up to its super.onStart(). */
+  void started(Vm vm) {
+    if (!own) return;
+    test(vm, () -> {
+      try { vm.call(instrumentation, "onStart", "()V"); }
+      catch (Started reached) {} // the tests run now
+    });
+  }
+
+  /** Its own finish, once the last test of this app is over. How many runners that broke. */
+  int finished(Vm vm) {
+    if (!own) return 0;
+    try {
+      test(vm, () -> vm.call(instrumentation, "finish", "(ILandroid/os/Bundle;)V", -1, Extras.peer(new Extras())), 10);
+      return 0;
+    } catch (RuntimeException | AssertionError e) {
+      System.err.println("[apksim] " + vm.binaryName(instrumentation.type) + ".finish failed: " + InstrumentationRun.trace(vm, e));
+      return 1;
+    }
+  }
+
+  boolean own() { return own; }
+
+  private static final String NEW_ACTIVITY = "(Ljava/lang/ClassLoader;Ljava/lang/String;" + Intents.TYPE + ")" + ACTIVITY;
+
+  Obj newActivity(Vm vm, String name, Obj intent) {
+    return (Obj) Objects.requireNonNull(vm.call(instrumentation, "newActivity", NEW_ACTIVITY, vm.loaders.app(), name, intent));
+  }
+
+  /** Application.onCreate, or an activity's callback, as the instrumentation makes it. False: the runner has none of its own. */
+  boolean calls(Vm vm, String method, String signature, Object... args) {
+    if (!own) return false;
+    vm.call(instrumentation, method, signature, args);
+    return true;
   }
 
   /** A start counts as a hit even when blocked. Only a real creation or resume can wake a waiter. */
@@ -328,15 +401,40 @@ final class InstrumentationApi {
       case "onStartActivity(Landroid/content/Intent;)" + RESULT -> { return null; } // no interception by default
       case "newApplication" + NEW_APP -> {
         String name = (String) args[1];
-        app.application(name.equals("android.app.Application") ? null : "L" + name.replace('.', '/') + ";");
+        app.create(name.equals("android.app.Application") ? null : "L" + name.replace('.', '/') + ";");
         return app.app;
       }
+      case "newActivity" + NEW_ACTIVITY -> {
+        return Factory.byFactory(vm, ArtManifest.Kind.ACTIVITY, (String) args[1], (Obj) args[2]);
+      }
       case "onCreate(Landroid/os/Bundle;)V" -> { arguments = (Obj) args[0]; publish(vm); return null; }
+      case "onStart()V" -> throw new Started();
+      case "start()V", "finish(ILandroid/os/Bundle;)V", "useDefaultInterceptingActivityFactory()V" -> { return null; } // the run is the engine's
+      case "callApplicationOnCreate(Landroid/app/Application;)V" -> { return vm.call(args[0], "onCreate", "()V"); }
+      case "callActivityOnCreate(Landroid/app/Activity;Landroid/os/Bundle;)V",
+           "callActivityOnPostCreate(Landroid/app/Activity;Landroid/os/Bundle;)V",
+           "callActivityOnRestoreInstanceState(Landroid/app/Activity;Landroid/os/Bundle;)V",
+           "callActivityOnSaveInstanceState(Landroid/app/Activity;Landroid/os/Bundle;)V" -> {
+        return vm.call(args[0], "on" + k.name.substring("callActivityOn".length()), "(Landroid/os/Bundle;)V", args[1]);
+      }
+      case "callActivityOnStart(Landroid/app/Activity;)V", "callActivityOnRestart(Landroid/app/Activity;)V",
+           "callActivityOnResume(Landroid/app/Activity;)V", "callActivityOnPause(Landroid/app/Activity;)V",
+           "callActivityOnStop(Landroid/app/Activity;)V", "callActivityOnDestroy(Landroid/app/Activity;)V",
+           "callActivityOnUserLeaving(Landroid/app/Activity;)V" -> {
+        return vm.call(args[0], Lifecycle.callback(k.name.substring("callActivityOn".length())), "()V");
+      }
+      case "interceptActivityUsing(Landroidx/test/runner/intercepting/InterceptingActivityFactory;)V" -> {
+        System.err.println("[apksim] MonitoringInstrumentation.interceptActivityUsing is not supported: activities are the app's own");
+        return null;
+      }
       case "getInstrumentation()Landroid/app/Instrumentation;" -> { return instrumentation; }
       case "getArguments()Landroid/os/Bundle;" -> { return Extras.peer(Extras.of(arguments).copy()); }
       case "getTargetContext()Landroid/content/Context;", "getApplicationContext()Landroid/content/Context;" -> { return app.app; }
       case "getUiAutomation()Landroid/app/UiAutomation;", "getUiAutomation(I)Landroid/app/UiAutomation;" -> { return UiAutomation.of(vm); }
       case "getContext()Landroid/content/Context;" -> { return testContext(vm); }
+      case "getComponentName()Landroid/content/ComponentName;" -> {
+        return Component.peer(new Component(manifest.packageName(), manifest.instrumentation()));
+      }
       case "acquireLooperManager(Landroid/os/Looper;)Landroid/os/TestLooperManager;" -> {
         return main(vm, () -> app.loopers.acquire((Obj) args[0]));
       }

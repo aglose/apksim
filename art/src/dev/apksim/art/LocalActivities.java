@@ -49,8 +49,8 @@ final class LocalActivities implements Hosts.Peer {
       child.lifecycle.run("Create", saved);
       child.lifecycle.run("Start", null);
       child.started = true;
-      if (saved != null) vm.call(activity, "onRestoreInstanceState", "(Landroid/os/Bundle;)V", saved);
-      vm.call(activity, "onPostCreate", "(Landroid/os/Bundle;)V", saved);
+      if (saved != null) child.lifecycle.call("RestoreInstanceState", saved);
+      child.lifecycle.call("PostCreate", saved);
     }
     if (single) current = id;
     if (resumed) resume(child);
@@ -61,7 +61,7 @@ final class LocalActivities implements Hosts.Peer {
     if (child.resumed || child.finishing) return;
     // Framework.resume would put the decor in a separate top-level window.
     if (!child.started) {
-      vm.call(child.activity, "onRestart", "()V");
+      child.lifecycle.call("Restart", null);
       child.lifecycle.run("Start", null);
       child.started = true;
     }
