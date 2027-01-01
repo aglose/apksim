@@ -171,8 +171,27 @@ one it runs (a split for another ABI, which the launch left out, included), rest
 its splits (below; with `-p PKG` the given splits replace or join the installed ones), and refuses another app's splits
 with the reason (`Packages.install`; `split-fixture-check.sh`).
 Not supported: other apps beside the running one, an instrumentation with splits, `am kill` and `am stop-app` of the app
-(it is this process; `adb shell apksim quit`), `jdwp`, interactive shell_v2 and separate stderr and
-logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
+(it is this process; `adb shell apksim quit`), `jdwp`, standard error apart from standard output (`AdbShell` has one
+stream; `2>` is dropped) and logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
+
+**Exit statuses** (issue 1058). adb's client exits 0 for any command unless the device advertises `shell_v2`; until then
+`AdbShell`'s status (1 for an `am start` nothing resolves) was dropped, and even `adb shell false` succeeded.
+`AdbServer.shellV2` frames the output and the status (adb's `shell_protocol.h`), `V2Input` reads the client's packets
+as they come (while one waits, the adb server does not watch the client's socket). A `pty` shell is the prompt; `raw` without a
+command, which is `adb shell < FILE`, runs the lines it reads (`AdbShell.script`). `adb shell -x` and `shell:` clients
+get the old stream. A status must mean what the device's does: a command that failed here and answers 0 on a device
+now stops scripts (`resolve-activity` without a match was one). A client's Ctrl-C under `-t` is a byte (0x03) of the input,
+which `V2Input` watches for, as a command that waits does not read it: it ends the command with 130. A line of
+`adb shell < FILE` that throws is an error and the next one runs. Only a prompt is handed to the next instance
+(`Stream.at`), not a file's lines.
+
+**Background recordings and small tools** (`ShellJobs`, `ShellTools`; found with agent-device's `record`). Tools run
+`screenrecord FILE >/dev/null 2>LOG & echo $!`, look for the process in `/proc/PID/cmdline` and `stat`, and end it with
+`kill -2`. The recorder is a thread, so its process id is made up (from 5,000,001, above any a Mac gives) and `kill`
+knows only those: it never signals a host process. Any other command before a lone `&` runs in the foreground, as before.
+`cat`, `grep`, `head` and `test` see these `/proc` files: `PID/cmdline`, `PID/stat`, `uptime`, `mounts` and
+`sys/kernel/random/boot_id` (one per instance). `test`, `stat -c`, `mv`, `head`, `grep`, `printf` and `ps -o` take the forms
+scripts use and say so for any other. `adb-check.py`'s `exit_statuses` and `background_record` check all of it.
 
 **Installing another build of the running app** (`adb install -r`, its streamed form, `install-multiple`, `pm install`,
 `cmd package install`, an install session; issue 1143; `Updates`). A device stops the app, puts the new APKs in place and
@@ -585,8 +604,7 @@ cold-launch extras and an all-permissions policy. No support for media uploads, 
 the device orientation, proxy settings or app switches. Unsupported driver calls fail the flow.
 
 ## Maestro
-Maestro CLI 2.2.0 uses dadb, which requests `shell,v2,raw:` even without shell_v2 in CNXN. AdbServer frames
-stdout and exit status for one command. Keep the feature unadvertised until stdin and stderr are supported.
+Maestro CLI 2.2.0 uses dadb, which requests `shell,v2,raw:` whatever CNXN advertises ("Exit statuses" above).
 `Packages` also accepts Maestro's companion APK. Only its test APK can target it. LiveInstrumentation searches
 both DEX sets in one isolated loader and hides the host RobolectricTestRunner so AndroidJUnit4 picks the Android
 runner. ShadowSimPackageManager supplies the instrumentation info AndroidJUnitRunner reads at startup.

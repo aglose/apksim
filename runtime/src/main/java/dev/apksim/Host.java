@@ -5141,7 +5141,7 @@ public class Host {
    * ({@link #flushRaster}).
    */
   private boolean deferRaster() {
-    return !firstFrame && Boolean.getBoolean("apksim.lazyRaster") && !MjpegRecorder.recording()
+    return !firstFrame && Boolean.getBoolean("apksim.lazyRaster") && !MjpegRecorder.recording() && !SimWindow.screenMp4
         && !SimWindow.displayAvailable() && !FrameStream.active() && !FlightRecorder.screen
         && !SharedSurface.active() && !SharedFrames.active()
         && !(Device.headset() && (dev.apksim.xr.XrScene.spatial() || dev.apksim.xr.XrScene.needsFrame()));  // the room is drawn with the frame

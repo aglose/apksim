@@ -13,7 +13,7 @@ Runs against the test app (phone device): it opens the Home tab, reads it with `
 `apksim://edittext` with injected keys; then `pm list features`
 and `svc bluetooth disable|enable` on the app's apksim://bluetooth screen; then opens dialogs from `apksim://dialogs` and
 checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report; and opens its `apksim-qa://` links with
-`open`, `restart` and `am start` (deep_links); and sets and reads its App Links with `pm` (app_links). With APP_APK (the
+`open`, `restart` and `am start` (deep_links); and sets and reads its App Links with `pm` (app_links); and checks that `adb shell` exits with the command's status (exit_statuses). With APP_APK (the
 APK the instance runs), `adb install -g` of it grants its runtime permissions, pushed or in an install session, and a plain install does not. Exits non-zero with the reason on the
 first failure. adb comes from PATH, or $ADB.
 
@@ -842,6 +842,94 @@ def main_activity_alone(serial):
         fail(f"expected only MainActivity after clearing the task, got {stack[:300]!r}")
 
 
+def background_record(serial, run):
+    """`screenrecord FILE & echo $!`: a recorder that outlives its shell, found in /proc and ended by kill -2."""
+    movie = "/sdcard/exit-check.mp4"
+    code, out = run(f"screenrecord --bit-rate 8000000 '{movie}' >/dev/null 2>'{movie}.err' & echo pid:$!")
+    pid = out.strip().removeprefix("pid:")
+    if code or not pid.isdigit():
+        fail(f"screenrecord & gave no process id: {code} {out!r}")
+    code, out = run(f"cat /proc/{pid}/cmdline")
+    if code or out.split("\0")[0] != "screenrecord" or movie not in out:
+        fail(f"/proc/{pid}/cmdline is {out!r}")
+    if f"{pid} screenrecord" not in run("ps -A -o pid=,name=")[1]:
+        fail("ps does not list the recorder")
+    time.sleep(1)
+    if run(f"kill -2 {pid}")[0]:
+        fail("kill -2 of the recorder failed")
+    for _ in range(40):
+        if run(f"test -d /proc/{pid}")[0] == 1:
+            break
+        time.sleep(0.25)
+    else:
+        fail("the recorder outlived kill -2")
+    code, out = run(f"stat -c %s {movie}")
+    subprocess.run([ADB, "-s", serial, "pull", movie, pulled := os.path.join(tempfile.gettempdir(), f"exit-check-{os.getpid()}.mp4")], capture_output=True)
+    with open(pulled, "rb") as f:
+        head = f.read(8)
+    os.remove(pulled)
+    if code or int(out) < 1000 or head[4:] != b"ftyp":
+        fail(f"no movie: {out!r}; {run(f'cat {movie}.err')[1]!r}")
+    run(f"rm -f {movie} {movie}.err")
+
+
+def exit_statuses(serial):
+    """`adb shell CMD` exits with CMD's status (the shell protocol, `shell_v2`; issue 1058): an `am start` nothing
+    resolves is not a success. Commands come from standard input without a command, and `-x` is the old protocol."""
+    def run(*args, stdin=None):
+        r = subprocess.run([ADB, "-s", serial, "shell", *args], input=stdin or b"", capture_output=True, timeout=120)
+        return r.returncode, (r.stdout + r.stderr).decode(errors="replace")
+
+    view = "am start -W -a android.intent.action.VIEW -d"
+    for status, command, says in (
+            (0, "true", ""), (1, "false", ""), (3, "exit 3", ""), (1, "false; exit", ""), (0, "false || true", ""),
+            (127, "nosuchcommand", "not found"),
+            (1, f"{view} nosuchscheme:///home", "unable to resolve"),
+            (1, f"{view} nosuchscheme:///home -p {APP}", "unable to resolve"),
+            (1, "am start -n com.example.other/.Main", "does not exist"),
+            (1, f"am startservice -n {APP}/.NoSuchService", "no service started"),
+            (1, "pm path com.example.other", ""),
+            # Finding none is an answer: a device exits 0 for this one.
+            (0, "cmd package resolve-activity --brief -a nosuch.ACTION", "No activity found")):
+        code, out = run(command)
+        if code != status or says not in out:
+            fail(f"adb shell '{command}' exited {code}, not {status}: {out[:300]!r}")
+    tmp = "/data/local/tmp/exit-check"
+    for status, command, says in (
+            (1, "echo x > /system/x; exit", "Read-only"), (0, "echo one # a comment; false", "one\n"), (0, "echo a#b", "a#b\n"),
+            (0, f"printf %s 'a b' > {tmp} && mv -f {tmp} {tmp}.2 && cat {tmp}.2", "a b"),
+            (1, f"test -e {tmp}", ""), (0, f"test -e {tmp}.2", ""), (0, f"[ -s {tmp}.2 ]", ""), (1, f"[ -d {tmp}.2 ]", ""),
+            (2, "[ a", "missing ]"), (0, "test 3 -gt 2", ""), (0, "test ! -e /nosuch", ""),
+            (0, f"stat -c %s {tmp}.2", "3\n"), (0, f"head -c 1 {tmp}.2", "a"), (1, f"grep -q zzz {tmp}.2", ""),
+            (0, "grep -c ' /storage/emulated ' /proc/mounts", "1\n"), (0, "cat /proc/uptime", "."),
+            (1, "kill -2 999999999", "No such process"), (1, "test -d /proc/999999999", ""), (0, f"rm -f {tmp}.2", "")):
+        code, out = run(command)
+        if code != status or says not in out:
+            fail(f"adb shell '{command}' exited {code}, not {status}: {out[:300]!r}")
+    code, out = run(stdin=b"nosuchcommand\nsleep x\necho on\n")
+    if code != 0 or not out.endswith("on\n"):
+        fail(f"a failing line ended adb shell < FILE: {code} {out[:300]!r}")
+    background_record(serial, run)
+    code, out = run(stdin=b"echo one\nexit 7\necho two\n")
+    if code != 7 or out != "one\n":
+        fail(f"adb shell < FILE exited {code} (7 expected): {out[:300]!r}")
+    # Input a command never reads must not hold up its end, nor the client's.
+    code, out = run("false", stdin=bytes(2 << 20))
+    if code != 1:
+        fail(f"adb shell false with 2 MB of unread input exited {code}: {out[:300]!r}")
+    # A terminal's Ctrl-C ends a command that waits.
+    began = time.time()
+    p = subprocess.Popen([ADB, "-s", serial, "shell", "-t", "-t", "sleep 20"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(1)
+    p.stdin.write(b"\x03")
+    p.stdin.flush()
+    code = p.wait(30)
+    if code != 130 or time.time() - began > 15:
+        fail(f"Ctrl-C on adb shell -t sleep: exited {code} after {time.time() - began:.1f} s")
+    if run("-x", "false")[0] != 0 or run("-x", "echo", "old")[1] != "old\n":
+        fail("adb shell -x (the protocol without exit statuses) changed")
+
+
 def deep_links(serial):
     """VIEW links by what their filter takes (issues 1046 and 1058): `open`, `restart`, `am start -d`, and that with
     `-p PACKAGE` or the package as its last argument agree on a filter with DEFAULT alone and one with BROWSABLE too, and all refuse an unmatched host. A
@@ -932,7 +1020,7 @@ def app_links(serial):
             (f"set-app-links --package {APP} 1", "No domains specified"),
             ("set-app-links 1 all", "Error: no package specified"),
             (f"set-app-links --package {APP}", f'IllegalArgumentException: Argument expected after "{APP}"')):
-        # `adb shell` passes no exit status on here, so the device's shell is asked for it.
+        # The device's shell is asked for the status, which works with and without the v2 protocol.
         out = pm(command + " || echo it failed").strip()
         if want not in out or not out.endswith("it failed"):
             fail(f"pm {command}: {out}")
@@ -1803,6 +1891,7 @@ def main():
     screenrecord(serial)
     logcat_formats(serial)
     activity_flags(serial)
+    exit_statuses(serial)
     deep_links(serial)
     app_links(serial)
 
@@ -1890,7 +1979,7 @@ def main():
     if len(sys.argv) == 4:
         granting_install(serial, sys.argv[3])
     print("adb check passed: uiautomator dump, install, am instrument, am force-stop, am broadcast, forward to a local socket, its file descriptor,"
-          " UiAutomation read, tap and typed keys, input swipe hold, clear-task, no-history and clear-top starts, deep links, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
+          " UiAutomation read, tap and typed keys, input swipe hold, clear-task, no-history and clear-top starts, exit statuses, deep links, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 
 if __name__ == "__main__":

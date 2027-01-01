@@ -15,7 +15,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Test movies as H.264 in an MP4 (`--record-format mp4`, issue 454): the same frames and real-time pacing as
+ * H.264 in an MP4 without a window: test movies (`--record-format mp4`, issue 454), and `record` and `screenrecord` to
+ * a `.mp4`. The same frames and real-time pacing as
  * {@link MjpegRecorder} (a writer thread takes the newest picture at a fixed rate, repeating it while nothing changes),
  * encoded by the encoder `apksim serve`'s stream uses ({@link H264Encoder}: VideoToolbox, or OpenH264 in the Linux
  * image). The result plays in a browser: avc1, 4:2:0, constant frame rate, no reordering, and the `moov` box before the
@@ -92,6 +93,18 @@ final class Mp4Recorder {
     if (r == null) return -1;
     active = null;
     return r.finish();
+  }
+
+  static boolean recording() {
+    return active != null;
+  }
+
+  /**
+   * A file of this name from the start, for `record` and `screenrecord`: a device's grows while it records, and tools
+   * wait for that. It is replaced by the movie, or removed when there is none.
+   */
+  static void announce(String file) throws IOException {
+    Files.write(Paths.get(file), ftyp());
   }
 
   /** From the capture: the frame just drawn (BGRA, w x h). */
@@ -233,7 +246,7 @@ final class Mp4Recorder {
   // ---------------------------------------------------------------- MP4 layout
 
   private void assemble() throws IOException {
-    byte[] ftyp = box("ftyp", cat(ascii("isom"), u32(512), ascii("isomiso2avc1mp41")));
+    byte[] ftyp = ftyp();
     byte[] moov = moov(0);
     long dataStart = ftyp.length + moov.length + 8;
     moov = moov(dataStart);
@@ -248,6 +261,10 @@ final class Mp4Recorder {
       in.transferTo(o);
     }
     Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
+  }
+
+  private static byte[] ftyp() throws IOException {
+    return box("ftyp", cat(ascii("isom"), u32(512), ascii("isomiso2avc1mp41")));
   }
 
   private byte[] moov(long dataStart) throws IOException {

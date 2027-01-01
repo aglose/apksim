@@ -157,6 +157,7 @@ final class SimWindow {
   static void present(ByteBuffer rgba) {
     if (!headless) nativePresent(rgba);
     if (MjpegRecorder.recording()) MjpegRecorder.frame(rgba);
+    if (screenMp4) Mp4Recorder.frame(rgba);
   }
 
   /** Read from the native queue by {@link #peek}, not yet taken by {@link #poll}. Host's thread only, as both are. */
@@ -484,6 +485,9 @@ final class SimWindow {
   static long setClipboardText(String text) {
     return macClipboard() ? nativeSetClipboardText(text) : -1;
   }
+
+  /** `record` writes an MP4 from the frames themselves ({@link Mp4Recorder}; a test movie has its own). */
+  static volatile boolean screenMp4;
 
   static boolean isHeadless() {
     return headless;

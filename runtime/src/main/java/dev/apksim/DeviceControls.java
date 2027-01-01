@@ -896,7 +896,8 @@ final class DeviceControls {
         if (op.equals("toggle")) op = recording == null ? "start" : "stop";
         try {
           if (op.equals("start")) {
-            // On a Mac window: H.264 QuickTime through AVFoundation. Headless or on Linux: Motion-JPEG AVI.
+            // On a Mac window: H.264 QuickTime through AVFoundation. Headless or on Linux: H.264 for a
+            // .mp4 where there is an encoder, as a device writes; else Motion-JPEG AVI, whatever the name.
             boolean avi = SimWindow.isHeadless() || (a.length > 2 && a[2].endsWith(".avi"));
             String path = a.length > 2 ? Storage.absolute(a[2]).toString() : newMediaFile(avi ? "avi" : "mov").toString();
             if (recording != null) return Answers.failed("already recording");
@@ -911,7 +912,10 @@ final class DeviceControls {
                 return Answers.failed("error: cannot write the recording: " + e + " (the sandbox denies writes under your home folder except its state folder)");
               }
             }
-            String err = avi ? MjpegRecorder.start(path, w, h) : SimWindow.recordStart(path);
+            String err = null;
+            SimWindow.screenMp4 = avi && path.endsWith(".mp4") && (Mp4Recorder.start(path, w, h, 30) == null);
+            if (SimWindow.screenMp4) Mp4Recorder.announce(path);
+            else err = avi ? MjpegRecorder.start(path, w, h) : SimWindow.recordStart(path);
             if (err != null && made) java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(path));
             // Frames reach the AVI only as they are drawn: draw one now, so a still screen is recorded too.
             if (avi && err == null) for (android.view.View root : rootViews()) root.invalidate();
@@ -923,11 +927,17 @@ final class DeviceControls {
           }
           // Compare and stop in this same main-thread turn, including on cancellation and disconnect.
           if (op.equals("stop") && a.length > 2 && !a[2].equals(recordingOwner)) return Answers.failed("not recording");
-          long ms = MjpegRecorder.recording() ? MjpegRecorder.stop() : SimWindow.recordStop();
+          boolean mp4 = SimWindow.screenMp4;
+          SimWindow.screenMp4 = false;
+          long ms = mp4 ? Mp4Recorder.stop() : MjpegRecorder.recording() ? MjpegRecorder.stop() : SimWindow.recordStop();
           String path = recording;
           recording = null;
           recordingOwner = null;
           SimWindow.setMenuState(TAG_RECORD, false);
+          if (ms < 0 && mp4) {
+            java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(path));
+            return Answers.failed("error: nothing was recorded");
+          }
           if (ms < 0) return Answers.failed("not recording");
           java.nio.file.Path pp = path == null ? null : java.nio.file.Path.of(path);
           if (pp != null && (!java.nio.file.Files.isRegularFile(pp) || java.nio.file.Files.size(pp) == 0)) {
@@ -1438,7 +1448,7 @@ final class DeviceControls {
     SharedFrames.hidden(true);
     // The Mac shell draws its own Home. Its headless instances have no use for a second screen
     // (a bitmap and a direct buffer per switch). A stream or raw-frame watcher joining later asks streamHidden() for it.
-    if (SimWindow.isHeadless() && !MjpegRecorder.recording() && !FrameStream.active() && !SharedFrames.active()) return "ok";
+    if (SimWindow.isHeadless() && !MjpegRecorder.recording() && !SimWindow.screenMp4 && !FrameStream.active() && !SharedFrames.active()) return "ok";
     ByteBuffer screen = placeholder(why);
     // A stream shows where the app went (a touch there brings it back, as in the window).
     streamHidden(screen);

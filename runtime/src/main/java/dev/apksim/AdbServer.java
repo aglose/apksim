@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -660,7 +661,7 @@ final class AdbServer {
             return;
           }
           if (v2) {
-            shellV2(s, cmd);
+            shellV2(s, service.substring(0, service.indexOf(':')), cmd);
             s.out.flush();
             return;
           }
@@ -714,34 +715,159 @@ final class AdbServer {
     private static OutputStream v2Output(Stream s) {
       return new OutputStream() {
         public void write(int b) throws IOException { write(new byte[] {(byte) b}); }
+        @Override
         public synchronized void write(byte[] b, int off, int len) throws IOException {
-          s.out.write(ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).put((byte) 1).putInt(len).array());
+          s.out.write(ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).put(V2_STDOUT).putInt(len).array());
           s.out.write(b, off, len);
         }
-        public void flush() throws IOException { s.out.flush(); }
+
+        @Override
+        public void flush() throws IOException {
+          s.out.flush();
+        }
       };
     }
 
-    // dadb requests v2 directly. Frame stdout (1) and exit (3) for single commands.
-    // Keep it out of CNXN until interactive input and separate stderr work too.
-    private void shellV2(Stream s, String cmd) throws IOException {
+    /**
+     * The shell protocol, version 2: each way a sequence of packets of an id, a little-endian length and the bytes, and
+     * the command's exit status last (adb's shell_protocol.h). Without it adb's client exits 0 whatever the command did.
+     * OPTIONS are adbd's ShellService's: `raw` or `pty` (the default: a terminal only without a command); TERM is not
+     * used. AdbShell writes its errors among its output, so all of it is standard output here, as it is without v2.
+     */
+    private void shellV2(Stream s, String options, String cmd) throws IOException {
       OutputStream stdout = v2Output(s);
+      List<String> opts = List.of(options.split(","));
+      boolean pty = opts.contains("pty") || cmd.isBlank() && !opts.contains("raw");
       int status = 1;
+      V2Input stdin = new V2Input(s.in);
       try {
         if (!awaitFramework()) throw new IOException("apksim: still starting, retry");
         if (s.isClosed()) return;
-        status = new AdbShell(stdout, InputStream.nullInputStream(), s::isClosed).on(s).run(cmd, s.at);
+        if (cmd.isBlank()) {
+          AdbShell shell = new AdbShell(stdout, InputStream.nullInputStream(), s::isClosed);
+          // Lines read ahead from a file cannot be handed to the next instance, so only a prompt is.
+          status = pty ? shell.on(s).interactive(stdin, s.at) : shell.script(stdin);
+        } else {
+          // A terminal's Ctrl-C is a byte of the input, which a command that waits does not read.
+          AdbShell shell = new AdbShell(pty ? AdbShell.terminal(stdout) : stdout, stdin, () -> s.isClosed() || pty && stdin.interrupted).on(s);
+          status = shell.run(cmd, s.at);
+          if (pty && stdin.interrupted) status = 130;
+        }
       } catch (Exception e) {
         stdout.write(("error: " + e + "\n").getBytes(StandardCharsets.UTF_8));
+      } finally {
+        stdin.close();
       }
-      s.out.write(new byte[] {3, 1, 0, 0, 0, (byte) status});
+      s.out.write(new byte[] {V2_EXIT, 1, 0, 0, 0, (byte) status});
     }
 
     private String banner() {
       String device = System.getProperty("apksim.device", "phone");
       // fixed_push_mkdir: the device makes a pushed file's folders (otherwise adb runs `mkdir -p` first).
+      // shell_v2: `adb shell CMD` exits with CMD's status.
       return "device::ro.product.name=apksim;ro.product.model=apksim_" + device + ";ro.product.device=apksim_" + device
-          + ";features=fixed_push_mkdir";
+          + ";features=shell_v2,fixed_push_mkdir";
+    }
+  }
+
+  // Packet ids of the shell protocol.
+  private static final byte V2_STDIN = 0, V2_STDOUT = 1, V2_EXIT = 3, V2_CLOSE_STDIN = 4;
+
+  /**
+   * The standard input in a v2 shell's packets. A thread reads them as they come, whether the command wants input or
+   * not: adb's client sends one or two at the start of every command (the window's size, the end of its input), and
+   * while a packet waits here the adb server does not look at the client's socket, nor see the client go.
+   */
+  private static final class V2Input extends InputStream {
+    private static final byte[] END = new byte[0];
+    private final BlockingQueue<byte[]> chunks = new ArrayBlockingQueue<>(16);
+    private final Thread reader;
+    private byte[] buf = END;
+    private int pos;
+    private boolean ended;
+    private volatile boolean closed;
+    /** A Ctrl-C (0x03) has come. */
+    volatile boolean interrupted;
+
+    V2Input(InputStream from) {
+      reader = new Thread(() -> {
+        try {
+          try {
+            DataInputStream in = new DataInputStream(from);
+            boolean open = true;
+            while (true) {
+              int id = in.read();
+              if (id < 0) break;
+              int len = Integer.reverseBytes(in.readInt());
+              if (len < 0 || len > 4 * MAX_PAYLOAD) throw new IOException("bad shell packet length " + len);
+              byte[] data = new byte[len];
+              in.readFully(data);
+              if (id == V2_STDIN) for (byte b : data) if (b == 0x03) interrupted = true;
+              if (id == V2_STDIN && open && len > 0) put(data);
+              if (id == V2_CLOSE_STDIN && open) {
+                open = false;
+                put(END);
+              }
+            }
+          } catch (IOException e) {
+            // The client went away.
+          }
+          put(END);
+        } catch (InterruptedException e) {
+          // The command ended.
+        }
+      }, "apksim-adb-stdin");
+      reader.setDaemon(true);
+      reader.start();
+    }
+
+    /** Waits for room, but never past {@link #close}: Stream.In turns the interrupt into an IOException, which clears it. */
+    private void put(byte[] data) throws InterruptedException {
+      while (!closed && !chunks.offer(data, 200, TimeUnit.MILLISECONDS)) {
+        // Nothing reads it yet.
+      }
+    }
+
+    private boolean fill() throws IOException {
+      while (!ended && pos >= buf.length) {
+        try {
+          buf = chunks.take();
+        } catch (InterruptedException e) {
+          throw new IOException(e);
+        }
+        pos = 0;
+        ended = buf == END;
+      }
+      return !ended;
+    }
+
+    @Override
+    public int read() throws IOException {
+      return fill() ? buf[pos++] & 0xff : -1;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      if (len == 0) return 0;
+      if (!fill()) return -1;
+      int n = Math.min(len, buf.length - pos);
+      System.arraycopy(buf, pos, b, off, n);
+      pos += n;
+      return n;
+    }
+
+    @Override
+    public int available() {
+      if (ended) return 0;
+      if (pos < buf.length) return buf.length - pos;
+      byte[] next = chunks.peek();
+      return next == null ? 0 : next.length;
+    }
+
+    @Override
+    public void close() {
+      closed = true;
+      reader.interrupt();
     }
   }
 
