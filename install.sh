@@ -49,6 +49,22 @@ done
 rm -rf "${PREFIX:?}/$VERSION"
 mv "$TMP/$NAME" "$PREFIX/$VERSION"
 ln -sfn "$PREFIX/$VERSION/apksim" "$BIN/apksim"
+# Expose appsim and ipasim alongside apksim without overwriting an unrelated existing binary.
+for alias in appsim ipasim; do
+  target="$BIN/$alias"
+  if [[ ! -e "$target" && ! -L "$target" ]]; then
+    ln -s "$PREFIX/$VERSION/apksim" "$target"
+  elif [[ -L "$target" ]]; then
+    dest="$(readlink "$target")"
+    if [[ "$dest" == "$PREFIX/"* || "$dest" == "apksim" || "$dest" == "$BIN/apksim" ]]; then
+      ln -sfn "$PREFIX/$VERSION/apksim" "$target"
+    else
+      echo "install.sh: leaving existing symlink $target -> $dest untouched (remove it and re-run to link $alias)" >&2
+    fi
+  else
+    echo "install.sh: leaving existing file $target untouched (remove it and re-run to link $alias)" >&2
+  fi
+done
 # Earlier versions: stop their standbys (background JVMs that make launches warm), then remove them.
 for d in "${OLD[@]+"${OLD[@]}"}"; do
   APKSIM_NO_PIN=1 "$d/apksim" --stop-standbys >/dev/null 2>&1 || true

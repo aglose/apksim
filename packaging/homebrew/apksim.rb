@@ -14,9 +14,12 @@ cask "apksim" do
   homepage "https://apksim.dev/"
 
   depends_on arch: :arm64
+  conflicts_with cask: ["appsim", "ipasim"]
 
   # The launcher follows this link to its folder, and keeps what it writes in ~/Library/Application Support/apksim.
   binary "apksim-#{version}-macos-arm64/apksim"
+  binary "apksim-#{version}-macos-arm64/apksim", target: "appsim"
+  binary "apksim-#{version}-macos-arm64/apksim", target: "ipasim"
 
   # `apksim beam install` (opt-in) adds two LaunchAgents: launchd starts the agent when a browser page asks
   # (docs/beam.md). Not removed by `uninstall`: `brew upgrade` runs a cask's uninstall launchctl and delete too, which

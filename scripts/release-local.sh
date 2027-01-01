@@ -178,19 +178,34 @@ tap() {
   scripts/notarize-release.sh "$version" "$dir/dist" --tickets
   sha=$(shasum -a 256 "$dir/dist/$small" | cut -d' ' -f1)
   [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "no checksum for $small"
-  gh repo clone aglose/homebrew-apksim "$dir/tap" -- -q
-  mkdir -p "$dir/tap/Casks"
-  sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$sha/" packaging/homebrew/apksim.rb > "$dir/tap/Casks/apksim.rb"
   # The noreply address: the account's own email never goes into public history.
   local who mail=7216340+aglose@users.noreply.github.com
   who=$(git config user.name)
-  cd "$dir/tap"
-  git add Casks/apksim.rb
-  if git diff --cached --quiet; then say "the tap already has $version"; return; fi
-  GIT_AUTHOR_NAME="$who" GIT_COMMITTER_NAME="$who" GIT_AUTHOR_EMAIL="$mail" GIT_COMMITTER_EMAIL="$mail" \
-    git commit -q -m "apksim $version"
-  git push -q origin HEAD
-  say "the tap has $version"
+  local cask tap_repo tap_dir
+  for cask in apksim appsim ipasim; do
+    tap_repo="aglose/homebrew-$cask"
+    if [[ "$cask" != apksim ]] && ! gh repo view "$tap_repo" --json name >/dev/null 2>&1; then
+      say "skipping $tap_repo (repository does not exist yet)"
+      continue
+    fi
+    tap_dir="$dir/tap-$cask"
+    gh repo clone "$tap_repo" "$tap_dir" -- -q
+    mkdir -p "$tap_dir/Casks"
+    python3 scripts/render-cask.py --cask "$cask" --version "$version" --sha256 "$sha" \
+      --out "$tap_dir/Casks/$cask.rb"
+    (
+      cd "$tap_dir"
+      git add "Casks/$cask.rb"
+      if git diff --cached --quiet; then
+        say "$tap_repo already has $version"
+      else
+        GIT_AUTHOR_NAME="$who" GIT_COMMITTER_NAME="$who" GIT_AUTHOR_EMAIL="$mail" GIT_COMMITTER_EMAIL="$mail" \
+          git commit -q -m "$cask $version"
+        git push -q origin HEAD
+        say "$tap_repo has $version"
+      fi
+    )
+  done
 }
 
 case "$command" in

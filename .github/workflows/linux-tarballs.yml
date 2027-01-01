@@ -45,11 +45,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           GH_ACTOR: ${{ github.actor }}
+          IMAGE_REPO: ${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
         run: |
           V="${TAG#v}"
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || { echo "::error::not a version: $V"; exit 1; }
           [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is not published"; exit 1; }
-          IMAGE="ghcr.io/$GITHUB_REPOSITORY:$V-${{ matrix.arch }}"
+          IMAGE="ghcr.io/$IMAGE_REPO:$V-${{ matrix.arch }}"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
           docker pull -q "$IMAGE"

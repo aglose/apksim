@@ -112,6 +112,42 @@ check "and the pin is gone" "$(run use)" "apksim 1.0.0 (installed)"
 mkdir -p "$SF"; echo 8.0.0 > "$SF/use"
 check "a pin in the state folder is ignored" "$(run --version)" "1.0.0"
 
+# All three Homebrew cask names (apksim, appsim, ipasim) honor pins and `use`.
+release 8.0.0
+for cask in apksim appsim ipasim; do
+  CINST="$T/Caskroom/$cask/1.0.0/apksim-1.0.0-macos-arm64"
+  mkdir -p "$CINST/scripts" "$CINST/work"
+  cp apksim "$CINST/"; cp scripts/use.sh "$CINST/scripts/"; echo 1.0.0 > "$CINST/work/release"
+  check "Caskroom/$cask shows installed" "$(fixture "$CINST/apksim" use 2>&1)" "apksim 1.0.0 (installed)"
+  check "Caskroom/$cask pins release" "$(fixture "$CINST/apksim" use 8.0.0 2>&1)" "Now using apksim 8.0.0"
+  check "Caskroom/$cask hands off to pin" "$(fixture "$CINST/apksim" --version 2>&1)" "stub 8.0.0: --version"
+  check "Caskroom/$cask APKSIM_NO_PIN stays" "$(APKSIM_NO_PIN=1 fixture "$CINST/apksim" --version 2>&1)" "1.0.0"
+  fixture "$CINST/apksim" use default >/dev/null
+done
+
+# install.sh links apksim, appsim, and ipasim, and preserves unrelated existing files.
+if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then
+  IPREF="$T/install-prefix" IBIN="$T/install-bin"
+  mkdir -p "$IPREF" "$IBIN"
+  release 2.0.0
+  out="$(fixture APKSIM_VERSION=2.0.0 APKSIM_PREFIX="$IPREF" APKSIM_BIN="$IBIN" bash ./install.sh 2>&1)"
+  check "install.sh installs apksim 2.0.0" "$out" "Installed apksim 2.0.0"
+  for cmd in apksim appsim ipasim; do
+    check "install.sh links $cmd" "$(readlink "$IBIN/$cmd" 2>&1 || true)" "$IPREF/2.0.0/apksim"
+  done
+  # Put an unrelated file at ipasim and an unrelated symlink at appsim; upgrade must leave both alone.
+  rm -f "$IBIN/ipasim" "$IBIN/appsim"
+  echo "keep-me" > "$IBIN/ipasim"
+  ln -s "/usr/bin/true" "$IBIN/appsim"
+  release 2.1.0
+  out="$(fixture APKSIM_VERSION=2.1.0 APKSIM_PREFIX="$IPREF" APKSIM_BIN="$IBIN" bash ./install.sh 2>&1)"
+  check "install.sh upgrades apksim" "$(readlink "$IBIN/apksim")" "$IPREF/2.1.0/apksim"
+  check "install.sh preserves unrelated file at ipasim" "$(cat "$IBIN/ipasim")" "keep-me"
+  check "install.sh warns about ipasim collision" "$out" "leaving existing file"
+  check "install.sh preserves unrelated symlink at appsim" "$(readlink "$IBIN/appsim")" "/usr/bin/true"
+  check "install.sh warns about appsim collision" "$out" "leaving existing symlink"
+fi
+
 if [[ "$(uname -s)" == Darwin ]]; then
   # Just enough for a launch to reach the sandbox: an APK to name, and a client that starts no background training.
   : > "$T/app.apk"

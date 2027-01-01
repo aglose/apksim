@@ -170,7 +170,9 @@ jobs:
       - name: Log in to GHCR for cache read
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
       - name: Build the image
-        run: scripts/docker-build.sh apksim:corpus --platform linux/arm64 --cache-from "type=registry,ref=ghcr.io/${{ github.repository }}-candidate:buildcache-arm64"
+        env:
+          IMAGE_REPO: ${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
+        run: scripts/docker-build.sh apksim:corpus --platform linux/arm64 --cache-from "type=registry,ref=ghcr.io/$IMAGE_REPO-candidate:buildcache-arm64"
       - name: Launch every app
         id: launch
         shell: bash

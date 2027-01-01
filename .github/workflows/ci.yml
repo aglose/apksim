@@ -117,7 +117,7 @@ jobs:
       proposed: ${{ steps.plan.outputs.proposed }}
       pilot: ${{ steps.plan.outputs.pilot }}
     env:
-      CACHE_REF: ghcr.io/${{ github.repository }}-candidate:buildcache-amd64
+      CACHE_REF: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}-candidate:buildcache-amd64
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -570,9 +570,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-load-image.sh --artifact image
       - name: CPU of a test run against the anchor
+        env:
+          IMAGE_REPO: ${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
         run: |
           ANCHOR="$(python3 -c 'import json; print(json.load(open("scripts/test-cpu-gate.json"))["anchor"])')"
-          python3 scripts/test-cpu-gate.py --base "image:ghcr.io/$GITHUB_REPOSITORY:${ANCHOR#v}" --head image:apksim:shipped \
+          python3 scripts/test-cpu-gate.py --base "image:ghcr.io/$IMAGE_REPO:${ANCHOR#v}" --head image:apksim:shipped \
             testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk \
             testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
             --head-name "${GITHUB_SHA::7}" --json test-cpu-gate.json --summary "$GITHUB_STEP_SUMMARY" \
@@ -621,9 +623,10 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           VISUAL_DIFF_THRESHOLD: ${{ vars.VISUAL_DIFF_THRESHOLD }}
+          IMAGE_REPO: ${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
-          scripts/ci-visual-diff.sh compare apksim:ci base "ghcr.io/$GITHUB_REPOSITORY-candidate:amd64"
+          scripts/ci-visual-diff.sh compare apksim:ci base "ghcr.io/$IMAGE_REPO-candidate:amd64"
       - name: Draw main
         if: github.event_name == 'push'
         run: scripts/ci-visual-diff.sh record apksim:ci base
@@ -741,7 +744,7 @@ jobs:
       contents: read
       packages: write  # GHCR BuildKit cache (written on push to main only)
     env:
-      CACHE_REF: ghcr.io/${{ github.repository }}-candidate:buildcache-arm64
+      CACHE_REF: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}-candidate:buildcache-arm64
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4

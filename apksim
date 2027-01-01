@@ -94,13 +94,17 @@ esac
 VERSIONS="${HOME:-}/.apksim-versions"
 # The beam agent asks the install, not the pinned release it may be, to change the pin (VersionSwitch.java): a pinned
 # release (in VERSIONS) keeps the folder the install gave it, and any other copy of apksim has none.
+IS_MANAGED_INSTALL=0
+case "$ROOT" in
+  */Caskroom/apksim/*|*/Caskroom/appsim/*|*/Caskroom/ipasim/*|"${HOME:-}/.local/share/apksim/"*|"${HOME:-}/.local/share/appsim/"*) IS_MANAGED_INSTALL=1 ;;
+esac
 if [[ "${1:-}" == beam ]]; then
-  if [[ -z "${APKSIM_NO_PIN:-}" && ( "$ROOT" == */Caskroom/apksim/* || "$ROOT" == "${HOME:-}/.local/share/apksim/"* ) ]]; then
+  if [[ -z "${APKSIM_NO_PIN:-}" && "$IS_MANAGED_INSTALL" == 1 ]]; then
     export APKSIM_INSTALL="$ROOT"
   elif [[ "$ROOT" != "$VERSIONS/"* ]]; then unset APKSIM_INSTALL; fi
 fi
 if [[ -z "${APKSIM_NO_PIN:-}" && -f "$VERSIONS/use" \
-      && ( "$ROOT" == */Caskroom/apksim/* || "$ROOT" == "${HOME:-}/.local/share/apksim/"* ) \
+      && "$IS_MANAGED_INSTALL" == 1 \
       && ! ( "${1:-}" == beam && ( "${2:-}" == install || "${2:-}" == uninstall ) ) \
       && "${1:-}" != --spawn-standby && "${1:-}" != --standby && "${1:-}" != --crash-summary && "${1:-}" != --after-crash && "${1:-}" != --build-apk-aot ]]; then
   PIN=""; { read -r PIN < "$VERSIONS/use"; } 2>/dev/null || true

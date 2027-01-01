@@ -117,6 +117,7 @@ CHECKS = [
     ("Recording bisect output", [sys.executable, "scripts/bisect-rec-output-check.py"]),
     ("recording passwords check", ["scripts/check-secrets.sh"]),
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
+    ("Homebrew cask rendering", [sys.executable, "scripts/check-homebrew-cask.py"]),
     ("The OpenGL ES library (apksim gles)", [sys.executable, "scripts/gles-check.py"]),
     ("First-use benchmark and installer", [sys.executable, "scripts/first-use-check.py"]),
     ("State folders of an installed release", ["scripts/check-state-folders.sh"]),

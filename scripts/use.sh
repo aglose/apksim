@@ -28,7 +28,7 @@ get() {
 }
 
 case "$ROOT" in
-  */Caskroom/apksim/*|"$HOME/.local/share/apksim/"*) ;;
+  */Caskroom/apksim/*|*/Caskroom/appsim/*|*/Caskroom/ipasim/*|"$HOME/.local/share/apksim/"*|"$HOME/.local/share/appsim/"*) ;;
   *) fail "works with a Homebrew or install.sh install, not $ROOT" ;;
 esac
 INSTALLED="$(< "$ROOT/work/release")"

@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
       GH_TOKEN: ${{ github.token }}
       V: ${{ inputs.version }}
       RUN: ${{ inputs.run }}

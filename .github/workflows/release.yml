@@ -87,7 +87,7 @@ jobs:
       digest-amd64: ${{ steps.promote.outputs.digest-amd64 }}
       digest-arm64: ${{ steps.promote.outputs.digest-arm64 }}
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
     steps:
       - uses: actions/checkout@v4
       - id: version
@@ -211,7 +211,7 @@ jobs:
       contents: write
       packages: write
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -541,9 +541,9 @@ jobs:
       matrix:
         arch: ${{ fromJSON(needs.apks.outputs.image == 'compat' && '["arm64"]' || '["amd64","arm64"]') }}
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
       ARCH: ${{ matrix.arch }}
-      CACHE_REF: ghcr.io/${{ github.repository }}-candidate:buildcache-${{ matrix.arch }}
+      CACHE_REF: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}-candidate:buildcache-${{ matrix.arch }}
       CANDIDATE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/') }}
       # A tag of its own for a release branch's, so that a push from main cannot move it before its digest is read.
       CANDIDATE_TAG: ${{ matrix.arch }}${{ github.event_name == 'workflow_dispatch' && '-release' || '' }}
@@ -638,7 +638,7 @@ jobs:
         # fifth of it, all of it on arm64, and at a tag on both. ci.yml's arm64 legs are not required, so arm64's stay.
         exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"amd64","leg":"app"},{"arch":"amd64","leg":"serve"},{"arch":"amd64","leg":"device"},{"arch":"amd64","leg":"replay"},{"arch":"amd64","leg":"crawl"},{"arch":"amd64","leg":"sweep"},{"arch":"amd64","leg":"tests-1"},{"arch":"amd64","leg":"tests-2"},{"arch":"amd64","leg":"tests-3"}]' || '[]') }}
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
       PROMOTED: ${{ needs.promote.outputs.promoted == 'true' }}
     steps:
       - uses: actions/checkout@v4
@@ -732,6 +732,7 @@ jobs:
         image: registry:2
         ports: ['5000:5000']
     env:
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
       R: localhost:5000/apksim
     steps:
       - uses: actions/checkout@v4
@@ -755,7 +756,7 @@ jobs:
           command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
           for arch in amd64 arm64; do
             zstd -dc "$RUNNER_TEMP/$arch/image.tar.zst" | docker load
-            docker tag "ghcr.io/$GITHUB_REPOSITORY:$C-$arch" "$R-candidate:$arch"
+            docker tag "$IMAGE:$C-$arch" "$R-candidate:$arch"
             docker push -q "$R-candidate:$arch"
             python3 scripts/promote-release.py check-image "$R-candidate:$arch" "$C" --platform "linux/$arch" --insecure \
               --digest-file "$RUNNER_TEMP/$arch.digest"
@@ -830,7 +831,7 @@ jobs:
       contents: write   # list releases, including drafts
       packages: write
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
     steps:
       # As in `promoted-draft`.
       - name: No release for this tag yet
@@ -871,7 +872,7 @@ jobs:
       contents: write
       packages: write
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -925,7 +926,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-          IMAGE: ghcr.io/${{ github.repository }}
+          IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
         run: |
           LATEST="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
           if [ "$LATEST" != "$TAG" ] && [ "$(printf '%s\n' "$LATEST" "$TAG" | sort -V | tail -1)" = "$LATEST" ]; then
@@ -953,6 +954,8 @@ jobs:
       - name: Update the Homebrew tap
         env:
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+          APPSIM_TAP_DEPLOY_KEY: ${{ secrets.APPSIM_TAP_DEPLOY_KEY }}
+          IPASIM_TAP_DEPLOY_KEY: ${{ secrets.IPASIM_TAP_DEPLOY_KEY }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -966,15 +969,27 @@ jobs:
           SHA="$(shasum -a 256 "dist/apksim-$V-macos-arm64.tar.xz" | cut -d' ' -f1)"
           [ -n "$SHA" ] || { echo "no checksum for apksim-$V-macos-arm64.tar.xz"; exit 1; }
           mkdir -p ~/.ssh
-          printf '%s\n' "$TAP_DEPLOY_KEY" > ~/.ssh/tap && chmod 600 ~/.ssh/tap
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/tap -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          git clone git@github.com:aglose/homebrew-apksim.git tap
-          mkdir -p tap/Casks
-          sed -e "s/@VERSION@/$V/g" -e "s/@SHA256@/$SHA/" packaging/homebrew/apksim.rb > tap/Casks/apksim.rb
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/apksim.rb
-          git diff --cached --quiet && { echo "the tap already has $V"; exit 0; }
-          git commit -m "apksim $V"
-          git push
+          publish_tap() {
+            local cask="$1" key="$2"
+            [ -n "$key" ] || { echo "no deploy key for homebrew-$cask: skipped"; return 0; }
+            local key_file="$HOME/.ssh/tap-$cask" tap_dir="tap-$cask"
+            printf '%s\n' "$key" > "$key_file" && chmod 600 "$key_file"
+            export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            rm -rf "$tap_dir"
+            git clone "git@github.com:aglose/homebrew-$cask.git" "$tap_dir"
+            mkdir -p "$tap_dir/Casks"
+            python3 scripts/render-cask.py --cask "$cask" --version "$V" --sha256 "$SHA" \
+              --out "$tap_dir/Casks/$cask.rb"
+            (
+              cd "$tap_dir"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add "Casks/$cask.rb"
+              if git diff --cached --quiet; then echo "homebrew-$cask already has $V"; return 0; fi
+              git commit -m "$cask $V"
+              git push
+            )
+          }
+          publish_tap apksim "$TAP_DEPLOY_KEY"
+          publish_tap appsim "$APPSIM_TAP_DEPLOY_KEY"
+          publish_tap ipasim "$IPASIM_TAP_DEPLOY_KEY"

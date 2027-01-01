@@ -70,9 +70,10 @@ jobs:
       - name: Build the image
         env:
           ARCH: ${{ matrix.arch }}
+          IMAGE_REPO: ${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
         run: |
           scripts/docker-build.sh apksim:throughput --platform "linux/$ARCH" \
-            --cache-from "type=registry,ref=ghcr.io/$GITHUB_REPOSITORY-candidate:buildcache-$ARCH"
+            --cache-from "type=registry,ref=ghcr.io/$IMAGE_REPO-candidate:buildcache-$ARCH"
           docker buildx prune -af >/dev/null || true
       - name: Measure
         env:
