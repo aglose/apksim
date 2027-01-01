@@ -1011,6 +1011,12 @@ public final class GuestNetworkParityTest {
     Vm vm = new Vm(List.of(), "dev.apksim.test");
     Connectivity.Profile.ONLINE.initialize(vm);
     vm.net.inspector.configure(true, 16);
+    String target = "myapp://callback?code=demo";
+    String callback = Base64.getEncoder().encodeToString(("Location: " + target + "\n").getBytes(StandardCharsets.US_ASCII));
+    Connectivity.command(vm, "rule add GET */auth 302 0 - - " + callback);
+    HttpURLConnection auth = (HttpURLConnection) GuestNet.url(vm, null, site + "/auth").openConnection();
+    expect(302, auth.getResponseCode());
+    expect(target, auth.getHeaderField("Location"));
     String location = Base64.getEncoder().encodeToString("Location: /home\n".getBytes(StandardCharsets.US_ASCII));
     Connectivity.command(vm, "rule add GET */start 302 0 - - " + location);
     asked.clear();

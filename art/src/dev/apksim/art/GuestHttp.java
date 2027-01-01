@@ -110,7 +110,8 @@ final class GuestHttp {
       try {
         raw.connect(new InetSocketAddress(connectHost, connectPort), cTimeout);
       } catch (IOException e) {
-        vm.net.recordConnectFailure(host, port, e, System.currentTimeMillis(), (System.nanoTime() - c0) / 1_000_000L);
+        if (owner == null || !owner.closed)
+          vm.net.recordConnectFailure(host, port, e, System.currentTimeMillis(), (System.nanoTime() - c0) / 1_000_000L);
         throw e;
       }
       int rTimeout = readTimeout > 0 ? readTimeout : DEFAULT_TIMEOUT;
