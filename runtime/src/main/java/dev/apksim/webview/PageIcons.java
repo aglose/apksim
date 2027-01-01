@@ -115,11 +115,11 @@ final class PageIcons {
     for (PageFetch fetch : open) PageFiles.pool.execute(fetch::close);
   }
 
-  void finished(long id, WebSettings settings) {
+  void finished(BrowserProvider.Page shown, WebSettings settings) {
     int of = page;
     String userAgent = settings.getUserAgentString();
     boolean blocked = settings.getBlockNetworkLoads(), mixed = settings.getMixedContentMode() != WebSettings.MIXED_CONTENT_NEVER_ALLOW;
-    Mac.evaluate(id, LINKS, true, said -> {
+    Mac.evaluate(shown, LINKS, true, said -> {
       if (of != page) return;
       String links;
       try {
