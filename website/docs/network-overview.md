@@ -31,9 +31,13 @@ its network, so the app's network callbacks fire as on a device. `network offlin
 conditions while the app runs (also from the Features > Network menu, `adb shell apksim network ...` or a test's shell
 command).
 
+The app starts online when your computer has a network interface with an IPv4 address that is called `en...` or `eth...`, or, on a Linux host or in a container, that has the IPv4 default route, by any name (`wlp2s0`, `br0`, `ppp0`). Without any of these, one called `wl...` or `tap...` will do. The app sees it as a connected Wi-Fi network. Whether the internet can be reached through it is not checked. A computer with IPv6 only is not supported: the app is told that there is no network.
+
+If `curl` reaches a site and the app's HTTPS requests to it fail, your computer may trust a certificate authority that the app does not, such as a company proxy's: `curl` uses the system's certificates, and the app gets the JDK's. `logcat on` shows the app's error, and the `trustStore` option below adds the authority.
+
 To watch the app's HTTPS traffic in a debugging proxy such as Charles or mitmproxy, point the JVM at the proxy and give it a trust store: `apksim --jvm -Dhttps.proxyHost=127.0.0.1 --jvm -Dhttps.proxyPort=8888 --jvm -Djavax.net.ssl.trustStore=/path/to/proxy-trust.p12 --jvm -Djavax.net.ssl.trustStorePassword=PASSWORD app.apk` (add the `http.proxy...` pair for plain HTTP). Only `--jvm` options are honoured, not `JAVA_TOOL_OPTIONS` or other environment settings. A trust store replaces the JDK's certificates, so make it a copy of the JDK's `lib/security/cacerts` with the proxy's certificate authority imported into it. A file under your home folder, even in `~/.config`, is readable by the launch, and so is a link to one, as long as every link on the way lies under the home folder (system links such as `/var` are fine) and in no folder the app can write; otherwise the file gets no such rule. A missing or refused trust store prints one line on stderr. Without a readable trust store the JDK quietly falls back to its own certificates, and every connection through the proxy fails with a certificate error.
 
-In a sandbox or container with no network interface at all, such a proxy is the way out, and the app is shown a connected Wi-Fi network. The same goes for `--network replay`, which needs neither a network nor a proxy. With a proxy, a WebView's pages go through it as well, on any network.
+In a sandbox or container with no network interface at all, such a proxy is the way out, and the app is shown a connected Wi-Fi network. With `--network replay`, which needs neither a network nor a proxy, the app is shown one whenever your computer has no network for it. With a proxy, a WebView's pages go through it as well, on any network.
 
 What the network tools do with such a proxy depends on who makes the request:
 

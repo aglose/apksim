@@ -19,7 +19,9 @@ import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import org.robolectric.shadows.ShadowNetwork;
 import org.robolectric.shadows.ShadowNetworkCapabilities;
@@ -28,10 +30,11 @@ import org.robolectric.shadows.ShadowNetworkCapabilities;
  * Shows the app the host's real network interfaces as Android networks. Robolectric's stand-ins have no
  * interface names or addresses, and libwebrtc ignores every interface that ConnectivityManager does not
  * name, so without this a WebRTC call only ever offered loopback candidates. The interface with the
- * default route becomes Wi-Fi; tunnel interfaces with an IPv4 address (WireGuard-style VPNs) become VPNs that also carry the
- * underlying Wi-Fi's transport, WifiInfo and signal, as a device's VPN network does (issue 347); VPN-only without one.
- * Without any interface but the loopback, a stand-in Wi-Fi is there when requests are answered all the same: by a proxy for
- * the JVM ({@link #proxied}), or from a recording (`--network replay`).
+ * default route becomes Wi-Fi, whatever Linux calls it ({@link #defaultRoutes}); other tunnel interfaces with an IPv4
+ * address (WireGuard-style VPNs) become VPNs that also carry the underlying Wi-Fi's transport, WifiInfo and signal, as a
+ * device's VPN network does (issue 347); VPN-only without one.
+ * Without such an interface a stand-in Wi-Fi is there when requests are answered all the same: from a recording
+ * (`--network replay`), or, with nothing but the loopback, by a proxy for the JVM ({@link #proxied}).
  */
 final class HostNetworks {
   private HostNetworks() {}
@@ -73,23 +76,39 @@ final class HostNetworks {
     // A device's VPN network carries the underlying network's transports too (WIFI|VPN), and an app classifying the
     // last callback's transports must see Wi-Fi there (issue 347). The underlying one is the first non-tunnel network.
     NetworkInterface underlying = null;
-    var interfaces = interfaces();
+    var routed = defaultRoutes();
+    // The way out first, as the first direct one is the active network: a second card's cable may lead nowhere.
+    var interfaces = new ArrayList<>(interfaces());
+    interfaces.sort(Comparator.comparingInt(ni -> {
+      int i = routed.indexOf(ni.getName());
+      return i < 0 ? routed.size() : i;
+    }));
     for (NetworkInterface ni : interfaces) {
-      if (isDirect(ni)) { underlying = ni; break; }
+      if (isDirect(ni, routed)) { underlying = ni; break; }
     }
-    // Without Ethernet: a Linux laptop's Wi-Fi, or else the tap that is some sandboxes' and virtual machines' only way
-    // out. Beside one of those, a tap is a virtual machine host's end of a guest's network, which leads nowhere.
-    String instead = null;
-    if (underlying == null) underlying = named(interfaces, instead = "wl");
-    if (underlying == null) underlying = named(interfaces, instead = "tap");
+    // Else a Linux laptop's Wi-Fi without a default route; else a point-to-point link with one (a modem's ppp0 or wwan0, a
+    // container on a WireGuard link), which is then the way out and no VPN over another: of two the last, as a VPN's
+    // route comes before that of the link under it. Else the tap that is some sandboxes' and virtual machines' only
+    // interface. Beside any of these a tap is a virtual machine host's end of a guest's network, which leads nowhere.
+    if (underlying == null) underlying = named(interfaces, "wl");
+    if (underlying == null) {
+      for (NetworkInterface ni : interfaces) {
+        if (ni.isUp() && hasIpv4(ni) && isTunnel(ni) && routed.contains(ni.getName())) underlying = ni;
+      }
+    }
+    if (underlying == null) underlying = named(interfaces, "tap");
+    // A second Wi-Fi beside the first (an adapter on a device's own access point) is a network too, and so is a second tap.
+    String kind = null;
+    for (String k : new String[] {"wl", "tap"}) if (underlying != null && underlying.getName().startsWith(k)) kind = k;
     NetworkInfo active = null;
     NetworkCapabilities activeCaps = null;
     LinkProperties activeLinks = null;
     for (NetworkInterface ni : interfaces) {
       if (!ni.isUp() || ni.isLoopback() || !hasIpv4(ni)) continue;
-      boolean tunnel = isTunnel(ni);
-      // Bridges and virtual adapters are not the way out.
-      if (!tunnel && !isDirect(ni) && (instead == null || !ni.getName().startsWith(instead))) continue;
+      boolean tunnel = isTunnel(ni) && !ni.equals(underlying);
+      // Other bridges and virtual adapters are not the way out.
+      if (!tunnel && !ni.equals(underlying) && !isDirect(ni, routed)
+          && (kind == null || !ni.getName().startsWith(kind))) continue;
       int type = tunnel ? ConnectivityManager.TYPE_VPN : ConnectivityManager.TYPE_WIFI;
       NetworkInfo info = NetInfos.connected(type);
       // Robolectric finds the active network by its type (getActiveNetwork looks netId TYPE_WIFI up), so the default
@@ -123,7 +142,7 @@ final class HostNetworks {
       }
       if (Boolean.getBoolean("apksim.verbose")) System.err.println("[apksim] network " + ni.getName() + " as " + info.getTypeName());
     }
-    if (noInterface(interfaces) && (proxied() || dev.apksim.net.Net.replaying())) {
+    if (active == null && (dev.apksim.net.Net.replaying() || noInterface(interfaces) && proxied())) {
       active = NetInfos.connected(ConnectivityManager.TYPE_WIFI);
       LinkAddress address = new LinkAddress(InetAddress.ofLiteral("10.0.2.16"), 24);  // as an emulator's Wi-Fi
       activeCaps = capabilities(false, true, address.getAddress());
@@ -215,11 +234,13 @@ final class HostNetworks {
 
   /**
    * What DHCP gives a device with this address: the router (the subnet's first address, not asked of the host's routing
-   * table) as its default route and DHCP server, and a DNS server that an app's own resolver can ask.
+   * table) as its default route and DHCP server, and a DNS server that an app's own resolver can ask. A /31 or /32, as
+   * of a point-to-point link or a cloud machine, has no room for a router: it is the neighbour a /30 would have, with a
+   * route of its own, as AOSP adds one for a gateway outside the subnet (StaticIpConfiguration.getRoutes, Android 17).
    */
   private static void lease(LinkProperties lp, LinkAddress a) {
-    int prefix = a.getPrefixLength();
-    if (prefix < 1 || prefix > 30 || lp.getDhcpServerAddress() != null) return;
+    int prefix = Math.min(a.getPrefixLength(), 30);
+    if (prefix < 1 || lp.getDhcpServerAddress() != null) return;
     byte[] b = a.getAddress().getAddress();
     int ip = (b[0] & 255) << 24 | (b[1] & 255) << 16 | (b[2] & 255) << 8 | b[3] & 255;
     int router = (ip & -1 << 32 - prefix) + 1;
@@ -227,6 +248,9 @@ final class HostNetworks {
     try {
       Inet4Address gateway = (Inet4Address) InetAddress.getByAddress(
           new byte[] {(byte) (router >> 24), (byte) (router >> 16), (byte) (router >> 8), (byte) router});
+      if (!new RouteInfo(a, null, lp.getInterfaceName()).matches(gateway)) {
+        lp.addRoute(new RouteInfo(new LinkAddress(gateway, 32), null, lp.getInterfaceName()));
+      }
       lp.addRoute(new RouteInfo((IpPrefix) null, gateway, lp.getInterfaceName()));
       InetAddress dns = BeamSandbox.ON ? gateway : hostDns();
       if (dns != null) lp.addDnsServer(dns);
@@ -290,10 +314,32 @@ final class HostNetworks {
     return ni.getName().startsWith("utun") || ni.isPointToPoint();
   }
 
-  /** Ethernet is en* on macOS and eth* on Linux (a container's eth0: without it the app saw no network at all there). */
-  private static boolean isDirect(NetworkInterface ni) throws java.net.SocketException {
+  /**
+   * Ethernet is en* on macOS and eth* on Linux (a container's eth0: without it the app saw no network at all there); what
+   * has a default route is the way out by any name.
+   */
+  private static boolean isDirect(NetworkInterface ni, List<String> routed) throws java.net.SocketException {
     return ni.isUp() && !ni.isLoopback() && hasIpv4(ni) && !isTunnel(ni)
-        && (ni.getName().startsWith("en") || ni.getName().startsWith("eth"));
+        && (ni.getName().startsWith("en") || ni.getName().startsWith("eth") || routed.contains(ni.getName()));
+  }
+
+  /**
+   * The interfaces that Linux's IPv4 default routes leave by, the one in use (lowest metric) first, as the kernel lists
+   * them: a name does not tell there. Wi-Fi is wlp2s0 or wlan0, a bridge (br0) or a bond has the address of the cards in
+   * it, a container's may have any name (issue 1837). Not docker0 and the like, which no default route uses. Empty on a
+   * Mac, which has no such file.
+   */
+  private static List<String> defaultRoutes() {
+    List<String> names = new ArrayList<>();
+    try {
+      for (String line : Files.readAllLines(Path.of("/proc/net/route"), StandardCharsets.ISO_8859_1)) {
+        String[] w = line.trim().split("\\s+");  // Iface Destination Gateway Flags RefCnt Use Metric Mask ...
+        if (w.length > 7 && w[1].equals("00000000") && w[7].equals("00000000")) names.add(w[0]);
+      }
+    } catch (IOException e) {
+      // a Mac, or a sandbox without /proc: the names above are all there is
+    }
+    return names;
   }
 
   /** The first interface in use, with an address, whose name starts so; or null. */

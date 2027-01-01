@@ -288,10 +288,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
 - Offline also drops the engine's open connections, flushes the JDK's lookup cache (`InetAddress.cache`, as Android
   flushes its resolver's) and takes ConnectivityManager's default network away (`NetConnectivity`). Robolectric finds
   the active network by its type (`getActiveNetwork` looks up netId TYPE_WIFI), so `HostNetworks` gives the default
-  network that netId: before, apps got Robolectric's stand-in (no INTERNET or VALIDATED capability). On Linux the
-  container's `eth0` counts as Ethernet; before, ConnectivityManager had no network there at all. Where no `en*` or `eth*`
-  has an address, `wl*` counts (a Linux laptop on Wi-Fi), and without that `tap*` (a sandbox's user-mode network): both had
-  no network before. Beside an `en*`, `eth*` or `wl*` with an address a tap does not count: a virtual machine host has them for its guests.
+  network that netId: before, apps got Robolectric's stand-in (no INTERNET or VALIDATED capability). Which of the
+  host's interfaces that is: "Which of the host's interfaces" below.
   `setDefaultNetworkActive(true)` with an active network calls onAvailable itself, so NetConnectivity sets it first.
   The shadow's state is static, so NetConnectivity applies an offline launch profile before the Application exists
   (`SimTestEnvironment.setUpApplicationState`): `Application.onCreate` sees no network, in Host and in tests.
@@ -323,12 +321,36 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   VOLUME_CHANGED_ACTION (STREAM_MUTE_CHANGED_ACTION) when setStreamVolume or adjustStreamVolume changes a stream, and
   in running instances applies the change to the sound (docs/internals/media.md, `StreamGains`, issue 755).
   Robolectric prints every broadcast it sends to stderr, so a sticky nobody listens for yet is only kept.
+- Which of the host's interfaces is the app's Wi-Fi (`HostNetworks.install`, issue 1837), of those that are up and have an IPv4 address,
+  the first of:
+  1. one named `en*` or `eth*`, or one of any name that an IPv4 default route in `/proc/net/route` leaves by (`defaultRoutes`: Wi-Fi's
+     `wlp2s0`, a bridge or a bond with the address of its card, a container's). Those with such a route come first, in the file's
+     order (lowest metric first), so a card whose cable leads nowhere (`enp9s0`) is not the active network;
+  2. `wl*` without a default route;
+  3. a point-to-point link with one (`ppp0`, `wwan0`, a WireGuard link in a container). Before, it was a VPN with no network under it.
+     Of two it is the last: a full-tunnel VPN's route has a lower metric than the one of the link under it;
+  4. `tap*` without one (a sandbox's user-mode network). It comes last, as a virtual machine host has taps for its guests: before
+     `ppp0`, the modem's link would be a VPN over a guest's tap.
+
+  The app sees that one as the active network, every other of 1, every other `wl*` if it is a `wl*` itself (a second adapter on a
+  device's own access point; likewise `tap*`), and the other point-to-point links as VPNs over it. `docker0`, `virbr0` and the like have no default route and stay out. A Mac has no such file,
+  so there it is the names alone. At first only `en*` and `eth*` counted: `getActiveNetwork()` was null on a Linux laptop, no callback
+  came, and F-Droid said "You're offline" though its requests got through. Reading and sorting takes 0.6-0.75 ms of the 17 ms the install takes,
+  once, when the app first asks for its networks. Checked: `SystemSourcesTest` and `NetworkDetailsTest` (22 tests) on `wlp2s0` beside
+  such a card and a second Wi-Fi, on `ppp0` with a /32 under a VPN and beside a tap, and on `wlan1` and `tap0` without a route (`scripts/ci-tests.sh`); by names alone 15 of them fail
+  on `br0` and 12 on `ppp0`. Not done: a modem's link beside an `en*` or `eth*` card that leads nowhere is taken for a VPN over that
+  card (a real VPN looks the same); a host with IPv6 only, a default route in another table than `main`, networks that come and go
+  after the launch (issue 1854). `--engine art` needs none of this, as below.
+  F-Droid shows "You're offline" again when its fetch fails, so look at `logcat on` too: an app gets the JDK's certificate
+  authorities, not those added to the host (a company proxy's), which `curl` has (website/docs/network-overview.md).
 - A sandbox or container with no network interface but the loopback, whose JVM has a proxy (`--jvm -Dhttps.proxyHost=...`, `http.` or
   `socksProxyHost`), is online: `HostNetworks` shows a stand-in Wi-Fi there (`wlan0`, 10.0.2.16/24). Without it the app was
   told of no network, so WorkManager never ran work that needs one, and an app that picks a network for its requests
   sent none. Checked: `SystemSourcesTest` in a container with `--network none` (`scripts/ci-tests.sh`): 11 of its 18
-  tests failed before. The same with `--network replay` and no interface (`Net.replaying`), where every request is answered
-  from the recording: before, a hermetic run there had requests answered but no network, and failed the same 11 tests.
+  tests failed before. The same with `--network replay` (`Net.replaying`), where every request is answered
+  from the recording: before, a hermetic run there had requests answered but no network, and failed the same 11 tests. As
+  a replay needs nothing of the host, it has the stand-in also beside interfaces that do not count, such as a laptop's
+  `docker0` with its Wi-Fi off, or a VPN's alone; a proxy has not, as it may be out of reach there.
   With neither an interface, a proxy nor a recording there is still no network. Not done: the app's own
   `NetworkInterface` and native `getifaddrs` calls, which still see only the loopback.
   `--engine art` needs none of this: its Wi-Fi is simulated whatever the host has, and it takes no proxy for its JVM.
@@ -370,7 +392,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   report zero.
 - LinkProperties and bandwidth (`HostNetworks`): the Wi-Fi network has a default route, one DNS server and a DHCP server,
   route and DHCP server the router's address, taken as the subnet's first, not from the host's routing table, so it can be
-  wrong. The DNS server is the host's first in `/etc/resolv.conf` (IPv4 if it has one), as an app with a resolver of its own
+  wrong. A /31 or /32 (a point-to-point link, a cloud machine) has no room for one: the router is the neighbour a /30 would
+  have, with a host route to it, as AOSP gives a gateway outside the subnet (`StaticIpConfiguration.getRoutes`). The DNS server is the host's first in `/etc/resolv.conf` (IPv4 if it has one), as an app with a resolver of its own
   sends it packets and a guess need not answer (a Docker bridge's gateway does not); without one there is none. A beamed app
   gets the router's address, not the visitor's resolver, which is not a web site's to know: one with a resolver of its own may then get no answer, the system's lookups are unaffected. A
   tunnel (VPN) gets its on-link routes alone. The estimates are 30/12 Mbps on Wi-Fi and 30/15 on LTE, or what `network 3g`,

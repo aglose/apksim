@@ -365,6 +365,50 @@ EOF
   echo '{"log":{"version":"1.2","creator":{"name":"ci","version":"1"},"entries":[]}}' > tests/empty.har
   python3 scripts/instrument.py --apksim "docker run --rm --network none -v $PWD/tests:/work $IMAGE" app.apk test.apk \
     --xml tests/junit-replay-only.xml -e class dev.apksim.composeapp.SystemSourcesTest -- --network replay /work/empty.har
+  # A network that is not called eth0 (HostNetworks.install): a computer's Wi-Fi beside a second one and a card whose
+  # cable leads nowhere, a modem's point-to-point link (its address a /32, as such a link's is) under a VPN and beside a
+  # virtual machine's tap, a Wi-Fi and a tap that no default route leaves by, and a laptop without a network but Docker's
+  # bridge, which a recording answers.
+  # A container of its own holds the interfaces, and the tests share its network.
+  local link shown replay
+  for link in wlp2s0 ppp0 wlan1 tap0 docker0; do
+    shown=$link replay=
+    case $link in
+      wlp2s0) shown=wlp2s0,enp9s0,wlan1 ;;
+      ppp0) shown=ppp0,tun0 ;;
+      docker0) shown=wlan0 replay="-- --network replay /work/empty.har" ;;
+    esac
+    docker rm -f "apksim-ci-$link" >/dev/null 2>&1 || true
+    docker run -d --rm --init --name "apksim-ci-$link" --network none --dns 10.7.0.1 --cap-add NET_ADMIN --device /dev/net/tun \
+      --entrypoint python3 "$IMAGE" -c '
+import fcntl, struct, subprocess, sys, time
+link, held, TUN, TAP = sys.argv[1], [], 0x1001, 0x1002  # a TUN is point to point
+def add(name, address, flags, metric=None):
+    held.append(open("/dev/net/tun", "r+b", buffering=0))
+    fcntl.ioctl(held[-1], 0x400454CA, struct.pack("16sH", name.encode(), flags))  # TUNSETIFF
+    for c in (f"addr add {address} dev {name}", f"link set {name} up", metric and f"route add default dev {name} metric {metric}"):
+        if c: subprocess.run(["ip", *c.split()], check=True)
+if link == "wlp2s0":
+    add("enp9s0", "10.9.0.2/24", TAP)
+    add("wlan1", "10.8.0.2/24", TAP)
+    add(link, "10.7.0.2/24", TAP, 600)
+elif link == "ppp0":
+    add("tap0", "10.9.0.2/24", TAP)
+    add("tun0", "10.8.0.2/24", TUN, 50)
+    add(link, "10.7.0.2/32", TUN, 100)
+else:
+    if link == "wlan1":
+        add("tap0", "10.9.0.2/24", TAP)
+    add(link, "10.7.0.2/24", TAP)
+print("ready", flush=True)
+time.sleep(600)' "$link" >/dev/null
+    for _ in $(seq 50); do docker logs "apksim-ci-$link" 2>&1 | grep -q ready && break; sleep 0.2; done
+    # shellcheck disable=SC2086  # (no option, or four words)
+    python3 scripts/instrument.py --apksim "docker run --rm --network container:apksim-ci-$link -v $PWD/tests:/work $IMAGE" app.apk test.apk \
+      --xml "tests/junit-link-$link.xml" -e link "$shown" \
+      -e class dev.apksim.composeapp.SystemSourcesTest,dev.apksim.composeapp.NetworkDetailsTest $replay
+    docker rm -f "apksim-ci-$link" >/dev/null
+  done
   # WebView pages on Linux (WebKitGTK): lifecycle, JS, @JavascriptInterface, cookies, navigation, input, tree, dialogs, files, intercept, localhost
   local wvp=dev.apksim.composeapp
   python3 scripts/instrument.py --apksim "docker run --rm --init -v $PWD/tests:/work $IMAGE" app.apk test.apk \
