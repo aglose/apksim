@@ -61,6 +61,8 @@ class Triage(unittest.TestCase):
         self.jobs.append(job("linux (app)", "failure"))
         self.assertEqual(inspect("ci", (2, 1))["state"], "check failure")
         self.jobs = [job("mac-native", "failure")]
+        self.assertEqual(inspect("ci", (2, 1))["state"], "check failure")
+        self.jobs = [job("visual-diff", "failure")]
         self.assertEqual(inspect("ci")["state"], "advisory")
         self.assertIsNone(inspect("ci", (2, 1)))
         self.jobs = [job("changes", "failure")]

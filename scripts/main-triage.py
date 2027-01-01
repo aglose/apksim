@@ -11,7 +11,8 @@ REPO = "aglose/apksim"
 WATCH = ("ci", "startup-gate", "release", "main-commits", "docs", "corpus", "windows-wrapper")
 GATES = {"linux-smoke", "linux-smoke-arm64", "release-checks"}
 BAD = {"failure", "timed_out", "startup_failure", "action_required"}
-ADVISORY = {"test-cpu-gate", "visual-diff", "linux-flutter", "flutter-apk", "mac-native", "build-arm64"}
+# Not mac-native, though no pull request needs it: a release tag does, and each of main's runs had failed in it for seven hours when 0.112.0 was tagged.
+ADVISORY = {"test-cpu-gate", "visual-diff", "linux-flutter", "flutter-apk", "build-arm64"}
 
 
 def api(path):

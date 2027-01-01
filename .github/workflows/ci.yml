@@ -677,7 +677,7 @@ jobs:
           FLUTTER_SDK_ROOT: ${{ runner.temp }}/flutter-sdk
         run: JAVA_HOME="$JAVA_HOME_17_X64" scripts/ci-flutter-apk.sh  # (the runner's own variable: no `env` context has it)
       - name: A release must exercise Flutter
-        if: github.ref_type == 'tag' && steps.cached.outputs.cache-hit != 'true' && steps.built.outputs.ready != 'true'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && steps.cached.outputs.cache-hit != 'true' && steps.built.outputs.ready != 'true'
         run: exit 1
       - uses: actions/cache/save@v4
         if: steps.built.outputs.ready == 'true'

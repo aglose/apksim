@@ -22,5 +22,12 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   # The commits the remote does not have yet. Its branches alone, not stale local refs, say what it has.
   # shellcheck disable=SC2086
   "$(dirname "$0")/check-private" --commits "$local_sha$have" || status=1
+  # A version tag needs the release branch's full checks first: once it is pushed, a failure means moving a public tag.
+  if [[ "$remote_ref" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ && "${2:-}" =~ [/:]aglose/apksim(\.git)?/?$ && -z "${APKSIM_TAG_UNCHECKED:-}" ]]; then
+    python3 "$(dirname "$0")/../release-gate.py" "${remote_ref#refs/tags/}" "$(git rev-parse "$local_sha^{commit}")" --before-tag </dev/null || {
+      echo "pre-push: ${remote_ref#refs/tags/} waits for its release branch's checks (the release skill, step 5)" >&2
+      status=1
+    }
+  fi
 done
 exit $status

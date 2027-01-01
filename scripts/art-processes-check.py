@@ -200,11 +200,18 @@ def remote_launcher(tmp):
         return
     port = int(re.search(r"control port (\d+)", app.log())[1])
     with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
+        def ask(command):
+            sock.sendall((command + "\n").encode())
+            return f.readline().decode().strip()
+
         for command, expected in (("nodes", "EditText"), ("key HOME", "ok"), ("launcher", "home"),
                                   ("nodes", "clickable"), ("resume", "ok"), ("nodes", "EditText"),
                                   ("back", "ok"), ("launcher", "home"), ("nodes", "clickable")):
-            sock.sendall((command + "\n").encode())
-            got = f.readline().decode().strip()
+            got = ask(command)
+            if command == "launcher" and expected not in got:
+                # Back is answered before the activity's process tells the hub that it ended (ArtProcesses.event).
+                until(lambda: expected in ask(command), 10)
+                got = ask(command)
             report("remote launcher " + command, expected in got and
                    (expected != "clickable" or "EditText" not in got), got)
     app.quit()

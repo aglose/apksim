@@ -29,7 +29,20 @@ git show origin/main:.claude/skills/release/SKILL.md | diff "${CLAUDE_SKILL_DIR}
 python3 scripts/pr-turns.py            # whose turn each open PR is, and what for
 gh pr list --state open --limit 200 --json number,title,headRefName,isDraft,mergeable,statusCheckRollup,reviewDecision
 git tag --sort=-v:refname | head -3
+git ls-remote origin 'refs/heads/release/*'; gh release list --limit 3     # a release somebody has begun
+python3 scripts/main-triage.py         # which workflows fail on main now
+gh run list --workflow ci.yml --branch main --event push --status failure --limit 10   # and failed lately, though a later run passed
 ```
+**A release already begun:** a `release/VERSION` branch, or a version tag without a published release, is another session's
+work. Find out whether it is still at it (`ListAgents`, the thread list) before you touch the branch or tag, and
+finish that release rather than start one beside it.
+
+**`main` must be green first, `mac-native` included.** No pull request waits for that job, but the tag cannot be released
+without it. 0.112.0 was tagged 13 minutes after the same test had failed on `main` again, and its tag had to be moved. For
+each failed `ci` of the last two days, read which job and test failed (`gh run view RUN`), and see that a commit since then
+fixes it. A later run that passed does not show that: see "When a check fails at random" below. Land what is missing
+on `main` before step 3.
+
 Note the last tag and the open PRs. Skip drafts, and PRs whose `outside-approval` status has not passed (somebody
 outside the project wrote them and no collaborator approved; do not approve them yourself); list both in the report.
 
@@ -63,11 +76,22 @@ Then cut the release branch and start its build, which merges into `main` cannot
 ```bash
 git fetch origin && git push origin origin/main:refs/heads/release/VERSION
 gh workflow run release.yml -R aglose/apksim --ref release/VERSION     # the candidate; its Mac package is made on the owner's Mac
+gh workflow run ci.yml -R aglose/apksim --ref release/VERSION          # every check the tag will need from ci.yml, mac-native too
 ```
+Both are needed before the tag. `ci.yml` takes an hour or more, most of it `mac-native`; write the docs and the notes meanwhile,
+and look at it now and then: a fault found here costs a cherry-pick, one found after the tag means moving a public tag.
 From here only what is on that branch is released. Look that its `apks` and `package` jobs were taken by the self-hosted
 machines (`gh api repos/aglose/apksim/actions/runs/RUN/jobs --jq '.jobs[]|[.name,.runner_name,.status]|@tsv'`). When one is off, cancel the run and start it again with `gh run rerun RUN`: another attempt
-uses GitHub's. For a late code fix, land it on `main` by PR, `git cherry-pick` it onto the branch and start the
-workflow again.
+uses GitHub's. For a late code fix, land it on `main` by PR, `git cherry-pick` it onto the branch and start both
+workflows again (cancel the older runs: a newer `ci.yml` run waits for the one before it).
+
+**When a check fails at random.** Do not only run it again: the tag runs the same check, and so does the next release.
+1. Read which assertion failed (`gh api --allow-escape-sequences repos/aglose/apksim/actions/jobs/JOB/logs`, then `grep -E
+   'FAIL|Error'`) and look for the same one in main's earlier runs.
+2. Find the cause. Usually the check looks at a moment and a slow Mac is later: wait for the state, not for a time.
+   Show it: put a delay where the race is, see the old check fail and the new one pass.
+3. Land that on `main` by PR and cherry-pick it. If the cause stays unknown, file an issue with the log's lines, run the failed job
+   again once (`gh run rerun RUN --failed`; without `--failed` when the gate names a job that was skipped) and name it in the report. A second failure is a **stop condition**.
 
 ## 4. Docs for what landed
 Work in a fresh worktree on the release branch: `git fetch origin && git worktree add ../apksim-release-docs --detach
@@ -85,10 +109,12 @@ origin/release/VERSION`.
 3. Image tag and version references: `grep -rn "ghcr.io/aglose/apksim:" README.md website docs packaging` and update
    to the new version where they name the latest release.
 4. Check it: `python3 scripts/docs-site.py --strict` and `scripts/ci-recipes-check.py` (in a virtual environment with
-   `website/requirements.txt` and `pyyaml`), and the `pr-reviewer` agent on `git diff origin/release/VERSION`. Only docs
+   `website/requirements.txt` and `pyyaml`), `python3 scripts/known-gaps-check.py --static` and `scripts/stub-census.sh` (the
+   tag's quick checks that read docs, which `--before-tag` cannot see), and the `pr-reviewer` agent on `git diff origin/release/VERSION`. Only docs
    may change here: another path makes the tag build everything again.
 5. Run `scripts/hooks/check-private --staged` on the staged change, commit (no trailer) and
-   `git push origin HEAD:release/VERSION`. No PR and no CI: the tag's own run checks the commit.
+   `git push origin HEAD:release/VERSION`. No PR and no CI: step 3's runs count for a commit that changes only docs, and the
+   tag's own run checks it again.
 6. Bring that one commit to `main` (not the branch, which may hold cherry-picked fixes): in a worktree at `origin/main`,
    `git cherry-pick` it, `git push origin HEAD:refs/heads/docs-VERSION`, open a PR (title like "Docs for
    VERSION: ...", no "Generated with" line) and merge it as in step 2 whenever its checks pass, rebased if `main` moved. The
@@ -96,16 +122,19 @@ origin/release/VERSION`.
 
 ## 5. Tag, then sign here and make the draft
 Releases are signed on the owner's Mac (the repository variable `RELEASE_SIGNING=local`): GitHub is often short of Macs,
-and dropped 0.103.0's signing job three times. The tag still needs a hosted Mac for `mac-native`.
+and dropped 0.103.0's signing job three times. The tag still needs a hosted Mac for `mac-native`: the owner's MacBook Air
+takes `startup-gate` and the candidate's `package`, but its virtual machine cannot run `mac-native`.
 docs/internals/releases-and-linux.md "Signing on the owner's Mac" says how it works.
 ```bash
 gh variable get RELEASE_SIGNING                          # local; otherwise GitHub signs, see below
 git fetch origin && git checkout --detach origin/release/VERSION    # in the release worktree
 python3 scripts/promote-release.py candidate --commit HEAD --version VERSION   # which candidate the tag will release
+python3 scripts/release-gate.py vX.Y.Z "$(git rev-parse HEAD)" --before-tag --wait   # step 3's ci.yml run has passed
 git tag -a vX.Y.Z -m "apksim X.Y.Z" && git push origin vX.Y.Z
 scripts/release-local.sh draft X.Y.Z                     # in the same worktree, now at the tag
 ```
-The tag must point at the release branch's docs commit. The pre-push hook allows tags. `release.yml` promotes the release
+The tag must point at the release branch's docs commit. The pre-push hook refuses a version tag whose release branch has not
+passed `--before-tag`. Do not get round it (`APKSIM_TAG_UNCHECKED=1`, `--no-verify`) unless the owner says so. `release.yml` promotes the release
 branch's candidate (the tarball, test app and images step 3 built as 0.0.0-ci.SHA7, given the
 version: docs/internals/releases-and-linux.md "Releases from candidates") and checks the released images. `draft` waits
 for the promoted package, signs it, waits for Apple, checks it as a quarantined install, makes the **draft** release with
@@ -117,8 +146,10 @@ back before the draft is published**: steps 5-7 (publish, tap and `:latest` chec
 the same piece of work as the merges.
 
 With local signing, publish only after `draft` has printed "the draft of vX.Y.Z is ready": before that its images may not be tagged, and they
-cannot be once it is published. If `draft` stops, read its last line, and run it again once the cause is gone: a package
-signed and checked for the same commit is kept. A new submission to Apple is harmless; an incomplete draft has to be deleted first (`gh release delete vX.Y.Z`,
+cannot be once it is published. Keep the Mac's screen unlocked while it signs: with it locked, `notarytool` finds no
+keychain item. If `draft` stops, read its last line, and run it again once the cause is gone: a package
+signed and checked for the same commit is kept. After a rerun of a failed `ci` or `startup-gate`, start the tag's
+release run's failed jobs again too (`gh run rerun RELEASE_RUN --failed`), then `draft`. A new submission to Apple is harmless; an incomplete draft has to be deleted first (`gh release delete vX.Y.Z`,
 after checking `gh release view vX.Y.Z --json isDraft`; keep the tag).
 The run says "Promotion failed. Building from the tag instead." when there is no candidate to promote. It then needs
 GitHub's Macs for everything, signing included. Publish once its `draft` job has succeeded, not as soon as a draft is there:
@@ -127,7 +158,7 @@ the images may be tagged after it. The same goes for a release without `RELEASE_
 again (`gh run rerun RUN --failed`) instead of pushing the tag again.
 **Stop** if the run fails before the draft for another reason: show the failing job's log tail
 (`gh run view RUN_ID --log-failed | tail -60`), fix on a branch via PR if it is a code or workflow problem. Once that is on `main`,
-cherry-pick it onto `release/VERSION`, start release.yml on the branch again, then delete the tag and push it again at the
+cherry-pick it onto `release/VERSION`, start release.yml and ci.yml on the branch again, wait for `--before-tag`, then delete the tag and push it again at the
 branch's head, never at a commit of `main` (tell the owner you are moving an unpublished tag, and delete an
 incomplete draft first).
 
@@ -156,6 +187,6 @@ incomplete draft first).
 ## 7. Report
 Reply with: version and release URL, PRs merged (links), PRs left open and why, docs changed, whether the tap, the
 `:latest` image and the documentation site (https://apksim.dev/VERSION/) updated, whether the release was promoted
-from the release branch's candidate (and how long tag to draft took) or built from the tag, the verified tag run and anything not verified (the
+from the release branch's candidate (and how long tag to draft took) or built from the tag, the verified tag run, every check that had to be run again and why (with the fix's PR or the issue), and anything not verified (the
 Mac-only parts CI does not cover). Delete the release branch (`git push origin :release/VERSION`) only once the tap, `:latest` and the documentation site have the release. Remove the temporary
 worktrees you made (`git worktree remove`) and `~/.cache/apksim-release/VERSION`.

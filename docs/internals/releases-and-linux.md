@@ -267,6 +267,16 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   tags are `apksim-candidate:ARCH-release`, as main's could move between the push and the reading of the digest.
   `release-gate.py` takes a tag on `main` or on its version's branch, so the branch stays until the release is
   published and in the tap. The branch has no required checks: what guards the release is the tag's own full run.
+  - **ci.yml runs on the branch before the tag** (`gh workflow run ci.yml --ref release/X.Y.Z`), since a tag needs jobs that no
+    pull request waits for. `release-gate.py vX.Y.Z SHA --before-tag` asks for that run's success at SHA, or at a commit that
+    only `INERT` paths follow, with every job of the tag's list but `visual-diff` (it compares with main, and a manual run has
+    none). `scripts/hooks/pre-push` runs it for a version tag; `APKSIM_TAG_UNCHECKED=1` passes over it. The tag's own run is
+    still needed in full. Why: `mac-native` had failed in each of main's runs for seven hours when 0.112.0 was tagged, the last
+    time 13 minutes before, in the very test that then failed on the tag. Nobody had looked, as `main-triage.py` took the job for
+    advisory (it no longer does), and the public tag was moved. In the
+    last days of December 2026 about one finished `mac-native` in three failed on main and on tags, by at least seven different
+    faults, several of them checks that a slow Mac was too late for. A docs commit can still fail the tag's quick checks that
+    read docs (`known-gaps-check.py --static`, `stub-census.sh`): the release skill runs those by hand.
   - `package` goes to the self-hosted Mac (`PACKAGE_RUNNER`) and `apks` to the Linux machine (`LINUX_RUNNER`), and the
     tag's `startup-gate` to the Mac (`STARTUP_GATE_RUNNER`) and its `minified`, `instrument-checks` and `quick-checks` to
     the Linux machine. Another attempt of each uses GitHub's.

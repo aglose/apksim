@@ -939,7 +939,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   emulator, `testapks/composeapp/window-frames-api36.tsv`, against apksim's `windows`; scenes in `window-frames-scenes.txt`,
   known differences in `testapks/composeapp/window-frames-known.tsv`; docs/conformance.md "Window frames"; the check is
   not in CI yet),
-  `hooks/` (`pre-push`: no direct pushes to main; `pre-commit`/`pre-push` run `check-private`, see "Git and pull
+  `hooks/` (`pre-push`: no direct pushes to main, no version tag before `release-gate.py --before-tag` passes; `pre-commit`/`pre-push` run `check-private`, see "Git and pull
   requests"). The hook checks added lines and file names in one grep per diff. It maps matching
   line numbers back to locations without printing the added text. `scripts/check-private-check.py` tests
   staged changes and commits, including additions that look like diff headers and mixed encodings.
@@ -1438,7 +1438,8 @@ The optional webhook is the `MAIN_TRIAGE_URL` secret in an environment named `ma
 branch. It receives only the workflow name and run id. The receiver must independently check the current failures
 before doing anything. A run that went green, an old attempt, a PR and a cancellation replaced by the next push
 need no repair. Deduplicate deliveries by run id at the receiver. Consecutive failures of the same step
-can be different regressions. Advisory-only failures wait for the periodic sweep. Run the script without arguments
+can be different regressions. Advisory-only failures wait for the periodic sweep. `mac-native` is not one of them:
+a release tag needs it (releases-and-linux.md "Release branches"). Run the script without arguments
 with authenticated gh for a periodic second look, including repeated failures and scheduled checks.
 
 The script distinguishes an unavailable hosted runner by its annotation, leaves retries to retry-hosted-runner.yml

@@ -90,5 +90,63 @@ class Proof(unittest.TestCase):
             self.proof()
 
 
+class BeforeTag(unittest.TestCase):
+    def setUp(self):
+        self.run = {"id": 1, "head_sha": SHA, "head_branch": "release/1.2.3", "event": "workflow_dispatch",
+                    "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "run_attempt": 1}
+        self.runs = [self.run]
+        self.states = {}
+        self.jobs = set(gate["CI"]) - {"visual-diff"}
+        self.since = {"status": "ahead", "files": [{"filename": "website/docs/install.md"}, {"filename": "README.md"}]}
+
+    def api(self, path):
+        if path == "actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=release/1.2.3&per_page=1":
+            return {"workflow_runs": self.runs}
+        if path.startswith("actions/runs/1/jobs"):
+            jobs = [{"name": j, "conclusion": self.states.get(j, "success")} for j in self.jobs]
+            return {"jobs": jobs, "total_count": len(jobs)}
+        self.assertEqual(path, f"compare/{'b' * 40}...{SHA}")
+        return self.since
+
+    def proof(self, **kwargs):
+        return gate["verify_branch"](self.api, TAG, SHA, **kwargs)
+
+    def refused(self, text, **kwargs):
+        with self.assertRaises(SystemExit) as e:
+            self.proof(**kwargs)
+        self.assertIn(text, str(e.exception))
+
+    def test_passed(self):
+        self.assertTrue(self.proof())
+        self.run["status"] = "in_progress"
+        self.assertFalse(self.proof())
+
+    def test_mac_native(self):
+        """0.112.0: its tag was pushed while mac-native was failing on main."""
+        self.run["conclusion"] = "failure"
+        self.states = {"mac-native": "failure"}
+        self.refused("mac-native (failure)", retry_grace=True)
+        self.states = {"mac-native": "cancelled"}
+        self.assertFalse(self.proof(retry_grace=True))
+        self.refused("mac-native (cancelled)")
+        self.run["conclusion"] = "success"
+        self.states = {"mac-native": "skipped"}
+        self.refused("mac-native")
+
+    def test_no_run(self):
+        self.runs = []
+        self.refused("gh workflow run ci.yml --ref release/1.2.3")
+
+    def test_commits_since(self):
+        self.run["head_sha"] = "b" * 40
+        self.assertTrue(self.proof())
+        for since in ({"status": "ahead", "files": [{"filename": "scripts/build.sh"}]},
+                      {"status": "ahead", "files": [{"filename": "docs/a.md", "previous_filename": "apksim"}]},
+                      {"status": "ahead", "files": [{"filename": "docs/a.md"}] * 300},
+                      {"status": "behind", "files": []}, {"status": "diverged", "files": []}):
+            self.since = since
+            self.refused("more than docs")
+
+
 if __name__ == "__main__":
     unittest.main()
