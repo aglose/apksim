@@ -96,8 +96,12 @@ final class Commands {
   /** When the fingers were where they are now. A screen that falls behind still learns the pace they really had. */
   private long at = Long.MAX_VALUE;
 
-  private boolean send(int action, int index) {
+  private boolean send(int action, int index) { return send(action, index, false); }
+
+  /** {@code named}: an up whose command gave the finger's id. Who sends a move records it. */
+  private boolean send(int action, int index, boolean named) {
     int n = fingers.size(), i = 0;
+    if (n == 0) return false; // the app left the screen or restarted meanwhile, which ended the touch
     int[] ids = new int[n];
     float[] xs = new float[n], ys = new float[n];
     for (var e : fingers.entrySet()) {
@@ -105,10 +109,11 @@ final class Commands {
       xs[i] = e.getValue()[0];
       ys[i++] = e.getValue()[1];
     }
-    if (ArtRecorder.inputOn && vm.recorder != null && n > 0) {
-      vm.recorder.recordTouch(action, xs[0], ys[0]);
-    }
+    if (action != 2) record(action, action != 1 ? ids[index] : named ? ids[index] + 1 : 0, xs[index], ys[index]);
     return fw.windows.touch(action | index << 8, down, Math.min(at, fw.now()), ids, xs, ys);
+  }
+  private void record(int action, int v, float x, float y) {
+    if (ArtRecorder.inputOn && vm.recorder != null) vm.recorder.recordTouch(action, v, x, y);
   }
   private void turn(long until) {
     fw.tick();
@@ -141,8 +146,12 @@ final class Commands {
       turn(start + step * (ms * 1_000_000L / steps));
       ArtWatchdog w = vm.watchdog;
       if (w != null) w.beat();
-      for (int i = 0; i < n; i++) for (int axis = 0; axis < 2; axis++)
-        fingers.get(i)[axis] = from[i][axis] + (to[i][axis] - from[i][axis]) * step / steps;
+      if (fingers.isEmpty()) break;
+      for (int i = 0; i < n; i++) {
+        float[] point = fingers.get(i);
+        for (int axis = 0; axis < 2; axis++) point[axis] = from[i][axis] + (to[i][axis] - from[i][axis]) * step / steps;
+        record(i == n - 1 ? 2 : ArtRecorder.POINTER_MOVE, i, point[0], point[1]);
+      }
       at = down + (long) ms * step / steps;
       send(2, 0);
     }
@@ -165,53 +174,140 @@ final class Commands {
       vm.processes.control(child, "backgesture", "backgesture cancel");
   }
 
-  /** A press held and moved step by step by the caller. */
+  private static final String TOUCH_USAGE = "error: usage: touch down|move|up|cancel|second-down|second-up X Y [ID], second-down|second-up X Y ID [OTHER_ID X Y]...";
+
+  void dropTouch() {
+    fingers.clear();
+    down = -1;
+  }
+
+  /**
+   * A press held and moved step by step by the caller. Any finger can be the first, and any can lift before the others.
+   * A finger that comes or lifts can bring where the others are by then, in the same event. A wrong line does nothing.
+   */
   private String touch(String[] a) {
+    if (a.length == 0) return TOUCH_USAGE;
     try {
-      if (a.length < 3) return "error: usage: touch down|move|up|cancel X Y";
-      float x = Float.parseFloat(a[1]), y = Float.parseFloat(a[2]);
-      int id = a.length > 3 ? Integer.parseInt(a[3]) : 1;
-      if (!a[0].equals("down") && down < 0) return "error: no touch is down";
+      if (a[0].equals("move")) return moveTouch(a);
+      if (a.length == 1 && a[0].equals("cancel")) {
+        if (down < 0) return "error: no touch is down";
+        send(3, 0);
+        dropTouch();
+        return "ok";
+      }
+      boolean named = a.length > 3, second = a[0].equals("second-down") || a[0].equals("second-up");
+      if (a.length < 3 || named && (second ? (a.length - 4) % 3 != 0 : a.length > 4 || a[0].equals("cancel"))) return TOUCH_USAGE;
+      float x = finite(a[1]), y = finite(a[2]);
       switch (a[0]) {
         case "down" -> {
           if (down >= 0) return "error: a touch is already down";
+          int id = named ? Integer.parseInt(a[3]) : 0;
+          if (id < 0 || id > 31) return "error: pointer id must be 0 to 31";
           down = fw.now();
           fingers.clear();
-          fingers.put(0, new float[]{x, y});
+          fingers.put(id, new float[]{x, y});
           send(0, 0);
         }
         case "second-down" -> {
-          if (id < 1 || id > 31 || fingers.containsKey(id)) return "error: pointer " + id + " is not free";
+          if (down < 0) return "error: no touch is down";
+          int id = named ? Integer.parseInt(a[3]) : 1;
+          if (id < 0 || id > 31 || fingers.containsKey(id)) return "error: pointer " + id + " is not free";
+          String wrong = wrongFingers(a, 4, id);
+          if (wrong != null) return wrong;
+          placeFingers(a, 4, false);
           fingers.put(id, new float[]{x, y});
           send(5, fingers.headMap(id).size());
         }
         case "second-up" -> {
-          if (id < 1 || !fingers.containsKey(id)) return "error: pointer " + id + " is not down";
-          fingers.put(id, new float[]{x, y});
+          if (down < 0) return "error: no touch is down";
+          int id = named ? Integer.parseInt(a[3]) : 1;
+          if (!fingers.containsKey(id)) return "error: pointer " + id + " is not down";
+          if (fingers.size() == 1) return "error: cannot lift the last finger with second-up";
+          String wrong = wrongFingers(a, 4, id);
+          if (wrong != null) return wrong;
+          placeFingers(a, 4, false);
+          place(id, x, y);
           send(6, fingers.headMap(id).size());
           fingers.remove(id);
         }
-        case "move" -> {
-          fingers.put(0, new float[]{x, y});
-          for (int i = 3; i + 2 < a.length; i += 3) {
-            int other = Integer.parseInt(a[i]);
-            if (!fingers.containsKey(other)) return "error: pointer " + other + " is not down";
-            fingers.put(other, new float[]{Float.parseFloat(a[i + 1]), Float.parseFloat(a[i + 2])});
-          }
-          send(2, 0);
-        }
         case "up" -> {
+          if (down < 0) return "error: no touch is down";
+          if (named) {
+            int id = Integer.parseInt(a[3]);
+            if (!fingers.containsKey(id)) return "error: pointer " + id + " is not down";
+            if (fingers.size() > 1) return "error: pointer " + id + " is not the only finger down";
+          }
+          // Without an ID the whole gesture ends. The lowest finger that is still down moves to X,Y first, then lifts last.
+          place(fingers.firstKey(), x, y);
+          if (fingers.size() > 1) record(ArtRecorder.POINTER_MOVE, fingers.firstKey(), x, y); // the others lift with it there
           while (fingers.size() > 1) { int last = fingers.lastKey(); send(6, fingers.size() - 1); fingers.remove(last); }
-          fingers.put(0, new float[]{x, y});
-          send(1, 0);
-          fingers.clear();
-          down = -1;
+          send(1, 0, named);
+          dropTouch();
         }
-        case "cancel" -> { send(3, 0); fingers.clear(); down = -1; }
-        default -> { return "error: usage: touch down|move|up|cancel X Y"; }
+        case "cancel" -> {
+          if (down < 0) return "error: no touch is down";
+          send(3, 0);
+          dropTouch();
+        }
+        default -> { return TOUCH_USAGE; }
       }
       return "ok";
     } catch (NumberFormatException e) { return "error: invalid touch arguments"; }
+  }
+
+  /** move id ID X Y [ID X Y]... names every finger, move X Y [ID X Y]... begins with pointer 0. */
+  private String moveTouch(String[] a) {
+    boolean named = a.length >= 2 && a[1].equals("id");
+    int rest = named ? 5 : 3; // where the fingers after the first one begin
+    if (down < 0) return "error: no touch is down";
+    if (a.length < rest || (a.length - rest) % 3 != 0)
+      return named ? "error: usage: touch move id ID X Y [ID X Y]..." : "error: usage: touch move X Y [ID X Y]...";
+    int id = named ? Integer.parseInt(a[2]) : 0;
+    if (!fingers.containsKey(id)) return "error: pointer " + id + " is not down";
+    float x = finite(a[rest - 2]), y = finite(a[rest - 1]);
+    String wrong = wrongFingers(a, rest, id);
+    if (wrong != null) return wrong;
+    place(id, x, y);
+    record(a.length == rest ? 2 : ArtRecorder.POINTER_MOVE, id, x, y);
+    placeFingers(a, rest, true);
+    send(2, 0);
+    return "ok";
+  }
+
+  /** What is wrong with the ID X Y from an argument on, null for nothing. {@code not}: a finger that they cannot name. */
+  private String wrongFingers(String[] a, int from, int not) {
+    int seen = not >= 0 && not < 32 ? 1 << not : 0;
+    for (int k = from; k < a.length; k += 3) {
+      int id = Integer.parseInt(a[k]);
+      if (id == not || id >= 0 && id < 32 && (seen & 1 << id) != 0) return "error: pointer " + id + " is named twice";
+      if (!fingers.containsKey(id)) return "error: pointer " + id + " is not down";
+      seen |= 1 << id;
+      finite(a[k + 1]);
+      finite(a[k + 2]);
+    }
+    return null;
+  }
+
+  /** {@code move}: the last one's place is recorded as the move that all go out with. */
+  private void placeFingers(String[] a, int from, boolean move) {
+    for (int k = from; k < a.length; k += 3) {
+      int id = Integer.parseInt(a[k]);
+      float x = Float.parseFloat(a[k + 1]), y = Float.parseFloat(a[k + 2]);
+      place(id, x, y);
+      record(move && k + 3 == a.length ? 2 : ArtRecorder.POINTER_MOVE, id, x, y);
+    }
+  }
+
+  private static float finite(String number) {
+    float value = Float.parseFloat(number);
+    if (!Float.isFinite(value)) throw new NumberFormatException(number);
+    return value;
+  }
+
+  private void place(int id, float x, float y) {
+    float[] point = fingers.get(id);
+    point[0] = x;
+    point[1] = y;
   }
 
   static int[] numbers(String arg, int min, int max) {
@@ -297,13 +393,13 @@ final class Commands {
     }
     if (vm.recorder != null) {
       if (verb.equals("tap") || verb.equals("tap-text") || verb.equals("swipe") || verb.equals("drag")
-          || verb.equals("touch") || verb.equals("key") || verb.equals("type") || verb.equals("type64")
-          || verb.equals("back") || verb.equals("open") || verb.equals("paste")) {
+          || verb.equals("pinch") || verb.equals("touch") || verb.equals("key") || verb.equals("type")
+          || verb.equals("type64") || verb.equals("back") || verb.equals("open") || verb.equals("paste")) {
         vm.recorder.maybeCheckpoint(fw, true);
       }
       if (ArtRecorder.inputOn && !verb.equals("tap") && !verb.equals("tap-text") && !verb.equals("swipe")
-          && !verb.equals("drag") && !verb.equals("touch") && !verb.equals("key") && !verb.equals("type")
-          && !verb.equals("type64")) {
+          && !verb.equals("drag") && !verb.equals("pinch") && !verb.equals("touch") && !verb.equals("key")
+          && !verb.equals("type") && !verb.equals("type64")) {
         vm.recorder.recordCommand(verb.equals("pick-device") ? "pick" : verb, arg);
       }
     }

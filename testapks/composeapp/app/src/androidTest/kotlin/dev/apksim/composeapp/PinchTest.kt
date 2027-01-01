@@ -26,7 +26,6 @@ class PinchTest {
       device.waitForIdle()
       var received = emptyList<String>()
       scenario.onActivity { received = it.received.toList() }
-      // Which finger of the two lifts first is the system's choice: apksim lifts UiAutomator's first one last.
       val actions = received.map { it.substringBefore(' ') }
       assertEquals("$received", listOf("DOWN", "POINTER_DOWN", "MOVE", "POINTER_UP", "UP"), actions)
     }

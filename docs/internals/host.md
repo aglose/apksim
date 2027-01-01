@@ -167,7 +167,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   stopped, and one slow turn at the end of a swipe left the list where it was let go. With the image held to 0.6 of a
   core, 500 px in 300 ms scrolled 484, 5336 and 8394 px before, and 740 to 804 in 12 swipes since); other input goes
   out 7 ms apart, and input that queued up meanwhile is batched as a device's input dispatcher does
-  (`mergeQueued`, issue 450): consecutive queued `touch move`s go out as the newest, consecutive `wheel`s at one point
+  (`mergeQueued`, issue 450): consecutive queued `touch move`s go out as the newest (each finger's, in one event; one of a finger that is not down is left out), consecutive `wheel`s at one point
   as their sum, nothing else is merged or reordered (`stats` inputMerged counts them; `scripts/input-merge-check.py`).
   The window's own events are batched by the same rule, and its two-finger moves (Option-drag, trackpad pinch) as well.
   Before, each went out alone, at most one every 7 ms, while a mouse can report 125 to 1000 times a second: the rest

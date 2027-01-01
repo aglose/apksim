@@ -70,6 +70,7 @@ final class Drags {
   final Obj clip;
   final Object local;
   private final int flags;
+  final int finger; // the pointer id of the one that holds it
   private final Set<Widget> takers = new LinkedHashSet<>();
   private BufferedImage image;
   private int touchX, touchY;
@@ -77,13 +78,14 @@ final class Drags {
   private Widget over;
   private boolean ended;
 
-  private Drags(Widget from, Win win, Obj clip, Object local, int flags) {
+  private Drags(Widget from, Win win, Obj clip, Object local, int flags, int finger) {
     vm = from.vm;
     this.from = from;
     this.win = win;
     this.clip = clip;
     this.local = local;
     this.flags = flags;
+    this.finger = finger;
   }
 
   static boolean start(Widget v, Obj clip, Obj shadow, Object local, int flags) {
@@ -92,7 +94,7 @@ final class Drags {
     Windows all = vm.framework.windows;
     if (win == null) return false;
     if (shadow == null) throw new Vm.Thrown(new NullPointerException("Attempt to invoke virtual method 'void android.view.View$DragShadowBuilder.onProvideShadowMetrics(android.graphics.Point, android.graphics.Point)' on a null object reference"));
-    Drags d = new Drags(v, win, clip, local, flags);
+    Drags d = new Drags(v, win, clip, local, flags, all.firstFinger());
     d.picture(shadow);
     if (all.drag != null || all.pointer == null) return false; // only what a finger holds can be dragged
     d.x = all.pointer[0];

@@ -88,6 +88,7 @@ CHECKS = [
     ("Handoff retry in the tab", ["node", "scripts/handoff-retry-check.cjs"]),
     ("Session report isolation and Beam recording route", ["node", "scripts/report-isolation-check.cjs"]),
     ("Handoff restore check", ["scripts/check-handoff-restore.sh"]),
+    ("Replay of ART's recordings", ["scripts/check-replay-art.sh"]),
     ("Beam restart recordings check", ["scripts/check-beam-restart-recordings.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
     ("App times of the window's touches", ["scripts/check-window-times.sh"]),

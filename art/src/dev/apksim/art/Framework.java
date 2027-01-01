@@ -105,6 +105,7 @@ final class Framework {
   final AtomicInteger nextViewId = new AtomicInteger(1);
   volatile boolean modalAttached;
   final Behind behind = new Behind(this);
+  Runnable onCancelInput; // a press on a button of the stream's bar is not the app's, so its owner drops it
   final ArtLauncher launcher;
 
   Framework(Vm vm, String packageName) {
@@ -513,7 +514,14 @@ final class Framework {
     }
   }
 
+  void cancelStreamInput() { if (onCancelInput != null) onCancelInput.run(); }
+
   void clearForRestart() {
+    // A touch or drag left open ends with its windows, so that the new screen gets the next one from its beginning.
+    commands.cancelInput();
+    windows.cancelInput();
+    cancelStreamInput();
+    commands.dropTouch();
     closeAll();
     // Destroying the last activity shows the launcher again. A synchronous
     // start skips Launches, which normally brings the new task to the front.

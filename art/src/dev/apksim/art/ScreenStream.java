@@ -112,20 +112,40 @@ final class ScreenStream implements FrameStream.Engine {
   String input(Framework fw, String line) {
     if (!line.startsWith("touch ") || !FrameStream.active()) return line;
     String[] a = line.split("\\s+");
+    if (a.length == 2 && a[1].equals("cancel")) {
+      if (button == null) return line;
+      cancelInput();
+      return "ping";
+    }
     if (a.length < 4) return line;
     if (fw.behind.away && !fw.launcher.isShown()) {
       button = ""; // the rest of this touch is nobody's
+      buttonId = -1;
       return a[1].equals("down") ? "resume" : "ping";
     }
+    // A further finger is never a press on a button, and one beside a press is not the app's.
+    if (a[1].equals("second-down") || a[1].equals("second-up") || a[1].equals("move") && a[2].equals("id"))
+      return button != null ? "ping" : line;
     try {
-      String at = button(fw, a[1], Float.parseFloat(a[2]), Float.parseFloat(a[3]));
+      float x = Float.parseFloat(a[2]), y = Float.parseFloat(a[3]);
+      boolean down = a[1].equals("down"), named = a.length > 4 && (down || a[1].equals("up"));
+      int id = named ? Integer.parseInt(a[4]) : 0;
+      // The app's side answers for a wrong line.
+      if (!Float.isFinite(x) || !Float.isFinite(y) || named && (a.length > 5 || id < 0 || id > 31) || a[1].equals("cancel") && a.length > 4) return line;
+      if (named && !down && button != null && buttonId >= 0 && id != buttonId) return "ping"; // not the finger on the button
+      String at = button(fw, a[1], x, y);
+      if (down) buttonId = button == null ? -1 : id;
       return at == null ? line : at.isEmpty() ? "ping" : at;
     } catch (NumberFormatException bad) { return line; }
   }
 
-  void cancelInput() { button = null; }
+  void cancelInput() {
+    button = null;
+    buttonId = -1;
+  }
 
   private String button; // that the finger went down on, "" beside them
+  private int buttonId = -1; // that finger's pointer id, -1 for any
 
   /**
    * A touch on the three buttons, where the frames show them, is not the app's: what to do instead, "" for nothing, or
@@ -144,7 +164,7 @@ final class ScreenStream implements FrameStream.Engine {
       return "";
     }
     String was = button;
-    if (action.equals("up") || action.equals("cancel")) button = null;
+    if (action.equals("up") || action.equals("cancel")) cancelInput();
     return action.equals("up") && at(x / fw.width).equals(was) && y >= fw.height - nav * 2 ? was : "";
   }
 

@@ -12,8 +12,8 @@ Headless, always:
   the setting is LIVE (DeviceSettings), never kept in a data slot.
 --window, on a Mac: a window in the background. With a finger held on the blank part of the screen, `wshot` shows a spot
 there with the option on and nothing with it off, `shot` never has it, and the spot is gone after the release.
-A second finger gets its own spot that follows it, releasing the first one takes both away, and a one-finger tap after
-that shows no spot where the second finger was. A finger that lifts while the app is in the background takes its spot
+A second finger gets its own spot that follows it, the gesture's end takes both away, the first finger lifting alone takes
+only its own, and a one-finger tap after that shows no spot where the second finger was. A finger that lifts while the app is in the background takes its spot
 away, however it lifts, and a move of a second finger that is not down draws none.
 --apksim COMMAND: how to start apksim (default ./apksim of this checkout); CI runs the headless part inside the Linux
 image with it (ci-smoke.sh's `device` part).
@@ -282,7 +282,7 @@ def window(apk, out):
         both = differing(off_window, ppm(two), 0.08, 0.30)
         check(spot > 0 and both > spot * 1.5, f"a second finger gets its own spot ({both} pixels differ, one spot was {spot})")
         left = differing(off_window, ppm(gone), 0.08, 0.30)
-        check(left == 0, f"releasing the first finger takes both spots away ({left} pixels differ)")
+        check(left == 0, f"ending the gesture takes both spots away ({left} pixels differ)")
 
         # The second finger moves (a SECOND_MOVE, sent with the first finger's next MOVE): its spot goes with it, down
         # to the blank bottom of the screen.
@@ -297,6 +297,23 @@ def window(apk, out):
         time.sleep(0.6)
         below = differing(off_window, ppm(moved), 0.75, 0.95)
         check(below > 50, f"a moving second finger takes its spot along ({below} pixels differ where it went)")
+
+        # The first finger lifts alone: only its spot goes. The other's stays until it lifts too.
+        inst.say(f"touch down {x} {y}")
+        inst.say(f"touch second-down {x2} {low} 1")
+        time.sleep(0.4)
+        inst.say(f"touch second-up {x} {y} 0")
+        time.sleep(0.6)
+        alone = os.path.join(out, "alone.ppm")
+        capture(alone)
+        inst.say(f"touch up {x2} {low} 1")
+        time.sleep(0.6)
+        none = os.path.join(out, "alone-after.ppm")
+        capture(none)
+        top, below = (differing(off_window, ppm(alone), *band) for band in ((0.08, 0.30), (0.75, 0.95)))
+        check(top == 0 and below > 50, f"the first finger's release leaves the second's spot ({top} pixels differ at the first, {below} at the second)")
+        left = differing(off_window, ppm(none), 0.75, 0.95)
+        check(left == 0, f"the second finger's release, the last, takes its spot away ({left} pixels differ)")
 
         # One finger after that: its release fades only its own spot. A lifted second finger's spot must not flash
         # again where it was. The capture must fall in the 0.15 s fade, which shows as the tap's own spot: tried again

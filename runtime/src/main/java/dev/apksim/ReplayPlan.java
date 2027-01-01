@@ -335,7 +335,8 @@ public final class ReplayPlan {
         for (String line; (line = lines.readLine()) != null; ) {
           if (line.isBlank()) continue;
           Map<String, Object> event = map(Json.parse(line));
-          if (event == null || !(event.get("t") instanceof Number time) || !(event.get("w") instanceof Number wall)
+          if (event == null || !(event.get("t") instanceof Number time)
+              || !(event.getOrDefault("w", event.get("wall")) instanceof Number wall)  // ART's say `wall`
               || wall.longValue() <= 0) throw new Refused("--until-ms needs dated input events");
           long w = wall.longValue(), t = time.longValue();
           if (t < base) continue;

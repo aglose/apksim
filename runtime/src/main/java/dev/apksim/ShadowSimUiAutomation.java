@@ -80,11 +80,22 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   static void forgetOwnedBy(Instrumentation owner) {
     ShadowSimUiAutomation s = LATEST.get();
     if (s == null || owner == null) return;
+    // Another package may have connected while we were checking the owner.
+    if (owns(owner, s.real)) LATEST.compareAndSet(s, null);
+  }
+
+  static boolean owns(Instrumentation owner, UiAutomation automation) {
     Object shadow = Shadow.extract(owner);
-    if (shadow instanceof ShadowInstrumentation && ReflectionHelpers.getField(shadow, "uiAutomation") == s.real) {
-      // Another package may have connected while we were checking the owner.
-      LATEST.compareAndSet(s, null);
-    }
+    return shadow instanceof ShadowInstrumentation && ReflectionHelpers.getField(shadow, "uiAutomation") == automation;
+  }
+
+  /** The live instrumentation that injects through this one, once found. Weak: LiveInstrumentation keys by it. */
+  private java.lang.ref.WeakReference<Instrumentation> owner = new java.lang.ref.WeakReference<>(null);
+
+  private Instrumentation owner() {
+    Instrumentation o = owner.get();
+    if (o == null && (o = LiveInstrumentation.ownerOf(real)) != null) owner = new java.lang.ref.WeakReference<>(o);
+    return o;
   }
 
   static UiAutomation latestReal() {
@@ -682,24 +693,24 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /**
    * In a running instance, injected events go through the Host's input queue, as the window's and `adb shell input`'s
-   * do, so they reach the window the Host would pick and pass its gesture tracking. Any number of fingers; the first
-   * one's lift waits for the others' ({@link #held}). Keys on their down.
+   * do, so they reach the window the Host would pick and pass its gesture tracking. Any number of fingers, which
+   * come and go in any order ({@link #touch}). Keys on their down.
    */
   @Implementation
   @Override
   protected boolean injectInputEvent(android.view.InputEvent event, boolean sync) {
     // --uia engine: a test's first use of UiAutomation turns accessibility on, as on a device
     if (TestActivities.testRun() || Looper.myLooper() == Looper.getMainLooper()) Uia.connect(real);
-    return deliver(event, sync);
+    return deliver(event, sync, owner());
   }
 
   /**
    * An event as a device's input system delivers it to the app's windows: UiAutomation.injectInputEvent, and
    * Instrumentation.send*Sync (TestActivities.ShadowSimInstrumentation), which on a device inject through the input
    * manager and do not connect UiAutomation. Keys and trackball moves go to the focused window, touches to the window
-   * under them. Returns once the window has handled it.
+   * under them. Returns once the window has handled it. {@code owner}: the instrumentation that injects it.
    */
-  static boolean deliver(android.view.InputEvent event, boolean sync) {
+  static boolean deliver(android.view.InputEvent event, boolean sync, Instrumentation owner) {
     if (UiaAdaptive.ON && Uia.active()) UiaAdaptive.input(event);
     if (event instanceof android.view.MotionEvent m
         && m.isFromSource(android.view.InputDevice.SOURCE_CLASS_TRACKBALL)) {
@@ -727,22 +738,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
         return ShadowUiAutomation.injectInputEvent(event);  // what Robolectric's instance method does
       });
     }
-    if (event instanceof android.view.MotionEvent m) {
-      int masked = m.getActionMasked();
-      if (m.getPointerCount() > 1) return fingers(m, sync);
-      if (masked == android.view.MotionEvent.ACTION_DOWN) {
-        releaseHeld(sync);  // a new touch: the one before it never ended
-        firstFinger = m.getPointerId(0);
-      } else if (firstFinger == LIFTED && masked != android.view.MotionEvent.ACTION_CANCEL) return dropped(event, ID_AGAIN);
-      else if (held != null) return lastFinger(m, sync);
-      if (masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL) firstFinger = NONE;
-      String action = masked == android.view.MotionEvent.ACTION_DOWN ? "down"
-          : masked == android.view.MotionEvent.ACTION_MOVE ? "move"
-          : masked == android.view.MotionEvent.ACTION_UP ? "up"
-          : masked == android.view.MotionEvent.ACTION_CANCEL ? "cancel" : null;
-      if (action == null) return dropped(event, undelivered(masked));
-      return live(sync, "touch", action, String.valueOf(m.getRawX()), String.valueOf(m.getRawY()));
-    }
+    if (event instanceof android.view.MotionEvent m) return touch(m, sync, owner);
     if (event instanceof KeyEvent k) {
       // The Host's key command makes a whole press and release, so the down carries it and the up is done.
       if (k.getAction() == KeyEvent.ACTION_UP) return true;
@@ -777,96 +773,152 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     return injectInputEvent(event, sync);
   }
 
-  /** The pointer id of the first finger of the injected touch going on. NONE: there is none. LIFTED: it was cancelled. */
-  private static volatile int firstFinger = -1;
-  private static final int NONE = -1, LIFTED = -2;
+  /** The fingers of the injected touch going on, a bit for each pointer id, and who injects it. Both under {@link #TOUCH}. */
+  private static int activePointers;
+  private static Instrumentation touchOwner;
+  /** That touch's number ({@link Control.Pending#gesture}): the Host may have another by now, which is not to be cancelled for it. */
+  private static long touchGesture;
+  /** The last number given out, under {@link #INJECTING}. */
+  private static long lastGesture;
+  private static final Object TOUCH = new Object();
+  /** One injected touch event at a time. Not for {@link #cancelTouch} by an ending instrumentation: the holder may wait for that thread. */
+  private static final Object INJECTING = new Object();
+
   /**
-   * Where the first finger was when it lifted with others still down, as when UiObject2.pinchOpen's two lift together;
-   * null otherwise. The Host's first contact cannot lift alone, so its lift waits for the last other finger's: the app
-   * gets that one's POINTER_UP, then the first one's UP, as if they had lifted in that order.
+   * Cancels the injected touch that has not ended, so that nothing stays down when the rest of it never comes.
+   * {@code owner}: only one that this instrumentation injects, null for anyone's. A touch from elsewhere that has taken
+   * its place in the Host (the window's, a control command's) goes on.
    */
-  private static volatile float[] held;
-  private static final String ID_AGAIN = "a further finger took the lifted first one's pointer id: the touch was cancelled";
-
-  /** Cancels a touch whose first finger's lift is held, so that nothing stays down when the rest of it never comes. */
-  static void releaseHeld(boolean sync) {
-    float[] at = held;
-    if (at == null) return;
-    held = null;
-    firstFinger = NONE;
-    live(sync, "touch", "cancel", String.valueOf(at[0]), String.valueOf(at[1]));
-  }
-
-  /** An event of one finger while the first one's lift is held: that of the only other finger still down. */
-  private static boolean lastFinger(android.view.MotionEvent m, boolean sync) {
-    int masked = m.getActionMasked();
-    if (m.getPointerId(0) == firstFinger) return idAgain(m, sync);
-    String x = String.valueOf(held[0]), y = String.valueOf(held[1]);
-    if (masked == android.view.MotionEvent.ACTION_MOVE) {
-      return live(sync, "touch", "move", x, y, further(m, 0), String.valueOf(m.getRawX()), String.valueOf(m.getRawY()));
+  static void cancelTouch(Instrumentation owner, boolean sync) {
+    long gesture;
+    synchronized (TOUCH) {
+      if (activePointers == 0 || owner != null && touchOwner != owner) return;
+      activePointers = 0;
+      touchOwner = null;
+      gesture = touchGesture;
     }
-    if (masked == android.view.MotionEvent.ACTION_CANCEL) {
-      releaseHeld(sync);
-      return true;
+    live(gesture, sync, "touch", "cancel");  // every finger where it is
+  }
+
+  /** The Host took an event: the fingers that are down now, unless the touch was cancelled meanwhile. */
+  private static boolean took(int before, int now) {
+    synchronized (TOUCH) {
+      if (activePointers == before) activePointers = now;
+      if (activePointers == 0) touchOwner = null;
     }
-    if (masked != android.view.MotionEvent.ACTION_UP) return dropped(m, undelivered(masked));
-    boolean lifted = live(sync, "touch", "second-up", String.valueOf(m.getRawX()), String.valueOf(m.getRawY()), further(m, 0));
-    held = null;
-    firstFinger = NONE;
-    return live(sync, "touch", "up", x, y) && lifted;
+    return true;
   }
 
-  /** The Host still has the lifted first finger down, so it cannot take another with its id. */
-  private static boolean idAgain(android.view.MotionEvent m, boolean sync) {
-    releaseHeld(sync);
-    firstFinger = LIFTED;
-    return dropped(m, ID_AGAIN);
-  }
-
-  /** An event of several fingers, as the Host's `touch` command has it: the first finger is its 0, whatever id it came with. */
-  private static boolean fingers(android.view.MotionEvent m, boolean sync) {
-    int masked = m.getActionMasked(), first = m.findPointerIndex(firstFinger);
-    float[] at = held;
-    if (firstFinger == LIFTED) return dropped(m, ID_AGAIN);
-    if (at != null && first >= 0) return idAgain(m, sync);
-    if (at == null && (firstFinger == NONE || first < 0)) return dropped(m, "a further finger with no first one down");
-    String x = String.valueOf(at != null ? at[0] : m.getRawX(first)), y = String.valueOf(at != null ? at[1] : m.getRawY(first));
-    if (masked == android.view.MotionEvent.ACTION_POINTER_DOWN || masked == android.view.MotionEvent.ACTION_POINTER_UP) {
-      int i = m.getActionIndex();
-      if (i == first) {  // its lift: the Host gets where the fingers are now, and the lift later
-        held = new float[] {m.getRawX(first), m.getRawY(first)};
-        return move(m, sync, first, x, y);
+  /**
+   * A touch event as the Host's `touch` command has it, each finger with the pointer id it came with. One that does not
+   * fit the touch going on is refused, and the fingers that are down stay as they are.
+   */
+  private static boolean touch(android.view.MotionEvent m, boolean sync, Instrumentation owner) {
+    // Only a live instrumentation ends its own touch on exit; ad-hoc Instrumentation instances share the unowned slot.
+    owner = owner != null && LiveInstrumentation.of(owner) != null ? owner : null;
+    synchronized (INJECTING) {
+      int masked = m.getActionMasked(), i = m.getActionIndex(), id = m.getPointerId(i), n = m.getPointerCount();
+      boolean cancel = masked == android.view.MotionEvent.ACTION_CANCEL;
+      int named = 0;  // the fingers in the event, a bit for each
+      for (int p = 0; p < n; p++) {
+        int pid = m.getPointerId(p);
+        if (pid < 0 || pid > 31) return dropped(m, "pointer id out of range");
+        if (!cancel && !(Float.isFinite(m.getRawX(p)) && Float.isFinite(m.getRawY(p)))) return dropped(m, "a place that is no number");
+        if (!cancel && (named & 1 << pid) != 0) return dropped(m, "a finger that is in it twice");
+        named |= 1 << pid;
       }
-      return live(sync, "touch", masked == android.view.MotionEvent.ACTION_POINTER_DOWN ? "second-down" : "second-up",
-          String.valueOf(m.getRawX(i)), String.valueOf(m.getRawY(i)), further(m, i));
+      if (masked == android.view.MotionEvent.ACTION_DOWN) cancelTouch(null, sync);  // the touch before it never ended
+      int down, bit = 1 << id;
+      long gesture;
+      synchronized (TOUCH) {
+        boolean mine = activePointers != 0 && touchOwner == owner;
+        down = mine ? activePointers : 0;
+        gesture = mine ? touchGesture : 0;
+      }
+      if (masked == android.view.MotionEvent.ACTION_DOWN) {
+        synchronized (TOUCH) {
+          gesture = ++lastGesture;
+          activePointers = bit;
+          touchOwner = owner;
+          touchGesture = gesture;
+        }
+        boolean ok = false;
+        try {
+          ok = live(gesture, sync, command(m, i, "down"));
+        } finally {
+          if (!ok) {
+            synchronized (TOUCH) {
+              if (touchGesture == gesture) {
+                activePointers = 0;
+                touchOwner = null;
+              }
+            }
+            // Killed while it waited for the answer: the Host may have the touch all the same.
+            if (Thread.currentThread().isInterrupted()) live(gesture, false, "touch", "cancel");
+          }
+        }
+        if (!ok) return false;
+        boolean cancelled;
+        synchronized (TOUCH) {
+          cancelled = touchGesture == gesture && activePointers == 0;
+        }
+        if (cancelled) {
+          live(gesture, false, "touch", "cancel");
+          return false;
+        }
+        return true;
+      }
+      if (masked == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+        if (down == 0) return dropped(m, "a further finger with no first one down");
+        if ((down & bit) != 0) return dropped(m, "a finger that is down already");
+        if ((named & ~bit & ~down) != 0) return dropped(m, "a further finger beside one that is not down");
+        return live(gesture, sync, command(m, i, "second-down")) && took(down, down | bit);
+      }
+      if (masked == android.view.MotionEvent.ACTION_POINTER_UP) {
+        if (down == 0) return dropped(m, "a further finger with no first one down");
+        if ((down & bit) == 0 || Integer.bitCount(down) <= 1) return dropped(m, "a further finger that is not down, or is the only one");
+        if ((named & ~down) != 0) return dropped(m, "a further finger beside one that is not down");
+        return live(gesture, sync, command(m, i, "second-up")) && took(down, down & ~bit);
+      }
+      if (masked == android.view.MotionEvent.ACTION_UP) {
+        if (down != bit) return dropped(m, "the last finger's release of one that is not the only one down");
+        return live(gesture, sync, command(m, i, "up")) && took(down, 0);
+      }
+      if (masked == android.view.MotionEvent.ACTION_MOVE) {
+        if (down == 0) return dropped(m, n > 1 ? "a further finger with no first one down" : "a move with no finger down");
+        if ((named & ~down) != 0) return dropped(m, "a move of a finger that is not down");
+        if (n == 1 && id == 0) return live(gesture, sync, "touch", "move", String.valueOf(m.getRawX()), String.valueOf(m.getRawY()));
+        List<String> c = new ArrayList<>(List.of("touch", "move", "id"));
+        for (int p = 0; p < n; p++) finger(c, m, p);
+        return live(gesture, sync, c.toArray(new String[0]));
+      }
+      if (masked == android.view.MotionEvent.ACTION_CANCEL) {
+        if (down == 0) return true;  // no injected touch of this instrumentation's to cancel
+        int first = m.findPointerIndex(0);  // the one whose place the command can give
+        boolean placed = first >= 0 && Float.isFinite(m.getRawX(first)) && Float.isFinite(m.getRawY(first));
+        boolean ok = placed ? live(gesture, sync, "touch", "cancel", String.valueOf(m.getRawX(first)), String.valueOf(m.getRawY(first)))
+            : live(gesture, sync, "touch", "cancel");
+        took(down, 0);
+        return ok;
+      }
+      return dropped(m, undelivered(masked));
     }
-    if (masked == android.view.MotionEvent.ACTION_MOVE) return move(m, sync, first, x, y);
-    if (masked == android.view.MotionEvent.ACTION_CANCEL) {
-      held = null;
-      firstFinger = NONE;
-      return live(sync, "touch", "cancel", x, y);
-    }
-    return dropped(m, undelivered(masked));
   }
 
-  /** All of an event's fingers as one `touch move`; {@code first}: the first one's index in it, -1 when it has lifted. */
-  private static boolean move(android.view.MotionEvent m, boolean sync, int first, String x, String y) {
-    List<String> c = new ArrayList<>(List.of("touch", "move", x, y));
-    for (int p = 0; p < m.getPointerCount(); p++) {
-      if (p != first) c.addAll(List.of(further(m, p), String.valueOf(m.getRawX(p)), String.valueOf(m.getRawY(p))));
-    }
-    return live(sync, c.toArray(new String[0]));
+  /** `touch ACTION X Y ID` for the finger at INDEX; when it comes or goes among others, where those are by now too. */
+  private static String[] command(android.view.MotionEvent m, int index, String action) {
+    List<String> c = new ArrayList<>(List.of("touch", action, String.valueOf(m.getRawX(index)), String.valueOf(m.getRawY(index)),
+        String.valueOf(m.getPointerId(index))));
+    if (action.startsWith("second")) for (int p = 0; p < m.getPointerCount(); p++) if (p != index) finger(c, m, p);
+    return c.toArray(new String[0]);
   }
 
-  /** A further finger's id for the Host, whose first finger is 0: that id is swapped with the first one's. */
-  private static String further(android.view.MotionEvent m, int index) {
-    int id = m.getPointerId(index);
-    return String.valueOf(id == 0 ? firstFinger : id);
+  private static void finger(List<String> c, android.view.MotionEvent m, int p) {
+    c.addAll(List.of(String.valueOf(m.getPointerId(p)), String.valueOf(m.getRawX(p)), String.valueOf(m.getRawY(p))));
   }
 
   /** Why a motion event that is no touch is not delivered. A reason each: dropped() says each once. */
   private static String undelivered(int action) {
-    if (action == android.view.MotionEvent.ACTION_POINTER_DOWN || action == android.view.MotionEvent.ACTION_POINTER_UP) return "a further finger with no first one down";
     if (action == android.view.MotionEvent.ACTION_HOVER_ENTER || action == android.view.MotionEvent.ACTION_HOVER_MOVE
         || action == android.view.MotionEvent.ACTION_HOVER_EXIT) return "hover";
     if (action == android.view.MotionEvent.ACTION_SCROLL) return "scroll";
@@ -910,8 +962,15 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /** Queues input with the Host and, when SYNC, waits until the Host has dispatched it, as a device's injection does. */
   private static boolean live(boolean sync, String... command) {
+    return live(0, sync, command);
+  }
+
+  /** {@code gesture}: the touch that the command begins or cancels ({@link Control.Pending#gesture}). */
+  private static boolean live(long gesture, boolean sync, String... command) {
     try {
-      String r = AdbShell.control(command);
+      Control.Pending p = new Control.Pending(command);
+      p.gesture = gesture;
+      String r = AdbShell.control(p);
       if (r != null && (r.startsWith("error") || r.startsWith("unknown"))) return false;
       long end = System.nanoTime() + 5_000_000_000L;
       while (sync && System.nanoTime() < end && Boolean.TRUE.equals(onMain(Host::inputQueued))) Thread.sleep(4);
@@ -919,6 +978,12 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return false;
+    } catch (IllegalStateException e) {
+      if (e.getCause() instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+      throw e;
     }
   }
 

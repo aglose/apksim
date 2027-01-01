@@ -143,14 +143,13 @@ has sent some. 128 KB and 256 KB still lost the count, once and 24 times in some
 injects through the Host's input queue (`touch down|move|up X Y`, `key NAME`) without moving the clock: by
 `injectInputEvent`'s public overload and by the hidden one of three arguments (API 31), with a modifier told by either of
 its bits, and Num Lock and Caps Lock. An event that cannot be delivered (hover, scroll, a mouse button, a code without a name) answers
-false and is logged once a reason. Several fingers go as `touch second-down|second-up` and one `touch move` with all of them, so
-the app gets an event per injected one, with its pointers in order of id. The Host's first contact cannot lift alone, so a
-first finger that lifts before the others (`UiObject2.pinchOpen` and `pinchClose`, whose gestures end together) is held where
-it lifted until the last other one lifts: the app gets that one's POINTER_UP, then the first one's UP, where a device would
-tell them in the order they were injected, and until then the pointer count still includes the first one. A held touch is
-cancelled by an injected ACTION_CANCEL, by a new ACTION_DOWN, when the instrumentation ends, and when a further finger takes
-the first one's pointer id (which answers false). A tool that does none of these and leaves the others down leaves the held
-one down with them. Test runs (`--instrument`) do not come this way: they give the events to the window as injected.
+false and is logged once a reason. Several fingers go as `touch second-down|second-up X Y ID` and
+one `touch move id ID X Y...` with all of them, so the app gets an event per injected one, with the pointer ids it was injected
+with (0 to 31) and in the order they came: the first finger can lift before the others (`UiObject2.pinchOpen` and `pinchClose` lift it
+first), and its id can be used again while they are down. An event that does not fit the fingers that are down (a release of one that has
+lifted, one down twice, a move with a finger that is not down in it, or with none down) answers false and changes nothing. A touch that was not ended is cancelled by a new ACTION_DOWN and when
+the instrumentation that injected it ends, not by another's end. Each has a number (`Control.Pending.gesture`) that Host keeps with it, so a
+touch from elsewhere that took its place (the window's, a control command's) is not cancelled for it. Test runs (`--instrument`) do not come this way: they give the events to the window as injected.
 `adb-check.py` reads what the app received (`apksim://touches`), also of UiObject2's two pinches, which the `uiserver` module
 makes. A key that types is
 logged by its length (control-commands.md). Nodes are read one at a time whatever prefetching the tool asks for: a window's

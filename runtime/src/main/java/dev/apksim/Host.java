@@ -317,10 +317,7 @@ public class Host {
         }
       }
 
-      if (touchTarget != null && pkg.equals(packageOfView(touchTarget))) {
-        touchTarget = null;
-        fingers.clear();
-      }
+      if (touchTarget != null && pkg.equals(packageOfView(touchTarget))) forgetTouch();
       if ((backGestureCallback != null || backGestureDispatcher != null) && pkg.equals(backGesturePkg)) {
         backGestureCallback = null;
         backGestureDispatcher = null;
@@ -487,8 +484,27 @@ public class Host {
   private long windowStart = System.nanoTime();
   private long windowPresented;
   private View touchTarget;
-  /** The fingers of the touch going on, by pointer id, and where each is. The first finger is 0. */
+  /** The fingers of the touch going on, by pointer id, and where each is. A move changes the place in it. */
   private final java.util.TreeMap<Integer, float[]> fingers = new java.util.TreeMap<>();
+  /** A finger moved since the app's last event. */
+  private boolean fingersDirty;
+  /** The POINTER_MOVE or SECOND_MOVE that last made them so, where it was on the screen. */
+  private SimWindow.Event dirtyMove;
+  /** The pointer id the touch began with, -1 once that finger has lifted: a swipe in from a hidden bar is its. */
+  private int firstFinger = -1;
+  /** The pointer id of a press on a navigation button ({@link SystemBars#buttonTouch}), -1 for none. */
+  private int buttonFinger = -1;
+  /** The fingers of a touch that no window has (a headset's room, no window there, the app is hidden), a bit for each pointer id. */
+  private int looseFingers;
+  /** The injected gesture going on ({@link Control.Pending#gesture}), 0 for a touch that came any other way, or none. */
+  private long activeGesture;
+  /** The release of the touch going on is on its way to the app: {@link #leaving} has nothing left to cancel. */
+  private boolean lifting;
+  /** A gesture of the TOUCH2 events is going on. */
+  private boolean pair;
+  /** An event of one finger is made from these, which MotionEvent.obtain copies; null until the first. Main thread. */
+  private MotionEvent.PointerProperties[] oneProp;
+  private MotionEvent.PointerCoords[] oneCoord;
   private int touchDx;
   private int touchDy;
   /** Under a frame-rate cap (< 120 Hz), let the first couple of reaction frames after input/restart run at 120 Hz. */
@@ -763,9 +779,8 @@ public class Host {
                 closed = dispatch(up, swipe.at, List.of());
               }
             } else {
-              if (TapSpots.on) TapSpots.lift(e);  // of a touch the app had before it went away
-              if (e.type() == SimWindow.UP) controls.show();  // a click on the home or lock screen brings the app back
-              else closed = e.type() == SimWindow.CLOSE;
+              closed = e.type() == SimWindow.CLOSE;
+              hiddenTouch(e);
             }
           }
         }
@@ -1147,7 +1162,7 @@ public class Host {
         beginReplacement(cmd);  // answers after dispatch, or at the first change of editor
         return;
       }
-      reply = cmd instanceof RawScreencap shot && copyDisplay(shot) ? "ok" : runCommand(cmd.args);
+      reply = cmd instanceof RawScreencap shot && copyDisplay(shot) ? "ok" : run(cmd);
     } catch (Crashes.AppCrash crash) {
       // App code threw in a transition the command ran: a crash, as on a device (below). Answered first, so the
       // client sees why (and, with -Dapksim.crashes=log, is not left waiting).
@@ -1635,10 +1650,11 @@ public class Host {
     controls.results().clear();
     controls.permissions().clear();
     if (replacement != null) endReplacement().fail("error: dropped by a restart");
-    pendingScript.clear();
+    clearScript();
     for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.fail("error: dropped by a restart");
     drags.clear();
     drag = null;
+    forgetTouch();
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     // -Dapksim.deps: the old stack's teardown is not the new screen's (docs/crawl-deps-spike.md): a new span begins here.
     if (dev.apksim.dex.Probes.ON) dev.apksim.dex.Probes.command(new String[] {"deps", "reset"});
@@ -2061,6 +2077,28 @@ public class Host {
   }
 
   private final ArrayDeque<SimWindow.Event> pendingScript = new ArrayDeque<>();
+  /**
+   * Of a finger in pendingScript that comes or goes: where the others are by then, [id, x, y] each. By identity, as equal
+   * events may be queued; {@link #bundled} takes an entry out. With it and not before it: the event is refused whole.
+   */
+  private final Map<SimWindow.Event, float[]> bundledCoords = new java.util.IdentityHashMap<>();
+  /** Of an injected DOWN in pendingScript its gesture, and of a CANCEL the only one it may end ({@link Control.Pending#gesture}). */
+  private final Map<SimWindow.Event, Long> gestures = new java.util.IdentityHashMap<>();
+
+  private void clearScript() {
+    pendingScript.clear();
+    bundledCoords.clear();
+    gestures.clear();
+  }
+
+  private float[] bundled(SimWindow.Event e) {
+    return bundledCoords.isEmpty() ? null : bundledCoords.remove(e);
+  }
+
+  private long gestureOf(SimWindow.Event e) {
+    Long gesture = gestures.isEmpty() ? null : gestures.remove(e);
+    return gesture == null ? 0 : gesture;
+  }
 
   /** In pendingScript: the next of {@link #drags} starts here. */
   private static final int DRAG = 100;
@@ -2259,13 +2297,13 @@ public class Host {
   /** Called on the dispatch thread before acknowledging a change of human ownership. */
   private void cancelQueuedInput() {
     if (replacement != null) endReplacement().fail("error: typing interrupted by an input handoff");
-    pendingScript.clear();
+    clearScript();
     for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.fail("error: dropped by an input handoff");
     drags.clear();
     drag = null;
     pendingHighSurrogate = 0;
     committingRun = null;
-    if (touchTarget != null) dispatch(new SimWindow.Event(SimWindow.CANCEL, 0, 0, 0));
+    cancelTouch();
     SimWindow.cursor(null);
   }
 
@@ -2435,17 +2473,37 @@ public class Host {
    * that reports faster than events go out, stays at most a frame behind its pointer and its UP is not stuck behind a
    * backlog (issue 450). A window's two-finger moves are merged too; the script's are not: `pinch` queues all of its at
    * once, to go out one by one. The window's merged moves go with the last as its history, each at the time it came
-   * ({@link WindowTimes}).
+   * ({@link WindowTimes}). A move of a finger that is not down is left out here, before it can stand for one that is.
    */
   private long inputMerged;
 
   private SimWindow.Event mergeQueued(SimWindow.Event e, boolean window) {
-    if (!window && (e.type() == SimWindow.MOVE || e.type() == SimWindow.SECOND_MOVE)) {
-      for (SimWindow.Event n; (n = pendingScript.peek()) != null && (n.type() == SimWindow.MOVE || n.type() == SimWindow.SECOND_MOVE); ) {
-        if (e.type() == SimWindow.SECOND_MOVE) dispatch(e);  // no event of its own: the MOVE after it has every finger
-        else inputMerged++;
+    if (!window && isMove(e.type())) {
+      SimWindow.Event last = null;  // the newest of a finger that is down
+      int events = 0;  // how many the app would have got
+      while (true) {
+        long g = gestureOf(e);
+        boolean mine = !otherGestures(e, g);
+        if (mine && isDown(e)) {
+          // Another finger's before it: where that one is now goes with the event to come.
+          if (last != null && moveId(last) != moveId(e)) dispatch(as(SimWindow.POINTER_MOVE, last));
+          last = e;
+        }
+        if (mine && e.type() == SimWindow.MOVE && (last != null || fingersDirty)) events++;
+        SimWindow.Event n = pendingScript.peek();
+        // After a MOVE only to another one: what comes before a finger's POINTER_DOWN or POINTER_UP belongs to that.
+        if (n == null || !isMove(n.type()) || e.type() == SimWindow.MOVE && !moveFollows()) break;
         e = pendingScript.poll();
       }
+      if (events > 0) {
+        inputMerged += events - 1;
+        return last == null ? e : as(SimWindow.MOVE, last);
+      }
+      if (last == null) return null;
+      SimWindow.Event n = pendingScript.peek();
+      if (n == null || !comesOrGoes(n.type())) return last;
+      dispatch(last);  // no event of its own: the finger that comes or goes next brings every place along
+      return pendingScript.poll();
     } else if (window && (e.type() == SimWindow.MOVE || e.type() == SimWindow.TOUCH2_MOVE)) {
       int type = e.type();
       for (SimWindow.Event n; (n = SimWindow.peek()) != null && n.type() == type; ) {
@@ -2469,6 +2527,44 @@ public class Host {
       if (merged) e = new SimWindow.Event(SimWindow.WHEEL, e.x(), e.y(), sum);
     }
     return e;
+  }
+
+  /** Whether a MOVE is still to come in the run of moves at the head of the script. */
+  private boolean moveFollows() {
+    for (SimWindow.Event n : pendingScript) {
+      if (n.type() == SimWindow.MOVE) return true;
+      if (!isMove(n.type())) return false;
+    }
+    return false;
+  }
+
+  /** Whether the finger that a move is about is down. */
+  private boolean isDown(SimWindow.Event move) {
+    int id = moveId(move);
+    if (buttonFinger >= 0) return move.type() == SimWindow.MOVE && id == buttonFinger;
+    return isDown(id);
+  }
+
+  /** Whether a window's touch, or one that no window has, has this finger down. */
+  private boolean isDown(int id) {
+    return touchTarget != null ? fingers.containsKey(id) : (looseFingers & 1 << id) != 0;
+  }
+
+  private static int moveId(SimWindow.Event move) {
+    return move.type() == SimWindow.MOVE ? (int) move.value() : fingerId(move);
+  }
+
+  /** The same move as another type. */
+  private static SimWindow.Event as(int type, SimWindow.Event move) {
+    return move.type() == type ? move : new SimWindow.Event(type, move.x(), move.y(), moveId(move));
+  }
+
+  private static boolean comesOrGoes(int type) {
+    return type == SimWindow.SECOND_DOWN || type == SimWindow.POINTER_DOWN || type == SimWindow.SECOND_UP || type == SimWindow.POINTER_UP;
+  }
+
+  private static boolean isMove(int type) {
+    return type == SimWindow.MOVE || type == SimWindow.SECOND_MOVE || type == SimWindow.POINTER_MOVE;
   }
 
   /** The app time of the window event about to go out, and the moves merged into it: its history. */
@@ -3926,36 +4022,57 @@ public class Host {
 
   /** {@code now}: the event's time, which is not the clock's for a swipe's ({@link Drag#swipe}) and the window's ({@link WindowTimes}), whose missed moves go with it. */
   private boolean dispatch(SimWindow.Event e, long now, List<Due> missed) {
+    float[] bundled = bundled(e);
+    long gesture = gestureOf(e);
+    if (!fits(e) || !fits(bundled) || otherGestures(e, gesture)) return false;  // nothing hears of it, the recorder included
+    // One of a finger that is not down, after another's POINTER_MOVE on an earlier turn: the app gets that one's now.
+    if (e.type() == SimWindow.MOVE && !isDown(e)) return dispatch(as(SimWindow.MOVE, dirtyMove), now, List.of());
+    if (e.type() == SimWindow.DOWN || e.type() == SimWindow.TOUCH2_DOWN) {
+      cancelTouch();  // the one before it never ended
+      activeGesture = gesture;
+    }
     settledTreeRev = -1;
+    if (bundled != null) moveBundled(bundled, now);
     FlightRecorder.input(e, now, missed);
-    if (Updates.stopAsked && !focusedStack().isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
-    // Show taps: drawn above the app, the event goes on unchanged. A move of a further finger that is not down goes nowhere (below).
-    if (TapSpots.on && (e.type() != SimWindow.SECOND_MOVE || fingers.containsKey(fingerId(e)))) TapSpots.event(e);
+    if (Updates.stopAsked && !focusedStack().isEmpty() && !continuesTouch(e.type())) Updates.stopAsked = false;  // the app is in use again
+    if (TapSpots.on) TapSpots.event(e);  // show taps: drawn above the app, the event goes on unchanged
     if (AppProcesses.on && !AppProcesses.other() && goesAway(e)) return false;
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
-        dispatchTouch(e, now, missed);
-        if (e.type() == SimWindow.UP) {
+        if (dispatchTouch(e, now, missed)) {
           View focused = focusOf(keyTarget(rootViews()));
           if (noTextEditor(focused) && LateTrees.drawsItsOwn(focused)) keyUnanswered = focusUnsettled = true;
           if (gridHz() < 120) postInputFrames = 4;
           if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
         }
       }
-      case SimWindow.SECOND_DOWN, SimWindow.SECOND_UP -> {
-        boolean down = e.type() == SimWindow.SECOND_DOWN;
+      case SimWindow.SECOND_DOWN, SimWindow.POINTER_DOWN -> {
         int id = fingerId(e);
-        if (touchTarget != null && down != fingers.containsKey(id)) {
+        if (touchTarget == null) {
+          looseFingers |= 1 << id;
+        } else {
           fingers.put(id, onTouchPanel(e.x(), e.y()));
-          sendFingers(down ? MotionEvent.ACTION_POINTER_DOWN : MotionEvent.ACTION_POINTER_UP, id, now);
-          if (!down) fingers.remove(id);
+          sendFingers(MotionEvent.ACTION_POINTER_DOWN, id, now);
         }
+      }
+      case SimWindow.SECOND_UP, SimWindow.POINTER_UP -> {
+        int id = fingerId(e);
+        if (touchTarget != null) {
+          fingers.put(id, onTouchPanel(e.x(), e.y()));
+          sendFingers(MotionEvent.ACTION_POINTER_UP, id, now);
+        }
+        dropFinger(id);
       }
       case OUTSIDE -> {
         downTime = now;
         sendOutsideTouches(rootViews().stream().filter(r -> AwayActivities.is(TestActivities.activityOf(r), (int) e.value())).toList(), 0, e, now);
       }
-      case SimWindow.SECOND_MOVE -> fingers.computeIfPresent(fingerId(e), (id, was) -> onTouchPanel(e.x(), e.y()));
+      case SimWindow.SECOND_MOVE, SimWindow.POINTER_MOVE -> {
+        if (touchTarget == null) return false;  // no window's
+        fingers.put(fingerId(e), onTouchPanel(e.x(), e.y()));
+        fingersDirty = true;
+        dirtyMove = e;
+      }
       case SimWindow.TOUCH2_CENTRE, SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> dispatchTouch2(e, now, missed);
       case SimWindow.WHEEL -> dispatchWheel(e, now, Device.current().watch());
       case SimWindow.ROTARY -> dispatchWheel(e, now, true);
@@ -3985,6 +4102,142 @@ public class Host {
       }
     }
     return false;
+  }
+
+  /** Whether an event goes on with a touch or ends it, rather than beginning something. */
+  private static boolean continuesTouch(int type) {
+    return isMove(type) || type == SimWindow.UP || type == SimWindow.CANCEL || type == SimWindow.SECOND_UP || type == SimWindow.POINTER_UP;
+  }
+
+  /**
+   * Whether an event fits the touch going on: its pointer id is one there can be, and that finger is down to move or
+   * lift, not down yet to go down. A release that names a finger ends the gesture only as the last one down.
+   */
+  private boolean fits(SimWindow.Event e) {
+    if (!pointerIdFits(e.type(), e.value())) return false;
+    return switch (e.type()) {
+      case SimWindow.MOVE -> isDown(e) || touchTarget != null && fingersDirty;
+      case SimWindow.UP -> e.value() == 0 || (buttonFinger >= 0 ? buttonFinger == (int) e.value() - 1
+          : fingersDown() == 1 && isDown((int) e.value() - 1));
+      case SimWindow.SECOND_MOVE, SimWindow.POINTER_MOVE -> isDown(e);
+      case SimWindow.SECOND_DOWN, SimWindow.POINTER_DOWN -> fingersDown() > 0 && !isDown(fingerId(e));
+      case SimWindow.SECOND_UP, SimWindow.POINTER_UP -> fingersDown() > 1 && isDown(fingerId(e));
+      case SimWindow.TOUCH2_MOVE -> pair && (touchTarget == null || fingers.size() == 2 && fingers.containsKey(0) && fingers.containsKey(1));
+      case SimWindow.TOUCH2_UP -> pair;
+      default -> true;
+    };
+  }
+
+  /** Whether an event's value is a pointer id from 0 to 31, as its type has it (an UP: 0 for none, else the id + 1). */
+  static boolean pointerIdFits(int type, float value) {
+    return switch (type) {
+      case SimWindow.DOWN, SimWindow.MOVE, SimWindow.SECOND_DOWN, SimWindow.SECOND_UP, SimWindow.SECOND_MOVE,
+          SimWindow.POINTER_DOWN, SimWindow.POINTER_UP, SimWindow.POINTER_MOVE -> value >= 0 && value <= 31;
+      case SimWindow.UP -> value >= 0 && value <= 32;
+      default -> true;
+    };
+  }
+
+  /** How many fingers a window's touch, or one that no window has, has down. */
+  private int fingersDown() {
+    return touchTarget != null ? fingers.size() : Integer.bitCount(looseFingers);
+  }
+
+  /** Whether all the fingers that a {@link #bundledCoords} entry places are down. None to place: they are. */
+  private boolean fits(float[] bundled) {
+    for (int i = 0; bundled != null && i < bundled.length; i += 3) if (!isDown((int) bundled[i])) return false;
+    return true;
+  }
+
+  /** Whether an event is for one injected gesture only, and another touch, or none, goes on by now. */
+  private boolean otherGestures(SimWindow.Event e, long gesture) {
+    return gesture != 0 && e.type() != SimWindow.DOWN && e.type() != SimWindow.TOUCH2_DOWN && gesture != activeGesture;
+  }
+
+  /** Puts the fingers of a {@link #bundledCoords} entry where they are as another comes or goes: its event has them there. */
+  private void moveBundled(float[] bundled, long now) {
+    for (int i = 0; i < bundled.length; i += 3) {
+      SimWindow.Event move = new SimWindow.Event(SimWindow.POINTER_MOVE, bundled[i + 1], bundled[i + 2], bundled[i]);
+      FlightRecorder.input(move, now, List.of());
+      if (TapSpots.on) TapSpots.event(move);
+      if (touchTarget != null) fingers.put((int) move.value(), onTouchPanel(move.x(), move.y()));
+    }
+  }
+
+  private boolean touching() {
+    return touchTarget != null || buttonFinger >= 0 || looseFingers != 0 || pair;
+  }
+
+  /** Cancels the touch going on, if there is one, with every finger where it is. */
+  private void cancelTouch() {
+    if (!touching()) return;
+    float[] at = fingers.isEmpty() ? new float[2] : fingers.firstEntry().getValue();
+    dispatch(new SimWindow.Event(SimWindow.CANCEL, at[0], at[1], -1));
+  }
+
+  /**
+   * The app is about to go behind the home or the lock screen: its window, still up, gets the cancel of the touch going on,
+   * as a device's does, and the fingers' later events are no longer the app's. {@code unseen}: no window takes the
+   * place of the app's, so the fingers' spots stay until they lift ({@link #hiddenTouch}).
+   */
+  static void leaving(boolean unseen) {
+    Host h = current;
+    if (h == null || h.lifting || !h.touching()) return;
+    if (!unseen) {
+      h.cancelTouch();
+      return;
+    }
+    SimWindow.Event cancel = new SimWindow.Event(SimWindow.CANCEL, 0, 0, -1);
+    h.settledTreeRev = -1;
+    FlightRecorder.input(cancel);
+    h.dispatchTouch(cancel, SystemClock.uptimeMillis(), List.of());
+  }
+
+  /** The app comes back from there: a finger put down meanwhile is not on its window. */
+  static void returning() {
+    if (current != null) current.forgetTouch();
+  }
+
+  /** The touch going on is over and no window is told: the one it was in is gone or out of sight. */
+  private void forgetTouch() {
+    endTouch();
+    FlightRecorder.clearPointers();
+    if (TapSpots.on) TapSpots.event(new SimWindow.Event(SimWindow.CANCEL, 0, 0, -1));
+  }
+
+  /**
+   * An event while the app is hidden, which reaches no window. The app's own touch was cancelled as it went away
+   * ({@link #leaving}): of its fingers only the spots are left, which go as they lift.
+   */
+  private void hiddenTouch(SimWindow.Event e) {
+    float[] bundled = bundled(e);
+    long gesture = gestureOf(e);
+    if (!pointerIdFits(e.type(), e.value()) || otherGestures(e, gesture) || bundled != null && !fits(bundled)) return;
+    if (TapSpots.on) TapSpots.lift(e);
+    if (!fits(e)) return;
+    switch (e.type()) {
+      case SimWindow.DOWN -> {
+        forgetTouch();
+        looseFingers = 1 << (int) e.value();
+        activeGesture = gesture;
+      }
+      case SimWindow.SECOND_DOWN, SimWindow.POINTER_DOWN -> looseFingers |= 1 << fingerId(e);
+      case SimWindow.SECOND_UP, SimWindow.POINTER_UP -> dropFinger(fingerId(e));
+      case SimWindow.CANCEL -> forgetTouch();
+      case SimWindow.UP -> {
+        boolean click = looseFingers != 0;  // not the release of a finger that went down on the app
+        forgetTouch();
+        if (click) controls.show();  // a click on the home or lock screen brings the app back
+      }
+      default -> {
+      }
+    }
+  }
+
+  private void dropFinger(int id) {
+    looseFingers &= ~(1 << id);
+    fingers.remove(id);
+    if (id == firstFinger) firstFinger = -1;
   }
 
   /** Back as the window sends it: the BACK event, or an unmodified KEY of KEYCODE_BACK (`key BACK`). */
@@ -4310,21 +4563,24 @@ public class Host {
     return dir == null ? null : dir.resolve(name);
   }
 
-  private void dispatchTouch(SimWindow.Event e, long now, List<Due> missed) {
+  /** A DOWN, MOVE, UP or CANCEL. True when it lifted the last finger of a touch a window had. */
+  private boolean dispatchTouch(SimWindow.Event e, long now, List<Due> missed) {
     if (Device.headset()) {
       missed = missed.stream().map(m -> new Due(onPanel(m.event()), m.at())).toList();
       e = onPanel(e);
       if (e.type() == SimWindow.DOWN && touchPanel == null && dev.apksim.xr.XrScene.spatial()) {
-        touchTarget = null;  // the room: no window's
-        return;
+        looseFingers = 1 << (int) e.value();  // the room: no window's
+        return false;
       }
     } else {
       touchPanel = null;
     }
     if (e.type() == SimWindow.DOWN) TouchMode.set(true);  // a touch on the screen enters touch mode, as on a device
     // Three-button navigation: the bar's window takes the touches that go down on it, as SystemUI's does.
-    String button = SystemBars.buttonTouch(e.type(), e.x(), e.y(), w, h);
+    String button = e.type() == SimWindow.DOWN || buttonFinger >= 0 ? SystemBars.buttonTouch(e.type(), e.x(), e.y(), w, h) : null;
     if (button != null) {
+      if (e.type() == SimWindow.DOWN) buttonFinger = (int) e.value();
+      else if (e.type() != SimWindow.MOVE) endTouch();
       // Next, ahead of what is queued behind the touch (an `open` waiting for its turn).
       if (button.equals("back")) pendingScript.addFirst(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
       if (button.equals("home")) {
@@ -4335,15 +4591,15 @@ public class Host {
         }
       }
       // recents: a single app has none (the system shell, `apksim os`, draws its own buttons and takes their touches)
-      return;
+      return false;
     }
-    SystemBars.touch(e.type(), e.x(), e.y(), rootViews(), h);  // a swipe in from a bar the app hid shows it
+    boolean move = e.type() == SimWindow.MOVE;
+    // A swipe in from a bar the app hid shows it. This MOVE can be another finger's: the first one's place goes below.
+    if (!move || touchTarget == null) SystemBars.touch(e.type(), e.x(), e.y(), rootViews(), h);
     if (e.type() == SimWindow.DOWN) {
-      fingers.clear();
       downTime = now;
       lastDown = Math.round(e.x()) + "," + Math.round(e.y());
       List<View> roots = rootViews();
-      touchTarget = null;
       if (touchPanel != null) roots = dev.apksim.xr.XrScene.on(touchPanel, roots);
       for (int i = roots.size() - 1; i >= 0 && touchTarget == null; i--) {
         if (!isUntouchable(roots.get(i))) touchTarget = roots.get(i);  // the fallback: the topmost window that takes touches
@@ -4360,55 +4616,135 @@ public class Host {
         touchTarget = r;
         if (inside || !isTouchThrough(r)) break;
       }
-      if (touchTarget == null) return;  // no window (the last activity finished, a start may follow): nothing to touch
+      if (touchTarget == null) {  // no window (the last activity finished, a start may follow): nothing to touch
+        looseFingers = 1 << (int) e.value();
+        return false;
+      }
       int[] at = position(touchTarget);
       touchDx = at[0];
       touchDy = at[1];
       sendOutsideTouches(roots, touchTarget, e, now);
+      firstFinger = (int) e.value();
+      setFinger(firstFinger, e.x(), e.y());
+      unbufferedAsked(touchTarget);  // forgets what an earlier gesture's moves asked for
+      sendFinger(MotionEvent.ACTION_DOWN, firstFinger, e.x(), e.y(), now, List.of());
+      unbuffered = touchTarget != null && unbufferedAsked(touchTarget);
+      return false;
     }
-    if (touchTarget == null) return;
-    fingers.put(0, new float[] {e.x(), e.y()});
-    if (fingers.size() > 1) {
-      if (e.type() == SimWindow.MOVE) {
+    if (touchTarget == null || fingers.isEmpty()) {
+      if (!move) endTouch();
+      return false;
+    }
+    if (move) {
+      int id = (int) e.value();
+      setFinger(id, e.x(), e.y());
+      float[] swipe = fingers.get(firstFinger);
+      if (swipe != null) SystemBars.touch(SimWindow.MOVE, swipe[0], swipe[1], rootViews(), h);
+      if (fingers.size() > 1) {
         sendFingers(MotionEvent.ACTION_MOVE, 0, now);
-        return;
+      } else {
+        int only = fingers.firstKey();
+        float[] at = fingers.get(only);
+        sendFinger(MotionEvent.ACTION_MOVE, only, at[0], at[1], now, only == id ? missed : List.of());
       }
-      if (e.type() == SimWindow.CANCEL) {
-        sendFingers(MotionEvent.ACTION_CANCEL, 0, now);
-        fingers.clear();
-        touchTarget = null;
-        return;
-      }
-      // A primary release ends the gesture even if a client omitted second-up.
+      return false;
+    }
+    if (e.type() == SimWindow.CANCEL) {
+      if (e.value() == 0 && fingers.containsKey(0)) setFinger(0, e.x(), e.y());  // `touch cancel X Y`; -1: all where they are
+      int first = fingers.firstKey();
+      float[] at = fingers.get(first);
+      if (fingers.size() > 1) sendFingers(MotionEvent.ACTION_CANCEL, 0, now);
+      else sendFinger(MotionEvent.ACTION_CANCEL, first, at[0], at[1], now, List.of());
+      endTouch();
+      return false;
+    }
+    // A release ends the gesture even if a client left other fingers down: they lift first, the highest id first.
+    int last = fingers.firstKey();
+    setFinger(last, e.x(), e.y());
+    lifting = true;
+    try {
       while (fingers.size() > 1) {
         sendFingers(MotionEvent.ACTION_POINTER_UP, fingers.lastKey(), now);
         fingers.pollLastEntry();
       }
+      sendFinger(MotionEvent.ACTION_UP, last, e.x(), e.y(), now, missed);
+    } finally {
+      lifting = false;
     }
-    int action = e.type() == SimWindow.CANCEL ? MotionEvent.ACTION_CANCEL : e.type();
-    // As a device delivers it: raw coordinates on the screen, x and y in the window (Compose reads the raw ones and
-    // takes the window's position off them).
-    // Its samples oldest first: the last one is the event itself, those before it are its history.
-    Due own = new Due(e, now), first = missed.isEmpty() ? own : missed.get(0);
-    // A finger in every event: Compose cancels a gesture whose tool type changes when a second finger comes or goes.
-    MotionEvent m = touch(action, 0, first.at(), new java.util.TreeMap<>(java.util.Map.of(0, new float[] {first.event().x(), first.event().y()})));
-    if (!missed.isEmpty()) {
+    endTouch();
+    return true;
+  }
+
+  private void endTouch() {
+    fingers.clear();
+    fingersDirty = false;
+    dirtyMove = null;
+    firstFinger = buttonFinger = -1;
+    looseFingers = 0;
+    activeGesture = 0;
+    pair = false;
+    touchTarget = null;
+    touchPanel = null;
+    unbuffered = false;
+  }
+
+  private void setFinger(int id, float x, float y) {
+    float[] at = fingers.get(id);
+    if (at == null) {
+      fingers.put(id, new float[] {x, y});
+    } else {
+      at[0] = x;
+      at[1] = y;
+    }
+  }
+
+  /**
+   * An event of the only finger down, as a device delivers it: raw coordinates on the screen, x and y in the window
+   * (Compose reads the raw ones and takes the window's position off them). Its samples oldest first: the last one is the
+   * event itself, those before it ({@code missed}) are its history.
+   */
+  private void sendFinger(int action, int id, float x, float y, long now, List<Due> missed) {
+    fingersDirty = false;
+    MotionEvent m;
+    if (missed.isEmpty()) {
+      m = touchOne(action, id, now, x, y);
+    } else {
+      Due first = missed.get(0);
+      m = touchOne(action, id, first.at(), first.event().x(), first.event().y());
       m.offsetLocation(touchDx, touchDy);  // the samples are on the screen, as the first one was
-      for (int i = 1; i <= missed.size(); i++) {
-        Due s = i < missed.size() ? missed.get(i) : own;
+      for (int i = 1; i < missed.size(); i++) {
+        Due s = missed.get(i);
         m.addBatch(s.at(), s.event().x(), s.event().y(), 1f, 1f, 0);
       }
+      m.addBatch(now, x, y, 1f, 1f, 0);
       m.offsetLocation(-touchDx, -touchDy);
     }
-    if (e.type() == SimWindow.DOWN) unbufferedAsked(touchTarget);  // forgets what an earlier gesture's moves asked for
     View target = touchTarget;
     try {
       withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
     } finally {
       m.recycle();
     }
-    if (e.type() == SimWindow.DOWN) unbuffered = touchTarget != null && unbufferedAsked(touchTarget);
-    if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL) touchTarget = null;
+  }
+
+  /** {@link #touch} for one finger, with nothing allocated but the event: most moves are one's. */
+  private MotionEvent touchOne(int action, int id, long at, float x, float y) {
+    if (oneProp == null) {
+      oneProp = new MotionEvent.PointerProperties[] {new MotionEvent.PointerProperties()};
+      oneCoord = new MotionEvent.PointerCoords[] {new MotionEvent.PointerCoords()};
+    }
+    oneProp[0].id = id;
+    oneProp[0].toolType = MotionEvent.TOOL_TYPE_FINGER;  // in every event: Compose cancels a gesture whose tool type changes
+    MotionEvent.PointerCoords c = oneCoord[0];
+    c.clear();
+    c.x = x;
+    c.y = y;
+    c.pressure = 1;
+    c.size = 1;
+    MotionEvent m = MotionEvent.obtain(downTime, at, action, 1, oneProp, oneCoord, 0, 0, 1f, 1f,
+        ShadowSimInputManagerGlobal.TOUCHSCREEN_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+    m.offsetLocation(-touchDx, -touchDy);  // raw on the screen, x and y in the window
+    return m;
   }
 
   /**
@@ -4479,7 +4815,79 @@ public class Host {
   private float offsetY;
   private boolean parallel;
 
-  /** A further finger's pointer id in a `touch` command. */
+  /**
+   * `touch ...`: queues its events once all of the line is read, so a wrong one does nothing. {@code gesture}: the injected
+   * one that a `down` begins or that a `cancel` is for ({@link Control.Pending#gesture}), 0 for none.
+   */
+  private void queueTouch(String[] a, long gesture) {
+    String action = a.length > 1 ? a[1] : "";
+    boolean named = action.equals("move") && a.length > 2 && a[2].equals("id");
+    if (action.equals("move")) {
+      int from = named ? 3 : 4;
+      if (a.length < (named ? 6 : 4) || (a.length - from) % 3 != 0) throw new IllegalArgumentException("touch move X Y [ID X Y]... or touch move id ID X Y [ID X Y]...");
+      List<SimWindow.Event> moves = new ArrayList<>();
+      int seen = named ? 0 : 1;
+      for (int i = from; i < a.length; i += 3) {
+        int id = named ? pointerId(a[i]) : finger(a[i]);
+        if ((seen & 1 << id) != 0) throw new IllegalArgumentException("finger " + id + " is named twice");
+        seen |= 1 << id;
+        boolean last = named && i + 3 == a.length;
+        moves.add(new SimWindow.Event(last ? SimWindow.MOVE : named ? SimWindow.POINTER_MOVE : SimWindow.SECOND_MOVE,
+            finite(a[i + 1]), finite(a[i + 2]), id));
+      }
+      if (!named) moves.add(new SimWindow.Event(SimWindow.MOVE, finite(a[2]), finite(a[3]), 0));
+      for (SimWindow.Event m : moves) queueTouch(m, null, gesture);
+      return;
+    }
+    if (action.equals("cancel") && a.length == 2) {
+      queueTouch(new SimWindow.Event(SimWindow.CANCEL, 0, 0, -1), null, gesture);
+      return;
+    }
+    boolean further = action.equals("second-down") || action.equals("second-up");
+    if (a.length != 4 && (action.equals("cancel") || (further ? a.length < 5 || (a.length - 5) % 3 != 0 : a.length != 5))) {
+      throw new IllegalArgumentException("touch down|up X Y [ID], touch second-down|second-up X Y [ID [OTHER_ID X Y]...] or touch cancel [X Y]");
+    }
+    float x = finite(a[2]), y = finite(a[3]);
+    int id = a.length >= 5 ? pointerId(a[4]) : -1;  // -1: none given
+    float[] others = a.length > 5 ? new float[a.length - 5] : null;
+    int seen = others == null ? 0 : 1 << id;
+    for (int i = 5; i < a.length; i += 3) {
+      int other = pointerId(a[i]);
+      if ((seen & 1 << other) != 0) throw new IllegalArgumentException("finger " + other + " is named twice");
+      seen |= 1 << other;
+      others[i - 5] = other;
+      others[i - 4] = finite(a[i + 1]);
+      others[i - 3] = finite(a[i + 2]);
+    }
+    queueTouch(switch (action) {
+      case "down" -> new SimWindow.Event(SimWindow.DOWN, x, y, Math.max(0, id));
+      case "up" -> new SimWindow.Event(SimWindow.UP, x, y, id + 1);
+      case "cancel" -> new SimWindow.Event(SimWindow.CANCEL, x, y, 0);
+      case "second-down" -> new SimWindow.Event(id == 0 ? SimWindow.POINTER_DOWN : SimWindow.SECOND_DOWN, x, y, Math.max(0, id));
+      case "second-up" -> new SimWindow.Event(id == 0 ? SimWindow.POINTER_UP : SimWindow.SECOND_UP, x, y, Math.max(0, id));
+      default -> throw new IllegalArgumentException("touch down|move|up|cancel|second-down|second-up X Y");
+    }, others, gesture);
+  }
+
+  private void queueTouch(SimWindow.Event e, float[] others, long gesture) {
+    if (others != null) bundledCoords.put(e, others);
+    if (gesture != 0) gestures.put(e, gesture);
+    pendingScript.add(e);
+  }
+
+  private static float finite(String s) {
+    float f = Float.parseFloat(s);
+    if (!Float.isFinite(f)) throw new IllegalArgumentException("not a place: " + s);
+    return f;
+  }
+
+  private static int pointerId(String s) {
+    int id = Integer.parseInt(s);
+    if (id < 0 || id > 31) throw new IllegalArgumentException("a pointer id is 0 to 31, not " + s);
+    return id;
+  }
+
+  /** A further finger's pointer id in `touch move X Y ID X Y`, which begins with finger 0. */
   private static int finger(String s) {
     int id = Integer.parseInt(s);
     if (id < 1 || id > 31) throw new IllegalArgumentException("a finger after the first is 1 to 31, not " + s);
@@ -4505,16 +4913,14 @@ public class Host {
     if (TapSpots.on) TapSpots.two(e.type(), x1, y1, x2, y2);
     if (e.type() == SimWindow.TOUCH2_DOWN) {
       dispatchTouch(new SimWindow.Event(SimWindow.DOWN, x1, y1, 0), now, List.of());
+      pair = true;
       if (touchTarget != null) {
-        View target = touchTarget;
-        MotionEvent m = twoFingersAt(MotionEvent.ACTION_POINTER_DOWN, now, x1, y1, x2, y2);
-        try {
-          withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
-        } finally {
-          m.recycle();
-        }
+        fingers.put(1, onTouchPanel(x2, y2));
+        sendFingers(MotionEvent.ACTION_POINTER_DOWN, 1, now);
       }
     } else if (touchTarget != null && e.type() == SimWindow.TOUCH2_MOVE) {
+      fingers.put(0, onTouchPanel(x1, y1));
+      fingers.put(1, onTouchPanel(x2, y2));
       // The missed moves first, as its history (dispatchTouch).
       Due own = new Due(e, now), first = missed.isEmpty() ? own : missed.get(0);
       MotionEvent m = twoFingersAt(MotionEvent.ACTION_MOVE, first.at(), first.event().x(), first.event().y(),
@@ -4531,15 +4937,15 @@ public class Host {
       } finally {
         m.recycle();
       }
-    } else if (touchTarget != null) {
-      View target = touchTarget;
-      MotionEvent m = twoFingersAt(MotionEvent.ACTION_POINTER_UP, now, x1, y1, x2, y2);
-      try {
-        withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
-      } finally {
-        m.recycle();
+    } else if (e.type() == SimWindow.TOUCH2_UP) {
+      if (fingers.size() > 1 && fingers.containsKey(1)) {
+        fingers.put(0, onTouchPanel(x1, y1));
+        fingers.put(1, onTouchPanel(x2, y2));
+        sendFingers(MotionEvent.ACTION_POINTER_UP, 1, now);
+        dropFinger(1);
       }
-      dispatchTouch(new SimWindow.Event(SimWindow.UP, x1, y1, 0), now, List.of());
+      // On a navigation button or in the room it is no press of one finger.
+      dispatchTouch(new SimWindow.Event(touchTarget != null ? SimWindow.UP : SimWindow.CANCEL, x1, y1, 0), now, List.of());
     }
   }
 
@@ -4562,13 +4968,14 @@ public class Host {
     return parallel ? y + offsetY : 2 * centreY - y;
   }
 
-  /** The pointer id of a SECOND_* event: 1 where none was given. */
+  /** The pointer id of a POINTER_* event, or of a SECOND_* one: 1 where none was given. */
   private static int fingerId(SimWindow.Event e) {
-    return Math.max(1, (int) e.value());
+    return e.type() >= SimWindow.POINTER_DOWN ? (int) e.value() : Math.max(1, (int) e.value());
   }
 
   /** One event with every finger that is down; {@code id}: the one a POINTER_DOWN or POINTER_UP is about. */
   private void sendFingers(int action, int id, long now) {
+    fingersDirty = false;
     View target = touchTarget;
     MotionEvent event = touch(action, id, now, fingers);
     try {
@@ -5537,9 +5944,15 @@ public class Host {
    * A control command from code already on the main thread (UiAutomation.executeShellCommand from a test or app
    * callback), which cannot wait for the loop to take it from Control.QUEUE. Null when no Host is running.
    */
-  static String runOnMain(String[] a) throws Exception {
+  static String runOnMain(Control.Pending cmd) throws Exception {
     Host h = current;
-    return h == null ? null : h.runCommand(a);
+    return h == null ? null : h.run(cmd);
+  }
+
+  private String run(Control.Pending cmd) throws Exception {
+    if (cmd.gesture == 0) return runCommand(cmd.args);
+    queueTouch(cmd.args, cmd.gesture);
+    return "ok";
   }
 
   private boolean cursorOn() {
@@ -5651,25 +6064,10 @@ public class Host {
         return "ok";
       }
       case "touch" -> {
-        // touch ACTION X Y: one finger. second-down and second-up X Y [ID] are for further ones (ID 1 to 31, 1 when left
-        // out), and move X Y [ID X Y]... moves them with the first. UiAutomation's injectInputEvent comes here too.
-        int type = switch (a[1]) {
-          case "down" -> SimWindow.DOWN;
-          case "move" -> SimWindow.MOVE;
-          case "up" -> SimWindow.UP;
-          case "cancel" -> SimWindow.CANCEL;
-          case "second-down" -> SimWindow.SECOND_DOWN;
-          case "second-up" -> SimWindow.SECOND_UP;
-          default -> throw new IllegalArgumentException("touch down|move|up|cancel|second-down|second-up X Y");
-        };
-        boolean further = type == SimWindow.SECOND_DOWN || type == SimWindow.SECOND_UP;
-        SimWindow.Event touch = new SimWindow.Event(type, Float.parseFloat(a[2]), Float.parseFloat(a[3]), further && a.length > 4 ? finger(a[4]) : 0);
-        List<SimWindow.Event> moved = new java.util.ArrayList<>();
-        for (int i = 4; type == SimWindow.MOVE && i < a.length; i += 3) {
-          moved.add(new SimWindow.Event(SimWindow.SECOND_MOVE, Float.parseFloat(a[i + 1]), Float.parseFloat(a[i + 2]), finger(a[i])));
-        }
-        pendingScript.addAll(moved);  // once all of the line is read: a wrong one moves nothing
-        pendingScript.add(touch);
+        // touch down|up X Y [ID]: a gesture's first and last finger. second-down and second-up X Y [ID]: one that comes or
+        // goes while another stays down (ID 0 to 31, 1 when left out), after it ID X Y of others that moved meanwhile. move X Y [ID X Y]... moves finger 0 and those named,
+        // move id ID X Y [ID X Y]... only those named. UiAutomation's injectInputEvent comes here too.
+        queueTouch(a, 0);
       }
       case "wheel" -> pendingScript.add(new SimWindow.Event(SimWindow.WHEEL, Float.parseFloat(a[1]), Float.parseFloat(a[2]), Float.parseFloat(a[3])));
       case "type" -> {

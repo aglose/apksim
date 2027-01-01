@@ -22,7 +22,7 @@ final class TapSpots {
   /** Whether spots are drawn: the setting as last read (Host's dispatch reads it for every touch). */
   static volatile boolean on;
 
-  /** As many fingers as get a spot of their own: the primary one is 0, further ones their pointer id. */
+  /** As many fingers as get a spot of their own, by pointer id. */
   static final int FINGERS = 10;
 
   /** Which fingers are down, as their spots show them: a release of one that is not lifts nothing. Host's thread only. */
@@ -51,13 +51,26 @@ final class TapSpots {
     return true;
   }
 
-  /** A one-finger event or a further finger, as Host dispatches it. Two-finger gestures come through {@link #two}. */
+  /** An event of one finger, as Host dispatches it. Two-finger gestures come through {@link #two}. */
   static void event(SimWindow.Event e) {
     switch (e.type()) {
-      case SimWindow.DOWN, SimWindow.MOVE -> spot(0, e.x(), e.y(), true);
-      case SimWindow.UP, SimWindow.CANCEL -> {
-        spot(0, e.x(), e.y(), false);
-        for (int i = 1; i < FINGERS; i++) spot(i, Float.NaN, Float.NaN, false);  // the gesture's end lifts every finger
+      case SimWindow.DOWN, SimWindow.MOVE, SimWindow.POINTER_DOWN, SimWindow.POINTER_MOVE -> spot((int) e.value(), e.x(), e.y(), true);
+      case SimWindow.POINTER_UP -> spot((int) e.value(), e.x(), e.y(), false);
+      case SimWindow.UP -> {
+        if (e.value() > 0) {
+          spot((int) e.value() - 1, e.x(), e.y(), false);
+          return;
+        }
+        // The gesture's end lifts every finger. The event is where the lowest one is, the others fade where they were.
+        boolean first = true;
+        for (int i = 0; i < FINGERS; i++) {
+          if (!down[i]) continue;
+          spot(i, first ? e.x() : Float.NaN, first ? e.y() : Float.NaN, false);
+          first = false;
+        }
+      }
+      case SimWindow.CANCEL -> {
+        for (int i = 0; i < FINGERS; i++) spot(i, Float.NaN, Float.NaN, false);
       }
       case SimWindow.SECOND_DOWN, SimWindow.SECOND_MOVE -> spot(further(e), e.x(), e.y(), true);
       case SimWindow.SECOND_UP -> spot(further(e), e.x(), e.y(), false);
@@ -69,7 +82,7 @@ final class TapSpots {
   /** An event while the app is hidden, which reaches no app: a finger that was down before still takes its spot along when it lifts. */
   static void lift(SimWindow.Event e) {
     switch (e.type()) {
-      case SimWindow.UP, SimWindow.CANCEL, SimWindow.SECOND_UP -> event(e);
+      case SimWindow.UP, SimWindow.CANCEL, SimWindow.SECOND_UP, SimWindow.POINTER_UP -> event(e);
       case SimWindow.TOUCH2_UP -> two(e.type(), e.x(), e.y(), Float.NaN, Float.NaN);
       default -> {
       }
@@ -89,7 +102,7 @@ final class TapSpots {
   }
 
   private static void spot(int finger, float x, float y, boolean press) {
-    if (finger >= FINGERS || !press && !down[finger]) return;
+    if (finger < 0 || finger >= FINGERS || !press && !down[finger]) return;
     down[finger] = press;
     SimWindow.tapSpot(finger, x, y, press, RADIUS_DP * Device.current().density());
   }

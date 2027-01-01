@@ -72,6 +72,10 @@ shown 'pressed 2'
 expect 'the view back' 'view 0 0' 'xr view 0 0' 'settle 5000 300' "shot $shots/panels.png"
 # (500,570) is the room; at those pixels of the window is its Home Space button, as seen above.
 expect 'a touch in the room' 'text="spatial: true"' 'tap 500 570' 'settle 5000 300' nodes
+# So are two fingers there, of which the first lifts first: the recorder, as the scene, hears that the last has lifted.
+expect 'fingers in the room' 'a touch is down' 'touch down 500 570' 'touch second-down 520 570 1' 'touch second-up 500 570 0' 'wait 200' 'rec checkpoint'
+expect 'which have all lifted' 'checkpoint #' 'touch up 520 570 1' 'wait 200' 'rec checkpoint'
+shown 'spatial: true'
 expect 'a panel moved' '"position":[0.2,0.5,0.3]' 'xr move Movable 0.2 0.5 0.3' 'settle 5000 300' 'xr info'
 expect 'and resized' 'resized' 'xr resize Movable 0.6 0.5'
 shown '0.60 x 0.50'

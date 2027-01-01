@@ -45,6 +45,7 @@ import uuid
 import zipfile
 
 KEYS = {"back": 4, "home": 3}
+FURTHER = ("second-down", "second-up", "second-move", "pointer-down", "pointer-up", "pointer-move")  # of a gesture of several fingers
 
 
 class Plan:
@@ -153,10 +154,10 @@ class Plan:
                 multi = False
                 cancelled = False
                 ended = False
-                while i < len(events) and events[i].get("ev") in ("move", "up", "cancel", "second-down", "second-up", "second-move", None) and "cmd" not in events[i]:
+                while i < len(events) and events[i].get("ev") in ("move", "up", "cancel", *FURTHER, None) and "cmd" not in events[i]:
                     f = events[i]
                     i += 1
-                    if f.get("ev") in ("second-down", "second-up", "second-move"):
+                    if f.get("ev") in FURTHER:
                         multi = True
                         continue
                     pts += [(off + at - down_at, x, y) for at, x, y in f.get("history", [])]
@@ -186,7 +187,7 @@ class Plan:
                 self.skip(ev)
             elif ev and ev.startswith("touch2"):
                 self.skip("two-finger gesture (adb input has no multi-touch)")
-            elif ev in ("move", "up", "cancel", "second-down", "second-up", "second-move"):
+            elif ev in ("move", "up", "cancel", *FURTHER):
                 pass  # a stray one after a gesture the window closed
             else:
                 self.skip("input " + str(ev))

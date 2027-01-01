@@ -299,6 +299,9 @@ final class FlightRecorder {
     EVENTS[SimWindow.SECOND_DOWN] = "second-down";
     EVENTS[SimWindow.SECOND_UP] = "second-up";
     EVENTS[SimWindow.SECOND_MOVE] = "second-move";
+    EVENTS[SimWindow.POINTER_DOWN] = "pointer-down";
+    EVENTS[SimWindow.POINTER_UP] = "pointer-up";
+    EVENTS[SimWindow.POINTER_MOVE] = "pointer-move";
     EVENTS[SimWindow.TOUCH2_CENTRE] = "touch2-centre";
     EVENTS[SimWindow.TOUCH2_DOWN] = "touch2-down";
     EVENTS[SimWindow.TOUCH2_MOVE] = "touch2-move";
@@ -423,6 +426,16 @@ final class FlightRecorder {
     }
   }
 
+  /** The SimWindow event that a journal line's `ev` names, -1 for none that there is here. */
+  static int eventType(Object ev) {
+    return ev == null ? -1 : java.util.Arrays.asList(EVENTS).indexOf(ev);
+  }
+
+  /** The touch going on is over, though no event said so: a restart, or one that ended while the app was hidden. Main thread. */
+  static void clearPointers() {
+    pointersDown = 0;
+  }
+
   static void input(SimWindow.Event e) {
     input(e, SystemClock.uptimeMillis(), List.of());
   }
@@ -441,8 +454,8 @@ final class FlightRecorder {
         && (t == SimWindow.DOWN || t == SimWindow.TOUCH2_DOWN || t == SimWindow.KEY || t == SimWindow.CHAR || t == SimWindow.BACK)) {
       r.beforeInput();
     }
-    if (t == SimWindow.DOWN || t == SimWindow.TOUCH2_DOWN) pointersDown++;
-    else if (t == SimWindow.UP || t == SimWindow.CANCEL || t == SimWindow.TOUCH2_UP) pointersDown = Math.max(0, pointersDown - 1);
+    if (t == SimWindow.DOWN || t == SimWindow.TOUCH2_DOWN) pointersDown = 1;  // further fingers come and go within the gesture
+    else if (t == SimWindow.UP || t == SimWindow.CANCEL || t == SimWindow.TOUCH2_UP) pointersDown = 0;
     if (!input) return;
     long wall = System.currentTimeMillis();
     lastInputWall = wall;

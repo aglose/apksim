@@ -172,21 +172,35 @@ final class ArtRecorder {
     }
   }
 
-  void recordTouch(int action, float x, float y) {
+  void recordTouch(int action, float x, float y) { recordTouch(action, 0, x, y); }
+
+  /** Not one of MotionEvent's: where a finger is that goes out with the next event of the others. */
+  static final int POINTER_MOVE = 255;
+
+  /**
+   * One finger of a touch: the one that goes down, moves or lifts, else the first. {@code v} is its pointer id, and for
+   * the last finger's "up" the id + 1, or 0 when the command named none (docs/flight-recorder.md).
+   */
+  void recordTouch(int action, int v, float x, float y) {
     if (!inputOn) return;
     int masked = action & 255;
     String ev = switch (masked) {
-      case 0, 5 -> "down";
-      case 1, 6 -> "up";
+      case 0 -> "down";
+      case 1 -> "up";
       case 2 -> "move";
       case 3 -> "cancel";
+      case 5 -> "pointer-down";
+      case 6 -> "pointer-up";
+      case POINTER_MOVE -> "pointer-move";
       default -> null;
     };
     if (ev == null) return;
     long wall = System.currentTimeMillis();
     long up = vm.framework.now();
     Json j = new Json(96);
-    j.obj().kv("t", up).kv("wall", wall).kv("ev", ev).kv("x", Math.round(x)).kv("y", Math.round(y)).endObj();
+    j.obj().kv("t", up).kv("wall", wall).kv("ev", ev).kv("x", Math.round(x)).kv("y", Math.round(y));
+    if (v != 0 || masked >= 5) j.kv("v", v);
+    j.endObj();
     addInput(wall, up, j.toString());
   }
 
@@ -457,11 +471,15 @@ final class ArtRecorder {
     sj.endArr().endObj();
     byte[] stackJson = sj.toString().getBytes(StandardCharsets.UTF_8);
 
-    // checkpoint/state.bin: big-endian activity count followed by UTF activity names
+    // checkpoint/state.bin: big-endian activity count, then per activity: UTF class name, -1 intent, -1 state
     ByteArrayOutputStream sb = new ByteArrayOutputStream(128);
     try (DataOutputStream dos = new DataOutputStream(sb)) {
       dos.writeInt(activities.size());
-      for (String a : activities) dos.writeUTF(a);
+      for (String a : activities) {
+        dos.writeUTF(a);
+        dos.writeInt(-1);
+        dos.writeInt(-1);
+      }
     } catch (IOException ignored) {}
     byte[] stateBin = sb.toByteArray();
 

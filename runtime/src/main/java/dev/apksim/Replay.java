@@ -187,7 +187,7 @@ final class Replay {
           if (line.isBlank()) continue;
           Map<String, Object> m = ReplayPlan.map(json(line));
           long at = (long) num(m.get("t"));
-          long wall = (long) num(m.get("w"));
+          long wall = (long) num(m.containsKey("w") ? m.get("w") : m.get("wall"));  // ART's (ArtRecorder) say `wall`
           if (at < cpUptime) continue;  // from before the checkpoint (none are saved, but an older bundle might)
           if (untilMs >= 0 && wall > windowTo) continue;
           if (m.get("cmd") instanceof List<?> c) {
@@ -196,11 +196,15 @@ final class Replay {
             items.add(new Item(at, wall, null, a, true, String.join(" ", a), null));
             continue;
           }
-          int type = (int) num(m.get("type"));
+          int type = m.containsKey("type") ? (int) num(m.get("type")) : FlightRecorder.eventType(m.get("ev"));  // ART's have none
+          if (type < 0) continue;  // another version's: none that there is here
           if (type == SimWindow.CLOSE) continue;  // closing the window ended the recording: not repeated
-          float x = (float) num(m.get("x"));
+          // ART's keys have `code` and `meta`, and its characters may have `ch`.
+          float x = (float) num(type == SimWindow.KEY && !m.containsKey("x") ? m.get("meta") : m.get("x"));
           float y = (float) num(m.get("y"));
-          float v = (float) num(m.get("v"));
+          float v = m.containsKey("v") ? (float) num(m.get("v"))
+              : type == SimWindow.KEY ? (float) num(m.get("code")) : type == SimWindow.CHAR ? character(m.get("ch")) : 0;
+          if (!Host.pointerIdFits(type, v)) continue;  // no such finger
           if (Boolean.TRUE.equals(m.get("modifier"))) continue;  // Shift going down in a password field types nothing
           String value = m.get("secret") instanceof String s ? values.get(s) : null;
           if (m.get("secretDelete") instanceof String s && values.containsKey(s)) continue;  // its final text is typed
@@ -238,8 +242,8 @@ final class Replay {
                 || items.get(items.size() - 1).event.type() != type;  // the first of a run
             default -> false;
           };
-          if (type == SimWindow.DOWN || type == SimWindow.TOUCH2_DOWN) down++;
-          else if (type == SimWindow.UP || type == SimWindow.CANCEL || type == SimWindow.TOUCH2_UP) down = Math.max(0, down - 1);
+          if (type == SimWindow.DOWN || type == SimWindow.TOUCH2_DOWN) down = 1;
+          else if (type == SimWindow.UP || type == SimWindow.CANCEL || type == SimWindow.TOUCH2_UP) down = 0;
           String what = String.valueOf(m.get("ev")) + (type == SimWindow.CHAR || type == SimWindow.KEY ? "" : " " + Math.round(x) + "," + Math.round(y));
           if (chars.length == 0) {
             long carried = m.get("at") instanceof Number n ? n.longValue() : at;
@@ -455,9 +459,15 @@ final class Replay {
     return out;
   }
 
+  /** A character as its number or as itself. */
+  private static float character(Object ch) {
+    return ch instanceof String s && !s.isEmpty() ? s.charAt(0) : (float) num(ch);
+  }
+
   private static boolean touch(int type) {
     return switch (type) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL, SimWindow.SECOND_DOWN, SimWindow.SECOND_UP,
+          SimWindow.SECOND_MOVE, SimWindow.POINTER_DOWN, SimWindow.POINTER_UP, SimWindow.POINTER_MOVE,
           SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> true;
       default -> false;
     };
@@ -506,8 +516,8 @@ final class Replay {
         long by = shift;
         if (!it.history.isEmpty()) history = it.history.stream().map(h -> new Host.Due(h.event(), h.at() + by)).toList();
       }
-      if (e.type() == SimWindow.DOWN || e.type() == SimWindow.TOUCH2_DOWN) pointers++;
-      else if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL || e.type() == SimWindow.TOUCH2_UP) pointers = Math.max(0, pointers - 1);
+      if (e.type() == SimWindow.DOWN || e.type() == SimWindow.TOUCH2_DOWN) pointers = 1;
+      else if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL || e.type() == SimWindow.TOUCH2_UP) pointers = 0;
       if (e.type() == SimWindow.DOWN || e.type() == SimWindow.MOVE || e.type() == SimWindow.TOUCH2_DOWN
           || e.type() == SimWindow.TOUCH2_MOVE) lastTouch = e;
       dispatched++;
@@ -532,7 +542,7 @@ final class Replay {
       if (pointers > 0) {
         pointers = 0;
         notes.add("cancelled the active touch at the replay cutoff");
-        return new SimWindow.Event(SimWindow.CANCEL, lastTouch.x(), lastTouch.y(), 0);
+        return new SimWindow.Event(SimWindow.CANCEL, lastTouch.x(), lastTouch.y(), -1);  // every finger where it is
       }
       // Hand off immediately. Waiting for quiet could run a timer well past the selected moment.
       finish(host);

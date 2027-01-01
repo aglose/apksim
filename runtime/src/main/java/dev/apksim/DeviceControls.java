@@ -1481,6 +1481,7 @@ final class DeviceControls {
     if (hiddenBy != null && home == null) return "already " + hiddenBy;
     ActivityController<? extends Activity> top = focusedStack().peek();
     if (top == null && !launcher()) return Answers.failed("no activity");
+    Crashes.app(() -> Host.leaving(!own));
     if (home != null) home.leave();  // the lock screen, over the device's own
     home = null;
     Crashes.app(() -> {
@@ -1545,6 +1546,7 @@ final class DeviceControls {
   /** Brings the app back from the home or lock screen. */
   String show() {
     if (hiddenBy == null) return "not hidden";
+    if (home == null) Host.returning();
     if (stack.isEmpty() && launcher()) {
       if (home != null) return Answers.failed("no activity");
       hiddenBy = null;

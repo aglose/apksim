@@ -236,7 +236,7 @@ final class Journey {
         s.put("amount", type == SimWindow.ROTARY ? -e.value() : e.value());
         add(s);
       }
-      case SimWindow.TOUCH2_CENTRE, SimWindow.SECOND_DOWN -> {
+      case SimWindow.TOUCH2_CENTRE, SimWindow.SECOND_DOWN, SimWindow.POINTER_DOWN -> {
         gesture = null;
         anotherTap = false;
         notes.add("a two-finger gesture at +" + t + " ms uptime was left out");

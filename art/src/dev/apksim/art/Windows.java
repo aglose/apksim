@@ -3,6 +3,7 @@ package dev.apksim.art;
 import dev.apksim.art.Vm.Obj;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Every window of the app in the order they were shown, with input routing between them. */
@@ -17,7 +18,12 @@ final class Windows {
   Drags drag;
   final Selections selections;
   final List<Magnifiers> magnifiers = new ArrayList<>();
-  float[] pointer; // where a finger is down, on the screen
+  float[] pointer; // where the first finger that is down is, on the screen
+  private int activeCount; // fingers that are down, without one that is just lifting
+  private int singleId; // the only one: a move of one finger needs no arrays of its own
+  private float singleX, singleY;
+  private int[] activeIds; // the first activeCount are all of them when there are more: kept and reused, so often longer
+  private float[] activeXs, activeYs;
 
   Windows(Framework fw) {
     this.fw = fw;
@@ -77,7 +83,10 @@ final class Windows {
     if (win == null || !all.remove(win)) return;
     flushMovie();
     win.close();
-    if (touched == win) touched = null;
+    if (touched == win) {
+      touched = null;
+      forgetPointers();
+    }
     if (active == win) active = null;
     refocus();
     fw.invalidate();
@@ -309,10 +318,12 @@ final class Windows {
 
   boolean pointerTo(Screen only, int action, long down, long at, int[] ids, float[] xs, float[] ys) {
     fw.vm.jit.used();
-    boolean lifted = (action & 255) == 1 || (action & 255) == 3;
-    pointer = lifted ? null : new float[] {xs[0], ys[0]};
+    track(action, ids, xs, ys);
     if (drag != null) {
-      if ((action & 255) == 1) drag.drop(xs[0], ys[0]); else if ((action & 255) == 3) drag.end(false); else drag.move(xs[0], ys[0]);
+      int masked = action & 255, held = 0;
+      for (int i = 0; i < ids.length; i++) if (ids[i] == drag.finger) held = i;
+      boolean lifts = masked == 1 || masked == 6 && ids[action >> 8 & 255] == drag.finger;
+      if (lifts) drag.drop(xs[held], ys[held]); else if (masked == 3) drag.end(false); else drag.move(xs[held], ys[held]);
       return true;
     }
     if (selections.touch(action & 255, xs[0], ys[0])) return true;
@@ -338,6 +349,44 @@ final class Windows {
     return handled || only != null;
   }
 
+  /** Keep the fingers that stay down after this event. */
+  private void track(int action, int[] ids, float[] xs, float[] ys) {
+    int masked = action & 255, n = ids.length;
+    if (masked == 1 || masked == 3) { forgetPointers(); return; }
+    int lifted = masked == 6 && n > 1 ? action >> 8 & 255 : n; // n: none
+    activeCount = lifted < n ? n - 1 : n;
+    int first = lifted == 0 ? 1 : 0;
+    if (activeCount == 1) {
+      singleId = ids[first];
+      singleX = xs[first];
+      singleY = ys[first];
+    } else {
+      if (activeIds == null || activeIds.length < activeCount) {
+        int room = Math.max(activeCount, 4);
+        activeIds = new int[room];
+        activeXs = new float[room];
+        activeYs = new float[room];
+      }
+      for (int i = 0; i < activeCount; i++) {
+        int from = i < lifted ? i : i + 1;
+        activeIds[i] = ids[from];
+        activeXs[i] = xs[from];
+        activeYs[i] = ys[from];
+      }
+    }
+    if (pointer == null) pointer = new float[2];
+    pointer[0] = xs[first];
+    pointer[1] = ys[first];
+  }
+
+  private void forgetPointers() {
+    activeCount = 0;
+    pointer = null;
+  }
+
+  /** The pointer id of the finger that {@link #pointer} is about. */
+  int firstFinger() { return activeCount > 1 ? activeIds[0] : singleId; }
+
   private long lastDown;
   /** Where the last touch went down, in the display's pixels: `stats` tells what a click reached. */
   String lastAt = "none";
@@ -345,11 +394,27 @@ final class Windows {
   void cancelTouch() {
     Win win = touched;
     touched = null;
-    if (win == null || win.removed || pointer == null) return;
-    Motion m = Motion.make(vm, 3, lastDown, fw.now(), pointer[0] - win.x, pointer[1] - win.y);
+    if (win == null || win.removed || activeCount == 0) return;
+    boolean one = activeCount == 1;
+    // The event keeps its arrays, and their length is its number of fingers.
+    int[] ids = one ? new int[] {singleId} : Arrays.copyOf(activeIds, activeCount);
+    float[] wx = one ? new float[] {singleX} : Arrays.copyOf(activeXs, activeCount);
+    float[] wy = one ? new float[] {singleY} : Arrays.copyOf(activeYs, activeCount);
+    forgetPointers();
+    for (int i = 0; i < wx.length; i++) { wx[i] -= win.x; wy[i] -= win.y; }
+    Motion m = Motion.make(vm, 3, lastDown, fw.now(), ids, wx, wy);
     m.rawX = win.x;
     m.rawY = win.y;
     win.root.vTouch(m);
+  }
+
+  /** Nothing is held any more: the screen under the fingers goes away. A drag ends without a drop. */
+  void cancelInput() {
+    if (drag != null) drag.end(false);
+    cancelTouch();
+    touched = null;
+    remoteTouch = null;
+    forgetPointers();
   }
 
   private Win hovered;

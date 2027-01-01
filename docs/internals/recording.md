@@ -45,7 +45,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   failures and per-run staging with a stand-in adb.
   The device path has only been run against apksim's own adb device, not a phone or emulator. Serve and beam give the instance `--rec-crash-id RID` (and serve `--rec-crash-dir`): a crash's bundle is then written as `RID.apkrec` in the session's recordings folder (a beam instance: its out folder's `rec/`, `BeamSandbox.recDir`), `Session.claimCrashBundle` makes it one of the session's recordings once the instance has gone, and the tab's end message carries `"rec":"RID"` (issue 516; `serve-check.py --crash-app ID --crash-rec`, by hand: not in CI; the beam side not run).
 - `ReplayPlan`, `Replay`: `apksim replay BUNDLE` (docs/replay.md): the checkpoint's slot, device and stack, `input.jsonl` fed to
-  the Host loop at its offsets, the HAR answering, frames compared; exit 0/3 (diverged)/10; `scripts/replay-check.py`. `report.json`'s `requests`
+  the Host loop at its offsets (a journal of ART's too, which has `wall` for `w` and no `type`: `scripts/check-replay-art.sh`), the HAR answering, frames compared; exit 0/3 (diverged)/10; `scripts/replay-check.py`. `report.json`'s `requests`
   (`Net.replayReport`, `Recording.report`) says what happened to each request: every HAR entry with how often it was
   asked for and how it matched (`exact`, `redacted-input`, `loose-query: NAMES`, `connect-failed`), the unmatched ones
   in order with the closest entry and what differs, and stderr's last line counts them ("N of M recorded requests

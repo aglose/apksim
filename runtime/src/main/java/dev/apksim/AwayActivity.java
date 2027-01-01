@@ -563,18 +563,19 @@ public final class AwayActivity extends Activity {
     public boolean onTouchEvent(MotionEvent e) {
       int action = e.getActionMasked();
       if (action == MotionEvent.ACTION_MOVE) {
-        for (int i = 1; i < e.getPointerCount(); i++) touch(SimWindow.SECOND_MOVE, e, i);
-        touch(SimWindow.MOVE, e, 0);
+        int last = e.getPointerCount() - 1;
+        for (int i = 0; i < last; i++) touch(SimWindow.POINTER_MOVE, e, i);
+        touch(SimWindow.MOVE, e, last);
       } else if (action == MotionEvent.ACTION_DOWN) {
         touch(SimWindow.DOWN, e, 0);
       } else if (action == MotionEvent.ACTION_UP) {
-        touch(SimWindow.UP, e, 0);
+        of.input(SimWindow.UP, e.getRawX(0), e.getRawY(0), e.getPointerId(0) + 1);
       } else if (action == MotionEvent.ACTION_CANCEL) {
         touch(SimWindow.CANCEL, e, 0);
-      } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
-        touch(SimWindow.SECOND_DOWN, e, e.getActionIndex());
-      } else if (action == MotionEvent.ACTION_POINTER_UP) {
-        touch(SimWindow.SECOND_UP, e, e.getActionIndex());
+      } else if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+        int index = e.getActionIndex();
+        for (int i = 0; i < e.getPointerCount(); i++) if (i != index) touch(SimWindow.POINTER_MOVE, e, i);  // where the others are by now
+        touch(action == MotionEvent.ACTION_POINTER_DOWN ? SimWindow.POINTER_DOWN : SimWindow.POINTER_UP, e, index);
       } else {
         return false;
       }

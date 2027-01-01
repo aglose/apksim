@@ -7,8 +7,11 @@ import java.nio.ByteBuffer;
  * Bitmap into it): it shows RGBA frames and queues raw input. It opens at process start, so it never waits for the framework.
  */
 final class SimWindow {
+  /** The first finger of a gesture: value is its pointer id, 0 to 31 (the window's is always 0). */
   static final int DOWN = 0;
+  /** The gesture ends. Value 0: whichever fingers are still down lift, the lowest id last. Else the last finger's pointer id + 1. */
   static final int UP = 1;
+  /** A finger moved: value is its pointer id. The app gets it in one event with the SECOND_MOVEs and POINTER_MOVEs before it. */
   static final int MOVE = 2;
   static final int WHEEL = 3;
   static final int BACK = 4;
@@ -24,17 +27,24 @@ final class SimWindow {
   static final int TOUCH2_UP = 12;
   /** The user resized the window: x, y are its new size in device pixels; value 1 once the drag has ended. */
   static final int RESIZE = 13;
-  /** A one-finger gesture cancelled (UiAutomation's ACTION_CANCEL): the target gets ACTION_CANCEL, not a release. */
+  /**
+   * A gesture cancelled (UiAutomation's ACTION_CANCEL): the target gets ACTION_CANCEL, not a release. Value 0: finger 0,
+   * if it is down, is at x, y by then. Else, as -1, every finger is where it was.
+   */
   static final int CANCEL = 14;
   /** The crown turned (`rotary N`, or the wheel on a watch): value is AXIS_SCROLL, negative clockwise; x, y the window point. */
   static final int ROTARY = 15;
   /**
-   * Further fingers in the window of an ongoing touch: value is the pointer id, 0 for 1. A SECOND_MOVE only says where a
-   * finger is now: the app gets it with the MOVE of the first finger that follows, as one event.
+   * Further fingers in the window of an ongoing touch: value is the pointer id, 0 for 1 (so in older recordings). A
+   * SECOND_MOVE only says where a finger is now: the app gets it with the MOVE that follows, as one event.
    */
   static final int SECOND_DOWN = 16;
   static final int SECOND_UP = 17;
   static final int SECOND_MOVE = 18;
+  /** The same for any finger: value is the pointer id as it is, 0 for 0. A POINTER_UP leaves at least one other finger down. */
+  static final int POINTER_DOWN = 19;
+  static final int POINTER_UP = 20;
+  static final int POINTER_MOVE = 21;
 
   /**
    * A CHAR event's y when the character comes from the clipboard (Cmd+V, `paste`), not the keyboard: the flight

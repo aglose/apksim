@@ -617,6 +617,532 @@ public final class WindowsTest {
     expect(false, child.attached);
   }
 
+  /** What a window at 60,300 hears of a touch, each as action, action index, then id:x,y in its own coordinates. */
+  private static List<String> touches;
+  private static List<Long> downTimes;
+  private static Obj touched;
+  private static Runnable whenTouched; // once, as the next event comes
+
+  private static void touchWindow() {
+    touches = new ArrayList<>();
+    downTimes = new ArrayList<>();
+    touched = text("touched");
+    Obj listener = new Obj("Landroid/view/View$OnTouchListener;");
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onTouch("); }
+      public Object call(Vm vm, String key, Object[] words) {
+        Object e = words[2];
+        StringBuilder line = new StringBuilder().append(vm.call(e, "getActionMasked", "()I")).append(' ').append(vm.call(e, "getActionIndex", "()I"));
+        for (int i = 0; i < (int) vm.call(e, "getPointerCount", "()I"); i++)
+          line.append(' ').append(vm.call(e, "getPointerId", "(I)I", i)).append(':').append(Math.round(Float.intBitsToFloat((int) vm.call(e, "getX", "(I)F", i))))
+              .append(',').append(Math.round(Float.intBitsToFloat((int) vm.call(e, "getY", "(I)F", i))));
+        touches.add(line.toString());
+        downTimes.add((long) vm.call(e, "getDownTime", "()J"));
+        Runnable then = whenTouched;
+        whenTouched = null;
+        if (then != null) then.run();
+        return 1;
+      }
+    };
+    vm.call(touched, "setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", listener);
+    Object manager = vm.call(activity, "getWindowManager", "()" + WINDOWS);
+    vm.call(manager, "addView", "(" + VIEW + PARAMS + ")V", touched, panel(400, 400, 1000, 8, null, 60, 300));
+    frame();
+    expect("60,300 400x400", place(touched));
+  }
+
+  private static void closeTouchWindow() {
+    vm.call(vm.call(activity, "getWindowManager", "()" + WINDOWS), "removeViewImmediate", "(" + VIEW + ")V", touched);
+    frame();
+  }
+
+  private static void touch(String answer, String line) throws Exception { expect(answer, vm.framework.command("touch " + line)); }
+
+  /** All that was heard since the last call, of one gesture. */
+  private static void heard(String... lines) {
+    expect(List.of(lines), touches);
+    expect(1L, downTimes.stream().distinct().count());
+    touches.clear();
+    downTimes.clear();
+  }
+
+  private static void independentFingers() throws Exception {
+    touchWindow();
+    String last = "error: cannot lift the last finger with second-up", none = "error: no touch is down";
+    for (String line : List.of("second-down 1 2", "second-up 1 2", "move 1 2", "move id 1 1 2", "up 1 2", "up 1 2 3", "cancel 1 2")) touch(none, line);
+    touch("error: pointer id must be 0 to 31", "down 70 310 32");
+    touch("error: pointer id must be 0 to 31", "down 70 310 -1");
+    touch("error: invalid touch arguments", "down 70 310 x");
+    expect(List.of(), touches);
+
+    // The first finger lifts, comes back and lifts again while another stays down.
+    touch("ok", "down 70 310");
+    touch(last, "second-up 70 310 0");
+    touch("ok", "second-down 160 400 1");
+    touch("error: pointer 1 is not free", "second-down 160 400");
+    touch("error: pointer 32 is not free", "second-down 160 400 32");
+    touch("error: pointer 0 is not the only finger down", "up 70 310 0");
+    touch("ok", "second-up 71 311 0");
+    touch("ok", "move id 1 170 410");
+    touch(last, "second-up 170 410");
+    touch("error: pointer 0 is not down", "second-up 170 410 0");
+    touch("error: pointer 0 is not down", "up 170 410 0");
+    touch("ok", "second-down 80 320 0");
+    touch("ok", "move id 0 81 321 1 171 411");
+    touch("ok", "second-up 82 322 0");
+    touch("ok", "up 172 412 1");
+    touch(none, "up 172 412 1");
+    heard("0 0 0:10,10", "5 1 0:10,10 1:100,100", "6 0 0:11,11 1:100,100", "2 0 1:110,110", "5 0 0:20,20 1:110,110",
+        "2 0 0:21,21 1:111,111", "6 0 0:22,22 1:111,111", "1 0 1:112,112");
+
+    // Any finger can be the first.
+    touch("ok", "down 70 310 2");
+    touch("error: a touch is already down", "down 70 310 3");
+    touch("ok", "second-down 80 320 0");
+    touch("ok", "second-up 80 320 0");
+    touch("ok", "up 70 310 2");
+    heard("0 0 2:10,10", "5 0 0:20,20 2:10,10", "6 0 0:20,20 2:10,10", "1 0 2:10,10");
+
+    // Without an ID, up ends the gesture with the fingers that are left.
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 80 320 1");
+    touch("ok", "second-down 90 330 4");
+    touch("ok", "second-up 70 310 0");
+    touch("ok", "up 85 325");
+    heard("0 0 0:10,10", "5 1 0:10,10 1:20,20", "5 2 0:10,10 1:20,20 4:30,30", "6 0 0:10,10 1:20,20 4:30,30", "6 1 1:25,25 4:30,30", "1 0 1:25,25");
+
+    // A refused move changes no finger and sends nothing.
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 80 320 1");
+    touch("error: pointer 9 is not down", "move 75 315 1 85 325 9 1 1");
+    touch("error: invalid touch arguments", "move 75 315 1 85 x");
+    touch("error: usage: touch move X Y [ID X Y]...", "move 75 315 1 85");
+    touch("ok", "move id 1 80 320");
+    touch("ok", "second-up 70 310 0");
+    touch("error: pointer 0 is not down", "move 75 315");
+    touch("error: pointer 0 is not down", "move 75 315 1 85 325");
+    touch("error: pointer 9 is not down", "move id 1 85 325 9 1 1");
+    touch("error: pointer 32 is not down", "move id 1 85 325 32 1 1");
+    touch("error: invalid touch arguments", "move id 1 85 y");
+    touch("error: usage: touch move id ID X Y [ID X Y]...", "move id 1 85");
+    touch("error: usage: touch move id ID X Y [ID X Y]...", "move id 1 85 325 4");
+    touch("ok", "second-down 90 330 4"); // shows where pointer 1 is
+    touch("ok", "cancel");
+    touch("error: no touch is down", "cancel");
+    heard("0 0 0:10,10", "5 1 0:10,10 1:20,20", "2 0 0:10,10 1:20,20", "6 0 0:10,10 1:20,20", "5 1 1:20,20 4:30,30", "3 0 1:20,20 4:30,30");
+
+    // The older form of a whole gesture is as it was.
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 80 320");
+    touch("ok", "move 71 311 1 81 321");
+    touch("ok", "second-up 82 322");
+    touch("ok", "up 72 312");
+    heard("0 0 0:10,10", "5 1 0:10,10 1:20,20", "2 0 0:11,11 1:21,21", "6 1 0:11,11 1:22,22", "1 0 0:12,12");
+
+    // A cancel from the system names the fingers that are down, and the touch can still be ended after it.
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 80 320 1");
+    touch("ok", "second-up 70 310 0");
+    Windows windows = vm.framework.windows;
+    expect(80f, windows.pointer[0]);
+    expect(320f, windows.pointer[1]);
+    windows.cancelTouch();
+    windows.cancelTouch();
+    expect(null, windows.pointer);
+    touch("ok", "move id 1 90 330");
+    touch("ok", "up 90 330 1");
+    heard("0 0 0:10,10", "5 1 0:10,10 1:20,20", "6 0 0:10,10 1:20,20", "3 0 1:20,20");
+
+    // So it can when the window under it goes.
+    touch("ok", "down 70 310 3");
+    closeTouchWindow();
+    expect(null, windows.pointer);
+    touch("ok", "up 70 310 3");
+    touch("ok", "down 5 5");
+    touch("ok", "cancel 5 5");
+    heard("0 0 3:10,10");
+  }
+
+  /** A drag begun by the finger that is left goes on from it, not from the one that lifted. */
+  private static void dragAfterLift() throws Exception {
+    touchWindow();
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 160 400 1");
+    touch("ok", "second-up 70 310 0");
+    Obj shadow = vm.construct("Landroid/view/View$DragShadowBuilder;", "(" + VIEW + ")V", touched);
+    expect(true, Drags.start((Widget) touched.data, null, shadow, null, 0));
+    heard("0 0 0:10,10", "5 1 0:10,10 1:100,100", "6 0 0:10,10 1:100,100", "3 0 1:100,100");
+    touch("ok", "move id 1 170 410");
+    touch("ok", "up 170 410 1");
+    expect(List.of(), touches);
+    expect(null, vm.framework.windows.drag);
+    closeTouchWindow();
+  }
+
+  /** A finger that comes or lifts brings where the others are by then, in the one event. */
+  private static void fingersBringTheOthers() throws Exception {
+    touchWindow();
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 160 400 1 0 75 315");
+    touch("ok", "second-down 170 410 4 1 165 405 0 76 316");
+    touch("ok", "second-up 77 317 0 4 171 411 1 166 406");
+    touch("ok", "second-up 172 412 4 1 167 407");
+    touch("ok", "up 167 407 1");
+    heard("0 0 0:10,10", "5 1 0:15,15 1:100,100", "5 2 0:16,16 1:105,105 4:110,110", "6 0 0:17,17 1:106,106 4:111,111",
+        "6 1 1:107,107 4:112,112", "1 0 1:107,107");
+
+    // A wrong line moves no finger, whichever part of it is wrong.
+    String usage = "error: usage: touch down|move|up|cancel|second-down|second-up X Y [ID], second-down|second-up X Y ID [OTHER_ID X Y]...";
+    String invalid = "error: invalid touch arguments";
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 80 320 1");
+    touch("error: pointer 9 is not down", "second-down 90 330 2 0 1 1 9 1 1");
+    touch("error: pointer 2 is named twice", "second-down 90 330 2 0 1 1 2 1 1");
+    touch("error: pointer 0 is named twice", "second-up 90 330 0 1 1 1 0 1 1");
+    touch("error: pointer 32 is not down", "second-up 90 330 0 1 1 1 32 1 1");
+    touch("error: pointer -1 is not down", "second-up 90 330 0 1 1 1 -1 1 1");
+    for (String line : List.of("second-down 90 330 2 0", "second-down 90 330 2 0 1", "second-up 90 330 0 1 1", "cancel 1 2 3", "cancel 1", "cancel 1 2 3 4 5",
+        "up 1 2 3 4", "down 1 2 3 4 5 6", "")) touch(usage, line);
+    for (String bad : List.of("NaN", "Infinity", "-Infinity", "1e99", "x"))
+      for (String line : List.of("down B 2", "down 1 B", "second-down B 2 2", "second-down 1 B 2", "second-down 1 2 2 0 1 1 1 B 1", "second-down 1 2 2 0 1 1 1 1 B",
+          "second-up B 2 0", "second-up 1 B 0", "second-up 1 2 0 1 B 1", "move B 2", "move 1 B", "move 1 2 1 B 1", "move 1 2 1 1 B", "move id 1 B 2",
+          "move id 1 2 B", "move id 0 1 1 1 B 2", "up B 2", "up 1 B", "cancel B 2", "cancel 1 B")) touch(invalid, line.replace("B", bad));
+    touch("ok", "second-up 80 320 1"); // both are where they were
+    touch("ok", "up 70 310 0");
+    heard("0 0 0:10,10", "5 1 0:10,10 1:20,20", "6 1 0:10,10 1:20,20", "1 0 0:10,10");
+    closeTouchWindow();
+  }
+
+  private static Object buffer(String name) throws Exception {
+    var field = Windows.class.getDeclaredField(name);
+    field.setAccessible(true);
+    return field.get(vm.framework.windows);
+  }
+
+  private static void first(int id, float x, float y) {
+    Windows windows = vm.framework.windows;
+    expect(id, windows.firstFinger());
+    expect(x + "," + y, windows.pointer[0] + "," + windows.pointer[1]);
+  }
+
+  /** The fingers that are down are kept in the same arrays, and a cancel has only those that are left. */
+  private static void fingersReuseBuffers() throws Exception {
+    touchWindow();
+    Windows windows = vm.framework.windows;
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 80 320 1");
+    Object ids = buffer("activeIds"), xs = buffer("activeXs"), ys = buffer("activeYs");
+    touch("ok", "second-down 90 330 4");
+    touch("ok", "move id 1 85 325 4 95 335");
+    first(0, 70, 310);
+    touch("ok", "second-up 70 310 0");
+    first(1, 85, 325);
+    touches.clear();
+    windows.cancelTouch();
+    expect(List.of("3 0 1:25,25 4:35,35"), touches); // in the window's own coordinates
+    expect(null, windows.pointer);
+    touch("ok", "up 85 325"); // the gesture is over for the window
+    expect(1, touches.size());
+
+    // Down to one finger and up again, with pointer 0 gone first and then back.
+    touch("ok", "down 70 310");
+    first(0, 70, 310);
+    touch("ok", "second-down 80 320 1");
+    first(0, 70, 310);
+    touch("ok", "second-up 70 310 0");
+    first(1, 80, 320);
+    touch("ok", "move id 1 81 321");
+    first(1, 81, 321);
+    touch("ok", "second-down 90 330 2");
+    first(1, 81, 321);
+    touch("ok", "second-down 60 300 0");
+    first(0, 60, 300);
+    touch("ok", "second-up 81 321 1");
+    first(0, 60, 300);
+    touch("ok", "second-up 90 330 2");
+    first(0, 60, 300);
+    touch("ok", "up 60 300 0");
+    expect(null, windows.pointer);
+    if (ids != buffer("activeIds") || xs != buffer("activeXs") || ys != buffer("activeYs")) throw new AssertionError("new arrays for the same fingers");
+
+    // More fingers than there was room for, then fewer, which a cancel must not pad.
+    touch("ok", "down 70 310");
+    for (int id = 1; id < 6; id++) touch("ok", "second-down " + (70 + id) + " " + (310 + id) + " " + id);
+    for (int id = 0; id < 4; id++) touch("ok", "second-up " + (70 + id) + " " + (310 + id) + " " + id);
+    first(4, 74, 314);
+    touches.clear();
+    windows.cancelTouch();
+    expect(List.of("3 0 4:14,14 5:15,15"), touches);
+    touch("ok", "cancel 0 0");
+    touches.clear();
+    downTimes.clear();
+    closeTouchWindow();
+  }
+
+  private static List<String> drags;
+
+  /** The touched view takes drags, and one begins with the first finger that is down. */
+  private static void dragTouched() {
+    drags = new ArrayList<>();
+    Obj listener = new Obj("Landroid/view/View$OnDragListener;");
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onDrag("); }
+      public Object call(Vm vm, String key, Object[] words) {
+        Object e = words[2];
+        int action = (int) vm.call(e, "getAction", "()I");
+        drags.add(action == Drags.LOCATION || action == Drags.DROP ? action + " " + Math.round(Float.intBitsToFloat((int) vm.call(e, "getX", "()F")))
+            + "," + Math.round(Float.intBitsToFloat((int) vm.call(e, "getY", "()F"))) : "" + action);
+        return 1;
+      }
+    };
+    vm.call(touched, "setOnDragListener", "(Landroid/view/View$OnDragListener;)V", listener);
+    Obj shadow = vm.construct("Landroid/view/View$DragShadowBuilder;", "(" + VIEW + ")V", touched);
+    expect(true, Drags.start((Widget) touched.data, null, shadow, null, 0));
+    frame();
+  }
+
+  private static void dragged(String... events) {
+    expect(List.of(events), drags);
+    drags.clear();
+  }
+
+  /** What is dragged stays with the finger that holds it, and falls when that one lifts. */
+  private static void dragKeepsItsFinger() throws Exception {
+    touchWindow();
+    touch("ok", "down 70 310");
+    touch("ok", "second-down 160 400 1");
+    dragTouched();
+    dragged("1", "5", "2 10,10");
+    touch("ok", "move id 1 170 410");
+    touch("ok", "move id 0 80 320 1 180 420");
+    dragged("2 10,10", "2 20,20");
+    touch("ok", "second-up 85 325 0");
+    dragged("3 25,25", "4");
+    expect(null, vm.framework.windows.drag);
+    touches.clear();
+    touch("ok", "move id 1 190 430");
+    touch("ok", "up 190 430 1");
+    expect(List.of(), touches);
+    dragged();
+
+    // The one that holds it need not have the lowest id, and another can lift.
+    touch("ok", "down 70 310 3");
+    dragTouched();
+    touch("ok", "second-down 160 400 0");
+    touch("ok", "move id 0 170 410 3 90 330");
+    touch("ok", "second-up 170 410 0");
+    expect(true, vm.framework.windows.drag != null);
+    touch("ok", "up 95 335 3");
+    dragged("1", "5", "2 10,10", "2 10,10", "2 30,30", "2 30,30", "3 35,35", "4");
+    closeTouchWindow();
+  }
+
+  /** The app leaves the screen under a touch: it hears a cancel, and the next touch begins anew. */
+  private static void leaveUnderTouch() throws Exception {
+    touchWindow();
+    Framework fw = vm.framework;
+    for (String[] way : new String[][]{{"home", "resume"}, {"lock", "unlock"}}) {
+      touch("ok", "down 70 310");
+      touch("ok", "second-down 80 320 1");
+      expect("ok", fw.command(way[0]));
+      heard("0 0 0:10,10", "5 1 0:10,10 1:20,20", "3 0 0:10,10 1:20,20");
+      expect("ok", fw.command(way[1]));
+      frame();
+      touch("error: no touch is down", "up 70 310");
+      touch("ok", "down 70 310");
+      touch("ok", "up 70 310");
+      heard("0 0 0:10,10", "1 0 0:10,10");
+    }
+    // Also under a drag, and while a command is still moving the finger.
+    touch("ok", "down 70 310");
+    dragTouched();
+    expect("ok", fw.command("home"));
+    dragged("1", "5", "2 10,10", "4");
+    expect(null, fw.windows.drag);
+    expect("ok", fw.command("resume"));
+    frame();
+    touches.clear();
+    downTimes.clear();
+    for (String line : List.of("swipe 70 310 70 500 100", "pinch 200 450 50 90 100", "tap 70 310")) {
+      whenTouched = () -> fw.loopers.postMain(() -> fw.behind.leave(false)); // as moveTaskToBack does
+      String answer = fw.command(line);
+      if (answer.startsWith("error")) throw new AssertionError(line + ": " + answer);
+      expect(true, fw.behind.away);
+      if (!touches.get(touches.size() - 1).startsWith("3 ")) throw new AssertionError(line + ": " + touches);
+      expect("ok", fw.command("resume"));
+      frame();
+      touches.clear();
+      downTimes.clear();
+    }
+    touch("ok", "down 70 310");
+    touch("ok", "up 70 310");
+    heard("0 0 0:10,10", "1 0 0:10,10");
+    closeTouchWindow();
+  }
+
+  /** A finger that comes back with the id of one that lifted does not jump there from where that one was. */
+  private static void velocityOfReusedFinger() {
+    Motion.Velocity v = Motion.Velocity.obtain(vm);
+    int[] both = {0, 1}, one = {1};
+    v.addMovement(Motion.make(vm, 0, 1000, 1000, new int[]{0}, new float[]{100}, new float[]{100}));
+    v.addMovement(Motion.make(vm, 5 | 1 << 8, 1000, 1010, both, new float[]{100, 500}, new float[]{100, 500}));
+    v.addMovement(Motion.make(vm, 2, 1000, 1020, both, new float[]{110, 510}, new float[]{100, 500}));
+    v.addMovement(Motion.make(vm, 6, 1000, 1030, both, new float[]{110, 510}, new float[]{100, 500}));
+    v.computeCurrentVelocity(1000);
+    expect(true, v.getXVelocity(0) > 100); // what lifted had its pace
+    v.addMovement(Motion.make(vm, 2, 1000, 1040, one, new float[]{530}, new float[]{500}));
+    v.addMovement(Motion.make(vm, 5, 1000, 1060, both, new float[]{900, 550}, new float[]{900, 500}));
+    v.computeCurrentVelocity(1000);
+    expect(0f, v.getXVelocity(0));
+    expect(0f, v.getYVelocity(0));
+    expect(1000, Math.round(v.getXVelocity(1))); // the one that stayed keeps its own: 10 px every 10 ms
+    v.addMovement(Motion.make(vm, 2, 1000, 1070, both, new float[]{905, 560}, new float[]{900, 500}));
+    v.computeCurrentVelocity(1000);
+    expect(500, Math.round(v.getXVelocity(0)));
+    expect(0f, v.getYVelocity(0));
+  }
+
+  private static void restartUnderTouch() throws Exception {
+    Vm test = new Vm(List.of(), "fixture");
+    test.networkAllowed = test.network = false;
+    Framework fw = test.framework;
+    fw.launch("Landroid/app/Activity;");
+    expect("ok", fw.command("touch down 70 310 2"));
+    expect("ok", fw.command("restart"));
+    expect("error: no touch is down", fw.command("touch up 70 310 2"));
+    expect("ok", fw.command("touch down 70 310"));
+    expect("ok", fw.command("touch up 70 310"));
+
+    // Nor does a drag go on into the new screen.
+    Vm was = vm;
+    Obj before = activity;
+    vm = test;
+    try {
+      activity = fw.stack.element().activity;
+      touchWindow();
+      touch("ok", "down 70 310");
+      dragTouched();
+      expect("ok", fw.command("restart"));
+      dragged("1", "5", "2 10,10", "4");
+      expect(null, fw.windows.drag);
+      expect(null, fw.windows.pointer);
+      activity = fw.stack.element().activity;
+      frame();
+      touchWindow();
+      touch("ok", "down 70 310");
+      touch("ok", "up 70 310");
+      heard("0 0 0:10,10", "1 0 0:10,10");
+    } finally {
+      vm = was;
+      activity = before;
+    }
+  }
+
+  /** Further fingers in a stream that shows the three buttons. */
+  private static void fingersBesideButtons() throws Exception {
+    Framework fw = vm.framework;
+    Control control = new Control(-1, null);
+    ScreenStream stream = control.stream;
+    String second = "touch second-down 80 320 1", lift = "touch second-up 80 320 0", move = "touch move id 1 80 320";
+    ArtSystemBars.of(vm).configure(null, "buttons", false);
+    try (var open = new java.io.PipedOutputStream()) {
+      var in = new java.io.PipedInputStream(open);
+      Thread viewer = new Thread(() -> {
+        try {
+          dev.apksim.FrameStream.serve(new String[]{"stream", "80", "bars"}, in, java.io.OutputStream.nullOutputStream(),
+              new java.io.PrintWriter(java.io.Writer.nullWriter()));
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+      });
+      viewer.setDaemon(true);
+      viewer.start();
+      for (int i = 0; i < 500 && !dev.apksim.FrameStream.active(); i++) Thread.sleep(10);
+      expect(true, dev.apksim.FrameStream.active());
+      int x = fw.width / 2, y = fw.height - 5;
+      for (String line : List.of("touch down 70 310 2", second, move, lift, "touch move 70 310 1 80 320", "touch up 70 310 2"))
+        expect(line, stream.input(fw, line));
+      expect("ping", stream.input(fw, "touch down " + x + " " + y + " 2"));
+      for (String line : List.of(second, move, lift, "touch move " + x + " " + y)) expect("ping", stream.input(fw, line));
+      expect("home", stream.input(fw, "touch up " + x + " " + y + " 2"));
+      expect(second, stream.input(fw, second)); // the press is over
+
+      // Only the finger on the button lets it go.
+      for (String down : List.of("touch down " + x + " " + y + " 2", "touch down " + x + " " + y)) {
+        expect("ping", stream.input(fw, down));
+        expect("ping", stream.input(fw, "touch up " + x + " " + y + " 5"));
+        expect("ping", stream.input(fw, "touch move " + x + " " + y));
+        expect("home", stream.input(fw, "touch up " + x + " " + y + (down.endsWith(" 2") ? " 2" : " 0")));
+      }
+      expect("ping", stream.input(fw, "touch down " + x + " " + y + " 2"));
+      expect("home", stream.input(fw, "touch up " + x + " " + y)); // the older form names none
+      expect("ping", stream.input(fw, "touch down " + x + " " + y + " 2"));
+      expect("ping", stream.input(fw, "touch cancel 0 0"));
+      expect("touch up " + x + " " + y + " 2", stream.input(fw, "touch up " + x + " " + y + " 2"));
+      expect("ping", stream.input(fw, "touch down " + x + " " + y + " 2"));
+      expect("ping", stream.input(fw, "touch cancel"));
+      expect("touch up " + x + " " + y + " 2", stream.input(fw, "touch up " + x + " " + y + " 2"));
+      expect("ping", stream.input(fw, "touch down " + x + " " + y + " 2"));
+      stream.cancelInput();
+      for (String line : List.of("touch up " + x + " " + y + " 2", "touch down " + x + " " + y + " z", "touch down " + x + " " + y + " 32", "touch down NaN " + y))
+        expect(line, stream.input(fw, line)); // the app's side answers what is wrong
+      expect(second, stream.input(fw, second)); // none of them pressed it
+      fw.behind.away = true;
+      for (String line : List.of(second, move, lift)) expect("ping", stream.input(fw, line));
+      fw.behind.away = false;
+      pressEndsWithItsScreen(stream, y);
+      pressEndsWithItsGuest(control, fw, x + " " + y);
+    } finally { ArtSystemBars.of(vm).configure(null, null, false); }
+  }
+
+  /** A button held while its screen goes away does nothing when the finger lifts from the next one. */
+  private static void pressEndsWithItsScreen(ScreenStream stream, int y) throws Exception {
+    Vm test = new Vm(List.of(), "fixture");
+    test.networkAllowed = test.network = false;
+    Framework fw = test.framework;
+    fw.launch("Landroid/app/Activity;");
+    ArtSystemBars.of(test).configure(null, "buttons", false);
+    fw.onCancelInput = stream::cancelInput;
+    for (float at : new float[]{0.3f, 0.5f}) {
+      String button = at == 0.3f ? "back" : "home", where = Math.round(fw.width * at) + " " + y, up = "touch up " + where + " 2";
+      Runnable press = () -> expect("ping", stream.input(fw, "touch down " + where + " 2"));
+      press.run();
+      expect(button, stream.input(fw, up)); // without anything between
+      press.run();
+      expect("ok", fw.command("restart"));
+      expect(up, stream.input(fw, up));
+      expect("error: no touch is down", fw.command(up));
+      for (Runnable leave : List.<Runnable>of(() -> fw.behind.leave(true), () -> fw.behind.leave(false), () -> fw.behind.lock())) {
+        press.run();
+        leave.run();
+        fw.behind.back();
+        expect(up, stream.input(fw, up));
+      }
+    }
+
+    // The launcher has the buttons too: locked from there, and left for it with no activity.
+    String where = fw.width / 2 + " " + y, up = "touch up " + where + " 2";
+    fw.launcher.enable();
+    fw.behind.leave(true);
+    expect(true, fw.launcher.isShown());
+    expect("ping", stream.input(fw, "touch down " + where + " 2"));
+    fw.behind.lock();
+    fw.behind.back();
+    expect(up, stream.input(fw, up));
+    fw.closeAll(); // shows the launcher again
+    fw.launcher.leave();
+    fw.behind.away = false;
+    expect("ping", stream.input(fw, "touch down " + where + " 2"));
+    fw.behind.leave(true);
+    expect(true, fw.behind.away && fw.launcher.isShown());
+    expect(up, stream.input(fw, up));
+  }
+
+  /** The connection outlives an app that is launched again in a new guest, a press does not. */
+  private static void pressEndsWithItsGuest(Control control, Framework fw, String where) {
+    expect("ping", control.stream.input(fw, "touch down " + where + " 2"));
+    control.restarted();
+    expect("touch up " + where + " 2", control.stream.input(fw, "touch up " + where + " 2"));
+  }
+
   public static void main(String[] args) throws Exception {
     hostedDraw(false);
     hostedDraw(true);
@@ -638,7 +1164,16 @@ public final class WindowsTest {
     languages();
     initiallyHidden();
     automation();
+    independentFingers();
+    fingersBringTheOthers();
+    fingersReuseBuffers();
+    dragAfterLift();
+    dragKeepsItsFinger();
+    leaveUnderTouch();
+    velocityOfReusedFinger();
+    fingersBesideButtons();
+    restartUnderTouch();
     scenarioResume();
-    System.out.println("windows, hover, keys and keyboards checks passed");
+    System.out.println("windows, touches, hover, keys and keyboards checks passed");
   }
 }

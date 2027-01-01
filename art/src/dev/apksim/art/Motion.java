@@ -429,6 +429,7 @@ final class Motion implements Hosts.Attached {
     void clear() { samples.clear(); computed.clear(); }
     void addMovement(Motion e) {
       if (e.masked() == 0) clear();
+      if (e.masked() == 5) forget(e.ids[e.action >> 8 & 255]);
       if (e.masked() == 1 || e.masked() == 6) { // the up position repeats the last move
         if (!samples.isEmpty() && e.when - samples.get(samples.size() - 1).when > 40) samples.clear();
         return;
@@ -437,8 +438,21 @@ final class Motion implements Hosts.Attached {
       for (Old old : e.history) samples.add(new Sample(old.when, e.ids, shift(old.xs, e, true), shift(old.ys, e, false)));
       float[] xs = new float[e.ids.length], ys = new float[e.ids.length];
       for (int i = 0; i < xs.length; i++) { xs[i] = e.x(i); ys[i] = e.y(i); }
-      samples.add(new Sample(e.when, e.ids.clone(), xs, ys));
+      samples.add(new Sample(e.when, e.ids, xs, ys));
       while (samples.size() > 20) samples.remove(0);
+    }
+    /** A finger that comes back with the id of one that lifted has its own pace. */
+    private void forget(int id) {
+      for (int j = 0; j < samples.size(); j++) {
+        Sample s = samples.get(j);
+        for (int i = 0; i < s.ids.length; i++) {
+          if (s.ids[i] != id) continue;
+          int[] ids = s.ids.clone();
+          ids[i] = -1;
+          samples.set(j, new Sample(s.when, ids, s.xs, s.ys));
+          break;
+        }
+      }
     }
     private static float[] shift(float[] v, Motion e, boolean x) {
       float[] out = v.clone();

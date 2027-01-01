@@ -70,14 +70,17 @@ check(not any("no finger-up" in s for s in p.skipped) and sum("two-finger" in s 
 kinds = [(s[1], s[2]) for s in p.steps]
 
 
-def planned(events, **options):
-    """The steps for these events alone."""
+def planned(events, skipped=None, **options):
+    """The steps for these events alone; SKIPPED is given what was left out."""
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w") as z:
         z.writestr("manifest.json", json.dumps(man))
         z.writestr("input.jsonl", "\n".join(json.dumps(e) for e in events))
         z.writestr("checkpoint/state.bin", state)
-    return [(s[1], s[2]) for s in ra.Plan(zipfile.ZipFile(b), **options).steps]
+    plan = ra.Plan(zipfile.ZipFile(b), **options)
+    if skipped is not None:
+        skipped += plan.skipped
+    return [(s[1], s[2]) for s in plan.steps]
 
 
 # A flick of 120 ms and a press of 60 ms that went out late, after a stall: `at` is the time each touch carried.
@@ -87,6 +90,25 @@ late = [{"t": 3000, "ev": "down", "x": 400, "y": 1200, "at": 2950},
 check(planned(late) == [("swipe", (400, 1200, 400, 600, 120))], "a flick merged in a stall is a swipe of the time it took")
 check(planned([{"t": 3000, "ev": "down", "x": 1, "y": 2, "at": 2950}, {"t": 3900, "ev": "up", "x": 1, "y": 2, "at": 3010}])
       == [("tap", (1, 2))], "a tap that waited in a stall is a tap")
+# The first finger lifts before the second (pointer ids; an `up`'s v is the last finger's id + 1).
+first_up = [{"t": 3000, "ev": "down", "x": 100, "y": 200, "v": 0},
+            {"t": 3010, "ev": "second-down", "x": 300, "y": 400, "v": 1},
+            {"t": 3020, "ev": "pointer-move", "x": 110, "y": 210, "v": 0},
+            {"t": 3020, "ev": "move", "x": 310, "y": 410, "v": 1},
+            {"t": 3030, "ev": "pointer-up", "x": 110, "y": 210, "v": 0},
+            {"t": 3040, "ev": "move", "x": 320, "y": 420, "v": 1},
+            {"t": 3050, "ev": "pointer-down", "x": 120, "y": 220, "v": 0},
+            {"t": 3060, "ev": "pointer-up", "x": 120, "y": 220, "v": 0},
+            {"t": 3070, "ev": "up", "x": 320, "y": 420, "v": 2},
+            {"t": 4000, "ev": "down", "x": 50, "y": 60, "v": 0},
+            {"t": 4050, "ev": "up", "x": 50, "y": 60, "v": 0},
+            {"t": 5000, "ev": "down", "x": 400, "y": 1200, "v": 0},
+            {"t": 5100, "ev": "move", "x": 400, "y": 900, "v": 0},
+            {"t": 5300, "ev": "up", "x": 400, "y": 600, "v": 0}]
+skipped = []
+check(planned(first_up, skipped=skipped) == [("tap", (50, 60)), ("swipe", (400, 1200, 400, 600, 300))]
+      and len(skipped) == 1 and "two-finger" in skipped[0],
+      "a gesture whose first finger lifts first is skipped whole, and the tap and swipe after it stay")
 check(p.stack == [{"class": "dev.example.app.Main", "intent": 5, "state": -1}], "state.bin read")
 check(kinds[0] == ("tap", (100, 200)), "short press is a tap")
 check(kinds[1][0] == "swipe" and kinds[1][1] == (400, 1200, 400, 600, 300), "drag is one swipe with its duration")

@@ -21,8 +21,9 @@ public final class ToolingParityTest {
       testWatchdog();
       testPerfettoTracerAndProtobuf(tmp);
       testFlightRecorder(tmp);
+      testRecordedFingers(tmp);
       testInspectionAndDiff(tmp);
-      System.out.println("ToolingParityTest: all 5 suites passed");
+      System.out.println("ToolingParityTest: all 6 suites passed");
     } finally {
       deleteTree(tmp);
     }
@@ -187,6 +188,9 @@ public final class ToolingParityTest {
 
     // Record events after checkpoint (input.jsonl begins at the checkpoint uptime)
     rec.recordTouch(0, 100, 200);
+    rec.recordTouch(5, 0, 11, 12);
+    rec.recordTouch(6, 0, 13, 14);
+    rec.recordTouch(2, 4, 15, 16);
     rec.recordTouch(1, 100, 200);
     rec.recordType("secretpw", true, false);
     rec.recordType("abc", false, false);
@@ -209,6 +213,10 @@ public final class ToolingParityTest {
       check(manifest.contains("\"package\":\"dev.apksim.toolingtest\""), manifest);
       String input = readEntry(z, "input.jsonl");
       check(input.contains("\"ev\":\"down\"") && input.contains("\"ev\":\"up\""), input);
+      check(input.contains("\"ev\":\"down\",\"x\":100,\"y\":200}"), "first finger has no id: " + input);
+      check(input.contains("\"ev\":\"pointer-down\",\"x\":11,\"y\":12,\"v\":0}"), "further finger down: " + input);
+      check(input.contains("\"ev\":\"pointer-up\",\"x\":13,\"y\":14,\"v\":0}"), "finger lifted: " + input);
+      check(input.contains("\"ev\":\"move\",\"x\":15,\"y\":16,\"v\":4}"), "another finger moves: " + input);
       check(input.contains("\"redacted\":true"), "password redacted: " + input);
       check(!input.contains("super-secret-clipboard"), "clipboard excluded");
       check(!input.contains("my-secret-reply") && input.contains("<15 characters>"), "reply redacted: " + input);
@@ -244,6 +252,75 @@ public final class ToolingParityTest {
     try (ZipFile z = new ZipFile(crashFile.toFile())) {
       String man = readEntry(z, "manifest.json");
       check(man.contains("\"crash\":\"java.lang.RuntimeException: boom\""), man);
+    }
+    ArtRecorder.resetStaticFlags();
+  }
+
+  /** What the touch commands record: every finger that moved, and the last release with its finger's id + 1 when it was named. */
+  private static void testRecordedFingers(Path tmp) throws Exception {
+    ArtRecorder.resetStaticFlags();
+    Vm vm = new Vm(List.of(), "dev.apksim.toolingtest");
+    vm.networkAllowed = vm.network = false;
+    Framework fw = vm.framework;
+    fw.launch("Landroid/app/Activity;");
+    ArtRecorder.Config cfg = new ArtRecorder.Config();
+    ArtRecorder.parseChannels("input", cfg.channels);
+    ArtRecorder rec = new ArtRecorder(vm, null, cfg);
+    vm.recorder = rec;
+    check(rec.command(fw, "checkpoint now").startsWith("checkpoint #1"), "checkpoint before recorded fingers");
+    List<String> lines = List.of(
+        "down 10 20", "move 11 21", "second-down 30 40 1 0 12 22", "move id 1 31 41", "move 13 23 1 32 42", "move id 1 33 43 0 14 24",
+        "second-up 15 25 0 1 34 44", "move id 1 35 45", "up 36 46 1",
+        "down 50 60 3", "up 51 61", "down 52 62", "up 53 63 0", "down 54 64", "second-down 1 2 1 9 3 4", "second-down 300 400 1 0 10 20 0 30 40", "move 1 2 1 3 4", "cancel 0 0",
+        // Pointer 0 lifts first of three, and the last one is not pointer 0 either.
+        "down 10 11", "second-down 20 21 1", "second-down 30 31 2", "second-up 12 13 0", "move id 1 22 23 2 32 33", "second-up 24 25 1",
+        "move id 2 34 35", "up 36 37 2",
+        // An up without an ID ends the whole gesture from the lowest finger that is left.
+        "down 10 11", "second-down 20 21 1", "second-down 30 31 31", "second-up 12 13 0", "up 26 27",
+        "down 40 41 31", "up 42 43 31",
+        // A cancel names the lowest finger that is left, where it was.
+        "down 10 11", "second-down 20 21 1", "second-down 30 31 2", "second-up 12 13 0", "cancel 0 0");
+    Set<String> refused = Set.of("second-down 1 2 1 9 3 4", "second-down 300 400 1 0 10 20 0 30 40", "move 1 2 1 3 4");
+    for (String line : lines) {
+      String answer = fw.command("touch " + line);
+      check(answer.equals("ok") != refused.contains(line), line + ": " + answer);
+    }
+    rec.recordTouch(3, -1, 7, 8); // every finger where it was
+    rec.recordTouch(3, 0, 7, 8);
+    Path bundle = tmp.resolve("fingers.apkrec");
+    rec.command(fw, "save 60 " + bundle);
+    rec.awaitSaves();
+    try (ZipFile z = new ZipFile(bundle.toFile())) {
+      byte[] state = z.getInputStream(z.getEntry("checkpoint/state.bin")).readAllBytes();
+      try (var in = new java.io.DataInputStream(new ByteArrayInputStream(state))) {
+        check(in.readInt() == 1, "state.bin count");
+        check(in.readUTF().equals("android.app.Activity"), "state.bin activity");
+        check(in.readInt() == -1 && in.readInt() == -1, "state.bin intent/bundle lengths");
+      }
+      List<String> events = new ArrayList<>();
+      for (String line : readEntry(z, "input.jsonl").split("\n"))
+        if (line.contains("\"ev\"")) events.add(line.substring(line.indexOf("\"ev\":") + 5).replaceAll("\"(x|y)\":|[\"}]", "").replace("v:", "v").replace(',', ' '));
+      List<String> expected = List.of(
+          "down 10 20", "move 11 21", "pointer-move 12 22 v0", "pointer-down 30 40 v1", "move 31 41 v1",
+          "pointer-move 13 23 v0", "move 32 42 v1", "pointer-move 33 43 v1", "move 14 24",
+          "pointer-move 34 44 v1", "pointer-up 15 25 v0", "move 35 45 v1", "up 36 46 v2",
+          "down 50 60 v3", "up 51 61", "down 52 62", "up 53 63 v1", "down 54 64", "cancel 54 64",
+          "down 10 11", "pointer-down 20 21 v1", "pointer-down 30 31 v2", "pointer-up 12 13 v0", "pointer-move 22 23 v1", "move 32 33 v2",
+          "pointer-up 24 25 v1", "move 34 35 v2", "up 36 37 v3",
+          "down 10 11", "pointer-down 20 21 v1", "pointer-down 30 31 v31", "pointer-up 12 13 v0", "pointer-move 26 27 v1", "pointer-up 30 31 v31", "up 26 27",
+          "down 40 41 v31", "up 42 43 v32",
+          "down 10 11", "pointer-down 20 21 v1", "pointer-down 30 31 v2", "pointer-up 12 13 v0", "cancel 20 21 v1", "cancel 7 8 v-1", "cancel 7 8");
+      check(events.equals(expected), "recorded " + events);
+    }
+    rec.command(fw, "clear");
+    check(fw.command("pinch 200 200 100 200 20").equals("ok"), "pinch ok");
+    Path pinchBundle = tmp.resolve("pinch.apkrec");
+    rec.command(fw, "save 60 " + pinchBundle);
+    rec.awaitSaves();
+    try (ZipFile z = new ZipFile(pinchBundle.toFile())) {
+      String input = readEntry(z, "input.jsonl");
+      check(!input.contains("\"cmd\":[\"pinch\""), "pinch is not recorded twice as a command: " + input);
+      check(input.contains("\"ev\":\"down\"") && input.contains("\"ev\":\"pointer-down\"") && input.contains("\"ev\":\"up\""), "pinch records touch events: " + input);
     }
     ArtRecorder.resetStaticFlags();
   }

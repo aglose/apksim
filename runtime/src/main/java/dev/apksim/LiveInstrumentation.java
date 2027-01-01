@@ -277,15 +277,28 @@ final class LiveInstrumentation {
 
   /** Its UiAutomation, whose listener a toast must not reach any more (not another package's, if that is the newest). */
   private void forgetUiAutomation() {
+    ShadowSimUiAutomation.forgetOwnedBy(instrumentation());
+  }
+
+  private Instrumentation instrumentation() {
     java.lang.ref.WeakReference<Instrumentation> r = instance;
-    ShadowSimUiAutomation.forgetOwnedBy(r == null ? null : r.get());
+    return r == null ? null : r.get();
+  }
+
+  /** The instrumentation that has this UiAutomation, null for none of these. */
+  static Instrumentation ownerOf(android.app.UiAutomation automation) {
+    synchronized (BY_INSTANCE) {
+      for (Instrumentation i : BY_INSTANCE.keySet()) if (ShadowSimUiAutomation.owns(i, automation)) return i;
+    }
+    return null;
   }
 
   /** Lets the package go, then `am instrument` prints LAST; false if it has ended already. */
   private synchronized boolean end(String last) {
     if (done.isDone()) return false;
     if (pkg.pkg().equals(Packages.MAESTRO_TEST)) MaestroDriver.stop(false);
-    ShadowSimUiAutomation.releaseHeld(false);  // a touch it left half lifted
+    Instrumentation mine = instrumentation();
+    if (mine != null) ShadowSimUiAutomation.cancelTouch(mine, false);  // a touch it did not end, not another's
     forgetUiAutomation();
     BY_PACKAGE.remove(pkg.pkg(), this);
     if (context != null) {

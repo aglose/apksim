@@ -2893,7 +2893,7 @@ final class AdbShell {
     try {
       if (TestActivities.testRun()) return testRunControl(args);
       if (Looper.getMainLooper().isCurrentThread()) {
-        String r = Host.runOnMain(args);
+        String r = Host.runOnMain(p);
         if (r != null) return r;
       }
     } catch (InterruptedException | Crashes.AppCrash e) {

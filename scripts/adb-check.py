@@ -1254,31 +1254,54 @@ def several_fingers(serial, port):
     two, three = "0/1 1/1", "0/1 1/1 2/1"
     check("three fingers, the first lifted last", ("motion 0 1", "motion 5 2", "motion 5 3", "motion 2 3", "motion 6 3", "motion 6 2", "motion 1 1"),
           ["DOWN 0 0/1", f"POINTER_DOWN 1 {two}", f"POINTER_DOWN 2 {three}", f"MOVE 0 {three}", f"POINTER_UP 2 {three}", f"POINTER_UP 1 {two}", "UP 0 0/1"])
-    # The first finger lifts first, as UiAutomator's pinch does it: its lift is held until the other one has lifted.
+    # The first finger lifts first, as UiAutomator's pinch does it.
     down = ("motion 0 1", "motion 5 2", "motion 2 2", "motion 6 2 0")
-    began = ["DOWN 0 0/1", f"POINTER_DOWN 1 {two}", f"MOVE 0 {two}"]
+    began = ["DOWN 0 0/1", f"POINTER_DOWN 1 {two}", f"MOVE 0 {two}", f"POINTER_UP 0 {two}"]
     check("the first finger lifted first", (*down, "motion 2 1 0 1", "motion 1 1 0 1"),
-          [*began, f"POINTER_UP 1 {two}", "UP 0 0/1"])
-    check("a cancel after the first finger lifted", (*down, "motion 3 1 0 1"), [*began, f"CANCEL 0 {two}"])
+          [*began, "MOVE 0 1/1", "UP 0 1/1"])
+    check("a cancel after the first finger lifted", (*down, "motion 3 1 0 1"), [*began, "CANCEL 0 1/1"])
     check("a new touch after the first finger lifted", (*down, "motion 0 1", "motion 1 1"),
-          [*began, f"CANCEL 0 {two}", "DOWN 0 0/1", "UP 0 0/1"])
+          [*began, "CANCEL 0 1/1", "DOWN 0 0/1", "UP 0 0/1"])
+    check("the first finger's id again", (*down, "motion 5 2 0", "motion 6 2 0", "motion 1 1 0 1"),
+          [*began, f"POINTER_DOWN 0 {two}", f"POINTER_UP 0 {two}", "UP 0 1/1"])
 
-    # A new finger with the id of the held one: the app still has that id down, so the touch is cancelled.
-    received = touches(serial, port, "the first finger's id again", [*((line, "true") for line in down), ("motion 5 2 0", "false")])
-    if received != [*began, f"CANCEL 0 {two}"]:
-        fail(f"a further finger with the lifted first one's id: the app received {received}")
+    # What does not fit the fingers that are down is refused, and they stay: the lifted first finger's release is not the other's.
+    requests = [*((line, "true") for line in down), ("motion 1 1", "false"), ("motion 6 2 0", "false"), ("motion 6 1 0 1", "false"),
+                ("motion 2 1 0 1", "true"), ("motion 1 1 0 1", "true"), ("motion 1 1 0 1", "false")]
+    received = touches(serial, port, "out of sequence", requests)
+    if received != [*began, "MOVE 0 1/1", "UP 0 1/1"]:
+        fail(f"events of the lifted first finger: the app received {received}")
+    requests = [("motion 0 1", "true"), ("motion 5 2", "true"), ("motion 5 2", "false"), ("motion 1 1", "false"), ("motion 6 2", "true"), ("motion 1 1", "true")]
+    received = touches(serial, port, "a finger down twice", requests)
+    if received != ["DOWN 0 0/1", f"POINTER_DOWN 1 {two}", f"POINTER_UP 1 {two}", "UP 0 0/1"]:
+        fail(f"a finger that is down twice: the app received {received}")
+    # Nor does an event go out for the fingers in it that are down, when another in it is not.
+    requests = [*((line, "true") for line in down), ("motion 2 1", "false"), ("motion 2 2", "false"), ("motion 5 3", "false"), ("motion 2 1 0 2", "false"),
+                ("motion 1 1 0 1", "true"), ("motion 2 1 0 1", "false")]
+    received = touches(serial, port, "moves of a lifted finger", requests)
+    if received != [*began, "UP 0 1/1"]:
+        fail(f"moves of a finger that has lifted: the app received {received}")
 
     def restart():  # the port forward goes to the socket's name, which the new server takes
         adb(serial, "shell", "am", "force-stop", PKG)
         start_server(serial)
 
     received = touches(serial, port, "the server ends", [(line, "true") for line in down], restart)
-    if received != [*began, f"CANCEL 0 {two}"]:
+    if received != [*began, "CANCEL 0 1/1"]:
         fail(f"a server ended after the first finger lifted: the app received {received}")
+
+    def taken_over():  # by a touch from elsewhere, which the server's end leaves alone
+        adb(serial, "shell", "apksim", "touch", "down", "300", "500")
+        restart()
+        adb(serial, "shell", "apksim", "touch", "up", "300", "500")
+
+    received = touches(serial, port, "a touch from elsewhere", [("motion 0 1", "true")], taken_over)
+    if received != ["DOWN 0 0/1", "CANCEL 0 0/1", "DOWN 0 0/1", "UP 0 0/1"]:
+        fail(f"a server ended after another touch had taken its touch's place: the app received {received}")
 
     for direction in ("open", "close"):  # UiAutomator's own, through UiObject2
         received = touches(serial, port, f"pinch {direction}", [(f"pinch {direction}", "ok")])
-        want = [*began, f"POINTER_UP 1 {two}", "UP 0 0/1"]
+        want = [*began, "UP 0 1/1"]
         if received != want:
             fail(f"UiObject2.pinch{direction.title()}: the app received {received}, not {want}")
 

@@ -23,6 +23,7 @@ final class Behind {
   void lock() {
     launcherBack = null;
     locked = true;
+    fw.cancelStreamInput(); // also when the launcher was on the screen
     fw.launcher.hideForLock();
     if (!away) leave(false);
     else if (fw.vm.processes != null) fw.vm.processes.processStateChanged();
@@ -36,6 +37,7 @@ final class Behind {
       if (user && !locked && fw.launcher.enabled()) fw.launcher.enter(true);
       return;
     }
+    fw.cancelStreamInput();
     if (top == null) {
       if (fw.launcher.enabled()) {
         away = true;
@@ -43,6 +45,9 @@ final class Behind {
       }
       return;
     }
+    // No finger stays on what is no longer there. The app hears of it while it is still on the screen.
+    fw.commands.cancelInput();
+    fw.windows.cancelInput();
     away = true;
     if (user) top.leaving = true;
     fw.keyboard(false);

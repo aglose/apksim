@@ -21,6 +21,11 @@ final class Control {
     final String[] args;
     // A socket thread waits until this command finishes before it admits another on this client.
     WriteLease.Client client;
+    /**
+     * For a `touch down` or `touch cancel` of UiAutomation's (ShadowSimUiAutomation): the gesture it begins, or the only one
+     * it may cancel, as another touch may have taken its place by then. 0 for any. Of this process's Host alone.
+     */
+    long gesture;
     private final CountDownLatch done = new CountDownLatch(1);
     private String result = "ok";
     private boolean failed;

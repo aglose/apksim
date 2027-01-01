@@ -322,6 +322,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with a synthetic local APK and cached URL. It checks failed unpack, busy starts, retry, one-use restore and cleanup.
   `node scripts/handoff-retry-check.cjs` (CI quick check) runs the page's fallback handlers with simulated sockets
   and time. A busy refusal offers a retry until expiry. Admission, cancellation and a different app drop the offer.
+- `scripts/check-replay-art.sh` (CI quick check, `ReplayArtCheck`) has `ReplayPlan` unpack and `Replay` load a flight recording
+  with the journal ART writes, and the same one as the default runtime writes it: the events, places, fingers and times must
+  be those recorded, also up to a cutoff. It plays nothing.
 - `scripts/check-beam-restart-recordings.sh` (CI quick check, `BeamRestartRecordingsCheck`) drives a beam `Session`
   against a fake instance process in temp directories to verify undownloaded recordings survive app restarts before
   `beamCaches()` discards the old PID tree, symlinks are refused, and concurrent `copyOut` callers coordinate safely.
@@ -452,7 +455,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   SDK or JVM: install's files, refusals and write order, the device names against `DeviceProfile.java`/`Fold.java`, Studio's
   Start flags to launcher arguments, FATAL lines, Wipe Data, uninstall's pid check; see "adb device"), `check-exit-statuses.sh` (`--timeout` 124, the ANR watchdog 11 and what must not trip it, docs/exit-statuses.md, and why a library did not load in the exit line of a later crash, which ci-smoke's app leg checks too; the
   docker part is in `ci-smoke.sh`'s exit section),
-  `second-touch-check.sh` (manual: SDK 35 and build-tools 36, headless pointer order and ignored contacts),
+  `second-touch-check.sh` (manual, `--engine art` too: SDK 35 and build-tools 36, headless pointer order, fingers that lift in any order, ignored contacts and, on the default runtime, a touch that Home ends and a refused event that leaves no trace in a recording),
   `check-translator.sh` (runs `FrameTimerClockCheck.java` for busy and idle projections, EnumLookupCheck.java for sibling and installed enum lookup, `ProtectedFieldCacheCheck.java` for a class that reads a sibling's protected field, translated and cached as a launch does, `TimerClockCacheCheck.java` for a cached React Native timer whose renamed clock's DEX file changed, then
   translates and runs `testapks/translator-fixture`, the `monitors-*` ones again with line numbers and D8's debug one with `--coverage`'s counters, see "Instrumentation tests"),
   `native-uptime-check.sh` (manual, macOS with Android SDK 35 and build-tools 36, checks Android process

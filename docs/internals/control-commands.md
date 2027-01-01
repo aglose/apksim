@@ -360,13 +360,21 @@ state). An error without `--mic`. In test runs too, until the next test's setup.
 `micwatch` (`MicFeed`): this connection is told `mic recording` and `mic idle` and sends what the microphone hears, `pcm RATE BASE64`
 and `end`. An error without `--mic`; ART has it too.
 
-`touch down X Y` starts a contact. While held, `touch second-down X Y [ID]` adds another finger in the same window (ID: its
-pointer id, 1 to 31, 1 when left out; one at a time). `touch move X Y [ID X Y]...` moves the first finger, and those named
-with it, in one event; the others stay where they are. `touch second-up X Y [ID]` lifts one, and `touch up X Y`
-ends the gesture (lifting the fingers still held first, the highest id first). `touch cancel X Y` cancels all. Every touch
+`touch down X Y [ID]` starts a contact (ID: the finger's pointer id, 0 to 31, 0 when left out). While held, `touch
+second-down X Y [ID]` adds another finger in the same window (1 when left out; one at a time) and `touch second-up X Y [ID]`
+lifts one, finger 0 too, while at least one other stays down: fingers lift in any order, and a lifted one's id can come back.
+`touch move X Y [ID X Y]...` moves finger 0, and those named with it, in one event; `touch move id ID X Y [ID X Y]...` moves only
+those named. The others stay where they are, and a move of a finger that is not down is left out (ART refuses the whole line,
+and no finger moves). `second-down` and `second-up X Y ID [OTHER_ID X Y]...` also say where others that stay down are by then,
+in the same event, as a device's does; one that names a finger that is not down is refused whole, and no finger moves. `touch up X Y ID` lifts the
+last finger. `touch up X Y` ends the gesture whatever is down: the fingers lift with the highest id first, the lowest one
+at X,Y. `touch cancel [X Y]` cancels all: with coordinates, finger 0 (if it is down) at X,Y on the default runtime and the others where they are; `touch cancel` alone leaves every finger where it is. On the default runtime a `down` while a touch is going on cancels that one first, and so
+do `home` and `lock` (`Host.leaving`): its fingers' later events reach nothing, after `resume` too, and only a touch that began on the home
+screen brings the app back. Every touch
 is a TOOL_TYPE_FINGER, as on a device: Compose cancels a gesture whose tool type changes. Run
 `scripts/second-touch-check.sh` to check the pointer IDs, action indices, coordinates and down times.
-An out-of-sequence second contact answers `ok` without changing the gesture. Serve tabs refuse these commands.
+One out of sequence (a finger down twice, `second-up` of the only one, `up` with an ID while others are down) answers `ok`
+without changing the gesture (on ART, `error: ...`). A wrong line (a coordinate that is not a finite number too) is an error and does nothing. Serve tabs take only `down|move|up|cancel X Y`.
 
 `touchmode [on|off]` (`TouchMode`, issue 424): the display's touch mode as a device's window manager keeps it. A handheld's
 windows start in touch mode (Robolectric's window session already did), a touch (`tap`, `drag`, `swipe`, `pinch`, the

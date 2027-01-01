@@ -4,8 +4,10 @@
 Usage: input-merge-check.py PORT
 Drives a running instance of the test app (phone device) over its --control port. A touch down, 200 touch moves and
 a touch up sent as one burst must merge where they queued up (`stats` inputMerged), the moves and the up must arrive
-(the Home list moves and the screen settles), and a burst of wheel events must merge too. The app is restarted first
-and left on a fresh Home tab. Exit 0 when it passes, 1 otherwise.
+(the Home list moves and the screen settles), and a burst of wheel events must merge too. So must a burst of two fingers'
+moves on apksim://touches, named in one line and each in its own, with both fingers where the last of theirs had them and
+none moved by a finger that is not down. The app is restarted first and left on a fresh Home tab. Exit 0 when it passes, 1
+otherwise.
 
 Where the list ends up is not checked, only that it moved: which moves survive the merge depends on how the burst
 arrives, and the fling follows from them. Survivors bunched at the drag's end read as a finger slowing down hard, and
@@ -83,6 +85,37 @@ def main():
     ctl("settle 10000")
     n = merged() - before
     check(n >= 10, f"queued wheel events at one point merged ({n} of 60)")
+
+    ctl("restart apksim://touches")
+    ctl("settle 10000")
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as log:
+        log.sendall(b"logwatch\n")
+        heard = b""
+
+        def until(text):
+            """What the pad logged, read until TEXT has come; each event with where its fingers were."""
+            nonlocal heard
+            while text.encode() not in heard:
+                chunk = log.recv(65536)
+                if not chunk:
+                    raise RuntimeError("the log ended")
+                heard += chunk
+            lines = re.findall(r"\ttouches\t(.*)|touches\t(.*)", heard.decode(errors="replace"))
+            return [a or b for a, b in lines]
+
+        before = merged()
+        both = [f"touch move id 0 {100 + i} {300 + i} 1 {500 - i} {900 - i}" for i in range(1, 101)]
+        each = [line for i in range(1, 101) for line in (f"touch move id 1 {400 - i} {800 - i}", f"touch move id 0 {200 + i} {400 + i}")]
+        replies = burst(["touch down 100 300", "touch second-down 500 900 1", *both, *each, "touch second-up 300 500 0",
+                         "touch move id 1 310 710", "touch move id 0 1 1", "touch up 310 710 1"])
+        check(all(r == "ok" for r in replies), "every command of two fingers answered ok")
+        received = until("\tUP 1:310,710")
+        n = merged() - before
+        check(100 <= n <= 299, f"two fingers' queued moves merged ({n} of 300)")
+        moves = [line for line in received if line.startswith("MOVE") and " 0:" in line]
+        check(moves[-1:] == ["MOVE 0:300,500 1:300,700"], f"both fingers reached their last places ({moves[-1:]})")
+        check(received[-3:] == ["POINTER_UP 0:300,500 1:300,700", "MOVE 1:310,710", "UP 1:310,710"],
+              f"a move of the lifted finger neither comes nor holds up the other's ({received[-3:]})")
 
     ctl("restart")
     ctl("settle 10000")
