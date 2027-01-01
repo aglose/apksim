@@ -723,7 +723,7 @@ def suite(args, check):
                 "anAacEncodersPacketsAreTheSoundThatWentIn anAacDecoderSaysWhatAQueuedConfigurationGives "
                 "anAacEncoderTakesFloats anAacEncoderKeepsToItsBitRate "
                 "anAacEncoderWorksWithCallbacksAndItsPacketsMakeAFile "
-                "anOpusFileIsHeard anOpusFileInWebMIsHeard anOpusDecoderGoesOnFromASeek "
+                "aFlacFileIsTheSoundThatWentIn anOpusFileIsHeard anOpusFileInWebMIsHeard anOpusDecoderGoesOnFromASeek "
                 "aWebMsPicturesAreDecoded anH264EncodersPicturesAreTheOnesThatWentIn "
                 "anH264EncoderMakesKeyFramesWhenItShould anH264EncoderKeepsToItsBitRate "
                 "theListSaysWhatTheEncodersDo everySoundSettingListedOpensAndTheOthersDoNot "

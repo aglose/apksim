@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * A sound file, or a movie's sound, as 16-bit PCM from any place in it, for MediaPlayer ({@link MediaSound}) and SoundPool
  * ({@link ShadowSimSoundPool}): WAV, MP3, ADTS, the AAC, MP3 or Opus of an MP4, M4A, 3GP or QuickTime file, Ogg Opus, a
- * WebM's Opus, and Ogg Vorbis ({@link Vorbis}). The codecs are {@link SimAudio}'s, as MediaCodec's are. One thread at a time.
+ * WebM's Opus, Ogg Vorbis ({@link Vorbis}) and FLAC ({@link Flac}). The codecs are {@link SimAudio}'s, as MediaCodec's are. One thread at a time.
  */
 abstract class SoundReader implements Closeable {
   int rate, channels;
@@ -38,7 +38,10 @@ abstract class SoundReader implements Closeable {
       Mp4 opus = OggOpus.read(in);
       return opus != null ? Coded.of(opus, opus.tracks.get(0), false) : OggVorbis.of(in);
     }
-    if (tag.startsWith("fLaC")) return null;
+    if (tag.startsWith("fLaC")) {
+      Flac f = Flac.of(in);
+      return f == null ? null : new Lossless(f);
+    }
     Mp4 file = Mp4.looksLike(in) ? Mp4.read(in) : WebM.looksLike(in) ? WebM.read(in) : null;
     if (file != null) {
       Mp4.Track t = file.first(false);
@@ -138,6 +141,19 @@ abstract class SoundReader implements Closeable {
     long v = 0;
     for (int i = n - 1; i >= 0; i--) v = v << 8 | b[off + i] & 0xff;
     return v;
+  }
+
+  private static final class Lossless extends SoundReader {
+    private final Flac file;
+
+    Lossless(Flac file) {
+      this.file = file;
+      rate = file.rate;
+      channels = file.channels;
+    }
+
+    @Override short[] next() throws IOException { return file.next(Math.max(1, rate / 50)); }
+    @Override void seek(long ms) throws IOException { file.seek(ms * rate / 1000); }
   }
 
   /** Packets of a codec of {@link SimAudio}. */

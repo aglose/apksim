@@ -10,7 +10,7 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/classes" "$OUT/dex"
 "$BT/aapt2" compile --dir "$HERE/res" -o "$OUT/res.zip"
-"$BT/aapt2" link -0 opus -o "$OUT/sound-fixture.apk" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml" \
+"$BT/aapt2" link -0 opus -0 flac -o "$OUT/sound-fixture.apk" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml" \
   --java "$OUT/gen" --custom-package dev.apksim.sound "$OUT/res.zip"
 javac --release 17 -nowarn -cp "$ANDROID_JAR" -d "$OUT/classes" $(find "$HERE/src" "$OUT/gen" -name "*.java")
 (cd "$OUT/classes" && jar cf "$OUT/in.jar" .)

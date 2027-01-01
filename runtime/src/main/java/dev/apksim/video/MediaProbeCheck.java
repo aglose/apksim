@@ -15,7 +15,7 @@ import java.util.Random;
 /**
  * scripts/check-media-probe.sh: {@link MediaProbe} on synthetic files of known durations (none 1000 ms, the fallback),
  * a non-MP3 that holds MP3-like bytes, and {@link ShadowSimMediaPlayer}'s descriptor probe on an interrupted thread,
- * which must leave the app's descriptor open and the flag set; {@link OggOpus} and {@link WebM} on files put together piece by piece; {@link Vorbis} on the sound fixture's file.
+ * which must leave the app's descriptor open and the flag set; {@link OggOpus} and {@link WebM} on files put together piece by piece; {@link Vorbis} and {@link Flac} on the sound fixture's files.
  * Exits 1 on any failure.
  */
 public final class MediaProbeCheck {
@@ -35,6 +35,7 @@ public final class MediaProbeCheck {
     interruptedProbe();
     vorbisTransform();
     vorbisSound();
+    flacSound();
     loops();
     decoded();
     if (failures > 0) {
@@ -59,6 +60,104 @@ public final class MediaProbeCheck {
       }
     }
     check("the inverse MDCT is as defined", worst < 1e-3, "off by " + worst);
+  }
+
+  /** FLAC is lossless, and a file has the MD5 of its samples. */
+  private static void flacSound() throws Exception {
+    java.nio.file.Path dir = java.nio.file.Path.of("testapks/sound-fixture");
+    byte[] file = java.nio.file.Files.readAllBytes(dir.resolve("files/stereo.flac"));
+    byte[] tone = java.nio.file.Files.readAllBytes(dir.resolve("res/raw/flac.flac"));
+    short[] all = pcm(file, 0);
+    check("flac: the samples that were put in", java.util.Arrays.equals(md5(all), java.util.Arrays.copyOfRange(file, 26, 42)), all.length);
+    check("flac: of one channel too", java.util.Arrays.equals(md5(pcm(tone, 0)), java.util.Arrays.copyOfRange(tone, 26, 42)), "");
+    check("flac: of 24 bits", java.util.Arrays.equals(all, pcm(java.nio.file.Files.readAllBytes(dir.resolve("files/deep.flac")), 0)), "");
+    for (String way : new String[] {"left_side", "right_side", "mid_side"}) {
+      byte[] joined = java.nio.file.Files.readAllBytes(dir.resolve("files/" + way + ".flac"));
+      int at = 42;
+      if (joined[4] >= 0) for (boolean last = false; !last; ) {
+        last = joined[at] < 0;
+        at += 4 + ((joined[at + 1] & 255) << 16 | (joined[at + 2] & 255) << 8 | joined[at + 3] & 255);
+      }
+      int kept = (joined[at + 3] & 255) >> 4;
+      check("flac: " + way, kept == (way.startsWith("l") ? 8 : way.startsWith("r") ? 9 : 10)
+          && java.util.Arrays.equals(md5(pcm(joined, 0)), java.util.Arrays.copyOfRange(joined, 26, 42)), "kept as " + kept);
+    }
+    byte[] movie = java.nio.file.Files.readAllBytes(dir.resolve("files/flac.mp4"));
+    Mp4.Track track = Mp4.read(source(movie)).tracks.get(0);
+    Flac frames = track.csd.isEmpty() ? null : Flac.codec(track.csd.get(0));
+    java.security.MessageDigest digest = java.security.MessageDigest.getInstance("MD5");
+    for (int i = 0; frames != null && i < track.count; i++) {
+      short[] s = frames.frame(java.util.Arrays.copyOfRange(movie, (int) track.offset[i], (int) track.offset[i] + track.size[i]));
+      java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(s.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      b.asShortBuffer().put(s);
+      digest.update(b.array());
+    }
+    check("flac: a frame at a time, out of an MP4", java.util.Arrays.equals(digest.digest(), java.util.Arrays.copyOfRange(file, 26, 42)), track.count);
+    boolean same = true;
+    for (int ms : new int[] {1, 599, 100, 333, 95, 0, 450, 600}) {
+      same &= java.util.Arrays.equals(pcm(file, ms), java.util.Arrays.copyOfRange(all, ms * 44100 / 1000 * 2, all.length));
+    }
+    check("flac: a seek goes to the sample", same, "");
+    byte[] pipe = file.clone();  // as an encoder leaves it that could not go back
+    pipe[21] &= (byte) 0xf0;
+    java.util.Arrays.fill(pipe, 22, 42, (byte) 0);
+    check("flac: no length said", java.util.Arrays.equals(all, pcm(pipe, 0)) && MediaProbe.durationMs(source(pipe)) == 600, MediaProbe.durationMs(source(pipe)));
+    byte[] bad = file.clone();
+    for (int i = 0; i < 20; i++) bad[bad.length / 2 + i] ^= 0x55;
+    short[] heard = pcm(bad, 0);
+    int silent = 0, wrong = 0;
+    for (int i = 0; i < Math.min(all.length, heard.length); i++) {
+      if (heard[i] != all[i]) {
+        wrong++;
+        if (heard[i] == 0) silent++;
+      }
+    }
+    check("flac: a damaged frame is silent, and the rest in its place", heard.length == all.length && wrong > 1000 && wrong == silent && wrong <= 2 * 4608,
+        heard.length + " samples, " + wrong + " wrong, " + silent + " silent");
+    heard = pcm(java.util.Arrays.copyOf(file, file.length / 2), 0);
+    check("flac: one that was cut short ends there", heard.length > 1000 && heard.length < all.length
+        && java.util.Arrays.equals(heard, java.util.Arrays.copyOf(all, heard.length)), heard.length);
+    // Without its first frame, as a copy from the middle of a longer file is.
+    int head = 42;
+    if (file[4] >= 0) for (boolean last = false; !last; ) {
+      last = file[head] < 0;
+      head += 4 + ((file[head + 1] & 255) << 16 | (file[head + 2] & 255) << 8 | file[head + 3] & 255);
+    }
+    int second = head + 2;
+    while (file[second] != -1 || file[second + 1] != file[head + 1] || file[second + 4] != 1) second++;
+    byte[] middle = java.util.Arrays.copyOf(file, head + file.length - second);
+    System.arraycopy(file, second, middle, head, file.length - second);
+    int frame = (file[10] & 255) << 8 | file[11] & 255;
+    check("flac: one cut out of a longer one begins at once", java.util.Arrays.equals(pcm(middle, 0), java.util.Arrays.copyOfRange(all, frame * 2, all.length)), frame);
+    // What looks like a frame of 65535 samples, again and again, and never is one.
+    byte[] trap = java.util.Arrays.copyOf(file, 1 << 20);
+    trap[4] |= (byte) 0x80;
+    trap[8] = trap[9] = trap[10] = trap[11] = -1;
+    byte[] bait = {-1, -8, 0x79, 0x10, 0, -1, -2, 0, 2};
+    for (int i = 0, sum = 0; i < 7; i++) {
+      sum ^= bait[i] & 255;
+      for (int k = 0; k < 8; k++) sum = sum << 1 ^ ((sum & 128) != 0 ? 0x107 : 0);
+      bait[7] = (byte) sum;
+    }
+    for (int i = 42; i < trap.length; i++) trap[i] = bait[(i - 42) % 9];
+    long began = System.nanoTime();
+    boolean none = pcm(trap, 0).length == 0;
+    long took = (System.nanoTime() - began) / 1_000_000;
+    check("flac: a file of false frames ends soon", none && took < 5000, took + " ms");
+  }
+
+  private static short[] pcm(byte[] file, int ms) throws Exception {
+    SoundReader r = SoundReader.open(source(file));
+    if (ms > 0) r.seek(ms);
+    java.nio.ShortBuffer all = java.nio.ShortBuffer.allocate(1 << 18);
+    for (short[] pcm; (pcm = r.next()) != null; ) all.put(pcm);
+    return java.util.Arrays.copyOf(all.array(), all.position());
+  }
+
+  private static byte[] md5(short[] pcm) throws Exception {
+    ByteBuffer b = ByteBuffer.allocate(pcm.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+    b.asShortBuffer().put(pcm);
+    return java.security.MessageDigest.getInstance("MD5").digest(b.array());
   }
 
   /** The sound fixture's Ogg Vorbis: 3 s of 700 Hz, the same samples after a seek. */

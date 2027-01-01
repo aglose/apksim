@@ -576,7 +576,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   microphone (`PackageManager.FEATURE_MICROPHONE`, `AudioRecord`, `Visualizer`); `--audio on|mute|off`
   controls playback. On Apple Silicon Macs, windowed `--audio on` plays `AudioTrack`, `SoundPool` and
   `MediaPlayer` through the default speaker. Headless and muted runs stay silent. Off also disables
-  audio codecs. Supported files include PCM WAV, Ogg Opus, MP3, ADTS AAC and AAC in MP4.
+  audio codecs. Supported files include PCM WAV, Ogg Opus, FLAC, MP3, ADTS AAC and AAC in MP4.
   If the guest looper stalls, real-time MediaPlayer playback finishes queued audio before reporting completion.
   SoundPool loads up to about 1 MiB of decoded PCM per sample. The device has no NFC.
   A phone includes one simulated strong fingerprint reader (`PackageManager.FEATURE_FINGERPRINT`)

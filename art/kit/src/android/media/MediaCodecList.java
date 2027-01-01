@@ -14,6 +14,7 @@ public final class MediaCodecList {
     add(list, "vp9", MediaFormat.MIMETYPE_VIDEO_VP9, false);
     add(list, "aac", MediaFormat.MIMETYPE_AUDIO_AAC, false);
     add(list, "opus", MediaFormat.MIMETYPE_AUDIO_OPUS, false);
+    add(list, "flac", MediaFormat.MIMETYPE_AUDIO_FLAC, false);
     add(list, "avc", MediaFormat.MIMETYPE_VIDEO_AVC, true);
     add(list, "aac", MediaFormat.MIMETYPE_AUDIO_AAC, true);
     return list.toArray(new MediaCodecInfo[0]);

@@ -29,6 +29,7 @@ runtime/src/main/java/dev/apksim/net/Conditions.java
 runtime/src/main/java/dev/apksim/net/ForwardSend.java
 runtime/src/main/java/dev/apksim/net/Json.java
 runtime/src/main/java/dev/apksim/video/AudioTap.java
+runtime/src/main/java/dev/apksim/video/Flac.java
 runtime/src/main/java/dev/apksim/video/MediaProbe.java
 runtime/src/main/java/dev/apksim/video/Mp4.java
 runtime/src/main/java/dev/apksim/video/Mp4Writer.java

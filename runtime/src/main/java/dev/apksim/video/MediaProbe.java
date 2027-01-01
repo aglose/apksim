@@ -98,6 +98,10 @@ final class MediaProbe {
     if (fill(s, 0, b) < 42) return -1;
     long rate = (be(b, 18, 3) >> 4);
     long total = ((b[21] & 0x0fL) << 32) | be(b, 22, 4);
+    if (total == 0) {  // not said: where the last frame ends
+      Flac f = Flac.of(s);
+      return f == null ? -1 : f.total * 1000 / f.rate;
+    }
     return rate > 0 ? total * 1000 / rate : -1;
   }
 

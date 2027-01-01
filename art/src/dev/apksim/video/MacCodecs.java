@@ -64,6 +64,7 @@ public abstract class MacCodecs implements AutoCloseable {
   public static boolean supported(String mime, boolean encoder) {
     if (mime.equals("audio/mp4a-latm")) return (encoder ? Support.AAC_ENCODE : Support.AAC) || PipeAac.available(encoder);
     if (mime.equals("audio/mpeg")) return !encoder && Support.MP3;
+    if (mime.equals("audio/flac")) return !encoder;
     if (mime.equals("audio/opus")) return !encoder && (Support.OPUS || PipeOpus.available());
     if (encoder) return mime.equals("video/avc") && (Support.ENCODE || PipeAvc.available());
     int type = videoType(mime);
@@ -148,6 +149,7 @@ public abstract class MacCodecs implements AutoCloseable {
                                byte[] second, int skip, boolean constant) {
     if (!supported(mime, encoder)) throw new IllegalArgumentException("Codec unavailable");
     if (videoType(mime) < 0) {
+      if (mime.equals("audio/flac")) return new Lossless(rate, channels, config);
       if (rate < 8000 || rate > 96000 || channels < 1 || channels > 2) throw new IllegalArgumentException("Audio format");
       if (!encoder && mime.equals("audio/opus") && severalStreams(config)) throw new IllegalArgumentException("Opus of several streams");
       if (mime.equals("audio/opus") && !Support.OPUS) return new PipeOpus(channels, config, skip);
@@ -169,6 +171,41 @@ public abstract class MacCodecs implements AutoCloseable {
   private static boolean severalStreams(byte[] config) {
     int at = config == null ? -1 : new String(config, java.nio.charset.StandardCharsets.ISO_8859_1).indexOf("OpusHead");
     return at >= 0 && config.length >= at + 19 && Mp4.Track.mapped(config, at + 18, config.length, config[at + 9] & 0xff);
+  }
+
+  /** FLAC, in Java ({@link Flac}): a frame in, its samples out. */
+  private static final class Lossless extends MacCodecs {
+    private Flac flac;
+
+    Lossless(int rate, int channels, byte[] config) {
+      if (rate < 1 || rate > 655350 || channels < 1 || channels > 2) throw new IllegalArgumentException("Audio format");
+      this.rate = rate;
+      this.channels = channels;
+      if (config != null) config(config);
+      own(1, ignored -> {});
+    }
+
+    private void config(byte[] header) {
+      Flac next = Flac.codec(header);
+      if (next == null || next.channels > 2) throw new IllegalArgumentException("Unsupported FLAC configuration");
+      flac = next;
+      rate = next.rate;
+      channels = next.channels;
+    }
+
+    @Override void input(byte[] data, long pts, int flags) {
+      if ((flags & 2) != 0) {
+        config(data);
+        return;
+      }
+      short[] pcm;
+      try { pcm = flac == null ? null : flac.frame(data); }
+      catch (IOException e) { throw new IllegalStateException(e); }
+      if (pcm == null) throw new IllegalStateException("Invalid audio packet");
+      ByteBuffer out = ByteBuffer.allocate(pcm.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+      out.asShortBuffer().put(pcm);
+      ready.add(new Packet(pts, 0, out.array(), null));
+    }
   }
 
   private static final class Audio extends MacCodecs {

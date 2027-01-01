@@ -31,9 +31,9 @@ import java.nio.ByteOrder;
  */
 public class Sounds extends Activity {
   private static final String[] WAYS = {
-    "wav", "mp3", "ogg", "opus", "m4a", "movie", "webm", "loop", "pause", "resume", "seek", "speed", "quiet", "stop", "next", "early",
+    "wav", "mp3", "ogg", "opus", "m4a", "movie", "webm", "flac", "loop", "pause", "resume", "seek", "speed", "quiet", "stop", "next", "early",
     "seek-fast", "slow", "source", "source-twice", "source-late", "source-stuck", "again", "kept", "beat", "late", "hole", "cut", "seek-end", "call",
-    "effect", "effect-mp3", "effects-loop", "effects-pause", "effects-resume", "effects-stop", "fast", "effects-steal",
+    "effect", "effect-mp3", "effect-flac", "effects-loop", "effects-pause", "effects-resume", "effects-stop", "fast", "effects-steal",
     "effects-beat", "effects-opus", "effects-mp4", "effects-hole", "effects-slot", "effects-oldest", "effects-clock", "effects-late", "effects-big", "effects-gone", "effects-mix"
   };
 
@@ -99,6 +99,7 @@ public class Sounds extends Activity {
       case "seek" -> player.seekTo(1500);
       case "speed" -> player.setPlaybackParams(new PlaybackParams().setSpeed(2f));
       case "webm" -> play(R.raw.webm, false, 1f);
+      case "flac" -> play(R.raw.flac, false, 1f);
       case "early" -> early();
       case "seek-fast" -> {
         player.pause();
@@ -140,6 +141,7 @@ public class Sounds extends Activity {
       }
       case "effect" -> effect(R.raw.effect_ogg, 0, 1f);
       case "effect-mp3" -> effect(R.raw.mp3, 0, 1f);
+      case "effect-flac" -> effect(R.raw.flac, 0, 1f);
       case "effects-loop" -> effect(R.raw.effect_ogg, -1, 1f);
       case "fast" -> effect(R.raw.effect_ogg, 0, 2f);
       case "effects-beat" -> effect(R.raw.beat, -1, 1f);

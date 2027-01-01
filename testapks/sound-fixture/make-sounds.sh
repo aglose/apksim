@@ -28,8 +28,23 @@ b[at:at + 4] = (600).to_bytes(4, "big")
 open("cut.m4a", "wb").write(b)
 PY
 tone 1300 48000 3 -ac 1 -c:a libopus -b:a 32k -bitexact webm.webm
+tone 1400 22050 3 -ac 1 -sample_fmt s16 -bitexact flac.flac
 ls -l
 # For MediaProbeCheck alone: a rising tone at 8 kbit/s, whose frames lean on many before them, and Opus in an MP4.
 cd ../../files
 ffmpeg -v error -y -f lavfi -i "aevalsrc='0.4*sin(2*PI*(200*t+300*t*t))':s=22050:d=3" -ac 1 -c:a libmp3lame -b:a 8k -map_metadata -1 low.mp3
 tone 800 48000 1 -ac 1 -c:a libopus -b:a 24k -bitexact opus.mp4
+# Two channels that differ, in frames of several kinds; the same at 24 bits, with
+# something in the lowest 8; and each way to keep one of them, or the middle, and the difference.
+both="aevalsrc=0.3*sin(2*PI*(200*t+900*t*t))+0.1*random(0)*lt(mod(t\\,0.2)\\,0.05)|0.3*sin(2*PI*(200*t+900*t*t))*lt(t\\,0.3)+0.02*random(1):s=44100:d=0.6"
+ffmpeg -v error -y -f lavfi -i "$both" -sample_fmt s16 -bitexact stereo.flac
+ffmpeg -v error -y -i stereo.flac -c copy -bitexact flac.mp4
+ffmpeg -v error -y -i stereo.flac -f s16le - | python3 -c "
+import random, sys
+random.seed(1)
+b = sys.stdin.buffer.read()
+sys.stdout.buffer.write(b''.join(bytes((0, random.randrange(256))) + b[i:i + 2] for i in range(0, len(b), 2)))" |
+  ffmpeg -v error -y -f s32le -ar 44100 -ac 2 -i - -sample_fmt s32 -bits_per_raw_sample 24 -bitexact deep.flac
+for way in left_side right_side mid_side; do
+  ffmpeg -v error -y -i stereo.flac -t 0.1 -sample_fmt s16 -ch_mode $way -bitexact $way.flac
+done

@@ -397,11 +397,21 @@ says that a sound has loaded, so a game that waits for `OnLoadCompleteListener` 
 heard, on the Mac's output and by a listener of `audiowatch` (a serve tab), as an AudioTrack is:
 
 - `SoundReader` gives a file as PCM from any place in it: WAV (8 to 32 bit, float), MP3 and ADTS (`MediaProbe.frames`; LAME's
-  delay and padding are cut, as what an MP4, Ogg Opus or a WebM's Opus (`DiscardPadding`, in the middle of a file too) holds after its own end is, and the lead-in an MP4's edit list leaves out), the AAC, MP3 or Opus of the MP4 family, Ogg Opus, a WebM's Opus, and Ogg Vorbis. The codecs are `SimAudio`'s, as
+  delay and padding are cut, as what an MP4, Ogg Opus or a WebM's Opus (`DiscardPadding`, in the middle of a file too) holds after its own end is, and the lead-in an MP4's edit list leaves out), the AAC, MP3 or Opus of the MP4 family, Ogg Opus, a WebM's Opus, Ogg Vorbis, and FLAC. The codecs are `SimAudio`'s, as
   MediaCodec's are. More than two channels are mixed into two (Opus with more is silent).
 - `Vorbis` is the codec in Java: AudioToolbox has none, and the Linux image's libavcodec is built without it. Compared with
   FFmpeg on six files (8 to 48 kHz, 1, 2 and 6 channels, quality -1 to 9, clicks for the short blocks): no sample differs by more
   than 1. 6 s of stereo take under 0.1 s, the first time. Floor type 0 (encoders before 1.0) is refused.
+- `Flac` is the FLAC decoder (issue 1755), in Java for both engines and both hosts: it is lossless, so one small decoder that can be checked to the
+  bit beats two libraries' (AudioToolbox, and one more codec in the Linux image). The same samples as FFmpeg's on 16 files (8 to 48 kHz; 16 and 24 bits; 1, 2 and 6 channels;
+  frames of up to 65535 samples; each way to join two channels; predictors of up to 32 samples; one from a pipe, whose header has no length), and after 200 seeks in each.
+  20 s of stereo take under 0.1 s, the first time. A seek halves the file until it finds a frame near the place, in a few ms, and reads no seek table. What is deeper than 16 bits is cut to
+  them, as a WAV is. A damaged frame is silent, and what follows is in its place; a file cut out of a longer one begins at once, whatever its frames' numbers; and the search for
+  a frame gives up on a file made of false ones. ART's `ContainerReader` gives such a file as raw PCM, as Android's extractor does, so its MediaExtractor,
+  MediaPlayer and SoundPool have it; of one or two channels, as with its WAV.
+  MediaCodec has it on both engines (`apksim.flac.decoder`, ART's `c2.apksim.flac.decoder`), for Media3, which reads the file itself and hands it over a frame at a time: the header comes
+  as `csd-0` or in a buffer, 16-bit PCM goes out; to a player that asks for float the output format says 16 bits, as
+  for the other sound decoders. ART's has one or two channels. A damaged frame gives an empty buffer on the default engine and an error on ART, as with their AAC. `Mp4` gives a FLAC track its header (`dfLa`), for an app that takes an MP4 apart itself and for ART's MediaPlayer, which plays it. It needs no library, so it is listed wherever sound is not off. `MediaCodecsTest`, `MediaCodecParityTest`.
 - `MediaSound` is a player's sound. The player's clock leads; the sound begins at the place it is told and runs beside it, on a
   thread that lives while it plays. A loop runs through and is as long as the
   player's clock has it (a codec's padding is cut, a movie's shorter sound is followed by silence), a pause is heard within 60 ms, and at the end what is left is played out, for
@@ -425,12 +435,12 @@ Checked by `scripts/sound-check.py` (`ci-smoke.sh`): `testapks/sound-fixture` pl
 and the pitch, length and level of what `audiowatch` gives are compared, for a loop, pause, seek, speed, volume, a next
 player, a voice call's stream, a loop's exact length, a late track, one with a hole, one that ends early and a slow MediaDataSource too, and for a
 SoundPool's sound, its rate, loop and the loop's exact length, autoPause, autoResume, stop, priorities, a place that is held until its sound has played (with a listener, without, and when it leaves), and a mix louder than 16 bits hold until its volume is applied (`setVolume` and the calls for one stream's pause, rate
-and loop are not checked). `MediaProbeCheck` has Vorbis's transform and seek, an Ogg Vorbis that was cropped, an MP4 cut to begin 13 hours in, a loop at 20 times the speed, where a
+and loop are not checked). `MediaProbeCheck` has FLAC's samples against the MD5 in the file, each way to join two channels, 24 bits, its seeks, a damaged, a shortened and a cut out file, one of false frames and one of no stated length (ART's: `AudioMediaParityTest`), Vorbis's transform and seek, an Ogg Vorbis that was cropped, an MP4 cut to begin 13 hours in, a loop at 20 times the speed, where a
 codec's sound begins and ends and where a seek lands (MP3 of a low bit rate, AAC, Opus in an MP4 and laced in a WebM), an Opus header's gain, an Ogg Opus shorter than its first packet, 25 minutes of AAC
 without a hole, a WebM's end and lead-in, and a hole after a late start, and that a WebM's
 length is read without its samples (unless its header has none, as in a live recording).
 
-Not done: FLAC, AMR, MIDI, MP1 and MP2, ADPCM, A-law and mu-law WAV, Opus of more than two channels or of several streams, and Vorbis in a WebM (silent, with a line in the log); a MediaDataSource of unknown
+Not done: FLAC in an Ogg, in an MP4 in the default engine's MediaPlayer, and a `.flac` in the default engine's MediaExtractor; AMR, MIDI, MP1 and MP2, ADPCM, A-law and mu-law WAV, Opus of more than two channels or of several streams, and Vorbis in a WebM (silent, with a line in the log); a MediaDataSource of unknown
 size (silent, 1 s long); a speed changes the pitch too, whatever
 `PlaybackParams.setPitch` says, and one that leaves under 1000 samples a second plays faster than the clock; VolumeShaper, aux effects and equalizers.
 Each start and seek of an MP3 or ADTS file walks its frames again from the beginning. A SoundPool resamples linearly, and a sound of a format not decoded plays silently, as loaded. A MediaPlayer's first sound in a process begins up to 0.2 s late, as its classes load.
@@ -873,6 +883,6 @@ the app opens one, WebRTC only in APKs that have it, network hooks one static re
 - `Cameras`, `camera/` (`FakeCamera`, `Scene`, `ShadowSimCameraCaptureSession`, `ShadowSimImageReader`,
   `ShadowSimCameraManager`): the simulated cameras (`--camera fake`, see "Camera").
 
-When a backend is absent, FLAC and VP8 encoder handles can report their names, as can a FLAC decoder.
+When a backend is absent, FLAC and VP8 encoder handles can report their names.
 They reject configuration and stay out of MediaCodecList. Unavailable VP8 decoders still fail at creation
-so players can fall back. See `MediaCodecParityTest` and `FrameworkNativesTest`.
+so players can fall back. See `MediaCodecParityTest` and `FrameworkNativesTest`. The FLAC decoder needs no backend.

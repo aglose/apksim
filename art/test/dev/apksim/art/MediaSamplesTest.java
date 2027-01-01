@@ -28,7 +28,7 @@ public final class MediaSamplesTest {
     Object[] all = (Object[]) vm.call(codecs, "getCodecInfos", "()[" + description);
     String ffmpeg = System.getenv("APKSIM_ART_FFMPEG");
     int count = 0;
-    for (String mime : List.of("video/avc", "video/hevc", "video/x-vnd.on2.vp9", "audio/mp4a-latm", "audio/opus")) {
+    for (String mime : List.of("video/avc", "video/hevc", "video/x-vnd.on2.vp9", "audio/mp4a-latm", "audio/opus", "audio/flac")) {
       if (dev.apksim.video.MacCodecs.supported(mime, false)
           || (("video/avc".equals(mime) || "video/hevc".equals(mime)) && dev.apksim.video.FrameReader.available())) count++;
     }

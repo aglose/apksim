@@ -134,7 +134,7 @@ def beats(d):
 
 
 def ways(d):
-    for way, pitch in ("wav", 500), ("mp3", 600), ("ogg", 700), ("opus", 800), ("m4a", 900), ("movie", 1000), ("webm", 1300):
+    for way, pitch in ("wav", 500), ("mp3", 600), ("ogg", 700), ("opus", 800), ("m4a", 900), ("movie", 1000), ("webm", 1300), ("flac", 1400):
         d.tone(way, pitch, 3, f"MediaPlayer, {way}")
     d.play("loop")
     hz, _, length = d.heard(3, 1)
@@ -227,6 +227,7 @@ def ways(d):
     d.heard(4.5)
     d.tone("effect", 1200, 0.8, "SoundPool, Ogg Vorbis")
     d.tone("effect-mp3", 600, 3, "SoundPool, MP3")
+    d.tone("effect-flac", 1400, 3, "SoundPool, FLAC")
     d.tone("fast", 2400, 0.4, "SoundPool at twice the rate")
     d.play("effects-loop")
     hz, _, length = d.heard(3, 1)

@@ -84,7 +84,7 @@ class FrameworkNativesTest {
     }
   }
 
-  /** So does one whose type has no codec in apksim (a phone has all three; MediaCodecsTest has the encoders that are listed), and it is not a decoder's name for an encoder. */
+  /** So does one whose type has no codec in apksim (a phone has both encoders; MediaCodecsTest has those that are listed), and it is not a decoder's name for an encoder. */
   @Test
   fun aCodecOfAnotherTypeHasANameToo() {
     val decoders = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { !it.isEncoder }.map { it.name }

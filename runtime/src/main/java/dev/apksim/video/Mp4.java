@@ -578,6 +578,13 @@ final class Mp4 {
         }
         case "av1C", "vpcC" -> t.csd.add(Arrays.copyOfRange(b, x.from, x.to));
         case "esds" -> esds(b, x.from + 4, x.to, t);
+        case "dfLa" -> {  // a .flac file's first bytes
+          if (x.to - x.from > 4) {
+            byte[] head = Arrays.copyOfRange(b, x.from, x.to);
+            System.arraycopy(new byte[] {'f', 'L', 'a', 'C'}, 0, head, 0, 4);
+            t.csd.add(head);
+          }
+        }
         case "dOps" -> {
           if (x.to - x.from >= 10) t.gain = (short) be(b, x.from + 8, 2);
           if (x.to - x.from >= 11) t.mapped = Track.mapped(b, x.from + 10, x.to, b[x.from + 1] & 0xff);

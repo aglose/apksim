@@ -58,7 +58,7 @@ SAME = {
     "play aac-lc.m4a": "ok", "play mp3.mp3": "ok", "play aac-he.m4a": "ok", "play aac-he-v2.m4a": "ok",
     "play aac-he.adts": "ok", "play aac-he-v2.adts": "ok", "play aac-lc-22k.adts": "ok",
     "codec h264-high-bframes.h264": "ok", "codec hevc-main.h265": "ok", "codec vp9.ivf": "ok", "codec aac-lc.adts": "ok",
-    "codec aac-he.adts": "ok", "codec aac-he-v2.adts": "ok", "codec aac-he-24k.adts": "ok", "play aac-he-24k.adts": "ok",
+    "codec aac-he.adts": "ok", "codec aac-he-v2.adts": "ok", "codec aac-he-24k.adts": "ok", "play aac-he-24k.adts": "ok", "play flac.flac": "ok",
 }
 EXPECTED = {
     # apksim on a Mac (VideoToolbox and AudioToolbox): measured 2026-11-15, Opus and the encoders 2026-12-21.
@@ -66,7 +66,7 @@ EXPECTED = {
         **SAME,
         "play hevc-main10.mp4": "ok",
         "play vp8.webm": "unsupported", "play av1.mp4": "unsupported", "codec vp8.ivf": "unsupported", "codec av1.ivf": "unsupported",
-        "play opus.ogg": "ok", "play flac.flac": "unsupported",
+        "play opus.ogg": "ok",
         "encode video/avc": "ok", "encode video/hevc": "unsupported", "encode video/x-vnd.on2.vp8": "unsupported",
         "encode video/x-vnd.on2.vp9": "unsupported", "encode audio/mp4a-latm": "ok",
     },
@@ -76,7 +76,7 @@ EXPECTED = {
         **SAME,
         "play hevc-main10.mp4": "unsupported",
         "play vp8.webm": "ok", "play av1.mp4": "ok", "codec vp8.ivf": "ok", "codec av1.ivf": "ok",
-        "play opus.ogg": "ok", "play flac.flac": "ok",
+        "play opus.ogg": "ok",
         "encode video/avc": "ok", "encode video/hevc": "ok", "encode video/x-vnd.on2.vp8": "ok", "encode video/x-vnd.on2.vp9": "ok",
         "encode audio/mp4a-latm": "ok",
     },

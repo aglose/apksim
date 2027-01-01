@@ -2,14 +2,13 @@
 # A fix makes its line fail the check: delete the line. The format is that of device-probe-known.tsv.
 build.RADIO	app,activity	null	(b) no SIM or connected phone service
 build.SOC_MODEL	app,activity	unknown	(b) by design: this device's own Build values
-codec.aac.decoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
-codec.aac.encoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
-codec.count	app,activity	0	linux: (b) no codecs: an app hears that none is installed
-codec.h264.decoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
-codec.h264.encoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
-codec.hevc.decoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
-codec.opus.decoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
-codec.vp9.decoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
+codec.aac.decoder	app,activity	false	linux: (b) no codec for it: an app hears that none is installed
+codec.aac.encoder	app,activity	false	linux: (b) no codec for it: an app hears that none is installed
+codec.h264.decoder	app,activity	false	linux: (b) no codec for it: an app hears that none is installed
+codec.h264.encoder	app,activity	false	linux: (b) no codec for it: an app hears that none is installed
+codec.hevc.decoder	app,activity	false	linux: (b) no codec for it: an app hears that none is installed
+codec.opus.decoder	app,activity	false	linux: (b) no codec for it: an app hears that none is installed
+codec.vp9.decoder	app,activity	false	linux: (b) no codec for it: an app hears that none is installed
 feature.hardware.camera	app,activity	false	(b) no camera
 feature.hardware.camera.any	app,activity	false	(b) no camera
 feature.software.webview	app,activity	false	linux: (b) no macOS WKWebView on Linux; macOS reports the WebView feature when installed

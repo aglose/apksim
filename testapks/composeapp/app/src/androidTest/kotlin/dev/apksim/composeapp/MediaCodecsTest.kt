@@ -379,6 +379,67 @@ class MediaCodecsTest {
   @Test
   fun anOpusFileIsHeard() = opusIsHeard("opus.ogg")
 
+  /** FLAC as a player hands it over: the file's header, then a frame at a time. It is lossless, and the header has the MD5 of the sound. */
+  @Test
+  fun aFlacFileIsTheSoundThatWentIn() {
+    val file = asset("flac.flac").readBytes()
+    val starts = mutableListOf<Int>()
+    var at = 4
+    do {
+      val last = file[at] < 0
+      at += 4 + ((file[at + 1].toInt() and 255 shl 16) or (file[at + 2].toInt() and 255 shl 8) or (file[at + 3].toInt() and 255))
+    } while (!last)
+    val first = at
+    while (at < file.size - 5) {  // each frame has its number after the same two bytes
+      if (file[at] == file[first] && file[at + 1] == file[first + 1] && file[at + 4].toInt() == starts.size) starts += at
+      at++
+    }
+    val header = file.copyOf(42).also { it[4] = (it[4].toInt() or 128).toByte() }  // the last block of it
+    val rate = (header[18].toInt() and 255 shl 12) or (header[19].toInt() and 255 shl 4) or (header[20].toInt() and 255 shr 4)
+    val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_FLAC, rate, (header[20].toInt() shr 1 and 7) + 1)
+    format.setByteBuffer("csd-0", ByteBuffer.wrap(header))
+    assertNotNull("no decoder is listed", MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format))
+    val frames = starts.mapIndexed { i, from -> Packet(file.copyOfRange(from, starts.getOrElse(i + 1) { file.size }), i * 100_000L, 1) }
+    val sum = header.copyOfRange(26, 42)
+    fun md5(o: Output) = java.security.MessageDigest.getInstance("MD5").digest(o.joined())
+    val out = decode(format, frames)
+    assertEquals(frames.map { it.timeUs }, out.packets.map { it.timeUs })
+    assertArrayEquals("the samples", sum, md5(out))
+
+    // A player that would like floats is told that it gets 16 bits; the header comes in a buffer, and is right where the format was not.
+    val wrong = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_FLAC, 48_000, 1)
+    wrong.setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_FLOAT)
+    val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_FLAC)
+    try {
+      codec.configure(wrong, null, null, 0)
+      codec.start()
+      val first = codec.dequeueInputBuffer(1_000_000)
+      codec.getInputBuffer(first)!!.put(header)
+      codec.queueInputBuffer(first, 0, header.size, 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
+      val feed = { c: MediaCodec, i: Int, n: Int -> frames.getOrNull(n)?.let { p -> c.getInputBuffer(i)!!.put(p.bytes); p.bytes.size to p.timeUs } }
+      val queued = run(codec, feed = feed)
+      assertArrayEquals("the samples, the header in a buffer", sum, md5(queued))
+      assertEquals(rate, queued.format.getInteger(MediaFormat.KEY_SAMPLE_RATE))
+      assertEquals(2, queued.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+      assertEquals(2, queued.format.getInteger(MediaFormat.KEY_PCM_ENCODING, 2))
+      codec.flush()  // a seek back to the start
+      val again = mutableListOf<Packet>()
+      val info = MediaCodec.BufferInfo()  // not run(), which waits for a new format
+      for (n in frames.indices) {
+        val i = codec.dequeueInputBuffer(1_000_000)
+        val (bytes, time) = feed(codec, i, n)!!
+        codec.queueInputBuffer(i, 0, bytes, time, 0)
+        var o: Int
+        do o = codec.dequeueOutputBuffer(info, 1_000_000) while (o < -1)
+        again += copy(codec.getOutputBuffer(o)!!, info)
+        codec.releaseOutputBuffer(o, false)
+      }
+      assertArrayEquals("the samples after a flush", sum, md5(Output(queued.format, again, 0)))
+    } finally {
+      codec.release()
+    }
+  }
+
   /** The same packets in WebM. */
   @Test
   fun anOpusFileInWebMIsHeard() = opusIsHeard("opus.webm")

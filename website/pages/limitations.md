@@ -126,7 +126,7 @@ The extractor and retriever download the file during `setDataSource`, so call it
 MediaPlayer downloads during preparation. Use `prepareAsync()` on the UI thread. The limit is 256 MiB.
 Redirects with caller-supplied headers or cookies are unsupported. The same format limits as local files
 apply. Framework MediaPlayer plays sound but draws no frames. It and `SoundPool` play WAV, MP3,
-AAC (ADTS, MP4), Opus and Ogg Vorbis; other formats, FLAC and AMR among them, stay silent. MediaPlayer's playback speed changes the position,
+AAC (ADTS, MP4), Opus, Ogg Vorbis and `.flac` files; other formats, AMR among them, stay silent. MediaPlayer's playback speed changes the position,
 the completion time and the pitch. The pitch and audio modes an app asks for are stored only. A device's audio output can reject speeds that apksim accepts, such as 8×. Before the
 first start, a device can briefly start and pause the player to seek or to prepare it again, so its
 speed then reads 0. apksim skips this and reads 1. Sync settings apply only until playback starts.

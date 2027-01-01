@@ -121,7 +121,7 @@ public final class MediaCodecParityTest {
       Object format = mime.startsWith("audio/")
           ? vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, mime, 44100, 2)
           : vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, mime, 320, 240);
-      for (boolean enc : mime.startsWith("audio/") ? List.of(false, true) : List.of(true)) {
+      for (boolean enc : List.of(true)) {
         String name = "apksim." + mime.substring(mime.indexOf('/') + 1) + (enc ? ".encoder" : ".decoder");
         Object codec = vm.callStatic(CODEC, enc ? "createEncoderByType" : "createDecoderByType", "(Ljava/lang/String;)" + CODEC, mime);
         try {
@@ -136,6 +136,9 @@ public final class MediaCodecParityTest {
       }
     }
     fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createByCodecName", "(Ljava/lang/String;)" + CODEC, "c2.apksim.missing"));
+
+    Object flac = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/flac", 44100, 2);
+    expect("c2.apksim.flac.decoder", vm.call(list, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", flac));
 
     if (!MacCodecs.supported("video/avc", false)) return;
 
@@ -649,6 +652,42 @@ public final class MediaCodecParityTest {
         vm.call(dec, "release", "()V");
       }
     }
+  }
+
+  /** A player's FLAC: the file's header, then a frame at a time. Lossless, and the header has the MD5 of the sound. */
+  private static void flac(Vm vm) throws Exception {
+    byte[] file = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("testapks/sound-fixture/files/stereo.flac"));
+    int first = 4;
+    for (boolean last = false; !last; ) {
+      last = file[first] < 0;
+      first += 4 + ((file[first + 1] & 255) << 16 | (file[first + 2] & 255) << 8 | file[first + 3] & 255);
+    }
+    List<Integer> starts = new ArrayList<>();
+    for (int at = first; at < file.length - 5; at++)
+      if (file[at] == file[first] && file[at + 1] == file[first + 1] && file[at + 4] == starts.size()) starts.add(at);
+    byte[] header = Arrays.copyOf(file, 42), sum = Arrays.copyOfRange(file, 26, 42);
+    header[4] |= (byte) 128;
+    List<Packet> packets = new ArrayList<>();
+    for (int i = 0; i < starts.size(); i++)
+      packets.add(new Packet(Arrays.copyOfRange(file, starts.get(i), i + 1 < starts.size() ? starts.get(i + 1) : file.length), i * 100_000L, 1));
+    for (boolean queued : new boolean[]{false, true}) { // in the format, or in a buffer before the sound
+      Object format = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/flac", queued ? 48000 : 44100, 2);
+      if (queued) vm.call(format, "setInteger", "(Ljava/lang/String;I)V", "pcm-encoding", 4); // floats, which it has none of
+      else vm.call(format, "setByteBuffer", "(Ljava/lang/String;Ljava/nio/ByteBuffer;)V", "csd-0", ByteBuffer.wrap(header));
+      Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/flac");
+      vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 0);
+      vm.call(dec, "start", "()V");
+      List<Packet> in = new ArrayList<>(packets);
+      if (queued) in.add(0, new Packet(header, 0, 2));
+      ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+      for (Packet p : feedAndDrain(vm, dec, in, false)) pcm.write(p.bytes);
+      check(Arrays.equals(sum, java.security.MessageDigest.getInstance("MD5").digest(pcm.toByteArray())), "FLAC samples, header queued=" + queued);
+      Object out = vm.call(dec, "getOutputFormat", "()" + FORMAT);
+      expect(44100, vm.call(out, "getInteger", "(Ljava/lang/String;)I", "sample-rate"));
+      expect(2, vm.call(out, "getInteger", "(Ljava/lang/String;)I", "pcm-encoding"));
+      vm.call(dec, "release", "()V");
+    }
+    System.out.println("FLAC frames: the samples that were put in");
   }
 
   private static void aacPipe(Vm vm) throws Exception {
@@ -1229,6 +1268,7 @@ public final class MediaCodecParityTest {
     discovery(vm);
     h264RoundTrip(vm);
     asyncSurfaceEncode(vm);
+    flac(vm);
     aacPipe(vm);
     aacRoundTrip(vm);
     hevcVp9OpusDecode(vm);

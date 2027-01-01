@@ -13,6 +13,7 @@ public final class ContainerReader {
   private final String mime;
   private final boolean[] selected;
   private final int[] next;
+  private final long length;
 
   private static final class WavTrack {
     final Input input;
@@ -20,8 +21,10 @@ public final class ContainerReader {
     final long dataOffset, dataSize, durationUs;
     final int sampleCount;
     final int chunk;
+    final Flac flac; // or null: what it decodes to is read as a WAV's samples are, as Android's own extractor gives it
 
-    WavTrack(Input input, int rate, int channels, int bits, int encoding, long dataOffset, long dataSize) {
+    WavTrack(Input input, int rate, int channels, int bits, int encoding, long dataOffset, long dataSize, Flac flac) {
+      this.flac = flac;
       this.input = input;
       this.rate = rate;
       this.channels = channels;
@@ -34,6 +37,15 @@ public final class ContainerReader {
       long frames = dataSize / blockAlign;
       this.durationUs = rate > 0 ? frames * 1_000_000L / rate : 0;
       this.sampleCount = (int) Math.max(1, (dataSize + chunk - 1) / chunk);
+    }
+
+    int read(int i, byte[] out) throws IOException {
+      if (flac == null) return readFully(input, dataOffset + (long) i * chunk, out, out.length);
+      long frame = (long) i * (chunk / blockAlign);
+      if (flac.place() != frame) flac.seek(frame);
+      ByteBuffer b = ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      for (short[] pcm; b.hasRemaining() && (pcm = flac.next(b.remaining() / blockAlign)) != null; ) for (short s : pcm) b.putShort(s);
+      return out.length; // a file that was cut short ends in silence
     }
 
     int chunkSize(int i) {
@@ -73,7 +85,7 @@ public final class ContainerReader {
       } else if (chunk[0] == 'd' && chunk[1] == 'a' && chunk[2] == 't' && chunk[3] == 'a') {
         if (rate <= 0 || channels <= 0 || bits <= 0) return null;
         long avail = Math.min(size, len - start);
-        return new WavTrack(input, rate, channels, bits, encoding, start, avail);
+        return new WavTrack(input, rate, channels, bits, encoding, start, avail, null);
       }
       at = start + size + (size & 1);
     }
@@ -91,11 +103,14 @@ public final class ContainerReader {
   }
 
   public ContainerReader(Input input) throws IOException {
+    length = input.length();
     WavTrack w = readWav(input);
+    Flac flac = w == null ? Flac.of(input) : null;
+    if (flac != null) w = new WavTrack(input, flac.rate, flac.channels, 16, 2, 0, flac.total * flac.channels * 2, flac);
     if (w != null) {
       wav = w;
       file = null;
-      mime = "audio/wav";
+      mime = flac == null ? "audio/wav" : "audio/flac";
       selected = new boolean[1];
       next = new int[1];
       return;
@@ -171,7 +186,7 @@ public final class ContainerReader {
         case 10 -> "1";
         case 12 -> mime;
         case 16 -> "yes";
-        case 20 -> wav.durationUs <= 0 ? null : Long.toString(wav.dataSize * 8_000_000L / wav.durationUs);
+        case 20 -> wav.durationUs <= 0 ? null : Long.toString((wav.flac == null ? wav.dataSize : length) * 8_000_000L / wav.durationUs);
         case 38 -> Integer.toString(wav.rate);
         default -> null;
       };
@@ -355,7 +370,7 @@ public final class ContainerReader {
       if (offset < 0 || offset > out.capacity() || bytes > out.capacity() - offset)
         throw new IllegalArgumentException("Not enough room for the sample");
       byte[] buf = new byte[bytes];
-      int n = readFully(wav.input, wav.dataOffset + (long) next[0] * wav.chunk, buf, bytes);
+      int n = wav.read(next[0], buf);
       if (n <= 0) return -1;
       out.clear().position(offset).put(buf, 0, n).limit(offset + n).position(offset);
       return n;
