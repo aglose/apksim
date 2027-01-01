@@ -2035,6 +2035,7 @@ static NSString *frameOrigin(WKFrameInfo *frame) {
   NSString *proto = so.protocol.lowercaseString, *host = so.host.lowercaseString ?: @"";
   BOOL web = [proto isEqualToString:@"http"] || [proto isEqualToString:@"https"];
   // A sandboxed frame or a data: page has no protocol. A file has no host, and is file:// as in window.origin.
+  if ([proto isEqualToString:@"apksim-file"]) proto = @"file";  // one in a frame of a text (PageTexts)
   if (!proto.length || (web && !host.length)) return @"null";
   NSInteger def = [proto isEqualToString:@"https"] ? 443 : 80;
   if (!web || so.port == 0 || so.port == def) return [NSString stringWithFormat:@"%@://%@", proto, host];

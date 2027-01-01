@@ -137,7 +137,8 @@ public final class PageProxy {
 
   /**
    * The proxy, started by the first call, whose arguments hold for the process. `noNetwork`: pages reach only mapped
-   * hosts, a recording and `*.localhost`. `noServer`: they have what the app answers and nothing else, as the app has no
+   * hosts, a recording and `*.localhost`, and what is fetched here for a page ({@link PageFetch}) a loopback address
+   * without TLS too, as the page itself does. `noServer`: they have what the app answers and nothing else, as the app has no
    * INTERNET permission. `untouched`: the hosts whose page takes only the server's own certificate.
    */
   public static synchronized PageProxy start(boolean noNetwork, boolean noServer, Predicate<String> untouched) throws IOException {

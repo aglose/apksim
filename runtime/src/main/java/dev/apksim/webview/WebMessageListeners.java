@@ -129,7 +129,7 @@ final class WebMessageListeners {
     // The first is the document's, and the last ones may get one. Those between were moves within the page.
     while (loads.size() > 4) loads.remove(new ArrayList<>(loads.keySet()).get(1));
     // DOC tells this document from the next one the page goes to by itself, which has the same script.
-    StringBuilder b = new StringBuilder("(function(){'use strict';var K='").append(key).append("',B=").append(JSONObject.quote(Mac.BRIDGE)).append(",DOC=''+Math.random(),O=''+window.origin,L=''+location.origin,M=window===window.top,")
+    StringBuilder b = new StringBuilder("(function(){'use strict';var K='").append(key).append("',B=").append(JSONObject.quote(Mac.BRIDGE)).append(",DOC=''+Math.random(),O=window.origin==='"+PageTexts.SCHEME+"://'?'file://':''+window.origin,L=''+location.origin,M=window===window.top,")
         .append("send=window.prompt.bind(window),S=JSON.stringify,E=window.MessageEvent,T=window.setTimeout.bind(window),D=Object.defineProperty,all=Object.create(null);")
         .append("function under(s,r){return O.length>s.length+r.length&&O.slice(0,s.length)===s&&O.slice(-r.length)===r;}")
         .append("function make(n){var o={},l=[],h=null;")

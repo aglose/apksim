@@ -1,6 +1,7 @@
 package dev.apksim.webview;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -18,6 +19,9 @@ public final class PageTexts {
   private static final Pattern IN_SET = Pattern.compile("(?i)(^|[,\\s])file:(?=/)");
   private static final Set<String> MARKUP = Set.of("text/html", "application/xhtml+xml", "text/xml", "application/xml", "image/svg+xml");
   private static final String[] RAW = {"script", "textarea", "title", "xmp", "iframe", "noembed", "noframes"};  // no tags in them
+  private static final Set<String> HTML_IN_DRAWINGS = Set.of("foreignobject", "desc", "mi", "mo", "mn", "ms", "mtext", "annotation-xml");
+  private static final Pattern HTML_NOTE = Pattern.compile("(?i)\\sencoding\\s*=\\s*[\"']?(?:text/html|application/xhtml\\+xml)[\"'\\s>]");
+  private static final int DEEP = 256;  // drawings in each other, past which they are not counted
   private static final Set<String> NAMED = Set.of("src", "href", "xlink:href", "poster", "data", "background");
   private static final Pattern STYLE = Pattern.compile("(?i)(url\\(\\s*(?:[\"']|&(?:quot|apos|#0*3[49]|#x0*2[27]);)?\\s*|@import\\s+[\"'])file:(?=/)");
 
@@ -30,6 +34,8 @@ public final class PageTexts {
     String text = new String(data, StandardCharsets.ISO_8859_1);
     if (!ANY.matcher(text).find()) return data;
     StringBuilder all = new StringBuilder(text.length() + 256);
+    // In HTML, what is open of svg, math and the HTML inside them: only right in a drawing does "/>" end an element.
+    ArrayDeque<String> drawings = new ArrayDeque<>();
     int at = 0;
     for (int open; (open = text.indexOf('<', at)) >= 0; ) {
       all.append(text, at, open);
@@ -37,9 +43,15 @@ public final class PageTexts {
         at = html && text.startsWith(">", open + 4) ? open + 5 : html && text.startsWith("->", open + 4) ? open + 6 : past(text, "-->", open + 4);
         all.append(text, open, at);
       } else if (open + 1 < text.length() && Character.isLetter(text.charAt(open + 1))) {
-        at = end(text, open + 1);
+        int end = end(text, open + 1);
+        boolean closed = end < 0;
+        at = closed ? ~end : end;
         all.append(tag(text.substring(open, at)));
-        if (!html && text.startsWith("/>", at - 2)) continue;  // it has nothing in it
+        String name = html ? name(text, open + 1) : "";
+        boolean drawn = !drawings.isEmpty() && !HTML_IN_DRAWINGS.contains(drawings.peek()), drawing = name.equals("svg") || name.equals("math");
+        if ((!html || drawn || drawing) && closed) continue;  // it has nothing in it
+        boolean holds = drawn && HTML_IN_DRAWINGS.contains(name) && (!name.equals("annotation-xml") || HTML_NOTE.matcher(text).region(open, at).find());
+        if ((drawing || holds) && drawings.size() < DEEP) drawings.push(name);
         if (named(text, open, "style")) {
           int close = closing(text, "</style", at);
           all.append(STYLE.matcher(text.substring(at, close)).replaceAll("$1" + SCHEME + ":"));
@@ -51,6 +63,10 @@ public final class PageTexts {
           at = close;
         }
       } else {
+        if (!drawings.isEmpty() && text.startsWith("</", open)) {
+          String name = name(text, open + 2);
+          if (drawings.contains(name)) while (!drawings.pop().equals(name));
+        }
         all.append('<');
         at = open + 1;
       }
@@ -58,14 +74,15 @@ public final class PageTexts {
     return all.append(text, at, text.length()).toString().getBytes(StandardCharsets.ISO_8859_1);
   }
 
-  /** Past the '>' of the tag whose name starts at [at], which is none in a quoted value. A quote anywhere else is a letter like others. */
+  /** Past the '>' of the tag whose name starts at [at], which is none in a quoted value. A quote anywhere else is a letter like others. ~ of it where the tag ends in "/>". */
   private static int end(String text, int at) {
     int all = text.length();
     while (at < all && !space(text.charAt(at)) && text.charAt(at) != '/' && text.charAt(at) != '>') at++;
     while (true) {
-      while (at < all && (space(text.charAt(at)) || text.charAt(at) == '/')) at++;
+      boolean slash = false;  // one at the end of a value without quotes is the value's
+      for (; at < all && (space(text.charAt(at)) || text.charAt(at) == '/'); at++) slash = text.charAt(at) == '/';
       if (at >= all) return all;
-      if (text.charAt(at) == '>') return at + 1;
+      if (text.charAt(at) == '>') return slash ? ~(at + 1) : at + 1;
       at++;  // a '=' here is of the name
       while (at < all && !space(text.charAt(at)) && "/>=".indexOf(text.charAt(at)) < 0) at++;
       while (at < all && space(text.charAt(at))) at++;
@@ -80,6 +97,12 @@ public final class PageTexts {
   private static int past(String text, String what, int from) {
     int at = text.indexOf(what, from);
     return at < 0 ? text.length() : at + what.length();
+  }
+
+  private static String name(String text, int from) {
+    int at = from;
+    while (at < text.length() && !space(text.charAt(at)) && text.charAt(at) != '/' && text.charAt(at) != '>') at++;
+    return text.substring(from, at).toLowerCase(Locale.ROOT);
   }
 
   private static boolean named(String text, int open, String name) {

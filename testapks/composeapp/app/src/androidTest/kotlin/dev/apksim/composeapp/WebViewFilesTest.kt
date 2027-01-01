@@ -290,6 +290,23 @@ class WebViewFilesTest {
     assertEquals("plain text", "\"<a href=\\\"file:///x\\\">\"", evaluate(web, "document.body.textContent").replace("\\u003C", "<"))
   }
 
+  /** In svg and math a tag that ends in "/>" has nothing in it, and what HTML has inside them begins one again. */
+  @Test fun aDrawingInATextKeepsItsFiles() {
+    assumeTrue(textsHaveFiles)
+    val web = web()
+    val base = "https://text.example/"
+    val dot = "<img id=s src=$ASSETS/sub/dot.png>"
+    for (drawing in listOf("<svg><title/></svg>", "<svg><style/><script/></svg>", "<math><mi>x</mi><style/></math>", "<svg><desc><p>x</p></desc><title/></svg>", "<svg/>",
+      "<math><annotation-xml><title/></annotation-xml></math>", "<math href=x/><title/></math>")) {
+      text(web, base, drawing + dot)
+      waitFor("the picture after $drawing") { evaluate(web, "document.getElementById('s') ? s.naturalWidth : 0") == "3" }
+    }
+    for (before in listOf("<svg></svg>", "<svg/>", "<svg><foreignObject>", "<math><mi>", "<math><annotation-xml encoding='text/html'>")) {
+      text(web, base, "$before<textarea id=t /><a href='file:///t'></textarea>")
+      assertEquals(before, "\"<a href='file:///t'>\"", evaluate(web, "t.value").replace("\\u003C", "<"))
+    }
+  }
+
   /** What is of the web has nothing of the app's: a page, also of a text's own site after it, and a frame in a text. */
   /** What a provider says to a page of the app's own is not there for somebody else's frame beside it. */
   @Test fun whatAProviderSaidIsNotAnothersToHave() {
