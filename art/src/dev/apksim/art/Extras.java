@@ -95,6 +95,49 @@ final class Extras {
     };
   }
 
+  /**
+   * VALUE as the class that LOADER has of its name. The app and a plugin in its guest may each have a copy of a library's Parcelable,
+   * and as on a phone it is the loader of the Bundle when a value is asked for that says whose it becomes. One that LOADER lacks stays.
+   */
+  private Object own(Vm vm, String key, Object value) {
+    if (value == null || loader == null || vm.framework.guestPlugins == null) return value;
+    Extras nested = value instanceof Obj o ? nested(o) : null;
+    if (nested != null) nested.loader = loader; // for when it is asked itself
+    if (nested != null || !foreign(vm, value, loader)) return value;
+    Object own = Interpreter.identity(Parcels.again(vm, value, loader));
+    values.put(key, own);
+    return own;
+  }
+
+  private static Extras nested(Obj o) { return o.data instanceof Extras e ? e : o.data instanceof Intents i ? i.extras : null; }
+
+  /** Whether VALUE has something in it that is another loader's. It changes nothing: a list and its items may still be the sender's too. */
+  private static boolean foreign(Vm vm, Object value, Object loader) {
+    Object item = Interpreter.identity(value);
+    if (item instanceof Object[] array) return !(item instanceof String[]) && foreign(vm, Arrays.asList(array), loader);
+    if (item instanceof List<?> list) return Arrays.stream(list.toArray()).anyMatch(v -> foreign(vm, v, loader));
+    if (item instanceof Map<?, ?> map) return foreign(vm, Arrays.asList(map.values().toArray()), loader);
+    if (!(item instanceof Obj o)) return false;
+    Extras nested = nested(o);
+    if (nested != null) return foreign(vm, nested.values, loader);
+    if (o.data instanceof AndroidSparse sparse) return foreign(vm, sparse.values, loader);
+    return Parcels.foreign(vm, loader, o);
+  }
+
+  /** BUNDLE for a reader whose classes are LOADER's. Its own copy, as the other side may still have this one. */
+  static Obj arrived(Obj bundle, Object loader) {
+    if (of(bundle).loader == loader) return bundle;
+    Obj own = (Obj) copy(bundle);
+    of(own).loader = loader;
+    return own;
+  }
+
+  /** The values for another bundle, which has a loader of its own. */
+  Map<String, Object> all(Vm vm) {
+    if (loader != null && vm.framework.guestPlugins != null) for (String key : new ArrayList<>(values.keySet())) own(vm, key, values.get(key));
+    return values;
+  }
+
   private static boolean matches(Vm vm, Object value, String type) {
     // A list of any kind and an array of a narrower type satisfy the erased signature on a phone too.
     return type.equals("Ljava/util/ArrayList;") ? Interpreter.identity(value) instanceof ArrayList<?> || vm.isInstance(value, type)
@@ -105,7 +148,7 @@ final class Extras {
   /** One value read with a signature such as (String)I, (String,I)I or (String,Class)Object. */
   Object read(Vm vm, String signature, Object[] a) {
     String result = signature.substring(signature.indexOf(')') + 1);
-    Object value = values.get(a[0]);
+    Object value = own(vm, (String) a[0], values.get(a[0]));
     if (!Vm.reference(result)) {
       Object word = value == null ? null : unbox(value, result);
       return word != null ? word : a.length > 1 ? a[1] : Vm.zero(result);
@@ -193,7 +236,7 @@ final class Extras {
       case "clear()V" -> { extras.values.clear(); yield null; }
       case "keySet()Ljava/util/Set;" -> extras.values.keySet();
       case "putAll(Landroid/os/Bundle;)V", "putAll(Landroid/os/PersistableBundle;)V" -> {
-        extras.values.putAll(of(a[0]).values);
+        extras.values.putAll(of(a[0]).all(vm));
         yield null;
       }
       case "clone()Ljava/lang/Object;", "deepCopy()Landroid/os/Bundle;", "deepCopy()Landroid/os/PersistableBundle;" -> copy(self);

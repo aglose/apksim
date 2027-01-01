@@ -8,7 +8,7 @@ import java.util.Objects;
 /** SparseArray keeps entries in ascending key order. indexOfValue compares references. */
 final class AndroidSparse {
   private final ArrayList<Long> keys = new ArrayList<>();
-  private final ArrayList<Object> values = new ArrayList<>();
+  final ArrayList<Object> values = new ArrayList<>();
 
   static Object invoke(Vm vm, Obj self, String method, Object[] a) {
     if (method.equals("<init>()V") || method.equals("<init>(I)V")) {

@@ -13,19 +13,15 @@ import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.pm.Signature;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.Parcel;
-import dalvik.system.InMemoryDexClassLoader;
 import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
 import dev.apksim.plugin.CommandHandler;
 import dev.apksim.plugin.PluginContext;
 import dev.apksim.plugin.TileRenderer;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -62,9 +58,8 @@ public final class Plugins {
 
   private Plugins() {}
 
-  /** One plugin, before the app's providers and Application.onCreate. CODE is its JAR's DEX files. */
-  public static void install(Application app, String id, String type, ByteBuffer[] code) throws Exception {
-    ClassLoader loader = new InMemoryDexClassLoader(code, Plugins.class.getClassLoader());
+  /** One plugin, before the app's providers and Application.onCreate. LOADER has its JAR's DEX files. */
+  public static void install(Application app, String id, String type, ClassLoader loader) throws Exception {
     Class<?> entry = loader.loadClass(type);
     if (entry.getClassLoader() != loader) throw new IllegalArgumentException("Android or the plugin API has a class of this name");
     ApksimPlugin plugin = (ApksimPlugin) entry.getConstructor().newInstance();
@@ -90,21 +85,12 @@ public final class Plugins {
   }
 
   /**
-   * INTENT as the other side gets it, its extras made anew by LOADER: the app and a plugin may each have a copy of a library's Parcelable. One that
-   * LOADER lacks stays as it is.
+   * INTENT as the other side gets it. The app and a plugin may each have a copy of a library's Parcelable: the engine makes an extra the class that
+   * LOADER has of its name when it is asked for. One that LOADER lacks stays as it is.
    */
   private static Intent received(Intent intent, ClassLoader loader) {
     Intent copy = new Intent(intent);
-    Bundle extras = copy.getExtras();
-    if (extras == null || extras.isEmpty()) return copy;
-    Parcel parcel = Parcel.obtain();
-    try {
-      parcel.writeBundle(extras);
-      parcel.setDataPosition(0);
-      copy.replaceExtras(parcel.readBundle(loader));
-    } finally {
-      parcel.recycle();
-    }
+    copy.setExtrasClassLoader(loader);
     return copy;
   }
 
@@ -230,6 +216,11 @@ public final class Plugins {
     }
   }
 
+  /** Those that LOADER is made of, or null when it is not one of several plugins' package. */
+  public static ClassLoader[] parts(ClassLoader loader) {
+    return loader instanceof Joined j ? j.all.toArray(new ClassLoader[0]) : null;
+  }
+
   // ---- Services ----
 
   /** Null when no plugin's service takes INTENT. Otherwise its name and its binder, which is null for a refused bind. */
@@ -352,15 +343,26 @@ public final class Plugins {
           old.applicationInfo.flags |= info.applicationInfo.flags;
         }
         if (old.signatures == null || old.signatures.length == 0) old.signatures = info.signatures;
-        if (info.requestedPermissions != null) {
-          old.requestedPermissions = info.requestedPermissions;
-          old.requestedPermissionsFlags = info.requestedPermissionsFlags;
-        }
+        permissions(old, info);
         if (info.activities != null) old.activities = joined(old.activities, info.activities);
         if (info.providers != null) old.providers = joined(old.providers, info.providers);
       }
       if (info.services != null) for (ServiceInfo s : info.services) add(s);
       if (list != null) for (ResolveInfo r : list) if (r != null && r.serviceInfo != null) add(r.serviceInfo);
+    }
+
+    /** Those of both, each once: granted where either says so. */
+    private static void permissions(PackageInfo to, PackageInfo more) {
+      if (more.requestedPermissions == null) return;
+      Map<String, Integer> all = new LinkedHashMap<>();
+      for (PackageInfo one : new PackageInfo[] {to, more}) {
+        if (one.requestedPermissions == null) continue;
+        int[] flags = one.requestedPermissionsFlags;
+        for (int i = 0; i < one.requestedPermissions.length; i++)
+          all.merge(one.requestedPermissions[i], flags != null && i < flags.length ? flags[i] : 0, (a, b) -> a | b);
+      }
+      to.requestedPermissions = all.keySet().toArray(new String[0]);
+      to.requestedPermissionsFlags = all.values().stream().mapToInt(i -> i).toArray();
     }
 
     private static void belongs(ComponentInfo component, PackageInfo info) {

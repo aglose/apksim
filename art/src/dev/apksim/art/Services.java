@@ -107,7 +107,7 @@ final class Services {
     }
     Info info = resolve(peer);
     if (info == null) return null;
-    Obj intent = Intents.copy(peer);
+    Obj intent = Intents.arrived(vm, Intents.copy(peer), vm.loaders.app());
     Component component = new Component(vm.framework.context.pkg, info.name());
     vm.framework.loopers.postMain(() -> {
       Running r = create(info.name(), intent);
@@ -122,7 +122,7 @@ final class Services {
   void startFromRemote(Obj peer, boolean foreground) {
     Info info = resolve(peer);
     if (info == null) return;
-    Obj intent = Intents.copy(peer);
+    Obj intent = Intents.arrived(vm, Intents.copy(peer), vm.loaders.app());
     java.util.concurrent.CompletableFuture<Void> marked = new java.util.concurrent.CompletableFuture<>();
     vm.framework.loopers.postMain(() -> {
       Running r = create(info.name(), intent);
@@ -287,7 +287,7 @@ final class Services {
   boolean bindLocal(Obj peer, Object connection, long flags, Object executor) {
     Info info = resolve(peer);
     if (info == null) return refused(connection);
-    Obj intent = Intents.copy(peer);
+    Obj intent = Intents.arrived(vm, Intents.copy(peer), vm.loaders.app());
     boolean create = (flags & 1) != 0;
     synchronized (this) { clients.computeIfAbsent(connection, k -> new Client()); }
     vm.framework.loopers.postMain(() -> {

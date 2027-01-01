@@ -290,7 +290,7 @@ final class Launches {
       screen.lifecycle.run("Start", null);
       screen.started = true;
     }
-    fw.vm.call(screen.activity, "onNewIntent", "(" + Intents.TYPE + ")V", start.intent());
+    fw.vm.call(screen.activity, "onNewIntent", "(" + Intents.TYPE + ")V", Intents.arrived(fw.vm, start.intent(), fw.vm.loaders.app()));
     fw.resume(screen);
     for (Screen s : gone) fw.destroy(s);
     fw.dirty = true;

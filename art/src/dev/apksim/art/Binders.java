@@ -249,6 +249,9 @@ final class Binders {
         Obj binder = self.data instanceof Obj b ? b : null;
         Obj handler = binder != null ? local(binder).handler : null;
         if (handler != null) {
+          // Between the app and a plugin in its guest, the reader's setClassLoader must not reach a Bundle that the sender has kept.
+          if (vm.framework.guestPlugins != null && a[0] instanceof Obj message && message.fields.get("data") instanceof Obj kept)
+            message.fields.put("data", Extras.copy(kept));
           vm.call(handler, "sendMessage", "(Landroid/os/Message;)Z", a[0]);
         } else if (binder != null) {
           Obj data = (Obj) vm.callStatic(PARCEL, "obtain", "()" + PARCEL);

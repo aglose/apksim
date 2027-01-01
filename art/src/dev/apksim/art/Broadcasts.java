@@ -193,7 +193,7 @@ final class Broadcasts {
     }
     if (receiver != null) for (Obj intent : held)
       Tasks.post(vm, handler, () -> deliver(context, receiver, Intents.copy(intent), new Pending(false, true)));
-    return held.isEmpty() ? null : Intents.copy(held.get(0));
+    return held.isEmpty() ? null : Intents.arrived(vm, Intents.copy(held.get(0)), receiver == null ? vm.loaders.app() : vm.loaders.defining(receiver.type));
   }
 
   private ArtFilter copy(ArtFilter filter) {
@@ -249,6 +249,7 @@ final class Broadcasts {
 
   private void deliver(Obj context, Obj receiver, Obj intent, Pending pending) {
     if (!(receiver.data instanceof Dynamic.Target)) receiver.data = pending;
+    Intents.arrived(vm, intent, vm.loaders.defining(receiver.type));
     try { vm.call(receiver, "onReceive", "(" + CONTEXT + Intents.TYPE + ")V", context, intent); }
     finally { if (!pending.async) finish(pending); }
   }
@@ -521,6 +522,7 @@ final class Broadcasts {
       case "getResultExtras(Z)" + B -> {
         if (pending == null) return null;
         if (pending.extras == null && (int) a[0] != 0) pending.extras = Extras.peer(new Extras());
+        if (vm.framework.guestPlugins != null && pending.extras != null && !result) pending.extras = Extras.arrived(pending.extras, vm.loaders.defining(self.type));
         return pending.extras;
       }
     }

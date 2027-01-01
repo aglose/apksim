@@ -3,7 +3,7 @@ package example.library;
 import android.os.Parcel;
 import android.os.Parcelable;
 
-/** A library's class, of which the service plugin and its client each have a copy. */
+/** A library's class, of which the app, the service plugin and its client each have a copy. */
 public final class Note implements Parcelable {
   public final String text;
 

@@ -96,6 +96,8 @@ final class GuestLoaders {
     if (loader == app) return vm.inApk(type) ? type : null;
     if (loader == boot || !(loader instanceof Obj o) || !(o.data instanceof Own own)) return null;
     String local = own.dex == null ? null : own.dex.local(type);
+    if (local == null && own.dex == null && vm.framework.guestPlugins != null)
+      for (Obj part : vm.framework.guestPlugins.parts(o)) if (local == null) local = inherited(part, type);
     return local != null ? local : inherited(own.parent, type);
   }
 
@@ -326,8 +328,9 @@ final class GuestLoaders {
 
   private static final class Providers implements Bridge.Internal {
     final Object service;
+    final Obj loader; // null for the one of the thread
     List<Object> found;
-    Providers(Object service) { this.service = service; }
+    Providers(Object service, Obj loader) { this.service = service; this.loader = loader; }
   }
 
   private Object services(String key, Object receiver, Object[] a) throws IOException {
@@ -336,7 +339,7 @@ final class GuestLoaders {
       case "loadInstalled(Ljava/lang/Class;)Ljava/util/ServiceLoader;":
       case "load(Ljava/lang/Class;)Ljava/util/ServiceLoader;":
         Obj result = new Obj(SERVICES);
-        result.data = new Providers(Objects.requireNonNull(a[0], "Service interface cannot be null"));
+        result.data = new Providers(Objects.requireNonNull(a[0], "Service interface cannot be null"), a.length > 1 ? (Obj) Vm.ref(a[1]) : null);
         return result;
     }
     Providers p = (Providers) ((Obj) receiver).data;
@@ -362,11 +365,17 @@ final class GuestLoaders {
     // uses app DEX first, then test DEX. Enumerate both descriptors in the same order.
     String path = "META-INF/services/" + vm.binaryName(type);
     var names = new LinkedHashSet<String>();
-    providers(vm.resources, path, names);
-    if (vm.instrumentation != null) providers(vm.instrumentation.test, path, names);
+    // A plugin in the guest has its own JAR's, also when it asks with the thread's loader: that is the app's, whose would not fit its interface.
+    Obj loader = p.loader == null || space(type) != null && !type.equals(inherited(p.loader, GuestDex.original(type))) ? defining(type) : p.loader;
+    List<String> plugin = vm.framework.guestPlugins == null ? null : vm.framework.guestPlugins.providers(loader, path);
+    if (plugin != null) names.addAll(plugin);
+    else {
+      providers(vm.resources, path, names);
+      if (vm.instrumentation != null) providers(vm.instrumentation.test, path, names);
+    }
     for (String name : names) {
       String candidate;
-      try { candidate = ((Vm.Type) vm.findClass(name, false)).descriptor(); }
+      try { candidate = ((Vm.Type) (plugin == null ? vm.findClass(name, false) : load(loader, (Own) loader.data, name))).descriptor(); }
       catch (Vm.Thrown missing) { throw new ServiceConfigurationError(vm.binaryName(type) + ": Provider " + name + " not found"); }
       if (!vm.assignable(candidate, type)) throw new ServiceConfigurationError(vm.binaryName(type) + ": Provider " + name + " not a subtype");
       found.add(vm.construct(candidate));
@@ -375,10 +384,14 @@ final class GuestLoaders {
   }
 
   private static void providers(Resources resources, String path, Set<String> names) throws IOException {
-    InputStream in = resources.classResource(path);
-    if (in == null) return;
-    try (var lines = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-      lines.lines().map(line -> line.split("#", 2)[0].trim()).filter(line -> !line.isEmpty()).forEach(names::add);
+    try (InputStream in = resources.classResource(path)) {
+      if (in != null) names.addAll(providers(in));
     }
+  }
+
+  /** The classes that a file of META-INF/services names. */
+  static List<String> providers(InputStream in) {
+    return new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)).lines()
+        .map(line -> line.split("#", 2)[0].trim()).filter(line -> !line.isEmpty()).toList();
   }
 }

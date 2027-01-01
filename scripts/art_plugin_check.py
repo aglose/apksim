@@ -218,6 +218,28 @@ def check_guest_plugins(tmp, launchers):
                 p.terminate()
                 p.wait(20)
 
+    def arrivals(command, app, jars):
+        """Between the app and a plugin, which each have a class of one name: what arrives is the reader's own, however it was sent."""
+        log = tmp / "guest-app.log"
+        flags = [part for plugin in jars for part in ("--plugin", plugin)]
+        heard = ["app: voice of the app", "service: voice of the plugin", "service: request aaa", "app: reply rrr", "service: registered bbb",
+                 "service: note from the app", "app: result sss", "app: broadcast 111", "app: registered 222", "app: service 333",
+                 "app: new intent 444", "app: broadcast 555", "app: service 555", "app: activity 555", "app: message 666", "service: kept 666",
+                 "app: ordered 777", "app: sticky 888", "service: also the plugin",
+                 "client: permissions example.ONE example.BOTH example.TWO [2, 2, 0]"]
+        with open(log, "w") as out:
+            p = subprocess.Popen([*command, "--headless", "--no-network", "--timeout", "40", *flags, app], stdout=out, stderr=out)
+        try:
+            deadline = time.time() + 40
+            while (missing := [line for line in heard if "guest " + line + "\n" not in log.read_text()]) and p.poll() is None and time.time() < deadline:
+                time.sleep(0.1)
+            if missing:
+                raise AssertionError((command, "not heard", missing, log.read_text()[-4000:]))
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                p.wait(20)
+
     for command in launchers:
         art = "art" in command
         for mode, count in [(["--exit-after-first-frame"], 1), (["--instrument", tests, "-e", "fixture", "given"], 5)]:
@@ -231,6 +253,7 @@ def check_guest_plugins(tmp, launchers):
         print("guest plugins: bind, screen, classes and test isolation passed", command)
         if not art:
             continue
+        arrivals(command, folder / "guest-app.apk", jars)
         # A host plugin with the same service is asked first. The rest of the guest's is still there.
         code, log = run(command, [*jars, host_plugin(tmp)], ["--exit-after-first-frame"])
         if code or "guest client: greeted, Hello from the host" not in log or "guest client: package contexts passed" not in log:

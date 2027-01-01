@@ -280,6 +280,7 @@ final class Framework {
     String target = "L" + name.replace('.', '/') + ";";
     Screen old = replaced == null ? stack.peek() : null;
     if (old != null) pause(old);
+    Intents.arrived(vm, launch.intent, vm.loaders.app());
     boolean remote = vm.processes != null && vm.processes.away(info);
     Obj activity = remote ? new Obj(target) : Factory.make(vm, ArtManifest.Kind.ACTIVITY, name, launch.intent);
     if (!vm.isInstance(activity, ACTIVITY)) throw new IllegalArgumentException("Not an Activity: " + target);
@@ -372,6 +373,7 @@ final class Framework {
   private void deliver(Screen screen) {
     while (!screen.results.isEmpty()) {
       Result r = screen.results.remove();
+      Intents.arrived(vm, r.data, vm.loaders.app());
       if (!screen.lifecycle.result(r.request, r.code, r.data)) vm.call(screen.activity, "onActivityResult", "(IILandroid/content/Intent;)V", r.request, r.code, r.data);
     }
   }

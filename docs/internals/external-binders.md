@@ -174,10 +174,15 @@ the one it runs with. `Packages`, `Services`, `Launches`, `Commands` and `Servic
 binder, view or class it gives is the guest's own, so nothing is translated. `createPackageContext` of a plugin's package gives
 the app's context with that plugin's loader (`Plugins.Joined` when several plugins added the package), also where it is wrapped,
 which is how Google's clients load what they get from Play services. A launch without such a plugin reads neither `plugin.dex`
-nor the class. Not done: renderers, Java resources in the JAR, a uid of the plugin's own, the plugin in an app's other processes
-(`--processes declared`). `testapks/guest-plugin` has two committed fixtures, one JAR each for both engines, which
-`scripts/art_plugin_check.py` runs on both and `scripts/art-check.py` on ART. On the default engine `createPackageContext` finds
-the package but not its classes.
+nor the class. The app and a plugin may each have a copy of a `Parcelable`. As a phone does, `Extras` makes a value the class of the bundle's
+loader when it is asked for (`Extras.own`, by writing it to a Parcel and reading it again), and `Intents.arrived` gives the extras the
+receiving component's loader on delivery: to an activity, a service, a receiver or a result. So a PendingIntent, a broadcast and a Binder
+call need no code of their own. A Messenger of the same guest hands over its Message, so that gets a copy of the data. Without a guest plugin that is one field read. `ServiceLoader` with a plugin's loader, or for a plugin's
+interface, reads the `META-INF/services` of its JAR. Not done: renderers, other Java resources in the JAR, a `Serializable` of a class both have
+(it keeps the sender's), a uid of the plugin's own, the plugin in an app's other processes
+(`--processes declared`). `testapks/guest-plugin` has two committed plugins, one JAR each for both engines, which
+`scripts/art_plugin_check.py` runs on both, and an app with a copy of their class for ART. They also run in
+`scripts/art-check.py`. On the default engine `createPackageContext` finds the package but not its classes.
 
 `PortableRuntimeRegistry` and `PortableArtRegistry` translate the same `PortablePlugin` API.
 A portable plugin receives one registry for the duration of installation. ART closes

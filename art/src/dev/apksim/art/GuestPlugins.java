@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.jar.JarFile;
 
@@ -16,7 +18,7 @@ import java.util.jar.JarFile;
  * A plugin reaches what the app reaches and no more: no host class, file or connection.
  */
 final class GuestPlugins {
-  private record Spec(String id, String entry, List<byte[]> code) {}
+  private record Spec(String id, String entry, List<byte[]> code, Map<String, List<String>> services) {}
   private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
   private static final String S = "Ljava/lang/String;", INTENT = Intents.TYPE, INFO = "Landroid/content/pm/PackageInfo;",
       IN_MEMORY = "Ldalvik/system/InMemoryDexClassLoader;", LOADER = "Ljava/lang/ClassLoader;";
@@ -58,7 +60,10 @@ final class GuestPlugins {
           try (var in = jar.getInputStream(dex)) { code.add(in.readAllBytes()); }
         }
         if (code.isEmpty()) throw new IOException("art=dex needs classes.dex in the JAR (D8 makes it)");
-        spec = new Spec(id, entry, code);
+        Map<String, List<String>> services = new HashMap<>();
+        for (var e : java.util.Collections.list(jar.entries())) if (e.getName().startsWith("META-INF/services/") && !e.isDirectory())
+          try (var in = jar.getInputStream(e)) { services.put(e.getName(), GuestLoaders.providers(in)); }
+        spec = new Spec(id, entry, code, services);
       } catch (java.util.zip.ZipException e) {
         continue;
       } catch (IOException | IllegalArgumentException e) {
@@ -77,6 +82,7 @@ final class GuestPlugins {
   final class Installed {
     private final Vm vm;
     private String plugins; // the type of the guest's half, once it is loaded
+    private final Map<Obj, Spec> loaders = new java.util.concurrent.ConcurrentHashMap<>();
 
     private Installed(Vm vm) { this.vm = vm; }
 
@@ -91,7 +97,9 @@ final class GuestPlugins {
         try {
           Object code = Interpreter.newArray(vm, "[Ljava/nio/ByteBuffer;", spec.code.size());
           for (int i = 0; i < spec.code.size(); i++) Interpreter.arrayPut(vm, code, i, ByteBuffer.wrap(spec.code.get(i)));
-          ask("install", "(Landroid/app/Application;" + S + S + "[Ljava/nio/ByteBuffer;)V", vm.framework.app, spec.id, spec.entry, code);
+          Obj own = vm.construct(IN_MEMORY, "([Ljava/nio/ByteBuffer;" + LOADER + ")V", code, loader);
+          loaders.put(own, spec);
+          ask("install", "(Landroid/app/Application;" + S + S + LOADER + ")V", vm.framework.app, spec.id, spec.entry, own);
         } catch (RuntimeException e) {
           close();
           throw new IllegalStateException("cannot install service plugin " + spec.id, e);
@@ -187,6 +195,21 @@ final class GuestPlugins {
     }
 
     Obj loader(String name) { return (Obj) ask("loader", "(" + S + ")" + LOADER, name); }
+
+    /** The plugins' loaders that LOADER stands for, when it is that of a package which several of them added. */
+    List<Obj> parts(Obj loader) {
+      if (!loader.type.startsWith(GuestDex.PREFIX)) return List.of(); // the guest half's own class
+      Object[] parts = (Object[]) ask("parts", "(" + LOADER + ")[" + LOADER, loader);
+      return parts == null ? List.of() : java.util.Arrays.stream(parts).map(Obj.class::cast).toList();
+    }
+
+    /** What ServiceLoader finds at PATH by LOADER, or null where it is not a plugin's. */
+    List<String> providers(Obj loader, String path) {
+      Spec spec = loaders.get(loader);
+      if (spec != null) return spec.services.getOrDefault(path, List.of());
+      List<Obj> parts = parts(loader);
+      return parts.isEmpty() ? null : parts.stream().flatMap(part -> providers(part, path).stream()).distinct().toList();
+    }
 
     // ---- The rest ----
 

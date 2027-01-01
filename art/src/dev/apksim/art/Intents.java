@@ -74,6 +74,12 @@ final class Intents {
     return result;
   }
 
+  /** INTENT as it reaches a component whose classes are LOADER's, which may have its own copies of those of the sender. */
+  static Obj arrived(Vm vm, Obj intent, Obj loader) {
+    if (intent != null && vm.framework.guestPlugins != null && of(intent).extras != null) of(intent).extras.loader = loader;
+    return intent;
+  }
+
   private Intents filtered() {
     Intents to = new Intents();
     to.action = action;
@@ -355,8 +361,8 @@ final class Intents {
       case "getSourceBounds()Landroid/graphics/Rect;" -> { return intent.bounds; }
       case "setSourceBounds(Landroid/graphics/Rect;)V" -> { intent.bounds = (Obj) a[0]; return null; }
       case "getExtras()Landroid/os/Bundle;" -> { return intent.extras == null ? null : Extras.peer(intent.extras.copy()); }
-      case "putExtras(Landroid/os/Bundle;)" + I -> intent.extras().values.putAll(Extras.of(a[0]).values);
-      case "putExtras(" + I + ")" + I -> { if (of(a[0]).extras != null) intent.extras().values.putAll(of(a[0]).extras.values); }
+      case "putExtras(Landroid/os/Bundle;)" + I -> intent.extras().values.putAll(Extras.of(a[0]).all(vm));
+      case "putExtras(" + I + ")" + I -> { if (of(a[0]).extras != null) intent.extras().values.putAll(of(a[0]).extras.all(vm)); }
       case "replaceExtras(Landroid/os/Bundle;)" + I -> intent.extras = a[0] == null ? null : Extras.of(a[0]).copy();
       case "replaceExtras(" + I + ")" + I -> intent.extras = of(a[0]).extras == null ? null : of(a[0]).extras.copy();
       case "hasExtra(" + S + ")Z" -> { return intent.extras != null && intent.extras.values.containsKey(a[0]) ? 1 : 0; }

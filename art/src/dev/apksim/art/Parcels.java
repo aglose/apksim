@@ -580,6 +580,20 @@ final class Parcels implements AutoCloseable {
     return own == null ? name : own.substring(1, own.length() - 1).replace('/', '.');
   }
 
+  static boolean foreign(Vm vm, Object loader, Obj value) {
+    String own = vm.isInstance(value, PARCELABLE) ? vm.loaders.inherited(Vm.ref(loader), GuestDex.original(value.type)) : null;
+    return own != null && !own.equals(value.type);
+  }
+
+  /** VALUE written and read again, by LOADER. */
+  static Object again(Vm vm, Object value, Object loader) {
+    try (Parcels p = new Parcels()) {
+      p.writeValue(vm, value, 0);
+      p.position = 0;
+      return p.readValue(vm, loader);
+    }
+  }
+
   Object readParcelable(Vm vm, Object loader, String wanted) {
     String name = readString();
     if (name == null) return null;

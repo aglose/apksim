@@ -24,6 +24,7 @@ import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.PluginContext;
 import example.library.Note;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Asks the service plugin for all it has, with the calls an app would use. Another JAR, which shares no class with it. */
@@ -135,6 +136,10 @@ public final class GuestClient implements ApksimPlugin {
         ClassLoader both = app.createPackageContext("example.shared", code).getClassLoader();
         check(both.loadClass("example.guest.Label") == view.getClass(), "the first plugin's class");
         check(both.loadClass("check.GuestClient") == GuestClient.class, "the second plugin's class");
+        Parcel parcel = Parcel.obtain();
+        parcel.writeParcelable(new Note("shared"), 0);
+        parcel.setDataPosition(0);
+        check(parcel.readParcelable(both).getClass() == both.loadClass("example.library.Note"), "a Parcel read with the loader of both");
         System.err.println("guest client: package contexts passed");
       } catch (ReflectiveOperationException | PackageManager.NameNotFoundException e) {
         System.err.println("guest client: no class from the package, " + e);
@@ -152,8 +157,11 @@ public final class GuestClient implements ApksimPlugin {
     declared.serviceInfo.packageName = info.packageName;
     declared.serviceInfo.name = "example.shared.Declared";
     declared.serviceInfo.enabled = declared.serviceInfo.exported = true;
+    info.requestedPermissions = new String[] {"example.TWO", "example.BOTH"};
+    info.requestedPermissionsFlags = new int[] {0, PackageInfo.REQUESTED_PERMISSION_GRANTED};
     context.addPackage(info, List.of(declared));
-    PackageInfo merged = pm.getPackageInfo(info.packageName, PackageManager.GET_SIGNATURES);
+    PackageInfo merged = pm.getPackageInfo(info.packageName, PackageManager.GET_SIGNATURES | PackageManager.GET_PERMISSIONS);
+    System.err.println("guest client: permissions " + String.join(" ", merged.requestedPermissions) + " " + Arrays.toString(merged.requestedPermissionsFlags));
     check(merged.getLongVersionCode() == 2 && merged.signatures.length == 1, "a package of two plugins");
     Intent named = new Intent().setClassName(info.packageName, declared.serviceInfo.name);
     check(pm.resolveService(named, 0) != null, "a service that is only declared");
