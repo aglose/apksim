@@ -365,7 +365,7 @@ class WebViewFilesTest {
           leaving = { view -> Handler(Looper.getMainLooper()).post { view.reload() }; leaving = {} }
           // The cancelled navigation can finish first, while the old document is still there.
           loads(web, base) { it.evaluateJavascript("location.href = 'https://web.invalid/'; 0", null) }
-          heard.remove("asked https://web.invalid/")
+          heard.removeAll { it == "asked https://web.invalid/" || it.startsWith("error https://web.invalid/") }
         }
         "reload" -> again { it.reload() }
         "restore" -> { val state = Bundle(); onMain { web.saveState(state) }; web = web(); again { it.restoreState(state) } }
