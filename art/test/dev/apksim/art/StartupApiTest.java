@@ -309,7 +309,22 @@ public final class StartupApiTest {
     vm.call(info, "<init>", "(J" + PendingIntents.TYPE + ")V", System.currentTimeMillis() + 30000, pending);
     vm.call(manager, "setAlarmClock", "(" + GuestAlarms.INFO + PendingIntents.TYPE + ")V", info, pending);
     expect(info, vm.call(manager, "getNextAlarmClock", "()" + GuestAlarms.INFO));
+    var launcher = Intents.of(intent).component;
+    var alarms = GuestAlarms.of(vm);
+    expect(false, alarms.restarts(launcher)); // too far ahead
+    vm.call(manager, "set", schedule, 1, System.currentTimeMillis() - 600000, pending);
+    expect(false, alarms.restarts(launcher));
+    vm.call(manager, "setRepeating", "(IJJ" + PendingIntents.TYPE + ")V", 2, 550L, 60000L, pending);
+    expect(false, alarms.restarts(launcher));
+    vm.call(manager, "set", schedule, 2, 550L, pending);
+    expect(true, alarms.restarts(launcher));
+    expect(false, alarms.restarts(new Component(vm.framework.context.pkg, "other.Activity")));
+    vm.clockOffset = 86400000;
+    vm.call(manager, "set", schedule, 1, vm.currentTimeMillis() + 100, pending);
+    expect(true, alarms.restarts(launcher));
     vm.call(manager, "cancel", "(" + PendingIntents.TYPE + ")V", pending);
+    vm.clockOffset = 0;
+    expect(false, alarms.restarts(launcher));
     expect(null, vm.call(manager, "getNextAlarmClock", "()" + GuestAlarms.INFO));
     vm.call(manager, "setExactAndAllowWhileIdle", schedule, 2, 510L, pending);
     vm.call(manager, "setExactAndAllowWhileIdle", schedule, 2, 520L, pending);

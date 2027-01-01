@@ -878,3 +878,10 @@ scheduling. `SurfaceProducerTest` checks a recorded node's pixels through an Ima
 ART's `ValueAnimator` reads the guest animation scale for its duration, start delay, play time and reverse position.
 The public duration stays in animation time. A scale of zero finishes on the next frame. `DeviceStateTest` checks
 zero, half and double duration. Live duration-scale listener callbacks are still missing.
+
+## ART canvas transforms
+
+GuestCanvas transforms a shadow offset as a vector and scales its blur by the square root
+of the absolute affine determinant. This approximates nonuniform scaling with one radius.
+Flattened Picture commands keep their replay boundaries so an inner setMatrix is relative
+to the inner origin. DrawingTest checks both cases.

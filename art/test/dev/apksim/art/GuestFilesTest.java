@@ -167,6 +167,23 @@ public final class GuestFilesTest {
     expect(0, other.call(other.storage.file(cache), "exists", "()Z"));
   }
 
+  private static void attributeQuota() throws IOException {
+    Vm vm = new Vm(List.of(), "guest");
+    String path = vm.storage.tempDir() + "/attr";
+    try (var file = vm.storage.create(path)) { file.write(1); }
+    var view = java.nio.file.Files.getFileAttributeView(vm.nio.path(path), java.nio.file.attribute.UserDefinedFileAttributeView.class);
+    var tooBig = java.nio.ByteBuffer.allocate(65537);
+    try { view.write("large", tooBig); throw new AssertionError("oversized user attribute"); }
+    catch (IOException expected) { expect(0, tooBig.position()); }
+    byte[] value = new byte[65536];
+    for (int i = 0; i < 255; i++) expect(true, vm.storage.setAttr(path, "key" + i, value));
+    expect(-28, GuestOs.attribute(vm.storage, "setxattr", path, true, null, "user.more", value, 0, null));
+    expect(true, vm.storage.setAttr(path, "key0", null));
+    expect(65536, view.write("more", java.nio.ByteBuffer.wrap(value)));
+    vm.storage.remove(path);
+    expect(true, vm.storage.setAttr(vm.storage.tempDir(), "more", value));
+  }
+
   private static void deepDirectories() throws IOException {
     GuestFiles files = new Vm(List.of(), "guest").storage;
     String dir = files.tempDir(), name = "x".repeat(200);
@@ -285,6 +302,7 @@ public final class GuestFilesTest {
     isolation();
     temporaryDirectory();
     deepDirectories();
+    attributeQuota();
     fileOperations();
     quota();
     interruptedSpill();

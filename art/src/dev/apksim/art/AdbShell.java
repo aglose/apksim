@@ -783,14 +783,16 @@ final class AdbShell {
   }
 
   // Called only on the guest main thread, as control requests.
-  static String view(Framework app, String uri) {
+  static String view(Framework app, String uri) { return view(app, uri, false); }
+
+  static String view(Framework app, String uri, boolean restart) {
     if (uri.isBlank() || uri.matches(".*\\s.*") || new GuestUri(uri).scheme() == null) return "error: invalid URI";
     Vm.Obj link = Intents.link(new GuestUri(uri));
     Intents.of(link).packageName = app.context.pkg;
     Intents.of(link).categories = new LinkedHashSet<>(Set.of("android.intent.category.BROWSABLE"));
     var found = Packages.resolve(app.vm, link, ArtManifest.Kind.ACTIVITY, 0x10000);
     if (found.isEmpty()) return "error: no activity takes this link";
-    return launch(app, found.get(0).info(), link, false);
+    return launch(app, found.get(0).info(), link, false, restart);
   }
 
   static String start(Framework app, String component) {
@@ -813,10 +815,10 @@ final class AdbShell {
     }
     if (info == null) return "error: activity unavailable";
     Vm.Obj intent = launcher ? Intents.launcher(info.name(), pkg) : Intents.explicit(pkg, info.name());
-    return launch(app, info, intent, launcher);
+    return launch(app, info, intent, launcher, false);
   }
 
-  private static String launch(Framework app, ArtManifest.Info info, Vm.Obj intent, boolean launcher) {
+  private static String launch(Framework app, ArtManifest.Info info, Vm.Obj intent, boolean launcher, boolean restart) {
     Packages packages = Packages.of(app.vm);
     if (!info.exported() || !packages.enabled(info)
         || info.attribute("permission") != null || app.manifest.appInfo().attribute("permission") != null)
@@ -825,6 +827,15 @@ final class AdbShell {
     Intents request = Intents.of(intent);
     if (request.component == null) request.component = new Component(app.context.pkg, info.name());
     request.flags = 0x10000000;
+    if (restart) {
+      app.clearForRestart();
+      // As with Framework.launch, start the first activity synchronously. An
+      // empty stack ends the main loop before it can dispatch a queued start.
+      if (!packages.enabled(info)) return "error: activity unavailable";
+      app.start(new Framework.Start(intent, info, -1, null), null, null, null);
+      app.tick();
+      return "ok";
+    }
     if (app.behind.away) {
       app.behind.back();
       if (!packages.enabled(info)) return "error: activity unavailable";

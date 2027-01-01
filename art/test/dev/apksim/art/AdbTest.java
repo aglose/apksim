@@ -423,6 +423,17 @@ public final class AdbTest {
       }
     }
 
+    // Restart must create a fresh root from the link before the main loop checks for an empty stack.
+    Screen previous = app.stack.peek();
+    expect(app.command("restart public://test").equals("ok"));
+    expect(app.stack.size() == 1 && app.stack.peek() != previous && app.stack.peek().resumed && app.pending.isEmpty());
+    expect(Intents.of(app.stack.peek().launched).data.scheme().equals("public"));
+    Screen restarted = app.stack.peek();
+    for (String invalid : List.of("unknown://test", "guarded://test", "private://test")) {
+      expect(app.command("restart " + invalid).startsWith("error:"));
+      expect(app.stack.peek() == restarted && restarted.resumed && app.pending.isEmpty());
+    }
+
     // Both aliases target Main. Re-resolving after onResume would let the private alias win.
     var packages = Packages.of(app.vm);
     String hidden = pkg + ".private", visible = pkg + ".public";

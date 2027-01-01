@@ -106,16 +106,17 @@ on the main looper and a supplied Handler, JS `postWebMessage` / `WebMessagePort
 `addWebMessageListener`, and `createPrintDocumentAdapter`. Settle tracks loads,
 first visible paint, evaluations and input through the corresponding picture or unchanged frame.
 Each new document gets its own handle. Queued replies from an older one cannot update it.
-`ArtJsBridge` exposes public non-static annotated DEX methods on the next script-enabled document,
+`ArtJsBridge` exposes public annotated DEX methods, including class statics and inherited defaults, on the next script-enabled document,
 checking the document number and method again on a per-view guest HandlerThread. Its Looper
 dispatches work posted by guest methods and quits on destroy. An override without the
 annotation hides the inherited method. Calls are synchronous from JavaScript. Trust the whole page
-and the app. A bridge method runs as the guest and can exercise the app's permissions. Dialogs
-remain open; `WebViewPageTest`, `WebViewInputTest`, `WebViewNavigationTest`, `WebViewTreeTest`,
-`WebViewFilesTest`, `WebViewInterceptTest`, `WebViewLocalhostTest`, and `WebViewNetworkTest` all
-pass on macOS ART (wired in `scripts/art-guest-check.py` under `--webview` and `--online-webview`).
-Of `WebViewDialogsTest` five tests do. The others need the framework's own dialog, or that a load cancels an open one and
-the page behind an error page asks nobody, which this engine does not do yet.
+and the app. A bridge method runs as the guest and can exercise the app's permissions. Static interface methods are not inherited. Only the selected implementation can expose a method.
+A pending JavaScript dialog holds the page open but does not keep settle busy.
+When the chrome client declines, an activity can show the framework dialog. Without a
+client the request is cancelled. A new document cancels an outstanding reply and closes
+the fallback dialog. An in-page move keeps it. The page behind an error cannot ask again.
+`scripts/art-guest-check.py --webview` checks all eleven WebViewDialogsTest cases and the
+interception group, including a bridge whose class refers to a missing optional dependency.
 
 `BrowserProviderTest` checks frame ownership and bridge filtering without native code. `WebViewTest`
 runs with `APKSIM_TEST_ART_WEBVIEW=1` in scripts/art-check.py. On Mac the guest page, input, script

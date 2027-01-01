@@ -559,7 +559,9 @@ the APK selects the installation. `scripts/maestro.py` source-launches `ArtMaest
 Maestro's own YAML reader and Orchestra execute the flow. The driver uses a private authenticated control
 connection to the headless, offline ART process. It installs no companion apps and uses neither adb nor grpcio.
 Each flow has its own temporary state folder. An orderly quit saves the `maestro` data slot, so changes
-survive stopApp and a later launchApp. clearState starts a fresh slot. A worker has a 600-second timeout.
+survive stopApp and a later launchApp. The ART guest can restart on an imminent launcher alarm
+inside the worker. The same authenticated connection continues the flow (maestro-restart.yaml).
+clearState starts a fresh slot. A worker has a 600-second timeout.
 Screenshots go to the flow's requested paths. The installed Maestro engine and the flow itself run on the host.
 
 Checked `scripts/maestro-art.yaml` with the keyboard fixture, and `scripts/maestro-check.yaml`,

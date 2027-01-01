@@ -92,6 +92,7 @@ final class AppRestarts implements AutoCloseable {
       var intent = Intents.of(pending.intent());
       if (launcher.equals(intent.component) && (intent.flags & 0x10008000) == 0x10008000) return true;
     }
+    if (GuestAlarms.of(vm).restarts(launcher)) return true;
     // ProcessPhoenix kills the original PID from a helper activity, before it dispatches the
     // restart intents. Here the helper and its caller share a PID, as in the default engine.
     Screen top = app.stack.peek();

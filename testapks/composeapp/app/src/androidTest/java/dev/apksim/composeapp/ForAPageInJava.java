@@ -9,6 +9,8 @@ public interface ForAPageInJava {
 
   @JavascriptInterface default String fromAbove() { return "above"; }
 
+  @JavascriptInterface static String onlyOnTheInterface() { return "not inherited"; }
+
   /** BitSet has one, without the annotation. */
   @JavascriptInterface void clear();
 

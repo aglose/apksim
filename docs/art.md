@@ -115,6 +115,7 @@ ART instrumentation supports the following reporting and scheduling options.
 
 `bundle-check.py`, `coverage-check.py`, `record-check.py`, `workers-check.py` and `observer-gate.py` take `--engine art`.
 The flight recorder (`--rec`, `--rec-window`, `--rec-checkpoint`, `--rec-crash-dir`, `--rec-crash-id`, `rec`) runs on ART, saving `.apkrec` archives with passive `input`, `logcat`, `net`, `db`/`db+values` and `screen` channels. A bundle's `looper.txt` lists the activity stack without the queued messages.
+A visible animated vector such as an indeterminate ProgressBar keeps `settle` busy even headless.
 `--snapshot` waits for the app to settle before `--shot`, `--anr-timeout SEC` (default 5, 0 off) runs an ANR watchdog (exit 11 with guest and host thread stacks), `--debug PORT` attaches JDWP (disabling the watchdog), `--trace FILE` and `adb shell perfetto` / `atrace` record Perfetto traces (`--trace-samples` adds stack samples), and `--ui-inspect` / `ui tree|at|node|find` inspect View and Compose hierarchies.
 `--fold`, `--skin` (`shot --skin`), `--status-bar`, `--nav-bar`, `--device-profile`, `--device-kind`, `--window`/`--window-x`/`--float-on-top`, `--prop`, `--sysfs` and `--skip-library` work on ART.
 When a redaction pattern matches the reproduction command, `repro.sh` omits the command and exits 1.
@@ -632,6 +633,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Linux can load some same-architecture Android ELF libraries with the optional bridge.
   The [coverage and release APK checks](art-jni.md) describe which calls work. Host JNI builds also work
   on Windows, macOS and Linux.
+- A shadow drawn with `Paint.setShadowLayer` scales with the canvas. A nested `Picture` applies
+  `setMatrix` relative to its placement in the outer drawing.
 - Layouts, styles, theme attributes, menus, animations and drawables come from the app's compiled resources, or from the
   part of the platform's that apps can name. AppCompat, Material, ConstraintLayout, RecyclerView and ViewPager2 run from
   the app's own code on the engine's views. Platform dialogs, popup windows, lists, spinners, action bars, search fields,
@@ -663,8 +666,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   APK assets still produce `onLoadResource` callbacks. Page favicons are delivered
   to `WebChromeClient.onReceivedIcon` and `getFavicon()`. One on the web is requested only if the app has an
   `onReceivedIcon` of its own, while a device asks every site for `/favicon.ico`. `WebChromeClient.onJsAlert`, `onJsConfirm` and
-  `onJsPrompt` receive JS dialog callbacks with `JsResult`/`JsPromptResult` and fall back to cancelling when
-  unhandled so WebKit never hangs. `androidx.webkit` `MULTI_PROFILE` (`ProfileStore`, per-profile `CookieManager`,
+  `onJsPrompt` receive JS dialog callbacks with `JsResult`/`JsPromptResult` and can leave them
+  to the activity's dialog. Without a chrome client they are cancelled. Replacing the document
+  cancels an open dialog. The JavaScript bridge supports annotated class statics and inherited
+  interface defaults. `androidx.webkit` `MULTI_PROFILE` (`ProfileStore`, per-profile `CookieManager`,
   `WebStorage.deleteAllData()`, `GeolocationPermissions`, `ServiceWorkerController`, and per-profile proxy
   overrides) and `PROXY_OVERRIDE` / `PROXY_OVERRIDE_REVERSE_BYPASS` (`ProxyController`) route HTTP/HTTPS and
   WebSocket traffic through `http://`, `https://` (TLS-wrapped), or `direct://` rules while respecting bypass
@@ -709,7 +714,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   log its localized greeting and finish.
 - **Use trusted APKs only.** The interpreter lacks Android's verifier and process isolation. On a Mac the launcher runs it
   in [a sandbox](#the-mac-sandbox). On Linux run it in a container. On Windows nothing confines it. Guest files, SQLite databases and preferences live for one launch unless
-  you choose `--data-slots NAME`, which keeps symbolic links too. ART keeps its own files separate from the default runtime.
+  you choose `--data-slots NAME`. ART keeps its own files separate from the default runtime.
+  Slots preserve symbolic links, FIFOs and extended file attributes. Older builds cannot open a slot saved with attributes.
   Use `--fresh` to start that slot empty and `--data-file` or `--sdcard-file` for initial files.
   The app's files may take 1 GiB in 100,000 entries. Large ones are kept in temporary files.
   `File` and `StatFs` report a 64 GiB volume with the remaining guest quota available.

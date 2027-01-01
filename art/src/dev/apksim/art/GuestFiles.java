@@ -19,6 +19,11 @@ final class GuestFiles {
   static final int LIMIT = 1 << 30;
   private static final int SPILL = 1 << 20;
   private static final int MAX_ENTRIES = 100_000;
+  // Older readers reject this mode bit. Files without attributes retain their original layout.
+  private static final int WITH_XATTRS = 1 << 16;
+  private static final int MAX_XATTR_BYTES = 16 << 20, XATTR_OVERHEAD = 128;
+  static final int MAX_XATTR_VALUE = 65536;
+  private int attrBytes;
   static final int MAX_PATH = 4096;
   // PATH_MAX bounds the name passed in a single call. A chain of mkdirat/openat calls with short
   // names can reach a deeper directory. Bound the assembled map key separately (also in saved slots).
@@ -583,10 +588,19 @@ final class GuestFiles {
       long length = n.folder() ? SAVED_FOLDER : n.symlink() ? SAVED_LINK : n.fifo ? SAVED_FIFO : n.host == null ? n.size : n.spill.size();
       if (length > LIMIT || (total += Math.max(0, length)) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
       out.writeUTF(path);
-      out.writeInt(n.mode);
+      boolean attrs = n.xattrs != null && !n.xattrs.isEmpty();
+      out.writeInt(attrs ? n.mode | WITH_XATTRS : n.mode);
       out.writeLong(n.created);
       out.writeLong(n.modified);
       out.writeInt((int) length);
+      if (attrs) {
+        out.writeInt(n.xattrs.size());
+        for (var attr : n.xattrs.entrySet()) {
+          out.writeUTF(attr.getKey());
+          out.writeInt(attr.getValue().length);
+          out.write(attr.getValue());
+        }
+      }
       if (n.symlink()) out.writeUTF(n.target);
       for (int at = 0; at < length;) {
         int count = Math.min(buffer.length, (int) length - at);
@@ -644,6 +658,8 @@ final class GuestFiles {
           || tree.size() >= MAX_ENTRIES) throw new IOException("invalid path or entry count in ART data slot");
       previous = path;
       int mode = in.readInt();
+      boolean attrs = (mode & WITH_XATTRS) != 0;
+      mode &= ~WITH_XATTRS;
       long created = in.readLong(), modified = in.readLong();
       int size = in.readInt();
       if (size < SAVED_FIFO || size >= 0 && path.length() > MAX_PATH || (total += Math.max(0, size)) > LIMIT || (mode & ~07777) != 0)
@@ -653,6 +669,20 @@ final class GuestFiles {
       n.id = ++nextId;
       n.created = created;
       n.modified = modified;
+      if (attrs) {
+        int count = in.readInt();
+        if (count <= 0 || count > 1 + (MAX_XATTR_BYTES - attrBytes) / XATTR_OVERHEAD)
+          throw new IOException("invalid ART slot attribute count");
+        for (int i = 0; i < count; i++) {
+          String name = in.readUTF();
+          int length = in.readInt();
+          if (length < 0 || length > MAX_XATTR_VALUE || !validAttr(name) || n.xattrs != null && n.xattrs.containsKey(name))
+            throw new IOException("invalid ART slot attribute");
+          byte[] value = new byte[length];
+          in.readFully(value);
+          if (!setAttr(n, name, value)) throw new IOException("ART slot attributes exceed guest quota");
+        }
+      }
       tree.put(path, n);
       if (size == SAVED_FOLDER) continue;
       tree.subMap(path + "/", path + "0").clear(); // initial shared-storage folders that the app had replaced
@@ -821,12 +851,34 @@ final class GuestFiles {
     return setAttr(node(canonical(name(path).path)), attr, value);
   }
 
+  static boolean validAttr(String name) {
+    // The user. namespace occupies five of Linux's 255 bytes.
+    return !name.isEmpty() && name.indexOf(0) < 0 && name.getBytes(StandardCharsets.UTF_8).length <= 250;
+  }
+
+  // Count keys and map entries as well as values, so even empty attributes have a bound.
+  private static int attrCost(String key, byte[] value) {
+    // One byte of push provenance per file must still fit when the app filled the quota.
+    if (value == null || key.equals("apksim.pushed") && value.length == 1) return 0;
+    return XATTR_OVERHEAD + 2 * key.length() + value.length;
+  }
+
   synchronized boolean setAttr(Node n, String attr, byte[] value) {
     if (n == null) return false;
+    int delta = attrCost(attr, value) - attrCost(attr, n.xattrs == null ? null : n.xattrs.get(attr));
+    if (delta > MAX_XATTR_BYTES - attrBytes) return false;
+    attrBytes += delta;
     if (n.xattrs == null) n.xattrs = new HashMap<>();
     if (value == null) n.xattrs.remove(attr);
     else n.xattrs.put(attr, value.clone());
     return true;
+  }
+
+  private void releaseAttrs(Node n) {
+    if (n.xattrs != null) {
+      for (var attr : n.xattrs.entrySet()) attrBytes -= attrCost(attr.getKey(), attr.getValue());
+      n.xattrs = null;
+    }
   }
 
   synchronized List<String> listAttrs(String path) {
@@ -1091,6 +1143,7 @@ final class GuestFiles {
     Node n = tree.get(key);
     if (!writable(key) || n == null || n.folder() && listResolved(key).length > 0) return false;
     tree.remove(key);
+    if (n.handles == 0) releaseAttrs(n);
     n.links = 0;
     if (n.handles > 0) unlinked.put(n, true);
     n.release();
@@ -1603,6 +1656,7 @@ final class GuestFiles {
         if (remote != 0 && --uses[0] == 0) vm.processes.files.close(remote);
         if (unlinked.containsKey(node) && node.handles == 0) {
           unlinked.remove(node);
+          releaseAttrs(node);
           node.release();
         }
         node = null;

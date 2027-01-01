@@ -880,7 +880,7 @@ public final class WebViewTest {
     expect("null", eval("prompt('no client', 'def')"));
     expect("1", eval("(alert('no client'), 1)"));
 
-    // 2. With WebChromeClient returning false: fallback cancels cleanly.
+    // 2. A client that declines leaves a framework dialog. Cancel it as a user would.
     java.util.List<String> seen = new java.util.ArrayList<>();
     Obj unhandled = vm.valueObject("Landroid/webkit/WebChromeClient;");
     unhandled.data = new Dynamic.Target() {
@@ -889,6 +889,12 @@ public final class WebViewTest {
       }
       @Override public Object call(Vm guest, String key, Object[] words) {
         seen.add(key.substring(0, key.indexOf('(')) + ":" + words[3]);
+        guest.framework.loopers.postMain(() -> {
+          Win top = guest.framework.windows.top();
+          if (top == null || top.phone == null || top.phone.dialog == null)
+            throw new AssertionError("missing framework dialog");
+          top.phone.dialog.cancel();
+        });
         return 0;
       }
     };

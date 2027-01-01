@@ -510,16 +510,16 @@ final class Framework {
     }
   }
 
-  /** Destroys every activity on the stack and starts the launcher (or deep link) fresh. */
-  String restartFresh(String url) {
+  void clearForRestart() {
     closeAll();
     ArtWidgets.restarted(vm);
-    if (url != null && !url.isBlank()) {
-      String r = AdbShell.view(this, url.trim());
-      if (r.startsWith("error:")) return r;
-      return "ok";
-    }
+  }
+
+  /** Resolve a link before destroying the stack, so a bad URL leaves the app running. */
+  String restartFresh(String url) {
+    if (url != null && !url.isBlank()) return AdbShell.view(this, url.trim(), true);
     if (launchDescriptor == null) return "error: no launcher activity";
+    clearForRestart();
     launch(launchDescriptor, launchFlags);
     return "ok";
   }

@@ -201,6 +201,8 @@ class WebViewInterceptTest {
     assertEquals("undefined", evaluate(web, "typeof given.keep('this')"))
     assertEquals("this", given.last)
     assertEquals("42", evaluate(web, "given.version(2)"))
+    assertEquals("above", evaluate(web, "given.fromAbove()"))
+    assertEquals("undefined", evaluate(web, "typeof given.onlyOnTheInterface"))
     val offered = evaluate(web, "Object.keys(given).sort().join()").split(",") - "missing"  // a device may list it
     assertEquals(listOf("besideAPrivateOne", "fails", "fromAbove", "hello", "inherited", "keep", "version"), offered)
     assertEquals("the interface's", evaluate(web, "given.besideAPrivateOne()"))

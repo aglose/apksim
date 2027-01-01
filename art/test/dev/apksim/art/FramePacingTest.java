@@ -224,6 +224,31 @@ public final class FramePacingTest {
     check(layouts[0] == 4, "idle ended after " + layouts[0] + " layouts");
   }
 
+  /** A spinner must keep turning without a window, screenshot or movie to draw its pixels. */
+  private static void spinner(Framework app) {
+    Vm vm = app.vm;
+    Obj activity = app.stack.element().activity;
+    Obj context = vm.construct("Landroid/view/ContextThemeWrapper;", "(" + CONTEXT + "I)V", activity, 0x01030237);
+    Obj bar = vm.construct("Landroid/widget/ProgressBar;", "(" + CONTEXT + ")V", context);
+    vm.call(bar, "setIndeterminate", "(Z)V", 1);
+    vm.call(activity, "setContentView", "(Landroid/view/View;)V", bar);
+    for (int visibility : new int[]{0, 8, 0}) {
+      vm.call(bar, "setVisibility", "(I)V", visibility);
+      // Let a final callback after hiding run before testing for quiet.
+      for (int i = 0; i < 3; i++) { now += 100; app.turn(); }
+      int before = app.frames();
+      for (int i = 0; i < 5; i++) {
+        Control.Request request = new Control.Request("settle 0 0");
+        Settle wait = new Settle(request, false, request.line(), app.frames());
+        check(wait.done(app) && request.answer().join().startsWith(visibility == 0 ? "error: not settled" : "settled"),
+            "spinner visibility " + visibility + ": " + request.answer().getNow(""));
+        now += 100;
+        app.turn();
+      }
+      check(app.frames() - before == (visibility == 0 ? 5 : 0), "spinner frames at visibility " + visibility);
+    }
+  }
+
   /** Check the notification itself without racing a frame's millisecond deadline. */
   private static void windowsWake(Control control, boolean put) throws Exception {
     var ready = new CountDownLatch(1);
@@ -277,6 +302,7 @@ public final class FramePacingTest {
     order(vm.framework);
     late(vm.framework);
     unchanged(vm.framework);
+    spinner(vm.framework);
     System.out.println("frame pacing checks passed");
     // A real-time benchmark is informative locally, but cannot gate CI on host load.
     if (!Boolean.getBoolean("apksim.art.benchFrames")) return;

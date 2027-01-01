@@ -25,6 +25,10 @@ final class Drawing {
 
   static void draw(Vm vm, Obj d, GuestCanvas c) {
     if (c.dry && d.type.startsWith("Landroid/")) {
+      // The traversal skips rasterization, but a running vector normally asks
+      // for its next frame in draw(). A headless spinner needs that tick too.
+      Obj current = d.data instanceof ContainerDrawables group ? group.current : d;
+      if (current != null && current.data instanceof VectorDrawables.Animated vector && vector.running()) vector.animate();
       c.liveContent();
       if (c.recordingView()) MovieFrames.drawable(d, c);
       return;

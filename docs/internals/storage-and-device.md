@@ -470,6 +470,12 @@ and the engine streams the files to a temporary image with a checksum. It replac
 one atomically before removing temporary SQLite files. A corrupt image fails startup.
 `--fresh` clears only the acquired slot. An abrupt stop loses changes since the last image.
 
+GuestFiles marks nodes that have extended attributes with a bit above the permission bits.
+The count and length-prefixed attributes precede the contents. Unmarked nodes keep the old
+layout. Older readers reject images with the new bit. Values are at most 64 KiB and the guest
+has a 16 MiB budget including keys and entry overhead. DataSlotTest covers files, directories,
+restores after a restart and reopening a slot. For a symbolic link the attributes precede its target.
+
 Symbolic links and FIFOs are in the image too, and in the one an app restart carries (issue 1748: both were
 left out, so a link was gone at the next launch and its target stayed). `GuestFiles.save` writes -2 and the link's
 text, or -3, where a file has its size and a folder -1. Images without them read and write as before; an older build
@@ -477,8 +483,7 @@ refuses one that has them (`--fresh` clears it). The text is kept as the app wro
 files, at nothing or at itself: only the guest's resolver follows it, when the app uses it, so it never
 names a file of the host's. An image with an entry below a link is refused. `symlink` has
 Linux's limit of 4095 bytes for a target. `--data-file` and `--sdcard-file` refuse a path that leads through a
-link kept in the slot, as the default engine does. Not kept: extended attributes, and links in a flight
-recording's checkpoint, which `SlotPack` leaves out on both engines.
+link kept in the slot, as the default engine does. Flight recording checkpoints still omit links on both engines (`SlotPack`).
 
 Without a slot the VM still starts empty. Both modes accept `--data-file` and `--sdcard-file`
 before application attach, with the shared seed validators and limits. Slots and preference

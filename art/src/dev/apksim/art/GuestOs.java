@@ -362,8 +362,8 @@ final class GuestOs {
       boolean present = files.getAttr(node, key) != null;
       if (!present && (!set || (flags & 2) != 0)) return -NODATA;
       if (present && (flags & 1) != 0) return -EXIST;
-      if (set && value.length > 65536) return -BIG;
-      return files.setAttr(node, key, set ? value : null) ? 0 : -NOENT;
+      if (set && value.length > GuestFiles.MAX_XATTR_VALUE) return -BIG;
+      return files.setAttr(node, key, set ? value : null) ? 0 : -NOSPC;
     }
   }
 

@@ -657,3 +657,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The one mode says 120 Hz, the rate frames are drawn at (`Features.displayHz`), and the presentation deadline follows from it; until 2026-12-21 it said Robolectric's 60, and an
   engine or a list sized its work for frames twice as long as they were. A cap (`--max-fps`, `maxfps`) skips frames and does not change it, and neither does a
   window on a slower monitor. A test run still says 60, as the emulators do.
+
+## Animated vectors in headless ART
+
+Drawing skips pixel work on a dry traversal but a running vector still requests the next
+frame. FramePacingTest checks that an indeterminate ProgressBar keeps settle busy, becomes
+quiet when hidden and resumes on becoming visible.
+
+ART resolves a `restart URL` link before closing the old activity stack and starts the replacement
+root synchronously. A queued start would leave the stack empty when the main loop checks for exit.
+AdbTest checks the restart and a rejected link.

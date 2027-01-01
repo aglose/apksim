@@ -430,17 +430,32 @@ final class GuestCanvas implements AutoCloseable {
     live();
     Mat copy = m == null ? new Mat() : new Mat(m);
     if (log != null) log.add(c -> c.setMatrix(copy));
-    state.matrix = origin == null ? copy : new Mat(origin).pre(copy);
+    state.matrix = origin == null ? new Mat(copy) : new Mat(origin.matrix).pre(copy);
   }
-  private Mat origin;
+
+  // Playing a Picture into another recording flattens its commands. Keep the boundaries
+  // too, so a setMatrix in the inner picture uses the transform where it was placed.
+  private record Origin(Mat matrix, Origin parent) {}
+  private Origin origin;
+
+  private void beginPicture() {
+    if (log != null) log.add(GuestCanvas::beginPicture);
+    origin = new Origin(new Mat(state.matrix), origin);
+  }
+
+  private void endPicture() {
+    if (log != null) log.add(GuestCanvas::endPicture);
+    origin = origin.parent;
+  }
 
   void play(List<Consumer<GuestCanvas>> ops) {
-    Mat before = origin;
+    Origin before = origin;
     int count = saved.size();
-    origin = new Mat(state.matrix);
+    beginPicture();
     try { for (Consumer<GuestCanvas> op : ops) op.accept(this); }
     finally {
       while (saved.size() > count) restore();
+      endPicture();
       origin = before;
     }
   }
@@ -471,7 +486,7 @@ final class GuestCanvas implements AutoCloseable {
   void nested(Widget view, Animations.Transform moving) {
     live();
     ArrayDeque<State> outer = saved;
-    Mat before = origin;
+    Origin before = origin;
     int ow = width, oh = height;
     save();
     State mine = saved.peek();
@@ -486,7 +501,7 @@ final class GuestCanvas implements AutoCloseable {
       state.clip = new Rectangle(0, 0, width, height);
       state.soft = null;
     }
-    origin = new Mat(state.matrix);
+    origin = new Origin(new Mat(state.matrix), before);
     try { render(view, moving); }
     finally {
       if (state != null) {
@@ -680,8 +695,12 @@ final class GuestCanvas implements AutoCloseable {
     if (ink.shadowRadius > 0 && ink.shadowColor >>> 24 != 0) {
       // The shadow of an opaque paint uses the shadow's alpha, otherwise the paint's.
       int a = ink.shadowColor >>> 24 == 255 ? ink.color >>> 24 : ink.shadowColor >>> 24;
-      Shape moved = AffineTransform.getTranslateInstance(ink.shadowX, ink.shadowY).createTransformedShape(device);
-      mask(moved, ink.shadowRadius * .57735f + .5f, "NORMAL", new Ink(a << 24 | ink.shadowColor & 0xffffff), null, null);
+      // The shape is already in device space. Transform the offset as a vector, without the translation.
+      double x = t.getScaleX() * ink.shadowX + t.getShearX() * ink.shadowY;
+      double y = t.getShearY() * ink.shadowX + t.getScaleY() * ink.shadowY;
+      Shape moved = AffineTransform.getTranslateInstance(x, y).createTransformedShape(device);
+      double scale = Math.sqrt(Math.abs(t.getDeterminant()));
+      mask(moved, (float) (ink.shadowRadius * scale * .57735 + .5), "NORMAL", new Ink(a << 24 | ink.shadowColor & 0xffffff), null, null);
     }
     if (ink.mask != null) {
       Effects.Blur blur = (Effects.Blur) ink.mask.data;
@@ -1328,11 +1347,11 @@ final class GuestCanvas implements AutoCloseable {
     if (log != null) { log.add(c -> c.node(node)); return; }
     if (raised != null && node.z() > 0) {
       State at = state.copy();
-      Mat from = origin;
+      Origin from = origin;
       float faded = alpha;
       raised.add(() -> {
         State now = state;
-        Mat before = origin;
+        Origin before = origin;
         float then = alpha;
         state = at;
         origin = from;

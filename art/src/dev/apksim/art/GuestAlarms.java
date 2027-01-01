@@ -47,7 +47,7 @@ final class GuestAlarms {
     if (scheduled.size() >= 500)
       throw new Vm.Thrown(new IllegalStateException("Maximum limit of concurrent alarms 500 reached for uid " + Processes.uid(vm)));
     cancel(target);
-    long now = type < 2 ? System.currentTimeMillis() : vm.framework.now();
+    long now = type < 2 ? vm.currentTimeMillis() : vm.framework.now();
     Obj[] task = new Obj[1];
     task[0] = Tasks.of(() -> {
       synchronized (this) {
@@ -55,7 +55,7 @@ final class GuestAlarms {
         if (alarm == null || alarm.task != task[0]) return;
         if (every <= 0) scheduled.remove(key(target));
         else {
-          long next = (type < 2 ? System.currentTimeMillis() : vm.framework.now()) + every;
+          long next = (type < 2 ? vm.currentTimeMillis() : vm.framework.now()) + every;
           scheduled.put(key(target), new Alarm(task[0], clock, type, next, every, details));
           vm.framework.loopers.post(task[0], task[0], every);
         }
@@ -69,6 +69,21 @@ final class GuestAlarms {
     });
     scheduled.put(key(target), new Alarm(task[0], clock, type, trigger, every, details));
     vm.framework.loopers.post(task[0], task[0], Math.max(0, trigger - now));
+  }
+
+  // As in Restarts.alarmLine, only a one-time activity alarm close to the exit
+  // signals a restart. ART can relaunch the app's own launcher only.
+  synchronized boolean restarts(Component launcher) {
+    long wall = vm.currentTimeMillis(), elapsed = vm.framework.now();
+    for (var entry : scheduled.entrySet()) {
+      Alarm a = entry.getValue();
+      if (a.every != 0 || !(entry.getKey() instanceof PendingIntents.Token token)
+          || !token.key.kind().equals("getActivity") || token.canceled) continue;
+      long now = a.type < 2 ? wall : elapsed;
+      if (a.trigger >= now - 1000 && a.trigger <= now + 5000
+          && launcher.equals(token.key.filters().get(0).component())) return true;
+    }
+    return false;
   }
 
   synchronized String describe() {

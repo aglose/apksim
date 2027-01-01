@@ -81,7 +81,12 @@ final class Web extends Box.Absolute {
   private static final String JS_RESULT = "Landroid/webkit/JsResult;";
   private static final String JS_PROMPT_RESULT = "Landroid/webkit/JsPromptResult;";
 
+  private JsDialogResult dialog;
+  private boolean within;
+
   static final class JsDialogResult implements Hosts.Attached {
+    private Web web;
+    private Obj fallback;
     private final Obj peer;
     private final BrowserProvider.Page owner;
     private final long callId;
@@ -89,7 +94,8 @@ final class Web extends Box.Absolute {
     private final String defaultValue;
     private final java.util.concurrent.atomic.AtomicBoolean answered = new java.util.concurrent.atomic.AtomicBoolean();
 
-    JsDialogResult(Obj peer, BrowserProvider.Page owner, long callId, boolean isPrompt, String defaultValue) {
+    JsDialogResult(Web web, Obj peer, BrowserProvider.Page owner, long callId, boolean isPrompt, String defaultValue) {
+      this.web = web;
       this.peer = peer;
       this.owner = owner;
       this.callId = callId;
@@ -99,23 +105,33 @@ final class Web extends Box.Absolute {
 
     @Override public Obj peer() { return peer; }
 
-    void confirm() {
-      if (answered.compareAndSet(false, true) && owner != null && callId != 0) {
-        owner.answerBridge(callId, isPrompt ? (defaultValue != null ? defaultValue : "") : "");
-      }
-    }
+    void confirm() { confirm(isPrompt ? defaultValue : ""); }
+    void confirm(String result) { answer(result == null ? "" : result); }
+    void cancel() { answer(null); }
 
-    void confirm(String result) {
-      if (answered.compareAndSet(false, true) && owner != null && callId != 0) {
-        owner.answerBridge(callId, result != null ? result : "");
-      }
+    private void answer(String value) {
+      if (!answered.compareAndSet(false, true)) return;
+      Web view = web;
+      web = null;
+      if (owner != null && callId != 0) owner.answerBridge(callId, value);
+      if (view.vm.threads.isMain()) view.answered(this);
+      else view.vm.framework.loopers.postMain(() -> view.answered(this));
     }
+  }
 
-    void cancel() {
-      if (answered.compareAndSet(false, true) && owner != null && callId != 0) {
-        owner.answerBridge(callId, null);
-      }
+  private void answered(JsDialogResult result) {
+    if (dialog != result) return;
+    dialog = null;
+    if (result.fallback != null) {
+      vm.call(result.fallback, "dismiss", "()V");
+      result.fallback = null;
     }
+    if (!inputCallbacks.isEmpty()) lastInputSentAt = System.nanoTime();
+    updateBusy();
+  }
+
+  private void dismissDialog() {
+    if (dialog != null) dialog.cancel();
   }
 
   // ---- Request / Error / Settings / History / HitTest hosts ----
@@ -421,6 +437,8 @@ final class Web extends Box.Absolute {
 
   void updateBusy() {
     if (browser == null) return;
+    // While the page waits for the app's answer it cannot paint or evaluate scripts.
+    if (dialog != null) { Mac.busy(browser.id(), 0L); return; }
     boolean drawn = drawPage();
     boolean hardBusy = loading && (drawn || !served) || !evaluations.isEmpty() || drawn && !painted || errorOf == loads;
     if (hardBusy) {
@@ -512,6 +530,7 @@ final class Web extends Box.Absolute {
   }
 
   private void closePage() {
+    dismissDialog();
     webIcons.left();
     if (tree != null) tree.reset();
     webInput.reset();
@@ -691,10 +710,21 @@ final class Web extends Box.Absolute {
     });
   }
 
+  // A move in this document can itself ask the app a question in popstate.
+  private boolean sameDocument(String call, String base, String to, long item) {
+    if (gone != null || browser == null) return false;
+    if (item != 0) return next != null && next != webHistory.current() && next.document == documents;
+    if (!call.equals("loadUrl") || base != null || pageDataUrl != null || pageAt == null || to.indexOf('#') < 0) return false;
+    String there = written(pageAt), asked = written(to);
+    return !asked.equals(there) && withoutPlace(asked).equals(withoutPlace(there));
+  }
+
   private void loadNative(String call, byte[] data, String mime, String base, String shownUrl, String dataUrl,
       boolean needsWeb, long formId, long item) {
     overtake();
     WebControllers.navigation(vm);
+    within = sameDocument(call, base, shownUrl, item);
+    if (!within) dismissDialog();
     target = next;
     next = null;
     if (formId != 0) again = sendsAgain(shownUrl, formId);
@@ -810,6 +840,7 @@ final class Web extends Box.Absolute {
   }
 
   private void failed(String of, Runnable anew, long formId, boolean app) {
+    dismissDialog();
     WebHistory.Entry now = webHistory.current();
     errorAgain = now != null && (target == null ? app && now.text == null && of.equals(now.url) : target == now);
     errorOver = target == null || pageUrl == null ? null : title;
@@ -1315,12 +1346,16 @@ final class Web extends Box.Absolute {
     String defaultText = s.length > 3 && s[3] != null ? s[3] : "";
     boolean isPrompt = kind.equals("prompt");
     Obj resultObj = vm.allocate(isPrompt ? JS_PROMPT_RESULT : JS_RESULT);
-    JsDialogResult result = new JsDialogResult(resultObj, owner, callId, isPrompt, defaultText);
+    JsDialogResult result = new JsDialogResult(this, resultObj, owner, callId, isPrompt, defaultText);
     resultObj.data = result;
-    if (chrome == null || destroyed) {
+    // WebKit keeps the old page behind an error, and may run more dialogs on it
+    // before the replacement load can even start. Answer them without asking the app.
+    if (chrome == null || destroyed || gone != null || loading && !started && !within) {
       result.cancel();
       return;
     }
+    dialog = result;
+    updateBusy();
     boolean handled = false;
     try {
       handled = switch (kind) {
@@ -1332,6 +1367,34 @@ final class Web extends Box.Absolute {
             peer, dialogUrl, message, defaultText, resultObj) != 0;
         default -> false;
       };
+      if (!handled && dialog == result && !result.answered.get()) {
+        Screen screen = Launches.screen(getContext());
+        if (screen != null && vm.framework.stack.contains(screen)) {
+          Dialogs.Builder builder = Dialogs.Builder.make(vm, screen.activity).setMessage(message);
+          // Show the page origin, never a path, query or user info.
+          String title = "JavaScript";
+          try {
+            var address = java.net.URI.create(dialogUrl);
+            if (address.getHost() != null && ("https".equalsIgnoreCase(address.getScheme()) || "http".equalsIgnoreCase(address.getScheme())))
+              title = address.getScheme() + "://" + address.getHost() + (address.getPort() == -1 ? "" : ":" + address.getPort());
+          } catch (IllegalArgumentException ignored) {}
+          builder.setTitle(title);
+          Text field = isPrompt ? Views.make(vm, "Landroid/widget/EditText;", builder.getContext(), Text.class) : null;
+          if (field != null) {
+            field.setText(defaultText);
+            builder.setView(field);
+          }
+          builder.setPositiveButton(0x0104000a, Guest.callback("Landroid/content/DialogInterface$OnClickListener;", (n, a) -> {
+            result.confirm(field == null ? "" : field.getText().toString());
+            return null;
+          }));
+          if (!kind.equals("alert")) builder.setNegativeButton(0x01040000,
+              Guest.callback("Landroid/content/DialogInterface$OnClickListener;", (n, a) -> { result.cancel(); return null; }));
+          builder.setOnCancelListener(Guest.callback("Landroid/content/DialogInterface$OnCancelListener;", (n, a) -> { result.cancel(); return null; }));
+          result.fallback = builder.show();
+          handled = true;
+        }
+      }
     } finally {
       if (!handled) result.cancel();
     }

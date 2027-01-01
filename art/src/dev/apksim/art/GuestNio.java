@@ -387,9 +387,15 @@ final class GuestNio extends FileSystem {
             return v.length;
           }
           @Override public int write(String name, java.nio.ByteBuffer src) throws IOException {
+            if (!GuestFiles.validAttr(name) || src.remaining() > GuestFiles.MAX_XATTR_VALUE)
+              throw new IOException("Invalid user attribute");
             byte[] v = new byte[src.remaining()];
-            src.get(v);
-            if (!vm.storage.setAttr(path, name, v)) throw new NoSuchFileException(path);
+            src.duplicate().get(v);
+            if (!vm.storage.setAttr(path, name, v)) {
+              if (!vm.storage.present(path)) throw new NoSuchFileException(path);
+              throw new IOException("ENOSPC");
+            }
+            src.position(src.limit());
             return v.length;
           }
           @Override public void delete(String name) throws IOException {

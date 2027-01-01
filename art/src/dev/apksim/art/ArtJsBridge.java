@@ -16,8 +16,6 @@ import java.util.*;
 final class ArtJsBridge {
   private static final String JS_IFACE = "Landroid/webkit/JavascriptInterface;";
 
-  private record ObjClass(DexFile dex, int index) {}
-
   private final Vm vm;
   private final Map<String, Obj> objects = new LinkedHashMap<>();
   private Map<String, Obj> loaded = Map.of();
@@ -59,7 +57,7 @@ final class ArtJsBridge {
             + "if(!r)return undefined;r=P(r);if(r.e)throw new Error(r.e);return r.v;}");
     for (Map.Entry<String, Obj> e : loaded.entrySet()) {
       Set<String> names = new LinkedHashSet<>();
-      for (MethodKey m : exposedMethods(e.getValue())) names.add(m.name);
+      for (DexMethod m : exposedMethods(e.getValue())) names.add(m.key.name);
       String objName = BrowserJson.quote(e.getKey());
       b.append("var o={};");
       for (String methodName : names) {
@@ -86,19 +84,21 @@ final class ArtJsBridge {
         target = reqLoad == loadSerial ? loaded.get(objName) : null;
       }
       if (target == null) return error("Java bridge object is gone");
-      MethodKey chosen = null;
-      for (MethodKey m : exposedMethods(target)) {
-        if (m.name.equals(methodName) && m.params.length == args.size()) {
+      DexMethod chosen = null;
+      for (DexMethod m : exposedMethods(target)) {
+        if (m.key.name.equals(methodName) && m.key.params.length == args.size()) {
           chosen = m;
           break;
         }
       }
       if (chosen == null) return error("Method not found: " + methodName);
+      MethodKey key = chosen.key;
       Object[] guestArgs = new Object[args.size()];
-      for (int i = 0; i < args.size(); i++) guestArgs[i] = toGuest(args.get(i), chosen.params[i]);
-      Object result = vm.call(target, chosen.name, chosen.descriptor, guestArgs);
-      if (chosen.ret.equals("V")) return "{}";
-      return "{\"v\":" + toJson(result, chosen.ret) + "}";
+      for (int i = 0; i < args.size(); i++) guestArgs[i] = toGuest(args.get(i), key.params[i]);
+      // A private method on a superclass may share the name of an inherited interface default.
+      Object result = vm.callback(chosen.owner.type, chosen.isStatic() ? null : target, key.name, key.descriptor, guestArgs);
+      if (key.ret.equals("V")) return "{}";
+      return "{\"v\":" + toJson(result, key.ret) + "}";
     } catch (Vm.Thrown t) {
       System.err.println("[apksim] art webview: exception in @JavascriptInterface: " + t.getMessage());
       return error("Java exception was raised during method invocation");
@@ -107,41 +107,49 @@ final class ArtJsBridge {
     }
   }
 
-  private List<MethodKey> exposedMethods(Obj target) {
-    List<MethodKey> out = new ArrayList<>();
-    List<ObjClass> children = new ArrayList<>();
-    Set<String> seen = new HashSet<>();
+  private List<DexMethod> exposedMethods(Obj target) {
+    DexClass root = vm.definition(target.type);
+    if (root == null) return List.of();
+    List<DexMethod> out = new ArrayList<>();
     Set<String> visited = new HashSet<>();
-    for (String type = target.type; type != null && type.startsWith("L") && !type.equals("Ljava/lang/Object;") && visited.add(type); ) {
-      DexFile f = vm.declaringDex(type);
-      if (f == null) break;
+    Deque<String> pending = new ArrayDeque<>();
+    // Class methods take precedence over defaults. Look only at annotated DEX entries:
+    // resolving the types of unrelated methods can fail on an optional dependency.
+    pending.add(root.type);
+    while (!pending.isEmpty()) {
+      String type = pending.remove();
+      if (!visited.add(type)) continue;
+      DexClass owner = vm.definition(type);
+      if (owner == null) continue;
+      if (owner.parent != null && !owner.isInterface) pending.addFirst(owner.parent);
+      Collections.addAll(pending, owner.interfaces);
+      DexFile f = owner.file;
       int idx = f.classDefIndex(type.substring(1, type.length() - 1));
-      if (idx < 0) break;
-      int defOff = f.classDefOffset(idx);
-      int dir = f.i32(defOff + 20);
-      if (dir != 0) {
-        int fields = f.i32(dir + 4);
-        int methods = f.i32(dir + 8);
-        for (int i = 0; i < methods; i++) {
-          int entry = dir + 16 + 8 * (fields + i);
-          int annSet = f.i32(entry + 4);
-          if (vm.reflection.annotations(f, annSet, 1, JS_IFACE).isEmpty()) continue;
-          DexFile.MethodRef ref = f.method(f.i32(entry));
-          int access = f.methodAccess(idx, ref.name(), ref.descriptor());
-          if (access < 0 || !Modifier.isPublic(access) || Modifier.isStatic(access)) continue;
-          // A subclass can override a public method without keeping its annotation.
-          if (children.stream().anyMatch(c -> c.dex.methodAccess(c.index, ref.name(), ref.descriptor()) >= 0)) continue;
-          String sig = ref.name() + ref.descriptor();
-          if (!seen.add(sig)) continue;
-          MethodKey key = vm.key(ref.name(), ref.descriptor());
-          if (!key.intrinsic) out.add(key);
-        }
+      int dir = f.i32(f.classDefOffset(idx) + 20);
+      if (dir == 0) continue;
+      int fields = f.i32(dir + 4), methods = f.i32(dir + 8);
+      for (int i = 0; i < methods; i++) {
+        int entry = dir + 16 + 8 * (fields + i);
+        if (vm.reflection.annotations(f, f.i32(entry + 4), 1, JS_IFACE).isEmpty()) continue;
+        DexFile.MethodRef ref = f.method(f.i32(entry));
+        MethodKey key = vm.key(ref.name(), ref.descriptor());
+        DexMethod m = owner.methods.get(key);
+        if (key.intrinsic || key.name.startsWith("<") || m == null || !Modifier.isPublic(m.access) || Modifier.isAbstract(m.access)) continue;
+        // An override without the annotation hides it. Static interface methods are never inherited.
+        if (owner.isInterface && (m.isStatic() || platformOverrides(root.platformParent, key))) continue;
+        DexMethod selected = m.isStatic() ? root.declared(key) : root.select(m, key);
+        if (selected != null && selected.owner == owner) out.add(m);
       }
-      children.add(new ObjClass(f, idx));
-      int superIdx = f.i32(defOff + 8);
-      type = superIdx == -1 ? null : f.type(superIdx);
     }
     return out;
+  }
+
+  private boolean platformOverrides(String type, MethodKey key) {
+    for (; type != null; type = vm.superType(type)) {
+      GuestMember member = GuestMember.platform(type, key.name, key.descriptor, false, false);
+      if (member != null && Modifier.isPublic(member.accessFlags)) return true;
+    }
+    return false;
   }
 
   private Object toGuest(Object v, String desc) {

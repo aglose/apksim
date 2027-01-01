@@ -336,6 +336,36 @@ public final class DataSlotTest {
     }
   }
 
+  private static void attributes() throws Exception {
+    String os = "Landroid/system/Os;", file = ROOT + "files/blob", dir = ROOT + "files";
+    String set = "(Ljava/lang/String;Ljava/lang/String;[BI)V", get = "(Ljava/lang/String;Ljava/lang/String;)[B";
+    String key = "user." + "é".repeat(125);
+    byte[] bytes = new byte[65536];
+    bytes[65535] = -1;
+    Vm first = guest();
+    try (var slot = DataSlot.open(first, "attrs", true)) {
+      DataSlot.seed(first, List.of("files/blob=text:content"), List.of("/sdcard/Download/pushed=text:hello"));
+      first.callStatic(os, "setxattr", set, file, key, bytes, 0);
+      first.callStatic(os, "setxattr", set, file, "user.empty", new byte[0], 0);
+      first.callStatic(os, "setxattr", set, dir, "user.folder", new byte[]{1, 0, -1}, 0);
+      DeviceSettings.applySettings(first, List.of("global:attr=ok"), false, false);
+    }
+    Vm second = guest();
+    try (var slot = DataSlot.open(second, "attrs", false)) {
+      expect(second.callStatic(os, "getxattr", get, file, key), bytes);
+      expect(second.callStatic(os, "getxattr", get, file, "user.empty"), new byte[0]);
+      expect(second.callStatic(os, "getxattr", get, dir, "user.folder"), new byte[]{1, 0, -1});
+      expect(second.storage.getAttr("/sdcard/Download/pushed", "apksim.pushed"), new byte[]{1});
+      expect(second.callStatic(os, "listxattr", "(Ljava/lang/String;)[Ljava/lang/String;", "/sdcard/Download/pushed"), new String[0]);
+      expect(DeviceSettings.snapshot(second).get("global.attr"), "ok");
+      second.callStatic(os, "removexattr", "(Ljava/lang/String;Ljava/lang/String;)V", file, key);
+    }
+    Vm third = guest();
+    try (var slot = DataSlot.open(third, "attrs", false)) {
+      expect(third.storage.listAttrs(file), List.of("empty"));
+    }
+  }
+
   private static void settings(Path folder) throws Exception {
     String longValue = "á=".repeat(40000);
     Vm first = guest();
@@ -385,6 +415,7 @@ public final class DataSlotTest {
         vm.system.exit.accept(3); // NEW_TASK alone isn't a restart
         expect(last[0], 3);
         DataSlot.seed(vm, List.of("files/marker=text:kept"), List.of());
+        expect(vm.storage.setAttr(ROOT + "files/marker", "restart", new byte[]{5}), true);
         expect(vm.storage.symlink("marker", ROOT + "files/link"), 0);
         environment.apply(vm, restarts.restarted());
         expect(DeviceSettings.snapshot(vm).get("secure.after_restart"), "initial");
@@ -415,6 +446,7 @@ public final class DataSlotTest {
         vm.system.exit.accept(7); // late callback from the previous generation
         expect(last[0], 3);
         expect(next.storage.present(ROOT + "files/marker"), true);
+        expect(next.storage.getAttr(ROOT + "files/marker", "restart"), new byte[]{5});
         expect(next.storage.readlink(ROOT + "files/link"), "marker");
         environment.apply(next, restarts.restarted());
         expect(DeviceSettings.snapshot(next).containsKey("global.deleted"), false);
@@ -526,6 +558,7 @@ public final class DataSlotTest {
         expect(wait.answer().getNow(null), "failed error: app restarted");
         expect(control.poll(0), null);
       }
+      attributes();
       settings(tmp.resolve("cache/art-data/pkg-check.client"));
       links();
       restart(null);

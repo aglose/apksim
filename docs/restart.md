@@ -17,14 +17,17 @@ session (issue 658).
 
 For a managed app running in one process, ART recognizes a main-thread exit with a pending
 `NEW_TASK | CLEAR_TASK` start of its launcher. It also recognizes ProcessPhoenix 3 when the
-helper kills the caller with a restart intent for that launcher. A new guest VM runs the
+helper kills the caller with a restart intent for that launcher. A one-time AlarmManager
+alarm for the explicit launcher activity also counts when due between one second before
+the exit and five seconds after it. This works during an ART Maestro flow as well.
+A new guest VM runs the
 application and launcher inside the same host JVM. The host PID, control port and guest
 files survive. The app's classes, threads and activity stack start fresh. A pending control
 wait can return `error: app restarted`. Send the next command on the same connection.
 
 `--fresh`, launch extras, file seeds and broadcasts apply to the first guest only. The original
 timeout covers the entire run. ART allows three restarts in a minute. Use
-`--no-relaunch-on-exit` to let the original exit stand. Alarm restarts, arbitrary activity
+`--no-relaunch-on-exit` to let the original exit stand. Other alarm targets, arbitrary activity
 targets and worker-thread exits are outside this support. First-frame-only launches,
 instrumentation, secondary processes, adb, explicit `--allow-native` or `--translate-arm64`, plugins,
 offline WebKit and network replay also keep the original exit behavior. ARM64 libraries selected
