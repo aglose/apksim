@@ -674,13 +674,13 @@ final class GuestCanvas implements AutoCloseable {
         int l = (int) Math.floor(r.getX() + .5), top = (int) Math.floor(r.getY() + .5);
         device = new Rectangle(l, top, (int) Math.floor(r.getMaxX() + .5) - l, (int) Math.floor(r.getMaxY() + .5) - top);
       }
-      fill(device, ink, t);
+      fill(shape, device, ink, t);
     }
-    else if (ink.style == 1) fill(outline(shape, ink, t), ink, t);
+    else if (ink.style == 1) fill(shape, outline(shape, ink, t), ink, t);
     else {
       Area both = new Area(t.map(shape));
       both.add(new Area(outline(shape, ink, t)));
-      fill(both, ink, t);
+      fill(shape, both, ink, t);
     }
   }
 
@@ -691,15 +691,28 @@ final class GuestCanvas implements AutoCloseable {
     return t.map(ink.stroke(ink.width).createStrokedShape(shape));
   }
 
-  private void fill(Shape device, Ink ink, Mat t) {
+  private void fill(Shape local, Shape device, Ink ink, Mat t) {
     if (ink.shadowRadius > 0 && ink.shadowColor >>> 24 != 0) {
       // The shadow of an opaque paint uses the shadow's alpha, otherwise the paint's.
       int a = ink.shadowColor >>> 24 == 255 ? ink.color >>> 24 : ink.shadowColor >>> 24;
-      // The shape is already in device space. Transform the offset as a vector, without the translation.
-      double x = t.getScaleX() * ink.shadowX + t.getShearX() * ink.shadowY;
-      double y = t.getShearY() * ink.shadowX + t.getScaleY() * ink.shadowY;
+      double x, y, determinant;
+      if (t.perspective()) {
+        // The projected offset varies across the shape. Sample at its center, including the
+        // perspective divide, so translating a tilted view cannot change its shadow.
+        Rectangle2D bounds = local.getBounds2D();
+        double u = bounds.getCenterX(), v = bounds.getCenterY();
+        double cx = t.mapX(u, v), cy = t.mapY(u, v);
+        x = t.mapX(u + ink.shadowX, v + ink.shadowY) - cx;
+        y = t.mapY(u + ink.shadowX, v + ink.shadowY) - cy;
+        determinant = (t.mapX(u + 1, v) - cx) * (t.mapY(u, v + 1) - cy)
+            - (t.mapX(u, v + 1) - cx) * (t.mapY(u + 1, v) - cy);
+      } else {
+        x = t.getScaleX() * ink.shadowX + t.getShearX() * ink.shadowY;
+        y = t.getShearY() * ink.shadowX + t.getScaleY() * ink.shadowY;
+        determinant = t.getDeterminant();
+      }
       Shape moved = AffineTransform.getTranslateInstance(x, y).createTransformedShape(device);
-      double scale = Math.sqrt(Math.abs(t.getDeterminant()));
+      double scale = Math.sqrt(Math.abs(determinant));
       mask(moved, (float) (ink.shadowRadius * scale * .57735 + .5), "NORMAL", new Ink(a << 24 | ink.shadowColor & 0xffffff), null, null);
     }
     if (ink.mask != null) {

@@ -882,6 +882,10 @@ zero, half and double duration. Live duration-scale listener callbacks are still
 ## ART canvas transforms
 
 GuestCanvas transforms a shadow offset as a vector and scales its blur by the square root
-of the absolute affine determinant. This approximates nonuniform scaling with one radius.
+of the absolute affine determinant. Under perspective it projects the shape's center, its
+offset and two unit steps, so moving a tilted view down the screen cannot turn its shadow
+upwards. A single offset and radius approximate the transform across the shape.
+DrawingTest compares the pixels of two tilted cards 1200 pixels apart.
 Flattened Picture commands keep their replay boundaries so an inner setMatrix is relative
-to the inner origin. DrawingTest checks both cases.
+to the inner origin. Canvas.drawPicture saves and restores canvas state around playback.
+Picture.draw(canvas) still plays directly on the supplied canvas.

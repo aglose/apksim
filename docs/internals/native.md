@@ -130,7 +130,7 @@ on `/dev/random`. The twelve xattr calls (also system calls 5–16) share `Guest
 guest NIO store. A regular file descriptor keeps the attributes of an unlinked file.
 `fallocate` (also system call 47) and `posix_fallocate` check and grow the file under the write lock.
 `KEEP_SIZE` charges guest quota through the requested end and increases the block count without
-changing EOF. No hole punching or range moves. Data slots do not save reservations or xattrs.
+changing EOF. No hole punching or range moves. Data slots save xattrs. Reservations expire when the guest exits.
 A secondary process cannot set reservations or read or change xattrs through the file protocol.
 Checked with `ArmCRuntimeTest` and the sample's `extendedAttributesAreLinuxs`, `roomIsSetAsideForAFile`,
 `rawFileCallsAnswerAsTheKernel` and `characterDevicesPollAsOnLinux`.

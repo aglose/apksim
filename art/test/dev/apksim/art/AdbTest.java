@@ -434,6 +434,19 @@ public final class AdbTest {
       expect(app.stack.peek() == restarted && restarted.resumed && app.pending.isEmpty());
     }
 
+    // Destroying the last activity brings --launcher to the front. The new root must take it back.
+    app.launcher.enable();
+    for (String command : List.of("restart public://test", "restart")) {
+      Screen before = app.stack.peek();
+      if (command.equals("restart")) {
+        expect(app.command("home").equals("ok"));
+        expect(app.launcher.isShown() && app.behind.away);
+      }
+      expect(app.command(command).equals("ok"));
+      expect(!app.launcher.isShown() && !app.behind.away && !app.behind.locked);
+      expect(app.stack.size() == 1 && app.stack.peek() != before && app.stack.peek().resumed);
+    }
+
     // Both aliases target Main. Re-resolving after onResume would let the private alias win.
     var packages = Packages.of(app.vm);
     String hidden = pkg + ".private", visible = pkg + ".public";

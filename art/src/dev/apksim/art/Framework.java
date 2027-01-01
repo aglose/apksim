@@ -497,10 +497,13 @@ final class Framework {
     return delayNs <= 0 ? 0 : (delayNs + 999_999L) / 1_000_000L;
   }
 
-  void closeAll() {
+  private void leaveLauncher() {
     launcher.leave();
-    behind.away = false;
-    behind.locked = false;
+    behind.away = behind.locked = false;
+  }
+
+  void closeAll() {
+    leaveLauncher();
     pending.clear();
     closing.clear();
     while (!stack.isEmpty()) {
@@ -512,6 +515,9 @@ final class Framework {
 
   void clearForRestart() {
     closeAll();
+    // Destroying the last activity shows the launcher again. A synchronous
+    // start skips Launches, which normally brings the new task to the front.
+    leaveLauncher();
     ArtWidgets.restarted(vm);
   }
 

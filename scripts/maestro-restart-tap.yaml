@@ -1,0 +1,16 @@
+# Exit inside the tap itself. Replaying the tap would send it to the new launcher activity.
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- openLink: apksim://exit?kind=alarm-tap
+- tapOn: "Restart by alarm"
+- extendedWaitUntil:
+    visible: "Where to next?"
+    timeout: 20000
+# Back must hide the software keyboard and leave this activity on screen.
+- openLink: apksim://edittext
+- inputText: "After restart"
+- tapOn: "After restart"
+- back
+- assertVisible: "After restart"

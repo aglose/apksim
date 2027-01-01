@@ -542,6 +542,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   before dispatching more work. A late exit callback from a discarded guest has no effect. On failed
   shutdown or a blocked WAL checkpoint, release the named slot and leave its last image untouched.
   `DataSlotTest` checks both transfers, those failure paths and the loop guard.
+  `ArtMaestro` keeps the soft keyboard enabled by launcher flag across guest changes. When the
+  dispatched command gets `failed error: app restarted`, it accepts delivered input once and
+  retries reads on the same socket. `python3 scripts/maestro-restart-check.py --engine art APK`
+  checks both a delayed exit and a button that sets a launcher alarm and exits inside the tap.
   `scripts/art-corpus.py --sample-activities` drives the real `apksim://exit?kind=phoenix` link so the helper
   receives the caller PID and intents. It checks for a restart, launcher frame and activity on the original
   connection. `--direct-activities` reproduces the missing-extras failure from launching that helper alone.

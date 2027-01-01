@@ -507,6 +507,9 @@ Explicit starts, launcher starts and VIEW links (including `apksim open`) requir
 activity without an activity or application permission. A VIEW link accepts the running package and
 the BROWSABLE category. No arbitrary intent extras. The launch request returns the activity name
 itself so an activity that immediately finishes cannot strand a second request on the main queue.
+With `--launcher`, destroying the last activity shows Home. Both `restart` and `restart URL` leave
+Home again before starting the replacement activity synchronously. AdbTest checks the new root
+is resumed and in front, including a restart issued from Home.
 
 `AdbListeners` routes `adb forward tcp:0 tcp:PORT` and `adb forward tcp:0 localabstract:NAME` to listeners
 inside this VM, also with `--no-network`. The host adb server owns the first port. The device has a private

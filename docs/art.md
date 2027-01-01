@@ -716,6 +716,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   in [a sandbox](#the-mac-sandbox). On Linux run it in a container. On Windows nothing confines it. Guest files, SQLite databases and preferences live for one launch unless
   you choose `--data-slots NAME`. ART keeps its own files separate from the default runtime.
   Slots preserve symbolic links, FIFOs and extended file attributes. Older builds cannot open a slot saved with attributes.
+  This includes the marker ART adds to files from `--sdcard-file` or `adb push`, even if the app
+  never sets an attribute itself.
   Use `--fresh` to start that slot empty and `--data-file` or `--sdcard-file` for initial files.
   The app's files may take 1 GiB in 100,000 entries. Large ones are kept in temporary files.
   `File` and `StatFs` report a 64 GiB volume with the remaining guest quota available.

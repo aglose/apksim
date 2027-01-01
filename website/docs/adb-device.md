@@ -236,6 +236,9 @@ takes the network offline, and disable ends airplane mode and gives back the con
   (`assertVisible`, a screenshot) that finds the process gone in the restart is asked once of the new one; a tap, text input or
   other input whose call is lost fails, as whether it was done is not known. Up to three restarts within 60 s are started again; a fourth is a loop: the run says so and
   the app stays stopped until the next `launchApp` or `openLink`. `stopApp` and `clearState` start the count again.
+- With `--engine art`, the same control connection survives an app restart. If the app exits inside
+  a tap or another dispatched input, the runner knows that the input reached the app and continues
+  without sending it again. It retries an interrupted read once. The soft keyboard stays enabled.
 - With the default engine, system properties last for the whole run. A value set with `adb shell setprop` is there at the next `launchApp`, after
   `stopApp` and `clearState` too. To set one before the app first starts, put `--prop` before the APK, once for each:
   `apksim maestro --prop debug.myapp.api=http://127.0.0.1:8080/ app.apk flow.yaml`. One saved with `apksim config` works as well. Use the `adb -s localhost:PORT` command printed at startup to reach the same device throughout the flow. While the

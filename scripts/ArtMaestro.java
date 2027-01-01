@@ -45,7 +45,7 @@ final class ArtMaestro implements InvocationHandler {
     }
     String token = UUID.randomUUID().toString();
     Path auth = Files.writeString(Files.createTempFile(home, "control-", ".token"), token);
-    ProcessBuilder process = new ProcessBuilder(launcher, "--engine", "art", "--headless", "--no-network",
+    ProcessBuilder process = new ProcessBuilder(launcher, "--engine", "art", "--headless", "--no-network", "--soft-keyboard",
         "--timeout", "600", "--data-slots", "maestro", "--permissions", permissions, "--control", "auto", "--control-token-file", auth.toString());
     if (fresh) process.command().add("--fresh");
     for (var entry : extras.entrySet()) {
@@ -71,7 +71,6 @@ final class ArtMaestro implements InvocationHandler {
     Files.delete(auth);
     fresh = false;
     if (!pkg.equals(command("package"))) throw new IOException("flow appId differs from APK package");
-    command("keyboard soft on");
     away = false;
   }
 
@@ -93,11 +92,28 @@ final class ArtMaestro implements InvocationHandler {
   private String command(String line) throws IOException {
     if (worker == null || !worker.isAlive()) throw new IOException("ART is not running");
     if (line.contains("\r") || line.contains("\n") || line.length() > 65520) throw new IOException("invalid control line");
-    out.println("checked " + line);
-    String reply = in.readLine();
-    if (reply == null) throw new EOFException("ART exited during test");
-    if (!reply.startsWith("ok ")) throw new IOException(reply);
-    return reply.substring(3);
+    for (int retries = 0; ; retries++) {
+      out.println("checked " + line);
+      String reply = in.readLine();
+      if (reply == null) throw new EOFException("ART exited during test");
+      if (reply.startsWith("ok ")) return reply.substring(3);
+      // Control.restarted answers only dispatched requests. The old guest received
+      // its input already. Only a read needs a new answer from the replacement.
+      if (reply.equals("failed error: app restarted")) {
+        away = false; // The replacement starts in front even when Home triggered the exit.
+        switch (line) {
+          case "home", "resume", "keyboard hide" -> { return ""; }
+          case "package", "redraw", "uiautomator dump", "screencap -p", "keyboard status" -> {
+            if (retries == 0) continue;
+          }
+          default -> {
+            if (line.equals("back") || line.startsWith("tap ") || line.startsWith("swipe ") ||
+                line.startsWith("key ") || line.startsWith("type64 ") || line.startsWith("open ")) return "";
+          }
+        }
+      }
+      throw new IOException(reply);
+    }
   }
 
   private TreeNode tree() throws Exception {
@@ -158,7 +174,7 @@ final class ArtMaestro implements InvocationHandler {
   private void key(Object code) throws IOException {
     if ((worker == null || away) && (code == KeyCode.HOME || code == KeyCode.BACK)) return;
     switch ((KeyCode) code) {
-      case HOME -> { command("home"); away = true; }
+      case HOME -> { away = true; command("home"); }
       case BACK -> command("back");
       case BACKSPACE -> command("key DEL");
       case REMOTE_LEFT, REMOTE_RIGHT, REMOTE_UP, REMOTE_DOWN, REMOTE_CENTER -> command("key " + code.toString().replace("REMOTE_", "DPAD_"));

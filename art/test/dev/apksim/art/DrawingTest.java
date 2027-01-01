@@ -16,6 +16,7 @@ public final class DrawingTest {
   public static void main(String[] args) throws Exception {
     nestedPictures();
     transformedShadows();
+    perspectiveShadows();
     Path folder = Path.of("testapks/graphics-fixture");
     Path file = folder.resolve("graphics-fixture.apk");
     var apk = Apk.read(file);
@@ -98,6 +99,28 @@ public final class DrawingTest {
       direct.draw(new Rectangle(32, 16, 24, 20), ink);
       for (int y = 0; y < 96; y++) for (int x = 0; x < 96; x++)
         if (actual.getRGB(x, y) != expected.getRGB(x, y)) throw new AssertionError("shadow differs at " + x + "," + y);
+    }
+  }
+
+  private static void perspectiveShadows() {
+    // Moving a tilted card down the screen cannot reverse its shadow or change the blur.
+    var image = GuestCanvas.buffer(96, 1296);
+    try (var canvas = new GuestCanvas(GuestCanvas.graphics(image), 96, 1296, null)) {
+      var ink = new GuestCanvas.Ink(0xffff0000);
+      ink.shadowColor = 0xff000000;
+      ink.shadowRadius = 4;
+      ink.shadowX = ink.shadowY = 16;
+      for (int y : new int[]{48, 1248}) {
+        var card = new Mat(AffineTransform.getTranslateInstance(48, y));
+        card.pre(RenderNodes.tilt(0, 45, 0, 8));
+        card.translate(-400, -200);
+        canvas.setMatrix(card);
+        canvas.draw(new Rectangle(394, 194, 12, 12), ink);
+      }
+      if (image.getRGB(60, 64) >>> 24 < 128) throw new AssertionError("missing projected shadow");
+      for (int y = 0; y < 96; y++) for (int x = 0; x < 96; x++)
+        if (image.getRGB(x, y) != image.getRGB(x, y + 1200))
+          throw new AssertionError("screen position changed the tilted shadow at " + x + "," + y);
     }
   }
 
