@@ -38,9 +38,12 @@ In a sandbox or container with no network interface at all, such a proxy is the 
 What the network tools do with such a proxy depends on who makes the request:
 
 - **A WebView's pages:** everything applies as without a proxy, by the host the page asks for: inspector rules, network conditions, offline and recording. Not supported: a SOCKS proxy (`socksProxyHost`), a proxy that asks for a password, and one that refuses `CONNECT` for port 80.
-- **The app's own requests**, when its HTTP client (OkHttp, for example) connects to a proxy on this machine: that is a loopback connection, so it stays up offline, is not slowed, and no rule answers it. HTTPS requests are still recorded; plain HTTP ones are not.
+- **OkHttp, and what is built on it**, connects to the proxy itself. With a proxy at a loopback address (`127.0.0.1`, `localhost`), that connection stays up offline, is not slowed, and no rule answers it. HTTPS requests are still recorded; plain HTTP ones are not. **With `--network replay`, these requests still go through the proxy to the real server**, and are not reported as unmatched. So leave the proxy options off when you replay; in a sandbox with no network interface, the app is then told it has no network.
+- **`HttpURLConnection`:** new requests follow the host the app asks for, so offline, network conditions, rules and replay apply, and plain HTTP is recorded too. A request that apksim has to handle itself goes straight to the server, not through the proxy: plain HTTP while it is recorded, one under a network condition, one to a host that has a rule but that no rule answers, one to a mapped host (`--network-host`), and one that `--network-unmatched fetch:FILE` sends. Where the proxy is the only way out, those fail. HTTPS that is only recorded goes through the proxy.
+
+`--engine art` refuses the proxy and trust store options above.
 
 Recorded and replayed: OkHttp 3-5 and everything on it (Retrofit, Ktor's OkHttp engine, Coil), `HttpURLConnection`,
-Ktor's Android engine and Volley, including requests through the app's own proxy. Recorded but not replayed:
+Ktor's Android engine and Volley, including requests through the app's own proxy (for OkHttp, one that is not at a loopback address). Recorded but not replayed:
 WebSockets (the upgrade and each message) and HTTP/2-only clients such as gRPC on OkHttp. Not recorded: Cronet's native stack and Ktor CIO, which bring their own TLS and sockets
 (offline still applies to them), and NIO channels. Details and measurements: [the network tools guide](network.md).

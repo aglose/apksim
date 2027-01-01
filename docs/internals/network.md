@@ -335,9 +335,13 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   `ERR_CONNECTION_REFUSED`. Rules, conditions, offline and recording go by the page's host, not by the proxy's, which may be
   on this machine; the engine is told the proxy too and looks no name up (`NetEngine.Conn.proxy`). Checked: `check-page-proxy.sh` (live, proxied) and, by hand, a sign-in page on Linux x64 in a sandbox
   with no interface. Not done: `socksProxyHost`, a proxy with a password, a proxy that takes no CONNECT for port 80. The app's
-  own requests are as before: an HTTP client that connects to a proxy on this machine (OkHttp) makes a loopback
-  connection, which rules, conditions and offline leave alone; its HTTPS is still recorded
-  (`Tap.layered`), its plain http is not.
+  own requests are as before. An HTTP client that connects to the proxy itself (OkHttp) makes, for one at a loopback address, a
+  connection that rules, conditions, offline and replay leave alone: with `--network replay` it still reaches the real
+  server, and nothing is listed as unmatched. Its HTTPS is recorded (`Tap.layered`), its plain http is not.
+  `HttpURLConnection` goes through `Net.open`, which looks at the host asked for: offline refuses a new request, rules, conditions
+  and replay apply, and its plain http is recorded. What the engine sends for it (plain http while `Tap.on`, a slowed
+  request, one to a host with a rule or a mapped one, a fetched one under replay) goes out directly, as `NetEngine.Conn.proxy` is set only for a page's tunnel, so in a
+  sandbox whose only way out is the proxy it fails (502). HTTPS that is only recorded goes through the JVM's proxy.
 - WifiManager as a connected API 31+ device's (`SimWifi`; issue 96's actual cause): getMaxSignalLevel() 4 and
   calculateSignalLevel(rssi) on RssiUtil's default thresholds (-88/-77/-66/-55), the static
   calculateSignalLevel(rssi, n) by the classic -100..-55 formula, getConnectionInfo at -50 dBm, 5180 MHz, 866 Mbps while
