@@ -583,6 +583,9 @@ final class Mp4 {
             byte[] head = Arrays.copyOfRange(b, x.from, x.to);
             System.arraycopy(new byte[] {'f', 'L', 'a', 'C'}, 0, head, 0, 4);
             t.csd.add(head);
+            // The sample entry has no room for a rate above 65535 Hz; the header does.
+            int rate = head.length < 42 || (head[4] & 127) != 0 ? 0 : (int) (be(head, 18, 3) >> 4);
+            if (rate > 0) t.rate = rate;
           }
         }
         case "dOps" -> {

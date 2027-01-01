@@ -716,7 +716,7 @@ def suite(args, check):
             "unsupportedValuesThrowAndChangeNothing anAudioTrackKeepsItsParams "
             "aMediaSyncHasParams aShortLoopKeepsPlaying syncParamsAreKeptUntilPlaybackStarts"),
         "MediaFilesTest": (
-            "anExtractorGivesAnMp4sTracksAndSamples aSourceThatIsNotThereThrows "
+            "anExtractorGivesAnMp4sTracksAndSamples anExtractorGivesAFlacFileAsPcm aSourceThatIsNotThereThrows "
             "countsAndLengthsAFileCannotHoldAreNotBelieved whatAMuxerWritesComesBackAsItWentIn"),
         "MediaCaptureTest": (
             "microphoneWritesTimedAacToAnMp4 syncReturnsAudioAndAnchorsTimeAtItsPresentationTimestamp"),

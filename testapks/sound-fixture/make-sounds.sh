@@ -39,6 +39,7 @@ tone 800 48000 1 -ac 1 -c:a libopus -b:a 24k -bitexact opus.mp4
 both="aevalsrc=0.3*sin(2*PI*(200*t+900*t*t))+0.1*random(0)*lt(mod(t\\,0.2)\\,0.05)|0.3*sin(2*PI*(200*t+900*t*t))*lt(t\\,0.3)+0.02*random(1):s=44100:d=0.6"
 ffmpeg -v error -y -f lavfi -i "$both" -sample_fmt s16 -bitexact stereo.flac
 ffmpeg -v error -y -i stereo.flac -c copy -bitexact flac.mp4
+ffmpeg -v error -y -i stereo.flac -t 0.1 -ar 96000 -c:a flac -sample_fmt s16 -bitexact high.mp4
 ffmpeg -v error -y -i stereo.flac -f s16le - | python3 -c "
 import random, sys
 random.seed(1)

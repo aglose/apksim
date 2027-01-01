@@ -398,7 +398,7 @@ says that a sound has loaded, so a game that waits for `OnLoadCompleteListener` 
 heard, on the Mac's output and by a listener of `audiowatch` (a serve tab), as an AudioTrack is:
 
 - `SoundReader` gives a file as PCM from any place in it: WAV (8 to 32 bit, float), MP3 and ADTS (`MediaProbe.frames`; LAME's
-  delay and padding are cut, as what an MP4, Ogg Opus or a WebM's Opus (`DiscardPadding`, in the middle of a file too) holds after its own end is, and the lead-in an MP4's edit list leaves out), the AAC, MP3 or Opus of the MP4 family, Ogg Opus, a WebM's Opus, Ogg Vorbis, and FLAC. The codecs are `SimAudio`'s, as
+  delay and padding are cut, as what an MP4, Ogg Opus or a WebM's Opus (`DiscardPadding`, in the middle of a file too) holds after its own end is, and the lead-in an MP4's edit list leaves out), the AAC, MP3, Opus or FLAC of the MP4 family, Ogg Opus, a WebM's Opus, Ogg Vorbis, and FLAC. The codecs are `SimAudio`'s, as
   MediaCodec's are. More than two channels are mixed into two (Opus with more is silent).
 - `Vorbis` is the codec in Java: AudioToolbox has none, and the Linux image's libavcodec is built without it. Compared with
   FFmpeg on six files (8 to 48 kHz, 1, 2 and 6 channels, quality -1 to 9, clicks for the short blocks): no sample differs by more
@@ -408,11 +408,11 @@ heard, on the Mac's output and by a listener of `audiowatch` (a serve tab), as a
   frames of up to 65535 samples; each way to join two channels; predictors of up to 32 samples; one from a pipe, whose header has no length), and after 200 seeks in each.
   20 s of stereo take under 0.1 s, the first time. A seek halves the file until it finds a frame near the place, in a few ms, and reads no seek table. What is deeper than 16 bits is cut to
   them, as a WAV is. A damaged frame is silent, and what follows is in its place; a file cut out of a longer one begins at once, whatever its frames' numbers; and the search for
-  a frame gives up on a file made of false ones. ART's `ContainerReader` gives such a file as raw PCM, as Android's extractor does, so its MediaExtractor,
+  a frame gives up on a file made of false ones, by the bytes they take and the samples they make. ART's `ContainerReader` gives such a file as raw PCM, as Android's extractor does, so its MediaExtractor,
   MediaPlayer and SoundPool have it; of one or two channels, as with its WAV.
   MediaCodec has it on both engines (`apksim.flac.decoder`, ART's `c2.apksim.flac.decoder`), for Media3, which reads the file itself and hands it over a frame at a time: the header comes
   as `csd-0` or in a buffer, 16-bit PCM goes out; to a player that asks for float the output format says 16 bits, as
-  for the other sound decoders. ART's has one or two channels. A damaged frame gives an empty buffer on the default engine and an error on ART, as with their AAC. `Mp4` gives a FLAC track its header (`dfLa`), for an app that takes an MP4 apart itself and for ART's MediaPlayer, which plays it. It needs no library, so it is listed wherever sound is not off. `MediaCodecsTest`, `MediaCodecParityTest`.
+  for the other sound decoders. ART's has one or two channels. A damaged frame gives an empty buffer on the default engine and an error on ART, as with their AAC. `Mp4` gives a FLAC track its header (`dfLa`), and the rate that the header says, as a sample entry has no room for one above 65535 Hz: for an app that takes an MP4 apart itself, and for MediaPlayer and SoundPool, which play it (`SoundReader`; `AudioMixer` on ART). It needs no library, so it is listed wherever sound is not off. `MediaCodecsTest`, `MediaCodecParityTest`.
 - `MediaSound` is a player's sound. The player's clock leads; the sound begins at the place it is told and runs beside it, on a
   thread that lives while it plays. A loop runs through and is as long as the
   player's clock has it (a codec's padding is cut, a movie's shorter sound is followed by silence), a pause is heard within 60 ms, and at the end what is left is played out, for
@@ -441,7 +441,7 @@ codec's sound begins and ends and where a seek lands (MP3 of a low bit rate, AAC
 without a hole, a WebM's end and lead-in, and a hole after a late start, and that a WebM's
 length is read without its samples (unless its header has none, as in a live recording).
 
-Not done: FLAC in an Ogg, in an MP4 in the default engine's MediaPlayer, and a `.flac` in the default engine's MediaExtractor; AMR, MIDI, MP1 and MP2, ADPCM, A-law and mu-law WAV, Opus of more than two channels or of several streams, and Vorbis in a WebM (silent, with a line in the log); a MediaDataSource of unknown
+Not done: FLAC in an Ogg; AMR, MIDI, MP1 and MP2, ADPCM, A-law and mu-law WAV, Opus of more than two channels or of several streams, and Vorbis in a WebM (silent, with a line in the log); a MediaDataSource of unknown
 size (silent, 1 s long); a speed changes the pitch too, whatever
 `PlaybackParams.setPitch` says, and one that leaves under 1000 samples a second plays faster than the clock; VolumeShaper, aux effects and equalizers.
 Each start and seek of an MP3 or ADTS file walks its frames again from the beginning. A SoundPool resamples linearly, and a sound of a format not decoded plays silently, as loaded. A MediaPlayer's first sound in a process begins up to 0.2 s late, as its classes load.
@@ -469,7 +469,7 @@ device. What a test registers (`ShadowMediaExtractor.addTrack`, `ShadowMediaMeta
 answers for its source as before. An Ogg file's Opus is read too (`OggOpus`: a voice note; packets across pages, the times
 from the granule positions less the lead-in; `scripts/check-media-probe.sh` has the odd files), and a WebM's Opus, VP8, VP9 and AV1 tracks (`WebM`: laced blocks and the unknown
 lengths of a live recording too; formats as AOSP's MatroskaExtractor gives them, so a file without a duration says 0). VP8 and AV1 have
-no decoder here. Not done: other containers (an extractor finds no tracks in MP3, Ogg Vorbis, MPEG-TS; Matroska's H.264, HEVC, AAC and Vorbis
+no decoder here. A `.flac` file's track is raw 16-bit PCM in pieces of 4 KB, as Android's extractor decodes it itself (`Flac.extracted`, issue 1899; a device gives a frame at a time). Both engines list a decoder for `audio/raw`, as a device does, which gives PCM back as it came: an app's usual loop of extractor and codec works on such a file. Not done: other containers (an extractor finds no tracks in MP3, Ogg Vorbis, MPEG-TS; Matroska's H.264, HEVC, AAC and Vorbis
 tracks are left out; MediaMetadataRetriever knows nothing of WebM),
 a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF, and for AMR, H.263, AV1 and Opus tracks in an MP4;
 stderr says so once), encrypted samples,

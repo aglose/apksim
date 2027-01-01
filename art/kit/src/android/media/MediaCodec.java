@@ -292,7 +292,8 @@ public final class MediaCodec {
         outputFormat.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
       } else {
         outputFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_RAW, sampleRate(), channelCount());
-        outputFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+        outputFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, mimeType.equals(MediaFormat.MIMETYPE_AUDIO_RAW)
+            ? format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT) : AudioFormat.ENCODING_PCM_16BIT);
       }
       state = CONFIGURED;
       return;

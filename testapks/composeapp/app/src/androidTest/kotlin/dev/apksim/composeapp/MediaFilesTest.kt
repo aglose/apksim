@@ -77,6 +77,59 @@ class MediaFilesTest {
     assertTrue(sound.samples.size > 10)
   }
 
+  /** Android's extractor gives a FLAC file's sound itself. The file says what its MD5 is. */
+  @Test
+  fun anExtractorGivesAFlacFileAsPcm() {
+    val f = file("flac.flac")
+    val (sound) = read(f)
+    assertEquals("audio/raw", sound.format.getString(MediaFormat.KEY_MIME))
+    assertEquals(44_100, sound.format.getInteger(MediaFormat.KEY_SAMPLE_RATE))
+    assertEquals(2, sound.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+    val pcm = sound.samples.fold(java.io.ByteArrayOutputStream()) { o, s -> o.apply { write(s.bytes) } }.toByteArray()
+    assertArrayEquals(f.readBytes().copyOfRange(26, 42), java.security.MessageDigest.getInstance("MD5").digest(pcm))
+    val e = MediaExtractor()
+    e.setDataSource(f.path)
+    e.selectTrack(0)
+    e.seekTo(500_000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+    val at = Math.round(e.sampleTime * 44_100 / 1e6).toInt() * 4
+    assertTrue("${e.sampleTime}", e.sampleTime in 400_000..500_000)
+    val buffer = ByteBuffer.allocate(1 shl 20)
+    val n = e.readSampleData(buffer, 0)
+    assertArrayEquals(pcm.copyOfRange(at, at + n), ByteArray(n).also { buffer.position(0); buffer.get(it) })
+
+    // The usual loop, for an app that does not look at what the track is: a device has a decoder for PCM.
+    e.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+    val format = e.getTrackFormat(0)
+    assertTrue(android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format) != null)
+    val codec = android.media.MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+    codec.configure(format, null, null, 0)
+    codec.start()
+    val out = java.io.ByteArrayOutputStream()
+    val info = android.media.MediaCodec.BufferInfo()
+    var fed = false
+    for (turn in 0 until 10_000) {
+      if (!fed) {
+        val i = codec.dequeueInputBuffer(10_000)
+        if (i >= 0) {
+          val size = e.readSampleData(codec.getInputBuffer(i)!!, 0)
+          fed = size < 0
+          codec.queueInputBuffer(i, 0, maxOf(size, 0), maxOf(e.sampleTime, 0), if (fed) android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+          e.advance()
+        }
+      }
+      val o = codec.dequeueOutputBuffer(info, 10_000)
+      if (o < 0) continue
+      val b = codec.getOutputBuffer(o)!!
+      b.position(info.offset).limit(info.offset + info.size)
+      out.write(ByteArray(info.size).also { b.get(it) })
+      codec.releaseOutputBuffer(o, false)
+      if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+    }
+    codec.release()
+    e.release()
+    assertArrayEquals("out of the decoder", pcm, out.toByteArray())
+  }
+
   @Test
   fun aSourceThatIsNotThereThrows() {
     assertThrows(java.io.IOException::class.java) { MediaExtractor().setDataSource(File(context.cacheDir, "none.mp4").path) }

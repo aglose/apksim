@@ -94,7 +94,7 @@ public final class MediaCodecInfo {
         int pcm = format.getInteger(KEY_PCM_ENCODING, 2);
         return channels > 0 && channels <= audio.getMaxInputChannelCount()
             && audio.isSampleRateSupported(format.getInteger(KEY_SAMPLE_RATE, 48000))
-            && (pcm == 2 || pcm == 4)  // a decoder's output format says that it gives 16 bits all the same
+            && (pcm == 2 || pcm == 4 || MIMETYPE_AUDIO_RAW.equals(mime))  // a decoder's output format says that it gives 16 bits all the same
             && (encoder == null || format.getInteger(KEY_AAC_PROFILE, 2) == 2);
       }
       if (video == null) return false;
@@ -145,10 +145,10 @@ public final class MediaCodecInfo {
   }
 
   public static final class AudioCapabilities {
-    private final int[] rates;  // null for any that FLAC can say
+    private final int[] rates;  // null for any, up to the highest that FLAC can say
     private AudioCapabilities(String mime, boolean encoder) {
       rates = MIMETYPE_AUDIO_OPUS.equals(mime) ? new int[]{48000}
-          : MIMETYPE_AUDIO_FLAC.equals(mime) ? null : encoder
+          : MIMETYPE_AUDIO_FLAC.equals(mime) || MIMETYPE_AUDIO_RAW.equals(mime) ? null : encoder
           ? new int[]{8000,11025,12000,16000,22050,24000,32000,44100,48000}
           : new int[]{8000,11025,12000,16000,22050,24000,32000,44100,48000,64000,88200,96000};
     }

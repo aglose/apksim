@@ -39,6 +39,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
   static final String MP3_DECODER = "apksim.mp3.decoder";
   static final String OPUS_DECODER = "apksim.opus.decoder";
   static final String FLAC_DECODER = "apksim.flac.decoder";
+  static final String RAW_DECODER = "apksim.raw.decoder";
   static final String AAC_ENCODER = "apksim.aac.encoder";
   static final String AVC_ENCODER = "apksim.avc.encoder";
 
@@ -131,7 +132,10 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
         System.err.println("[apksim] MediaCodec video/avc: no encoder on this host (no VideoToolbox or OpenH264)");
       }
     }
-    if (dev.apksim.Features.audio() != dev.apksim.Features.Audio.OFF) audio(FLAC_DECODER, MediaFormat.MIMETYPE_AUDIO_FLAC, FLAC);
+    if (dev.apksim.Features.audio() != dev.apksim.Features.Audio.OFF) {
+      audio(FLAC_DECODER, MediaFormat.MIMETYPE_AUDIO_FLAC, FLAC);
+      audio(RAW_DECODER, MediaFormat.MIMETYPE_AUDIO_RAW, RAW);
+    }
     if (SimAudio.decodersAvailable()) {
       try {
         audio(AAC_DECODER, MediaFormat.MIMETYPE_AUDIO_AAC, AAC, MediaCodecInfo.CodecProfileLevel.AACObjectLC,
@@ -179,13 +183,19 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     ShadowMediaCodec.addDecoder(name, config);
   }
 
+  /** PCM out as it came in, which a device has too: an app that decodes what MediaExtractor gives need not know that it is decoded. */
+  private static final CodecConfig.Codec RAW = (in, out) -> {
+    out.clear();
+    out.put(in);
+  };
+
   private static void audio(String name, String mime, CodecConfig.Codec placeholder, int... profiles) {
     MediaCodecInfo.CodecProfileLevel[] levels = new MediaCodecInfo.CodecProfileLevel[profiles.length];
     for (int i = 0; i < profiles.length; i++) levels[i] = level(profiles[i], 0);
     MediaFormat format = MediaFormat.createAudioFormat(mime, 48000, 8);
     // What AudioCapabilities reads, so players see every common rate rather than only 48 kHz.
     boolean opus = placeholder == OPUS;
-    format.setString("sample-rate-ranges", opus ? "8000,12000,16000,24000,48000" : placeholder == FLAC ? "1-655350" : "7350-96000");
+    format.setString("sample-rate-ranges", opus ? "8000,12000,16000,24000,48000" : placeholder == FLAC || placeholder == RAW ? "1-655350" : "7350-96000");
     format.setString("max-channel-count", opus ? "2" : "8");
     ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder()
         .setName(name)
@@ -1373,12 +1383,6 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       return out;
     }
 
-    /**
-     * Tells the app the PCM's real rate and channels, as a device's decoder does in its output format: an HE-AAC config
-     * whose app format has its AAC-LC core's rate (players read only that part, 22050 Hz for a 44100 Hz stream). `format`
-     * is the one Robolectric returns from getOutputFormat in synchronous mode; in asynchronous mode (Media3's) it sends
-     * one rebuilt from the configure call's own keys and values, which are changed too.
-     */
     /** A player may ask for floats, and reads what the output format says. */
     private void sixteenBits(MediaFormat format) {
       format.setInteger(MediaFormat.KEY_PCM_ENCODING, 2);
@@ -1388,6 +1392,12 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       for (int i = 0; i < keys.length && i < values.length; i++) if (MediaFormat.KEY_PCM_ENCODING.equals(keys[i])) values[i] = 2;
     }
 
+    /**
+     * Tells the app the PCM's real rate and channels, as a device's decoder does in its output format: an HE-AAC config
+     * whose app format has its AAC-LC core's rate (players read only that part, 22050 Hz for a 44100 Hz stream). `format`
+     * is the one Robolectric returns from getOutputFormat in synchronous mode; in asynchronous mode (Media3's) it sends
+     * one rebuilt from the configure call's own keys and values, which are changed too.
+     */
     void outputFormat(MediaFormat format, int rate, int channels) {
       format.setInteger(MediaFormat.KEY_SAMPLE_RATE, rate);
       format.setInteger(MediaFormat.KEY_CHANNEL_COUNT, channels);

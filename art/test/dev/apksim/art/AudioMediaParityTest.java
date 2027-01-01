@@ -653,6 +653,9 @@ public final class AudioMediaParityTest {
     expect(pcm.length / 2, decoded(vm, file));
     expect(66150, decoded(vm, java.nio.file.Files.readAllBytes(java.nio.file.Path.of("testapks/sound-fixture/res/raw/flac.flac"))));
     expect(pcm.length / 2, decoded(vm, java.nio.file.Files.readAllBytes(java.nio.file.Path.of("testapks/sound-fixture/files/flac.mp4"))));
+    byte[] high = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("testapks/sound-fixture/files/high.mp4")); // 96 kHz, which only the FLAC header says
+    expect(96000, new ContainerReader(input(high)).format(0).get("sample-rate"));
+    check(decoded(vm, high) > 0, "FLAC of 96 kHz in an MP4");
     byte[] cut = java.util.Arrays.copyOf(file, file.length / 2);
     var lost = new int[1];
     reader = new ContainerReader(new ContainerReader.Input() {

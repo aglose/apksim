@@ -11,7 +11,7 @@ import java.util.List;
 
 /**
  * A sound file, or a movie's sound, as 16-bit PCM from any place in it, for MediaPlayer ({@link MediaSound}) and SoundPool
- * ({@link ShadowSimSoundPool}): WAV, MP3, ADTS, the AAC, MP3 or Opus of an MP4, M4A, 3GP or QuickTime file, Ogg Opus, a
+ * ({@link ShadowSimSoundPool}): WAV, MP3, ADTS, the AAC, MP3, Opus or FLAC of an MP4, M4A, 3GP or QuickTime file, Ogg Opus, a
  * WebM's Opus, Ogg Vorbis ({@link Vorbis}) and FLAC ({@link Flac}). The codecs are {@link SimAudio}'s, as MediaCodec's are. One thread at a time.
  */
 abstract class SoundReader implements Closeable {
@@ -156,7 +156,7 @@ abstract class SoundReader implements Closeable {
     @Override void seek(long ms) throws IOException { file.seek(ms * rate / 1000); }
   }
 
-  /** Packets of a codec of {@link SimAudio}. */
+  /** Packets of a codec of {@link SimAudio}, or of FLAC. */
   private static final class Coded extends SoundReader {
     private final Mp4 file;
     private final Mp4.Track track;
@@ -164,8 +164,9 @@ abstract class SoundReader implements Closeable {
     private final long lead;  // samples a channel in front that are not heard: the encoder's, or what an edit list leaves out
     private long leadUs;
     private long decoder;
+    private Flac flac;  // in place of [decoder]
     private ByteBuffer input = ByteBuffer.allocateDirect(1 << 14);
-    private final ByteBuffer output = ByteBuffer.allocateDirect(1 << 16).order(ByteOrder.nativeOrder());
+    private ByteBuffer output = ByteBuffer.allocateDirect(1 << 16).order(ByteOrder.nativeOrder());
     private int at;
     private long skip;
     private boolean sniff;
@@ -190,6 +191,7 @@ abstract class SoundReader implements Closeable {
 
     /** [counted]: the packets' times count what [lead] leaves out; Ogg's reader has taken it off. */
     static SoundReader of(Mp4 file, Mp4.Track t, boolean counted) throws IOException {
+      if (t.count == 0) return null;
       byte[] csd = t.csd.isEmpty() ? null : t.csd.get(0);
       if (t.mime.equals("audio/opus")) {
         if (!SimAudio.opusAvailable() || t.channels > 2 || t.severalStreams()) return null;
@@ -199,9 +201,10 @@ abstract class SoundReader implements Closeable {
         c.gain = (float) Math.pow(10, (csd != null && csd.length >= 18 ? (short) le(csd, 16, 2) : t.gain) / 5120.0);
         return c.start(48000, null);
       }
+      if (t.mime.equals("audio/flac")) return new Coded(file, t, ShadowSimMediaCodec.AudioDecoder.LOSSLESS, t.leadUs * t.rate / 1_000_000).start(t.rate, csd);
       if (!SimAudio.decodersAvailable()) return null;
       if (t.mime.equals("audio/mpeg")) return new Coded(file, t, SimAudio.MP3, t.leadUs * t.rate / 1_000_000).start(t.rate, null);
-      if (!t.mime.equals("audio/mp4a-latm") || csd == null || t.count == 0) return null;
+      if (!t.mime.equals("audio/mp4a-latm") || csd == null) return null;
       return new Coded(file, t, SimAudio.AAC, t.leadUs * t.rate / 1_000_000).start(t.rate, csd);
     }
 
@@ -219,8 +222,16 @@ abstract class SoundReader implements Closeable {
 
     /** Decodes up to the first sound: an HE-AAC stream says its real rate and channels only there. */
     private SoundReader start(int rate, byte[] config) throws IOException {
-      decoder = SimAudio.nativeDecoderCreate(codec, rate, track.channels, config);
-      if (decoder == 0) return null;
+      if (codec == ShadowSimMediaCodec.AudioDecoder.LOSSLESS) {
+        flac = Flac.codec(config);
+        if (flac == null) return null;
+        rate = flac.rate;
+        channels = flac.channels;
+        if (flac.most(false) > output.capacity()) output = ByteBuffer.allocateDirect(flac.most(false)).order(ByteOrder.nativeOrder());
+      } else {
+        decoder = SimAudio.nativeDecoderCreate(codec, rate, track.channels, config);
+        if (decoder == 0) return null;
+      }
       this.rate = rate;
       try {
         leadUs = Math.round(lead * 1e6 / rate);
@@ -291,25 +302,36 @@ abstract class SoundReader implements Closeable {
       return rate >= 32000 ? 1152 : 576;
     }
 
+    /** The samples of a FLAC frame in [output], in bytes. A damaged one is silent up to the next one's time. */
+    private int lossless(int i) throws IOException {
+      short[] pcm = flac.frame(file.sample(track, i));
+      if (pcm == null) {
+        long n = i + 1 < track.count ? Math.round((track.pts[i + 1] - track.pts[i]) * (double) rate / 1_000_000) : 0;
+        pcm = new short[(int) Math.max(0, Math.min(n * channels, flac.most(false) / 2))];
+      }
+      output.asShortBuffer().put(pcm);
+      return pcm.length * 2;
+    }
+
     private short[] decode() throws IOException {
-      if (decoder == 0) return null;
+      if (decoder == 0 && flac == null) return null;
       while (at < track.count) {
         int i = at++;
         if (track.size[i] <= 0) continue;
         if (track.endUs > 0 && track.pts[i] >= track.endUs) return null;
-        int bytes = SimAudio.nativeDecode(decoder, packet(i), 0, track.size[i], output, output.capacity());
+        int bytes = flac != null ? lossless(i) : SimAudio.nativeDecode(decoder, packet(i), 0, track.size[i], output, output.capacity());
         if (bytes <= 0) {  // nothing yet, or a damaged packet
           if (codec == SimAudio.MP3 && fresh && from > 0) skip = Math.max(0, skip - mp3Frame());  // what it needs came before [from]
           continue;
         }
-        int real = SimAudio.nativeDecoderRate(decoder);
+        int real = flac != null ? rate : SimAudio.nativeDecoderRate(decoder);
         if (real != rate && rate > 0) {  // HE-AAC's: what was counted at the rate the file says
           skip = skip * real / rate;
           base += passed * 1_000_000 / rate;
           passed = 0;
         }
         rate = real;
-        channels = Math.max(1, SimAudio.nativeDecoderChannels(decoder));
+        if (flac == null) channels = Math.max(1, SimAudio.nativeDecoderChannels(decoder));
         int frames = bytes / 2 / channels, missing = missing(i, frames);
         frames += missing;
         if (track.trims != null) frames -= Math.min(frames, track.trims.getOrDefault(i, 0));  // the times go on from what is kept
@@ -345,10 +367,10 @@ abstract class SoundReader implements Closeable {
 
     @Override
     void seek(long ms) throws IOException {
-      if (decoder == 0) return;
+      if (decoder == 0 && flac == null) return;
       first = null;
       fresh = true;
-      SimAudio.nativeDecoderReset(decoder);
+      if (flac == null) SimAudio.nativeDecoderReset(decoder);
       place(Math.max(0, ms));
     }
 
@@ -372,6 +394,7 @@ abstract class SoundReader implements Closeable {
     public void close() {
       if (decoder != 0) SimAudio.nativeDecoderRelease(decoder);
       decoder = 0;
+      flac = null;
     }
   }
 

@@ -64,7 +64,7 @@ public abstract class MacCodecs implements AutoCloseable {
   public static boolean supported(String mime, boolean encoder) {
     if (mime.equals("audio/mp4a-latm")) return (encoder ? Support.AAC_ENCODE : Support.AAC) || PipeAac.available(encoder);
     if (mime.equals("audio/mpeg")) return !encoder && Support.MP3;
-    if (mime.equals("audio/flac")) return !encoder;
+    if (mime.equals("audio/flac") || mime.equals("audio/raw")) return !encoder;
     if (mime.equals("audio/opus")) return !encoder && (Support.OPUS || PipeOpus.available());
     if (encoder) return mime.equals("video/avc") && (Support.ENCODE || PipeAvc.available());
     int type = videoType(mime);
@@ -150,6 +150,7 @@ public abstract class MacCodecs implements AutoCloseable {
     if (!supported(mime, encoder)) throw new IllegalArgumentException("Codec unavailable");
     if (videoType(mime) < 0) {
       if (mime.equals("audio/flac")) return new Lossless(rate, channels, config);
+      if (mime.equals("audio/raw")) return new Raw(rate, channels);
       if (rate < 8000 || rate > 96000 || channels < 1 || channels > 2) throw new IllegalArgumentException("Audio format");
       if (!encoder && mime.equals("audio/opus") && severalStreams(config)) throw new IllegalArgumentException("Opus of several streams");
       if (mime.equals("audio/opus") && !Support.OPUS) return new PipeOpus(channels, config, skip);
@@ -171,6 +172,20 @@ public abstract class MacCodecs implements AutoCloseable {
   private static boolean severalStreams(byte[] config) {
     int at = config == null ? -1 : new String(config, java.nio.charset.StandardCharsets.ISO_8859_1).indexOf("OpusHead");
     return at >= 0 && config.length >= at + 19 && Mp4.Track.mapped(config, at + 18, config.length, config[at + 9] & 0xff);
+  }
+
+  /** PCM out as it came in, for an app that decodes whatever MediaExtractor gives. */
+  private static final class Raw extends MacCodecs {
+    Raw(int rate, int channels) {
+      if (rate < 1 || rate > 655350 || channels < 1 || channels > 2) throw new IllegalArgumentException("Audio format");
+      this.rate = rate;
+      this.channels = channels;
+      own(1, ignored -> {});
+    }
+
+    @Override void input(byte[] data, long pts, int flags) {
+      if ((flags & 2) == 0) ready.add(new Packet(pts, 0, data, null));
+    }
   }
 
   /** FLAC, in Java ({@link Flac}): a frame in, its samples out. */
