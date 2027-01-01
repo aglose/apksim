@@ -435,6 +435,14 @@ live changes. DataSlotTest covers both restarts, repeated opens, corrupt images 
   the theme (`Attrs.drawable`).
 - **An app's own `getResources`** (AppCompat, a library's wrapper) is asked only for the calls that Android answers with it
   (`Contexts.READS`). Asking earlier makes the resources too early, and AppCompat then refuses the night's configuration.
+- **Which variant** (`ResConfig`, `Table.chunk`) is AOSP's `match`, `isBetterThan` and `localeDataCompareRegions` of Android 17, the
+  only version simulated. Of two densities around the screen's the higher one is scaled down, however near the lower one is
+  (since Android 13), and `nodpi` counts as the highest. The rules are no order of all variants: a locale that is no better
+  still goes on to the later qualifiers, so `values-en-rGB-land` beats `values` for US English in landscape. `chunk` therefore
+  compares each with the best so far in the table's order, as `FindEntryInternal` does. Sorting the variants first gave others.
+  Parent, representative and script data cover the languages with two letters. The pseudolocales `en-XA` and `ar-XB` have scripts of
+  their own there, which keeps an app's `values-en-rXA` from other readers of English. Checked against AOSP's C++ with
+  600,000 random sets of variants: the same choice in all. Not read: a locale's variant (`valencia`) and a release's minor version (`values-v37.1` matches too).
 - **Merged styles** are kept for the last three configurations. The current one is compared, not hashed: hashing the
   configuration for each lookup cost 3 % of a launch.
 - **A theme copied to resources with other APKs** (`setTo`) keeps the platform's attributes whose values mean something there: no
@@ -443,7 +451,7 @@ live changes. DataSlotTest covers both restarts, repeated opens, corrupt images 
   fixed edge's colour does not run into the stretched middle.
 - **The platform's strings** that an app can name are in `framework.zip` in every language (55 KB), its other texts in English only.
   The languages are written as sparse types, which list the few entries they have.
-- Checked by `ResourcesUpgradeTest` and `ThemesUpgradeTest`, and by 16 apps' first screens against the build before.
+- Checked by `ResourcesUpgradeTest`, `ThemesUpgradeTest` and the engine's `ResourcesTest`, and by 16 apps' first screens against the build before.
 - Not done: overlays, `ResourcesLoader`, the layout as a value's source (`getSourceResourceId` answers the default for an attribute of the tag).
 
 ## Guest paths on ART

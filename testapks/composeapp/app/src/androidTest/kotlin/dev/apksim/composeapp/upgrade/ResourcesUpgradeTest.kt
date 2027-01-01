@@ -110,6 +110,60 @@ class ResourcesUpgradeTest {
     assertTrue("values-v31", res.getBoolean(R.bool.upg_is_31))
   }
 
+  /**
+   * AOSP's rules are no order of all the variants: one whose region is no better can still win by a later qualifier, as
+   * each is compared with the best so far (ResTable_config::isBetterThan and FindEntryInternal in Android 17).
+   */
+  @Test
+  fun aRegionThatIsNoBetterCanWinByALaterQualifier() {
+    fun picked(locale: Locale, width: Int, height: Int) =
+      configured(locale = locale, widthDp = width, heightDp = height).resources.getString(R.string.upg_region)
+    assertEquals("default", picked(Locale.US, 411, 891))
+    assertEquals("en-GB-land", picked(Locale.US, 590, 411))
+    assertEquals("en-GB-land", picked(Locale.UK, 590, 411))
+    assertEquals("de", picked(Locale.GERMANY, 411, 891))
+    assertEquals("de-AT-land", picked(Locale.GERMANY, 590, 411))
+    assertEquals("default", picked(Locale.JAPAN, 590, 411))
+  }
+
+  /** A region's texts come from its parent in CLDR first, and of two as near from the one where the language is mainly from. */
+  @Test
+  fun aRegionTheAppHasNotGotTakesTheNearestOne() {
+    fun picked(language: String, region: String) = configured(locale = Locale(language, region)).resources.getString(R.string.upg_region)
+    assertEquals("es", picked("es", "ES"))
+    assertEquals("es-US stands for Latin America", "es-US", picked("es", "MX"))
+    assertEquals("es-US stands for Latin America", "es-US", picked("es", "AR"))
+    assertEquals("fr-CA", picked("fr", "CA"))
+    assertEquals("fr-FR", picked("fr", "BE"))
+  }
+
+  /** Since Android 13 a screen between two buckets always gets the higher one's, however near the lower one is. */
+  @Test
+  fun aScreenBetweenTwoDensitiesGetsTheHigherOnes() {
+    fun bucket(density: Int) = configured(density = density).resources.getString(R.string.upg_bucket)
+    assertEquals(
+      listOf("mdpi", "mdpi", "tvdpi", "tvdpi", "xhdpi", "xhdpi", "xhdpi", "xhdpi"),
+      listOf(120, 160, 180, 213, 214, 240, 320, 480).map(::bucket),
+    )
+    val hdpi = configured(density = 240)
+    val between = hdpi.getDrawable(R.drawable.upg_between) as BitmapDrawable
+    assertColor(BLUE, between.bitmap.getPixel(2, 2), "32 px at xhdpi, not 16 at tvdpi")
+    assertEquals(24 to 24, between.intrinsicWidth to between.intrinsicHeight)
+    assertEquals("a folder for mdpi before one that names no density", "mdpi", res.getString(R.string.upg_plain))
+    assertEquals("nodpi counts as the highest density", "nodpi", hdpi.resources.getString(R.string.upg_any_screen))
+
+    val array = hdpi.resources.obtainTypedArray(R.array.upg_buckets)
+    assertEquals("a reference in an array", "xhdpi", array.getString(0))
+    array.recycle()
+    val value = TypedValue()
+    res.getValueForDensity(R.string.upg_bucket, 240, value, true)
+    assertEquals("asked for by density", "xhdpi" to 320, value.string.toString() to value.density)
+    res.getValueForDensity(R.string.upg_bucket, 200, value, true)
+    assertEquals("asked for by density", "tvdpi" to 213, value.string.toString() to value.density)
+    val asked = res.getDrawableForDensity(R.drawable.upg_between, 240, null) as BitmapDrawable
+    assertColor(BLUE, asked.bitmap.getPixel(2, 2), "asked for by density")
+  }
+
   /** The user's languages in their order: the first one the resources have is used, for the framework's strings too. */
   @Test
   fun theFirstLanguageTheResourcesHaveIsUsed() {

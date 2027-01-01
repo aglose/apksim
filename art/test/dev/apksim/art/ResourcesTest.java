@@ -60,6 +60,7 @@ public final class ResourcesTest {
       Files.deleteIfExists(apk);
     }
     index();
+    variants();
     System.out.println("Asset checks passed");
   }
 
@@ -165,6 +166,35 @@ public final class ResourcesTest {
 
   private static String text(Vm vm, String name) throws IOException {
     try (var in = vm.resources.classResource(name)) { return in == null ? null : new String(in.readAllBytes()); }
+  }
+
+  /** Which variant a device gets, as AOSP's ResTable_config of Android 17 answers. The app's own are in ResourcesUpgradeTest. */
+  private static void variants() {
+    ResConfig plain = variant("", 0, 0, 0), land = variant("", 2, 0, 0);
+    picks(plain, "ja-JP", 320, plain, land);
+    picks(variant("en-001", 0, 0, 0), "en-ZA", 320, plain, variant("en", 0, 0, 0), variant("en-001", 0, 0, 0));
+    picks(plain, "en-US", 320, plain, variant("en-GB", 0, 0, 0));
+    picks(variant("pt-PT", 0, 0, 0), "pt-AO", 320, plain, variant("pt", 0, 0, 0), variant("pt-PT", 0, 0, 0));
+    picks(variant("ar-015", 0, 0, 0), "ar-MA", 320, variant("ar", 0, 0, 0), variant("ar-015", 0, 0, 0), variant("ar-EG", 0, 0, 0));
+    picks(plain, "kk-CN", 320, plain, variant("kk", 0, 0, 0)); // Arabic letters, not Cyrillic
+    picks(plain, "en-GB", 320, plain, variant("en-XA", 0, 0, 0)); // the pseudolocales are for who asks for them
+    picks(plain, "ar-EG", 320, plain, variant("ar-XB", 0, 0, 0));
+    picks(variant("ar-XB", 0, 0, 0), "ar-XB", 320, plain, variant("ar", 0, 0, 0), variant("ar-XB", 0, 0, 0));
+    picks(variant("", 0, 160, 0), "en-US", 320, plain, variant("", 0, 120, 0), variant("", 0, 160, 0));
+    picks(plain, "en-US", 120, plain, variant("", 0, 160, 0), variant("", 0, 240, 0));
+    picks(variant("", 0, 0xfffe, 0), "en-US", 320, plain, variant("", 0, 320, 0), variant("", 0, 0xfffe, 0), variant("", 0, 0xffff, 0));
+    picks(variant("", 0, 120, 31), "en-US", 120, plain, variant("", 0, 120, 0), variant("", 0, 120, 31), variant("", 0, 160, 37));
+  }
+
+  private static ResConfig variant(String tag, int orientation, int density, int sdk) {
+    Locale l = Locale.forLanguageTag(tag);
+    return new ResConfig(0, 0, l.getLanguage(), l.getCountry(), "", orientation, 0, density, 0, 0, 0, 0, 0, 0, sdk, 0, 0, 0, 0, 0, 0, 0);
+  }
+
+  private static void picks(ResConfig wanted, String locale, int density, ResConfig... all) {
+    ResConfig device = ResConfig.of(Locale.forLanguageTag(locale), 1, 3, density, 1, 1, 1, 1080, 2400, 0x52, 0x11, 411, 411, 891, 5, 0, 0), best = null;
+    for (ResConfig c : all) if (c.matches(device) && (best == null || c.better(best, device))) best = c;
+    if (!wanted.equals(best)) throw new AssertionError(locale + " at " + density + ": " + best);
   }
 
   /** The same content, places and folders as the JDK reads, from several threads that are interrupted meanwhile. */

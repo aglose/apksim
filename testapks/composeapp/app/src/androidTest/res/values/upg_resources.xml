@@ -7,6 +7,13 @@
     <string name="upg_place">default</string>
     <string name="upg_precedence">default</string>
     <string name="upg_network">none</string>
+    <string name="upg_bucket">mdpi</string>
+    <string name="upg_plain">default</string>
+    <string name="upg_any_screen">mdpi</string>
+    <string name="upg_region">default</string>
+    <string-array name="upg_buckets">
+        <item>@string/upg_bucket</item>
+    </string-array>
     <color name="upg_network">#FFFF0000</color>
     <string name="upg_greeting">Hello %1$s, %2$d new</string>
     <string name="upg_greeting_alias">@string/upg_greeting</string>

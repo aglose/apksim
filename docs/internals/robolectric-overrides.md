@@ -342,6 +342,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `GetResourceId` skips one leading `@` of the name, as `ResourceTypes.cpp`'s does: `getIdentifier("@mipmap/ic_launcher", null, package)`
     is the resource, not 0 (Flutter's local notifications plugin asks so for its icon, and refused with `invalid_icon`).
     `ResourcesUpgradeTest.missingResourcesAreReportedAsMissing`.
+  - `FindEntry`, the one place that ranks variants, asks `isBetterThan` of this copy. Robolectric's
+    `ResTable_config.isBetterThan` is Android 12's: between two densities it can take the lower one (`tvdpi`, not `xhdpi`, at
+    240 dpi). Since Android 13 the higher one always wins. The copy asks as for a screen of the higher density, where
+    Robolectric's rule says the same. `ResourcesUpgradeTest.aScreenBetweenTwoDensitiesGetsTheHigherOnes`.
+    Not done: Robolectric's class does not read the grammatical gender (`values-feminine` matches every device) or compare
+    minor versions (`values-v36.1` does not match a 37.0 device), and its locale data is another CLDR release's than Android 17's.
 - `org.robolectric.internal.bytecode.ShadowWrangler` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path): Robolectric 4.18.1 added a permanent `ClassValueMap<ShadowMethods>` cache (`cachedShadowMethods`) that eagerly
   calls `method.getParameters()` on every shadow method and pins ~1.9 MB of reflected `Method`, `Parameter`,

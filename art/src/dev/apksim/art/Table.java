@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 
 /**
  * One compiled resource table. Entries are found in place: only the chunk offsets of the types an app asks for
- * are kept. Of the variants that suit the device, the best is chosen by Android's order of qualifiers.
+ * are kept. Of the variants that suit the device, the best is chosen by Android's rules (ResConfig.better).
  */
 final class Table {
   /** The platform table's base. Those of the APKs an app adds follow it (Resources.Source). */
@@ -22,7 +22,9 @@ final class Table {
   private final int base;
   private final int strings;
   private final Map<Integer, Integer> packages = new HashMap<>();
-  private final Map<ResConfig, Map<Integer, int[]>> chunks = new HashMap<>();
+  /** The chunks of a type that suit the device, in the table's order, and which of them is better than which. */
+  private record Variants(int[] at, boolean[][] better) {}
+  private final Map<ResConfig, Map<Integer, Variants>> variants = new HashMap<>();
   private final Supplier<ResConfig> wanted;
   private Map<String, Map<String, Integer>> namesByType;
 
@@ -64,18 +66,16 @@ final class Table {
     return out;
   }
 
-  /** The density of the variant that supplies an entry, 160 when it names none, or -1 for nodpi and anydpi. */
+  /** The density that the variant supplying an entry names, 0 for none. */
   synchronized int folder(int id) {
-    for (int t : typeChunks(id)) if (offset(t, id & 65535) >= 0) return u16(t + 20 + 14);
-    return 0;
+    int t = chunk(id);
+    return t < 0 ? 0 : u16(t + 20 + 14);
   }
 
+  /** The same, but 160 when it names none and -1 for nodpi and anydpi. */
   synchronized int density(int id) {
-    for (int t : typeChunks(id)) if (offset(t, id & 65535) >= 0) {
-      int dpi = u16(t + 20 + 14);
-      return dpi >= 65534 ? -1 : dpi == 0 ? 160 : dpi;
-    }
-    return 160;
+    int dpi = folder(id);
+    return dpi >= 65534 ? -1 : dpi == 0 ? 160 : dpi;
   }
 
   // ActivityInfo's bits for the table's, which count from mcc and mnc up to color mode.
@@ -118,18 +118,26 @@ final class Table {
     return units == 65535 ? -1 : 4 * units;
   }
 
-  private synchronized int[] typeChunks(int id) {
+  /** The chunk of the variant that the device gets, or -1. As AOSP's FindEntryInternal: each against the best so far. */
+  private int chunk(int id) {
+    Variants v = variants(id);
+    int best = -1;
+    for (int i = 0; i < v.at.length; i++) if ((best < 0 || v.better[i][best]) && offset(v.at[i], id & 65535) >= 0) best = i;
+    return best < 0 ? -1 : v.at[best];
+  }
+
+  private synchronized Variants variants(int id) {
     ResConfig device = wanted.get();
-    Map<Integer, int[]> own = chunks.get(device);
+    Map<Integer, Variants> own = variants.get(device);
     if (own == null) {
-      if (chunks.size() > 8) chunks.clear();
-      chunks.put(device, own = new HashMap<>());
+      if (variants.size() > 8) variants.clear();
+      variants.put(device, own = new HashMap<>());
     }
     int key = id >>> 16;
-    int[] cached = own.get(key);
+    Variants cached = own.get(key);
     if (cached != null) return cached;
     Integer p = packages.get(id >>> 24);
-    if (p == null) return new int[0];
+    if (p == null) return new Variants(new int[0], null);
     record Chunk(int at, ResConfig config) {}
     List<Chunk> types = new ArrayList<>();
     for (int t = p + u16(p + 2); t < end(p); t = end(t)) {
@@ -137,8 +145,9 @@ final class Table {
       ResConfig config = ResConfig.read(b, t + 20);
       if (config.matches(device)) types.add(new Chunk(t, config));
     }
-    types.sort((x, y) -> x.config.better(y.config, device) ? -1 : y.config.better(x.config, device) ? 1 : 0);
-    int[] result = types.stream().mapToInt(Chunk::at).toArray();
+    boolean[][] better = new boolean[types.size()][types.size()];
+    for (int i = 0; i < better.length; i++) for (int j = 0; j < i; j++) better[i][j] = types.get(i).config.better(types.get(j).config, device);
+    Variants result = new Variants(types.stream().mapToInt(Chunk::at).toArray(), better);
     own.put(key, result);
     return result;
   }
@@ -155,11 +164,8 @@ final class Table {
   }
 
   int find(int id) {
-    for (int t : typeChunks(id)) {
-      int offset = offset(t, id & 65535);
-      if (offset >= 0) return t + b.getInt(t + 16) + offset;
-    }
-    return -1;
+    int t = chunk(id);
+    return t < 0 ? -1 : t + b.getInt(t + 16) + offset(t, id & 65535);
   }
 
   String packageName(int id) {

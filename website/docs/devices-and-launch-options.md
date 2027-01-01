@@ -109,7 +109,7 @@ app, `launcher shortcut ID` a shortcut, and `launcher info` lists both as JSON.
     for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for
     [screenshot tests](screenshot-tests.md)). The Mac window stays square.
 
-Density is 2 (xhdpi) unless given (the named phones and folds have their own). You can also switch devices while the app runs, from the Device menu or with the
+Density is 2 (xhdpi) unless given (the named phones and folds have their own). On a screen between two density buckets an app gets the higher one's drawable, scaled down, as since Android 13. You can also switch devices while the app runs, from the Device menu or with the
 `device` command.
 
 ## Check an APK before launch
