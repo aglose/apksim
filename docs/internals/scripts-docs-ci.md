@@ -834,7 +834,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   it registers by name, and no app's security provider is asked to hash classes),
   `device-conditions-check.py [LAUNCHER APP.apk]` (CI, beside the plugin check; starts its own instances of both engines: `battery`, a frozen `clock` and
   `debug rtl` on the test app; `FrozenClockTest` (`-e frozenClock`, a run of its own in `ci-tests.sh` and, with ART, after this one), `ForceRtlTest` and `BatteryTest` are the app's side),
-  `cutout-check.py [LAUNCHER APP.apk | --docker IMAGE --port PORT APP.apk]` (CI: `mac-native` with its own instances of both engines, `ci-smoke.sh` with the image and the default one: `--cutout`, `cutout` and a rotation),
+  `cutout-check.py [LAUNCHER APP.apk | --docker IMAGE --port PORT APP.apk]` (CI: `mac-native` with its own instances of both engines, `ci-smoke.sh` with the image and the default one: `--cutout`, `cutout`, a rotation, and `testapks/back-fixture`'s `.Padded`, whose window is laid out between the bars),
   `focus-check.py` (by hand, starts its own instances: an arrow or Tab moves the focus between Views as a TV and as a
   phone, and not when a view takes the key, on `testapks/focus-fixture`; control-commands.md, `touchmode`),
   `navbar-check.py` (on a Mac only, by hand, starts its own instances: the scrim behind the navigation bar with buttons and none with
