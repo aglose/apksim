@@ -2064,10 +2064,10 @@ final class ArtProcesses implements AutoCloseable {
       switch (code) {
         case ENDED -> { if (run != null) run.end(data.readInt() != 0); }
         case DEQUEUE -> {
-          Jobs.Dequeued next = run == null ? new Jobs.Dequeued(null, true) : Jobs.of(vm).dequeue(run.params);
+          Jobs.Dequeued next = run == null ? new Jobs.Dequeued(null, false) : Jobs.of(vm).dequeue(run.params);
           next.write(vm, reply);
         }
-        case COMPLETE -> reply.writeInt(run != null && Jobs.of(vm).complete(run.params, data.readInt()) ? 1 : 0);
+        case COMPLETE -> reply.writeInt(run == null || Jobs.of(vm).complete(run.params, data.readInt()) ? 1 : 0);
         default -> throw new IllegalArgumentException("unknown job callback " + code);
       }
     });
@@ -2114,7 +2114,7 @@ final class ArtProcesses implements AutoCloseable {
         watched = null;
       }
       if (p != null) p.unlinkHostDeath(onDeath);
-      vm.framework.loopers.postMain(() -> Jobs.of(vm).finished(params, !finished));
+      Jobs.of(vm).finished(params, !finished);
     }
   }
 
