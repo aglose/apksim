@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -28,8 +29,9 @@ import androidx.compose.ui.unit.dp
 
 /**
  * apksim://reader: what the `screenreader` command goes through (scripts/ui-inspect-check.py): buttons, whose
- * text and role Compose publishes as nodes inside them, a row with a long click and an action of its own, a filled field,
- * headings, one in a row that can be clicked, and two lists.
+ * text and role Compose publishes as nodes inside them, a row with a long click and an action of its own, whose label has
+ * spaces to spare, a filled field and one with an error, headings, one in a row that can be clicked, and two lists, the
+ * second with rows of cards in it.
  */
 class ReaderActivity : ComponentActivity() {
   @OptIn(ExperimentalFoundationApi::class)
@@ -43,10 +45,10 @@ class ReaderActivity : ComponentActivity() {
         Text(
           "Letter",
           Modifier.fillMaxWidth()
-            .combinedClickable(onLongClick = { did = "selected" }, onClick = { did = "opened" })
+            .combinedClickable(onClickLabel = "Open", onLongClickLabel = "Select", onLongClick = { did = "selected" }, onClick = { did = "opened" })
             .padding(16.dp)
             .semantics {
-              customActions = listOf(CustomAccessibilityAction("Move to archive") { did = "archived"; true })
+              customActions = listOf(CustomAccessibilityAction("Move  to archive ") { did = "archived"; true })
             },
         )
         Text("Did: $did")
@@ -55,9 +57,15 @@ class ReaderActivity : ComponentActivity() {
           Text("Saving")
         }
         OutlinedTextField("bob", {}, label = { Text("User") }, supportingText = { Text("Taken") })
+        OutlinedTextField("0x", {}, label = { Text("Code") }, isError = true)
         LazyColumn(Modifier.height(80.dp)) { items(20) { Text("New $it", Modifier.fillMaxWidth()) } }
         Column(Modifier.clickable {}) { Text("Older", Modifier.semantics { heading() }) }
-        LazyColumn { items(60) { Text("Old $it", Modifier.fillMaxWidth().padding(16.dp)) } }
+        LazyColumn {
+          items(60) { row ->
+            if (row % 4 == 3) LazyRow { items(20) { Text("Card $row-$it", Modifier.padding(16.dp)) } }
+            else Text("Old $row", Modifier.fillMaxWidth().padding(16.dp))
+          }
+        }
       }
     }
   }

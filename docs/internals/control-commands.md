@@ -448,10 +448,10 @@ issue 805): an opt-in screen reader for testing accessibility without a device. 
 does under TalkBack (`isEnabled`, `isTouchExplorationEnabled`, one enabled spoken-feedback service, state and touch-exploration
 listeners called; Robolectric's `ShadowAccessibilityManager`), so apps and Compose publish their semantics as for a screen
 reader; `off` reverses it (not while a test's UiAutomation keeps accessibility on). `next`/`previous`/`first`/`last` move one
-focus through the topmost accessibility window's stops in tree order (a filled field says its label after its text) and reply `#index [l,t,r,b] "utterance"`; with `heading`, `next` and
+focus through the topmost accessibility window's stops in tree order (a filled field says its label after its text, and a node's error is read) and reply `#index [l,t,r,b] "utterance"`; with `heading`, `next` and
 `previous` stop at headings only; `focus N` goes to the traversal's Nth. `activate` performs ACTION_CLICK on the focus (a double
-tap), `longclick` ACTION_LONG_CLICK, `action LABEL` one of the actions the app named (Compose's `customActions`; any case) and `scroll forward|backward`
-scrolls what the focus is in, else the first thing that scrolls (the focus stays; it may be gone). `traversal` lists every stop, with `json` as
+tap), `longclick` ACTION_LONG_CLICK, `action LABEL` one of the actions the app named (Compose's `customActions`, a labelled dismiss or expand; any case, spaces as one; not the labels of a click and a long click) and `scroll forward|backward`
+scrolls the nearest thing around the focus that can go that way, or with none that scrolls the first on the screen that can (the focus stays; it may be gone). `traversal` lists every stop, with `json` as
 `{"focus":N,"stops":[{id,bounds,label,says,unlabeled,heading,actions}]}` with each stop's `ui tree` id (a missing label shows as "Unlabeled", a wrong order as the sequence). An utterance reads
 as TalkBack's: label (content description, else text, else a field's hint, else merged children), role, state, then "double tap
 to activate". `log [N]` returns what was said and announced, each `#seq kind "text"` with kind focus, activate, longclick, action (`LABEL on ...`), announcement,
