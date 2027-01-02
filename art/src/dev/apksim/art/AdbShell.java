@@ -211,6 +211,7 @@ final class AdbShell {
       if (rotates) turn();
       return (a.size() > 1 && a.get(1).equals("get") ? result + "\n" : result).getBytes(UTF_8);
     }
+    if (cmd.equals("content")) return ContentCommand.run(app.vm, a.subList(1, n));
     if (cmd.equals("perfetto")) return perfetto(a.subList(1, n), stdin);
     if (cmd.equals("atrace")) return atrace(a.subList(1, n));
     byte[] tool = new AdbTools(this, app).run(a);
