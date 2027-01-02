@@ -2,11 +2,13 @@ package dev.apksim.plugin;
 
 import android.app.Application;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
 import android.os.IBinder;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** Registration is synchronous and available only during onInstall. */
@@ -25,8 +27,12 @@ public interface PluginContext {
     throw new UnsupportedOperationException("external activity results");
   }
 
-  /** Make a simulated package and its services visible to PackageManager. */
-  void addPackage(PackageInfo info, List<ResolveInfo> services);
+  /**
+   * Make a simulated package and its components visible to PackageManager. {@code components} are its services, and those of its activities
+   * that are to be found by what they answer: each such {@link ResolveInfo} has an activityInfo and, as its filter, an IntentFilter.
+   * Activities in {@link PackageInfo#activities} alone are found by their names. A component without a packageName is of INFO's package.
+   */
+  void addPackage(PackageInfo info, List<ResolveInfo> components);
 
   /** The matcher also answers service discovery. Only a bind calls the handler. */
   void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler);
@@ -64,6 +70,24 @@ public interface PluginContext {
    * With {@code --engine art} only code that asks ServiceManager itself gets it, as the managers there call no service.
    */
   void addSystemService(String name, IBinder service);
+
+  /**
+   * The manager TYPE of the Wear SDK's, one that apksim lacks: {@code Sdk.getWearManager(context, TYPE)} gives the app what MANAGER makes of its
+   * context, each time it asks. On a watch only, and apksim's own managers come first. The app names TYPE, so its package is one that
+   * the descriptor's {@code shares} names. Each type has one plugin.
+   */
+  default <T> void addWearManager(Class<T> type, Function<Context, T> manager) {
+    throw new UnsupportedOperationException("a Wear SDK manager");
+  }
+
+  /**
+   * Runs a control command, {@code command("watchface", "show", path)} say, and returns its answer. On the main thread only, and also after
+   * onInstall. IllegalStateException for a command that fails, for any before the app takes commands, which is some time after onInstall,
+   * and in a test run for one that the test's shell doesn't have.
+   */
+  default String command(String... args) {
+    throw new UnsupportedOperationException("control commands");
+  }
 
   /** Optional ART host for a plugin that renders a Watch Face Format resource package. */
   default void addWatchFaceRenderer(WatchFaceRenderer renderer) {

@@ -3,6 +3,7 @@ package dev.apksim.artguest;
 import android.app.Activity;
 import android.app.Application;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ActivityInfo;
@@ -49,6 +50,8 @@ public final class Plugins {
   private static final Map<String, PackageInfo> packages = new LinkedHashMap<>();
   private static final Map<String, List<ClassLoader>> loaders = new HashMap<>();
   private static final Map<ComponentName, ServiceInfo> services = new LinkedHashMap<>();
+  /** Activities that are found by what they answer, each with its filter. */
+  private static final List<ResolveInfo> answering = new ArrayList<>();
   private static final Map<ComponentName, Bound> bound = new LinkedHashMap<>();
   private static final List<Screen> screens = new ArrayList<>();
   private static final List<Replies> replies = new ArrayList<>();
@@ -59,12 +62,13 @@ public final class Plugins {
   private Plugins() {}
 
   /** One plugin, before the app's providers and Application.onCreate. LOADER has its JAR's DEX files. */
-  public static void install(Application app, String id, String type, ClassLoader loader) throws Exception {
+  public static void install(Application app, String id, String type, ClassLoader loader,
+      Function<Object, Object> control) throws Exception {
     Class<?> entry = loader.loadClass(type);
     if (entry.getClassLoader() != loader) throw new IllegalArgumentException("Android or the plugin API has a class of this name");
     ApksimPlugin plugin = (ApksimPlugin) entry.getConstructor().newInstance();
     plugins.add(new Plugin(id, plugin)); // closed after a partial installation too
-    Registration registration = new Registration(app, id, loader);
+    Registration registration = new Registration(app, id, loader, control);
     try {
       plugin.onInstall(registration);
     } finally {
@@ -163,7 +167,7 @@ public final class Plugins {
   }
 
   /** What answers INTENT: the services whose matcher takes it, or the activity it names. */
-  public static ResolveInfo[] resolve(Intent intent, boolean service) {
+  public static ResolveInfo[] resolve(Intent intent, boolean service, long flags) {
     List<ResolveInfo> found = new ArrayList<>();
     if (service) {
       for (Bound b : bound.values()) {
@@ -176,6 +180,14 @@ public final class Plugins {
     } else if (intent.getComponent() != null) {
       ActivityInfo info = activity(intent.getComponent());
       if (info != null && info.enabled) found.add(resolved(info));
+    } else {
+      for (ResolveInfo r : answering) {
+        if ((flags & PackageManager.MATCH_DEFAULT_ONLY) != 0 && !r.filter.hasCategory(Intent.CATEGORY_DEFAULT)) continue;
+        boolean asked = intent.getPackage() == null || intent.getPackage().equals(r.activityInfo.packageName);
+        // Once, whichever of its filters take it.
+        boolean has = found.stream().anyMatch(f -> f.activityInfo.packageName.equals(r.activityInfo.packageName) && f.activityInfo.name.equals(r.activityInfo.name));
+        if (asked && !has && r.activityInfo.enabled && r.filter.match(null, intent, false, "apksim") >= 0) found.add(resolved(r.activityInfo));
+      }
     }
     return found.toArray(new ResolveInfo[0]);
   }
@@ -240,6 +252,13 @@ public final class Plugins {
 
   public static IBinder system(String name) { return system.get(name); }
 
+  private static final Map<Class<?>, Function<Context, ?>> wearManagers = new HashMap<>();
+
+  public static Object wearManager(Context context, Class<?> type) {
+    Function<Context, ?> manager = wearManagers.get(type);
+    return manager == null ? null : manager.apply(context);
+  }
+
   // ---- Activities ----
 
   /** Whether a plugin answers this start of another app's activity. ANSWER gets {code, data}, once. */
@@ -298,9 +317,11 @@ public final class Plugins {
     private final Application app;
     private final String id;
     private final ClassLoader loader;
+    private final Function<Object, Object> control;
     boolean installing = true;
 
-    Registration(Application app, String id, ClassLoader loader) {
+    Registration(Application app, String id, ClassLoader loader, Function<Object, Object> control) {
+      this.control = control;
       this.app = app;
       this.id = id;
       this.loader = loader;
@@ -347,8 +368,23 @@ public final class Plugins {
         if (info.activities != null) old.activities = joined(old.activities, info.activities);
         if (info.providers != null) old.providers = joined(old.providers, info.providers);
       }
-      if (info.services != null) for (ServiceInfo s : info.services) add(s);
-      if (list != null) for (ResolveInfo r : list) if (r != null && r.serviceInfo != null) add(r.serviceInfo);
+      if (info.services != null) for (ServiceInfo s : info.services) {
+        belongs(s, info);
+        add(s);
+      }
+      if (list == null) return;
+      for (ResolveInfo r : list) {
+        if (r == null) continue;
+        if (r.serviceInfo != null) {
+          belongs(r.serviceInfo, info);
+          add(r.serviceInfo);
+        }
+        if (r.activityInfo == null) continue;
+        belongs(r.activityInfo, info);
+        PackageInfo all = packages.get(name);
+        if (activity(new ComponentName(r.activityInfo.packageName, r.activityInfo.name)) == null) all.activities = joined(all.activities, new ActivityInfo[] {r.activityInfo});
+        if (r.filter != null) answering.add(r);
+      }
     }
 
     /** Those of both, each once: granted where either says so. */
@@ -420,6 +456,20 @@ public final class Plugins {
       if (name.equals("healthconnect") || name.equals("webviewupdate")) throw new IllegalArgumentException(name + " is apksim's own");
       if (system.putIfAbsent(name, Objects.requireNonNull(service)) != null)
         throw new IllegalArgumentException("another plugin has the system service " + name);
+    }
+
+    @Override public <T> void addWearManager(Class<T> type, Function<Context, T> manager) {
+      check();
+      if (type.getClassLoader() == loader) throw new IllegalArgumentException("the app has no " + type.getName() + ": name its package in shares");
+      if (wearManagers.putIfAbsent(type, Objects.requireNonNull(manager)) != null)
+        throw new IllegalArgumentException("another plugin has the Wear SDK manager " + type.getName());
+    }
+
+    @Override public String command(String... args) {
+      if (args.length == 0) throw new IllegalArgumentException("no command");
+      String said = (String) control.apply(String.join(" ", args));
+      if (said.startsWith("error:")) throw new IllegalStateException(said);
+      return said;
     }
 
     @Override public dev.apksim.plugin.PortablePlugin.Registry portable() {

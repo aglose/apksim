@@ -364,6 +364,13 @@ final class Commands {
 
   String command(String line) throws IOException {
     fw.tick();
+    return answer(line, true);
+  }
+
+  /** One that a guest plugin runs, maybe inside a call of the app's: no turn of the main looper first, and not in the recording, as the plugin runs it again. */
+  String fromPlugin(String line) throws IOException { return answer(line, false); }
+
+  private String answer(String line, boolean record) throws IOException {
     if (fw.finished()) return "error: no activity";
     Screen s = fw.stack.peek();
     int space = line.indexOf(' ');
@@ -391,7 +398,7 @@ final class Commands {
         return remote;
       }
     }
-    if (vm.recorder != null) {
+    if (record && vm.recorder != null) {
       if (verb.equals("tap") || verb.equals("tap-text") || verb.equals("swipe") || verb.equals("drag")
           || verb.equals("pinch") || verb.equals("touch") || verb.equals("key") || verb.equals("type")
           || verb.equals("type64") || verb.equals("back") || verb.equals("open") || verb.equals("paste")) {

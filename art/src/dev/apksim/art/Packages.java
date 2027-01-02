@@ -351,7 +351,7 @@ final class Packages {
   private static ArrayList<Object> resolved(Vm vm, Object intent, Kind kind, int flags) {
     ArrayList<Object> out = new ArrayList<>();
     if (kind == Kind.SERVICE && vm.framework.plugins != null) vm.framework.plugins.query((Obj) intent, out);
-    if (vm.framework.guestPlugins != null) vm.framework.guestPlugins.resolve((Obj) intent, kind, out);
+    if (vm.framework.guestPlugins != null) vm.framework.guestPlugins.resolve((Obj) intent, kind, flags, out);
     for (Found found : resolve(vm, (Obj) intent, kind, flags)) out.add(resolved(vm, found, flags));
     if (kind == Kind.SERVICE && out.isEmpty() && ArtWearTiles.isSystemUpdaterIntent((Obj) intent)) {
       Obj svc = Beans.make(vm, P + "ServiceInfo;", "packageName", "com.google.android.wearable.app",

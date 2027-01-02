@@ -45,7 +45,11 @@ and runs both on a headless launch and in a four-test suite. Neither JAR include
    aside. The handler gets the
    intent, the activity that asked, to show a dialog over, and a `Result` to call once, now or
    later. [Screens.java](../../scripts/service-plugin/Screens.java) is a small one.
-6. Release listeners, threads and other resources in `close`. It can run after partial
+6. For a manager of the Wear SDK's that apksim lacks, call `addWearManager` with its class. The app names that class,
+   so put it in a package of its own and name the package in the descriptor: `shares=com.example.sdk.push`. Classes there can use each other and
+   Android, not the rest of your plugin. [PushManager.java](../../testapks/guest-plugin/vendor/example/vendor/wear/PushManager.java) is a small one.
+   `context.command("watchface", "show", path)` runs a control command from your plugin, on the main thread, once the app is up.
+7. Release listeners, threads and other resources in `close`. It can run after partial
    installation or off the main thread. Each instrumentation test gets a new instance and
    class loader, unless it is lasting (below). Process termination by force cannot guarantee cleanup.
 
@@ -133,15 +137,15 @@ The default engine runs the `.class` files and ignores the other two. Without `a
   A `Parcelable` in an intent, a result or a Bundle arrives as the reader's own class of that name, as between two apps. Each component gets
   its intents ready to read. A Bundle from a Binder call or a `Message` needs `setClassLoader` first, as on a phone. A `Serializable` keeps
   the sender's class. The default engine does this for a screen's intent and its result only: other extras keep the sender's class there.
-- A client gets a plugin's classes from `createPackageContext(PACKAGE, CONTEXT_INCLUDE_CODE)` for a package the plugin added, and from contexts
-  made of that one. The app's own name, files and resources stay those of that context. The default engine has the package but not
-  the classes, as every Robolectric context has the app's class loader. A plugin there can hand the app its objects directly.
-- Several plugins may add the same package. They are merged as on the host: the higher version, the first signatures, everybody's services and, on
-  ART, everybody's permissions. Its context has the classes of each, the first plugin's first.
+- On both engines a client gets a plugin's classes from `createPackageContext(PACKAGE, CONTEXT_INCLUDE_CODE)` for a package the plugin added, and
+  from contexts made of that one. On ART the app's own name, files and resources stay those of that context.
+- Several plugins may add the same package. They are merged as on the host: the higher version, the first signatures, and everybody's services,
+  activities, providers and permissions. Its context has the classes of each, the first plugin's first.
 - `addPackage`, `addBoundService`, `addActivity`, `addCommand` and `addSystemService` work, the last for whoever asks `ServiceManager`.
   `addActivityResultHandler` and `addControlCommand` work too, but are for ART only: the default engine throws
   `UnsupportedOperationException`, so a JAR for both has to catch it. Renderers and a `PortablePlugin` are refused. The package's `activities` are found
-  by component and its `providers` by authority, without a provider behind them.
+  by component and its `providers` by authority, without a provider behind them. An activity that is also in `addPackage`'s list, with an
+  `activityInfo` and a `filter`, is found by what it answers too. Both engines do this.
 - Each test has a new guest (each class, where a class fixture makes its tests share one), so `lasting` has no meaning there.
 - It reaches what the app reaches: no host classes, files or network beyond the app's. It also shares the app's
   main thread, heap and uid. `ServiceLoader` finds the plugin's own `META-INF/services`. Other Java resources of the JAR are not found.

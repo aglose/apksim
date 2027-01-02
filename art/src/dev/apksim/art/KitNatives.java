@@ -39,6 +39,8 @@ final class KitNatives {
         ((GuestCanvas) ((Vm.Obj) a[0]).data).startHere((int) a[1], (int) a[2]);
         yield null;
       }
+      case "Lcom/google/wear/Sdk;.plugin(Landroid/content/Context;Ljava/lang/Class;)Ljava/lang/Object;" ->
+          vm.framework.guestPlugins == null ? null : vm.framework.guestPlugins.wearManager((Vm.Obj) a[0], a[1]);
       case Web.GLUE + ".browser()Z" -> Packages.hasWebView(vm) ? 1 : 0;
       case "Landroid/os/ServiceManager;.getService(Ljava/lang/String;)Landroid/os/IBinder;" -> {
         ServicePlugins plugins = vm.framework.plugins;

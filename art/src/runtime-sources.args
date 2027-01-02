@@ -29,6 +29,7 @@ runtime/src/main/java/dev/apksim/TimedPattern.java
 runtime/src/main/java/dev/apksim/ApkDigests.java
 runtime/src/main/java/dev/apksim/WriteLease.java
 runtime/src/main/java/dev/apksim/ZoneData.java
+runtime/src/main/java/dev/apksim/PluginShares.java
 runtime/src/main/java/dev/apksim/dex/DexFile.java
 runtime/src/main/java/dev/apksim/dex/DexUnits.java
 runtime/src/main/java/dev/apksim/dex/HiddenApiShape.java
