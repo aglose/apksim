@@ -541,7 +541,7 @@ public final class WindowsTest {
     Obj peer = vm.construct("Landroid/app/Activity;");
     Screen screen = new Screen(app, peer, Intents.explicit("fixture", "android.app.Activity"));
     app.pause(app.stack.element());
-    app.stack.push(screen);
+    app.change(s -> s.push(screen));
     vm.call(peer, "attachBaseContext", "(Landroid/content/Context;)V", vm.allocate("Landroid/content/Context;"));
     screen.lifecycle.run("Create", null);
     vm.call(peer, "setVisible", "(Z)V", 0);

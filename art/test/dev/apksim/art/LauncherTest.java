@@ -478,6 +478,76 @@ public final class LauncherTest {
     }
   }
 
+  /** The callbacks that S gets from now on, up to its onPostResume: the command draws a frame next. */
+  private static List<String> heard(Screen s) {
+    List<String> had = new ArrayList<>();
+    s.activity.data = new Dynamic.Target() {
+      public boolean matches(String key) {
+        return List.of("onRestart()V", "onStart()V", "onNewIntent(" + INTENT + ")V", "onResume()V", "onPostResume()V", "onPause()V", "onStop()V", "onActivityResult(II" + INTENT + ")V").contains(key);
+      }
+      public Object call(Vm vm, String key, Object[] words) {
+        had.add(key.substring(2, key.indexOf('(')) + (key.startsWith("onActivityResult") ? words[2] : ""));
+        if (key.startsWith("onPostResume")) s.activity.data = s;
+        return null;
+      }
+    };
+    return had;
+  }
+
+  /** A tap on the icon of an app that is there: a singleTop or singleTask activity gets the intent between onStart and onResume. */
+  private static void testIntentOfTheIcon() throws Exception {
+    for (String mode : new String[] {"1", "2"}) {
+      Apk apk = Apk.read(VIEW_APK);
+      Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+      try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+        Framework fw = vm.framework;
+        fw.manifest = apk.manifest();
+        fw.manifest.startTag("activity", Map.of("android:name", "android.app.Activity", "android:launchMode", mode));
+        fw.manifest.startTag("intent-filter", Map.of());
+        fw.manifest.startTag("action", Map.of("android:name", "android.intent.action.MAIN"));
+        fw.manifest.startTag("category", Map.of("android:name", "android.intent.category.LAUNCHER"));
+        fw.manifest.endTag("intent-filter");
+        fw.manifest.endTag("activity");
+        vm.resources.configure(VIEW_APK, apk.index(), "en-US");
+        DisplayControls.device(fw, "phone");
+        fw.launcher.enable();
+        fw.application(apk.manifest().application());
+        fw.launch("Landroid/app/Activity;", Map.of());
+        fw.tick();
+        Screen first = fw.stack.peek();
+        expect("ok", fw.command("home"));
+        List<String> had = heard(first);
+        expect("ok", fw.command("launcher open android.app.Activity"));
+        expect(List.of("Restart", "Start", "NewIntent", "Resume", "PostResume"), had);
+        check(fw.stack.peek() == first && first.resumed && fw.stack.size() == 1, "the same activity is in front");
+        if (mode.equals("1")) continue;
+        // One over the singleTask root goes, and the result that it has set is not sent. Behind the lock screen the root hears of that once it comes up.
+        for (String from : new String[] {"home", "lock"}) {
+          Obj picker = vm.construct(INTENT);
+          Intents.of(picker).component = new Component(apk.manifest().packageName(), "dev.apksim.viewfixture.PickerFacts");
+          Launches.start(vm, first.activity, picker, 5);
+          waitUntil(fw, 5000, () -> fw.stack.size() == 2 && fw.stack.peek().resumed, "one over it");
+          Screen over = fw.stack.peek();
+          vm.call(over.activity, "setResult", "(I)V", -1);
+          expect("ok", fw.command(from));
+          had = heard(first);
+          if (from.equals("home")) expect("ok", fw.command("launcher open android.app.Activity"));
+          else {
+            Obj root = vm.construct(INTENT);
+            Intents.of(root).component = new Component(apk.manifest().packageName(), "android.app.Activity");
+            Launches.start(vm, over.activity, root, -1);
+            fw.tick();
+            expect(List.of("NewIntent"), had);
+            expect("ok", fw.command("unlock"));
+          }
+          expect(from.equals("home") ? List.of("Restart", "Start", "ActivityResult0", "NewIntent", "Resume", "PostResume")
+              : List.of("NewIntent", "Restart", "Start", "ActivityResult0", "Resume", "PostResume"), had);
+          check(fw.stack.peek() == first && fw.stack.size() == 1, "and the other is gone");
+        }
+      }
+    }
+  }
+
   /** With the widgets' home screen over a singleTop activity: a start gets that one, but not one whose result another app waits for. */
   private static void testStartForAnotherAppOverWidgets() throws Exception {
     Apk apk = Apk.read(VIEW_APK);
@@ -530,7 +600,10 @@ public final class LauncherTest {
       Screen second = fw.stack.peek();
       check(!second.started && !second.resumed && !first.started, "stopped behind the lock screen: " + fw.command("stack"));
       Launches.start(vm, second.activity, intent, -1); // singleTop: its onNewIntent, and it stays stopped
+      List<String> had = heard(second);
       fw.tick();
+      second.activity.data = second;
+      expect(List.of("NewIntent"), had);
       check(fw.behind.locked && fw.stack.peek() == second && !second.started, "the same one: " + fw.command("stack"));
       // Its task to the front, in both ways there are.
       Obj am = (Obj) vm.call(second.activity, "getSystemService", "(" + S + ")Ljava/lang/Object;", "activity");
@@ -578,6 +651,15 @@ public final class LauncherTest {
       expect("ok", fw.command("notifications open 1"));
       expect("app", fw.command("launcher"));
 
+      // One for an activity brings the app back from the home screen with the intent, and does not resume it first.
+      vm.call(builder, "setContentIntent", "(" + PendingIntents.TYPE + ")Landroid/app/Notification$Builder;",
+          vm.callStatic(PendingIntents.TYPE, "getActivity", "(" + CONTEXT + "I" + INTENT + "I)" + PendingIntents.TYPE, second.activity, 2, intent, 0x04000000));
+      vm.call(nm, "notify", "(ILandroid/app/Notification;)V", 1, vm.call(builder, "build", "()Landroid/app/Notification;"));
+      expect("ok", fw.command("home"));
+      had = heard(second);
+      expect("ok", fw.command("notifications open 1"));
+      expect(List.of("Restart", "Start", "NewIntent", "Resume", "PostResume"), had);
+
       // The notice follows an activity that is made again while it waits.
       expect("ok", fw.command("lock"));
       Launches.start(vm, second.activity, capture, 7);
@@ -599,7 +681,7 @@ public final class LauncherTest {
       expect(List.of(new Framework.Result(8, 0, null)), List.copyOf(turned.results));
       expect("ok", fw.command("lock"));
       for (Screen s : List.copyOf(fw.stack)) s.finish();
-      waitUntil(fw, 5000, fw.stack::isEmpty, "the end of the app");
+      waitUntil(fw, 5000, () -> fw.stack.isEmpty(), "the end of the app");
       expect("lock", fw.command("launcher"));
       expect("ok", fw.command("unlock"));
       expect("home", fw.command("launcher"));
@@ -901,6 +983,7 @@ public final class LauncherTest {
     testWearTilesAndWatchFaces();
     testWearNotificationsAndInlineReply();
     testPhoneHomeAndShortcuts();
+    testIntentOfTheIcon();
     testStartForAnotherAppOverWidgets();
     testStartBehindTheLockScreen();
     testPlainFaceCanvasPixels();

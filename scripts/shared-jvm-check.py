@@ -1347,6 +1347,18 @@ def isolation_check(folder):
         refused = log.read_bytes()[log_off:].decode(errors="replace").count("refusing desktop activity")
         assert refused == 2 and "secret screen" not in ctl(port, "nodes"), refused
 
+        # A guest's screen that was made again twice hears what its first instance asks for, and goes when that one finishes, with its result.
+        tap("alpha OpenBeta")
+        for made in (1, 2):
+            wait_for(port, f"guestScreen=beta calling=dev.apksim.isoalpha made={made}")
+            tap("beta GuestRecreate")
+        wait_for(port, "calling=dev.apksim.isoalpha made=3")
+        tap("beta GuestAskFirst")
+        wait_for(port, "made=3 asked=8:5:dev.apksim.isobeta")
+        tap("beta GuestCloseFirst")
+        wait_for(port, "res=res9:71", "beta ready")
+        assert "guestScreen" not in ctl(port, "nodes") and ctl(port, "windows").count("DecorView@") == 3, ctl(port, "windows")
+
         # 2. Cross-UID checkCallingPermission + Crash Scenario 1 (Beta main-thread RuntimeException).
         tap("alpha BindBeta")
         wait_for(port, f"alpha ping=0 bind=cUid={uids['alpha']}:net=true:vib=true:cam=false died=0 disc=0")

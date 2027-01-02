@@ -187,7 +187,8 @@ final class Glasses {
 
   /** The same, and as it was with A while that one leaves it. */
   static List<Activity> activities(Activity a) {
-    if (leaves(a)) return new ArrayList<>(leavingFrom);
+    List<Activity> from = leavingFrom;
+    if (leaves(a) && from != null) return new ArrayList<>(from);
     for (int tries = 0; ; tries++) {
       List<Activity> order = new ArrayList<>();
       try {
@@ -309,7 +310,7 @@ final class Glasses {
     if (!stack.contains(c)) return false;
     Activity a = c.get();
     c.configurationChange(new Configuration(a.getResources().getConfiguration()), a.getResources().getDisplayMetrics(), 0x80000000);
-    arrange();
+    if (!c.get().isFinishing()) arrange();  // else as it ends, as on the phone (DeviceControls.recreate)
     return true;
   }
 

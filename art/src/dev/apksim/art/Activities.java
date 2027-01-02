@@ -11,19 +11,18 @@ final class Activities {
 
   private Activities() {}
 
-  /** {@code s} ends for another that asked for it: a result that it has set is not sent, unless it had finished before. */
+  /** {@code s} ends for another that asked for it. */
   static void cancel(Screen s) {
-    if (!s.finishing) {
+    end(s.fw, null, List.of(s));
+  }
+
+  /** SCREENS end, as CALLER asked for it: a result that another than that one has set is not sent, unless it had finished before. */
+  private static void end(Framework fw, Screen caller, List<Screen> screens) {
+    for (Screen s : screens) if ((caller == null || !s.is(caller)) && !s.finishing) {
       s.result = 0;
       s.resultData = null;
     }
-    s.finish();
-  }
-
-  /** What changes the stack. From another thread it is done on a turn of its own. */
-  private static void onMain(Vm vm, Runnable change) {
-    if (vm.threads.isMain()) change.run();
-    else vm.framework.loopers.postMain(change);
+    fw.finish(screens);
   }
 
   private static void finishAndRemoveTask(Framework fw, Screen screen) {
@@ -31,13 +30,13 @@ final class Activities {
     List<Screen> in = new ArrayList<>();
     boolean whole = true;
     for (Screen s : fw.stack) {
-      if (s.task != screen.task || s.finishing) continue;
+      if (s.task != screen.task || s.now().finishing) continue;
       if (s.border == screen.border) in.add(s);
       else whole = false;
     }
-    if (!in.isEmpty() && in.get(in.size() - 1) == screen) {
+    if (!in.isEmpty() && in.get(in.size() - 1).is(screen)) {
       if (whole) screen.task.remove(fw);
-      else for (Screen s : in) if (s == screen) s.finish(); else cancel(s);
+      else end(fw, screen, in);
     }
     else screen.finish();  // not by an override of the app's finish()
   }
@@ -45,12 +44,14 @@ final class Activities {
   /** Down to the first of another affinity, as the system's ActivityRecord.finishIfSameAffinity. They send no result they have set. */
   private static void finishAffinity(Framework fw, Screen screen) {
     String affinity = Packages.affinity(screen);
+    List<Screen> in = new ArrayList<>();
     boolean below = false;
     for (Screen s : fw.stackOf(screen)) {
-      if (!(below |= s == screen) || s.task != screen.task || s.border != screen.border) continue;
+      if (!(below |= s.is(screen)) || s.task != screen.task || s.border != screen.border) continue;
       if (!java.util.Objects.equals(affinity, Packages.affinity(s))) break;
-      cancel(s);
+      in.add(s);
     }
+    end(fw, screen, in);
   }
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
@@ -84,16 +85,18 @@ final class Activities {
         return 0;
       }
       case "finishActivity(I)V" -> {
-        onMain(vm, () -> {
+        Runnable end = () -> {
           Screen caller = screen.now();
           for (Screen s : List.copyOf(fw.stack)) if (s.caller == caller && s.request == (int) a[0]) cancel(s);
-        });
+        };
+        if (vm.threads.isMain()) end.run();
+        else fw.loopers.postMain(end);
       }
-      case "finishAndRemoveTask()V" -> onMain(vm, () -> finishAndRemoveTask(fw, screen.ending()));
+      case "finishAndRemoveTask()V" -> finishAndRemoveTask(fw, screen.ending());
       case "finishAffinity()V" -> {
         if (screen.parent != null) throw new Vm.Thrown(new IllegalStateException("Can not be called from an embedded activity"));
         if (screen.result != 0 || screen.resultData != null) throw new Vm.Thrown(new IllegalStateException("Can not be called to deliver a result"));
-        onMain(vm, () -> finishAffinity(fw, screen.ending()));
+        finishAffinity(fw, screen.ending());
       }
       case "finishAfterTransition()V" -> vm.call(self, "finish", "()V");
       case "createPendingResult(I" + INTENT + "I)Landroid/app/PendingIntent;" -> { return PendingIntents.of(vm).result(screen, (int) a[0], (Obj) a[1], (int) a[2]); }

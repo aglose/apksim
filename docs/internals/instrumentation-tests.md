@@ -706,9 +706,11 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   "No activity"). `Activity.finishAndRemoveTask` now destroys the caller as finish() does (Robolectric's only marked
   it finishing, so it stayed RESUMED until the test ended). `FinishLifecycleTest` (each case parks in a callback; four
   of the five about finishing failed before, and all five pass here and on an API 36 emulator; the three for `recreate()`, a start for the running
-  activity and back fail with `whenSettled` running its work at once, and have not run on an emulator). Not done: a device would run a `recreate()`
-  asked for in onPause of a finishing activity between its pause and stop (a relaunch, then the destroy); here it
-  waits for the destroy and is dropped. `finishAffinity` does it for each activity it ends (storage-and-device.md, `AppTasks`).
+  activity and back fail with `whenSettled` running its work at once, and have not run on an emulator). A `recreate()`
+  of a finishing activity does nothing, as in ActivityThread's `scheduleRelaunchActivityIfPossible`. `finishAffinity`
+  destroys each activity it ends the same way (storage-and-device.md, `AppTasks`).
+  `LifecycleOrderTest` (`--start-activities`, and on ART) has an activity finish, start others or make itself again in
+  each callback: host.md, "Callbacks once and in order".
 - Compose's test clock posts to the UI thread behind what is queued there on a device; here the test is on the main
   thread, so the translator calls `TestActivities.beforeUiThreadAction` before Compose's `runOnUiThread`, which runs
   the main queue first (GlobalSnapshotManager's apply). Without it, with autoAdvance off, a state set in runOnIdle

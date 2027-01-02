@@ -271,7 +271,7 @@ jobs:
       ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && (github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository ||
       github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    timeout-minutes: 20  # art-check.py alone takes 10 to 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

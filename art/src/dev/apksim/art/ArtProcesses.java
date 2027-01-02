@@ -1792,14 +1792,16 @@ final class ArtProcesses implements AutoCloseable {
         case "pause" -> fw.pause(s);
         case "stop" -> fw.stop(s);
         case "resume" -> {
-          fw.stack.remove(s);
-          fw.stack.push(s);
+          fw.toFront(s);
           fw.restart(s);
           if (!s.resumed) fw.resume(s);
           fw.dirty = true;
         }
         case "intent" -> {
-          fw.deliver(s);  // what waited for it comes before the intent
+          if (request != 0) {  // else it stays behind the lock screen, and its results wait
+            fw.restart(s);
+            fw.deliver(s);  // what waited for it comes before the intent
+          }
           vm.call(s.activity, "onNewIntent", "(" + Intents.TYPE + ")V", intent);
         }
         case "result" -> fw.answer(s, new Framework.Result(request, result, intent));

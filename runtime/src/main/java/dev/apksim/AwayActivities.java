@@ -31,7 +31,7 @@ final class AwayActivities {
   /** What goes back. */
   static final int FRAME = 20, FINISHED = 21, BACK = 22, ANSWER = 23, BARS = 24, PERMISSIONS = 25, PAUSED = 26, TASK = 27;
 
-  /** {@code a}, {@code b}: a STATE's state and the number of the pause it is, a RESULT's request and code, a COMMAND's number, an ANSWER_PERMISSIONS' number. {@code order}: an ARRANGE's stand-ins, bottom first, each before its state, 1 for a RESULT if the activity comes back with it, 1 for a DIM if a window of another process above it dims, or an ANSWER_PERMISSIONS' results; for a FOCUS, 1 if its stand-in has it. */
+  /** {@code a}, {@code b}: a STATE's state and the number of the pause it is, a RESULT's request and code, a COMMAND's number, an ANSWER_PERMISSIONS' number. {@code order}: an ARRANGE's stand-ins, bottom first, each before its state, 1 for a RESULT or a NEW_INTENT if the activity comes back with it, 1 for a DIM if a window of another process above it dims, or an ANSWER_PERMISSIONS' results; for a FOCUS, 1 if its stand-in has it. */
   record Ask(int what, int token, Intent intent, int a, int b, SimWindow.Event input, int[] order, String[] command) {}
 
   private static final ConcurrentLinkedQueue<Ask> ASKED = new ConcurrentLinkedQueue<>();
@@ -70,8 +70,12 @@ final class AwayActivities {
   /** On a binder thread. */
   static void ask(int what, int token, Parcel d) {
     ASKED.add(switch (what) {
-      case START, NEW_INTENT -> new Ask(what, token, AppProcesses.intent(d), 0, 0, null, null, null);
+      case START -> new Ask(what, token, AppProcesses.intent(d), 0, 0, null, null, null);
       case STATE -> new Ask(what, token, null, d.readInt(), d.readInt(), null, null, null);
+      case NEW_INTENT -> {
+        int back = d.readInt();
+        yield new Ask(what, token, AppProcesses.intent(d), 0, 0, null, new int[] {back}, null);
+      }
       case RESULT -> {
         int back = d.readInt(), request = d.readInt(), code = d.readInt();
         yield new Ask(what, token, AppProcesses.intent(d), request, code, null, new int[] {back}, null);

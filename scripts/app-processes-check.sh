@@ -82,7 +82,9 @@ if [ "$(grep -c "remote\] .*control .*biometrics enroll$" "$LOG")" = 2 ] && [ "$
   echo "PASS and not an automatic match that an unenroll ended"
 else FAILED=1; echo "FAIL biometrics: $(grep "biometrics" "$LOG" | tail -8)"; fi
 SCALE="bluetooth pair 00:11:22:33:44:55 profiles=none class=1f00 uuids=00001101-0000-1000-8000-00805f9b34fb name=Kitchen Scale"
-if grep -q "remote\] .*control .*$SCALE" "$LOG" && grep -q "remote\] .*control .*bluetooth connect 00:11:22:33:44:66 .*battery=60 name=Buds" "$LOG"; then
+devices() { grep -q "remote\] .*control .*$SCALE" "$LOG" && grep -q "remote\] .*control .*bluetooth connect 00:11:22:33:44:66 .*battery=60 name=Buds" "$LOG"; }
+for _ in $(seq 1 40); do devices && break; sleep 0.25; done  # told after the biometrics, a line for each
+if devices; then
   echo "PASS and the Bluetooth devices as they are now"
 else FAILED=1; echo "FAIL bluetooth: $(grep "bluetooth" "$LOG" | tail -8)"; fi
 reaches "a later change" "network online" " network=on " "$DEVICE"
@@ -191,6 +193,17 @@ web "another theme makes it anew there, with what was typed" "appearance light" 
 web "Back ends it" "back" "WebActivity destroyed"
 shows "each process hears that it has none any more" "dev.apksim.processes=100, dev.apksim.processes:remote=300, dev.apksim.processes:web=300"
 pixel "and the one below is on the screen" 20 1700 "$MAIN"
+python3 "$HERE/drive.py" "$PORT" "$(am WebActivity)" "wait 1500" "$(am "AnswerActivity --es stay 1")" "wait 1000" > /dev/null
+intent() {  # NAME, COMMAND, what a line of WebActivity must say after it, what it logs until then of its start and the new intent
+  FROM="$(wc -l < "$LOG")"
+  web "$1" "$2" "WebActivity $3"
+  LAST="$(tail -n "+$((FROM + 1))" "$LOG" | grep -oE "WEB WebActivity (restarts|new intent|resumed)" | cut -d ' ' -f 3- | tr '\n' ' ')"
+  if [[ "$LAST" == "$4 "* ]]; then echo "PASS in order"; else FAILED=1; echo "FAIL in order: $LAST, not $4"; fi
+}
+intent "a stopped one comes back for an intent" "$(am "WebActivity -f 0x24000000 --es text back\ to")" "resumed" "restarts new intent resumed"
+python3 "$HERE/drive.py" "$PORT" "wait 1500" "$(am WebActivity)" "wait 1500" "type later" "wait 300" > /dev/null
+intent "one that starts itself behind the home screen has the intent while it is stopped" "home" "new intent" "new intent"
+python3 "$HERE/drive.py" "$PORT" "wait 1500" "resume" "settle" > /dev/null
 web "a dialog of another process opens" "$(am WebDialog)" "WebDialog resumed"
 pixel "and is on the screen" 411 800 3366cc
 DIALOG="$(colour web 20 1700) $(colour web 20 10)"  # there, and behind the status bar

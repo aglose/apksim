@@ -40,8 +40,7 @@ final class Screen {
   Obj remote; // process Binder, only on the hub's stand-in
   boolean remoteEnded, remoteTransparent;
   Screen parent; // an embedded activity lives in a parent's content, outside the task stack
-  boolean childDestroyed;
-  AtomicReference<Screen> place = new AtomicReference<>(this); // the one there now, for all that were made again one after the other
+  AtomicReference<Screen> place = new AtomicReference<>(this); // the one there now, for all that were made again one after the other; null once it has ended
   final ArrayDeque<Framework.Result> results = new ArrayDeque<>();
   boolean leaving, noHistory, wantsFocus;
   Boolean outsideFinishes; // unless set, the theme decides
@@ -51,7 +50,7 @@ final class Screen {
   Object retained;
   Obj saved; // what onSaveInstanceState wrote when the activity stopped
   boolean forgotten; // made again as after the end of the process
-  boolean finishing, started, resumed, recreate;
+  boolean finishing, started, resumed, recreate, ended;
 
   private Obj token;
   /** What the window manager knows the activity by. */
@@ -68,8 +67,12 @@ final class Screen {
 
   /** This one, or the one in its place since it was made again: what calls an activity may have kept the old one. */
   Screen now() {
-    return place.get();
+    Screen now = place.get();
+    return now == null ? this : now;
   }
+
+  /** Whether both are one activity, made again in between. Only the same one will do once it has been, and another thread may not know of that yet. */
+  boolean is(Screen other) { return place == other.place; }
 
   /** The same for a call that ends it, which a device does to the new one. The result is the one that this one has set. */
   Screen ending() {
@@ -83,13 +86,12 @@ final class Screen {
     return now;
   }
 
-  void finish() {
-    if (now() != this) {
-      ending().finish();
-      return;
-    }
-    if (finishing) return;
-    if (vm.bundles != null) vm.bundles.finishing(vm, this);
+  void finish() { fw.finish(List.of(this)); }
+
+  /** It is finishing from now on. Whether {@link Framework#finish} is to take it off the stack: not if it was finishing before, and an embedded one goes with its parent. */
+  boolean finishes() {
+    if (finishing) return false;
+    if (vm.bundles != null && vm.threads.isMain()) vm.bundles.finishing(vm, this); // else as it is destroyed
     resultData = Intents.copy(resultData);
     if (result == -1 && intent != null && "android.appwidget.action.APPWIDGET_CONFIGURE".equals(Intents.of(intent).action)) {
       Obj source = resultData != null ? resultData : intent;
@@ -98,7 +100,7 @@ final class Screen {
     }
     finishing = true;
     if (parent != null) parent.finish();
-    else fw.closing.add(this);
+    return parent == null;
   }
 
   Screen(Framework fw, Obj activity, Obj intent) {
@@ -370,7 +372,7 @@ final class Screen {
       case "getFragmentManager()Landroid/app/FragmentManager;" -> { return lifecycle.manager(); }
       case "getIntent()Landroid/content/Intent;" -> { return intent; }
       case "setIntent(Landroid/content/Intent;)V" -> intent = (Obj) a[0];
-      case "recreate()V" -> { recreate = true; vm.wakeMain(); }
+      case "recreate()V" -> { if (!finishing) { recreate = true; vm.wakeMain(); } }
       case "finish()V" -> finish();
       case "onBackPressed()V" -> { if (!lifecycle.back() && !fw.behind.backed(this)) finish(); }
       case "setResult(I)V", "setResult(ILandroid/content/Intent;)V" -> {
@@ -388,7 +390,7 @@ final class Screen {
       }
       case "onActivityResult(IILandroid/content/Intent;)V" -> {}
       case "reportFullyDrawn()V" -> {}
-      case "isDestroyed()Z" -> { return bit(parent == null ? !fw.stack.contains(this) : childDestroyed); }
+      case "isDestroyed()Z" -> { return bit(lifecycle.destroyed); }
       case "isFinishing()Z" -> { return bit(finishing); }
       case "isChangingConfigurations()Z" -> { return bit(recreate); }
       case "onCreate(" + BUNDLE + ")V" -> lifecycle.restore((Obj) a[0]);

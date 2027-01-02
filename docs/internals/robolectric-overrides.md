@@ -335,8 +335,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   call `performStop` with preserveWindow false for a taken surface. The framework then stops the window and
   dispatches `surfaceDestroyed` before `onStop`. Other windows keep the old behaviour. Seventh, a headset's activity
   that is made again is told to `XrScene` (`madeAgain`, xr.md): it is in the space of the one before. Eighth, an
-  activity that was started on another display is made again there (`stayOn`, glasses.md). Ninth, one
-  that finishes while it is made again ends the new one (`TestActivities.madeAgain`, storage-and-device.md). At an upgrade,
+  activity that was started on another display is made again there (`stayOn`, glasses.md). Ninth, a finished activity
+  is not started, resumed or shown, a finish during a relaunch ends the activity made in its place, and a relaunched one
+  has onPostResume once (`performResume` calls it, and Robolectric did again; `LifecycleOrderTest`, host.md). At an upgrade,
   re-apply all nine (the comment at the top of the file lists them).
 - `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path) and `ResourceHits`: two hook lines (`GetResource`, and `GetBag(int, List)` before its cache) record every

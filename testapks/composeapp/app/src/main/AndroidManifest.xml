@@ -560,6 +560,17 @@
                 <data android:scheme="apksim" android:host="recreate" />
             </intent-filter>
         </activity>
+        <!-- apksim://order: activities that finish, start others or are made again in a lifecycle callback (issue 1845). -->
+        <activity android:name=".OrderActivity" android:exported="true" android:theme="@style/Theme.AppCompat.DayNight">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="order" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".OrderNextActivity" android:exported="false" android:theme="@style/Theme.AppCompat.DayNight" />
+        <activity android:name=".OrderOtherActivity" android:exported="false" android:theme="@style/Theme.AppCompat.DayNight" android:taskAffinity=".other" />
         <!-- apksim://permissions: a runtime permission asked for by a framework Fragment with no view, and by the activity. -->
         <activity android:name=".PermissionsActivity" android:exported="true">
             <intent-filter>

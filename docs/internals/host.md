@@ -393,6 +393,32 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   1") is checked in `ci-smoke.sh`. The relaunched activity is made through the app's `AppComponentFactory` on API 28+,
   as at launch, so a constructor-injected one survives it (issue 867: apksim's `ActivityController`; the test app's
   `apksim://injected`, checked across `size` and `recreate` in `ci-smoke.sh`).
+- **Callbacks once and in order** (issue 1845): whatever an activity does in a lifecycle callback, each one comes once,
+  none after its finish but those of its end, and it is destroyed once. The order is that of ActivityThread and TransactionExecutor
+  (android-16.0.0_r1): one that finished in onCreate or onRestart is not started, and is destroyed without onStop; one that
+  finished in onStart, onActivityResult or onNewIntent is not resumed; a stopped one gets onRestart and onStart before
+  the results that wait for it, and then onNewIntent, also in another process of the app. To the system an activity that is made again is the same one, so a finish() of the old instance,
+  during the relaunch or later, ends the new one with the old one's result, as do finishAffinity() and finishAndRemoveTask(), with what they end beside it (storage-and-device.md), and finishActivity() of the old one ends what was started for a result of the new one's. What the old one starts is the new one's too, which hears of its result (`Launches.start` on ART), and a `navigateUpTo()` of the old one is the new one's (`Launches.goesUp` there); `recreate()` does nothing once it has finished.
+  On the default engine: `ActivityController` (robolectric-overrides.md, change 9) and `TestActivities.madeAgain`. A guest's window on the desktop is made
+  again with another controller, which `Host.relaunchDesktop` puts in the `place` that all its instances share, for `AppTasks.now`; an old one that an app leaks keeps no other, and `startDesktop` finds the caller by it (checked by `scripts/shared-jvm-check.py --isolation`).
+  Before, a relaunch lost such a finish, and one that had finished in onCreate was still started, resumed and shown.
+  After a relaunch in which it finished, those below are not arranged at once (`DeviceControls.recreate`): they come up with its result and what it started, and not before.
+  On ART (`Framework`, `Launches`, `Screen`): a finished screen waits in `closing` while the starts in `pending` run first. A
+  start that clears the task, or comes back to an activity below, destroyed the same screen, and `closing` destroyed
+  it once more: androidx threw "FragmentManager has been destroyed" from onDestroy of a splash screen that starts the
+  next activity with NEW_TASK | CLEAR_TASK and finishes. `Screen.ended` marks one that is destroyed, and `Screen.place`,
+  which the instances of one activity share, leads from an old one to the one there now (an old one that an app leaks keeps no
+  other). One whose configuration changed while it was covered is made again when it comes back, and not if it finishes with
+  the one above it. An app that comes back from the home screen for a start stays stopped until the start has its place
+  (`Behind.back(Runnable)`): one that gets the intent has onRestart, onStart, onNewIntent, onResume, and one that the start
+  covers is not resumed first. Behind the lock screen the app stays stopped and gets the intent there, with no other callback until the
+  unlocking (AOSP 16's `ActivityRecord.deliverNewIntentLocked`, `Launches.renew`), as on the default engine. On ART results wait for the unlocking too; the default engine gives those that wait with the intent. Not done: `open`, and `am start` over adb, bring the app to the front before they start
+  anything, on both engines, so there a resumed activity is paused for the intent. On the default engine an app that stays
+  hidden behind the home screen gets an intent of its own start while it is stopped (`Host.deliverToRunning`), also in another
+  process (the stand-in says with the intent whether it comes back: `AwayActivity.onNewIntent`). `isDestroyed` is true from onDestroy on (it was true in onStop).
+  The test app's `apksim://order?order1.resume=clear,finish` (`OrderActivity`) says in the log what each activity got;
+  checked by `LifecycleOrderTest` on both engines, by `ci-smoke.sh` in a running app, by `LauncherTest` on ART for a tap on the icon or a notification and an intent behind the lock screen, and
+  for a new intent in another process by `app-processes-check.sh` on the default engine and `art-processes-check.py` on ART.
 - `TimeTick`: ACTION_TIME_TICK (registered receivers only) from Host's loop at each minute of `SimClock`'s clock; not under `--snapshot` (issue 109).
 - `Crashes`: uncaught exceptions in running instances, as RuntimeInit's KillApplicationHandler (issue 104). The JVM
   had no default handler, so ThreadGroup printed "Exception in thread" and the app ran on: kotlinx.coroutines hands a

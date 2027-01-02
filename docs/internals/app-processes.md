@@ -106,7 +106,7 @@ Processes then call each other directly.
 guarantees across processes, with a third process of a full name, early process-name checks in `Application`'s static
 initializer, constructor and `attachBaseContext`, sibling importances in `getRunningAppProcesses` / `getMyMemoryState`
 (including `home`, child reattach while behind home, `resume`, `lock` and `unlock` transitions, and an activity of a child in front),
-a kill, the device changed while they run and before one starts, and no process left behind. Activities there: results both ways, launch modes, a dialog, a kill, the colours on the
+a kill, the device changed while they run and before one starts, and no process left behind. Activities there: results both ways, launch modes, an intent for a stopped one and for one behind Home, a dialog, a kill, the colours on the
 screen, touches with one and two fingers, the wheel, text, keys, Home, another theme and Back, the commands that read the screen, the display, the bars, a permission, the clipboard, a crash of the only activity, one of these as it is destroyed, and a restart helper.
 The fixture requests `ACCESS_NETWORK_STATE` for the call to `getActiveNetworkInfo()` in
 `App.device` at startup. `scripts/art-check.py` also checks its first frame offline in the

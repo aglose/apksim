@@ -10,6 +10,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".IsolationApp$GuestScreen" android:exported="true" />
+    <activity android:name=".IsolationApp$GuestAnswer" android:exported="false" />
     <activity android:name=".IsolationApp$SecretScreen" android:exported="false" />
     <receiver android:name=".IsolationApp$ZoneReceiver" android:exported="false">
       <intent-filter>

@@ -62,22 +62,36 @@ final class Behind {
   }
 
   /** The app comes back to the front as it was. */
-  void back() {
+  void back() { back(() -> {}); }
+
+  /**
+   * The app comes back to the front, and START places the activity that it comes back for. That runs while the app is
+   * still stopped, as on a phone: one that START covers or finishes is not resumed first, and one that gets an intent
+   * has it before its onResume.
+   */
+  void back(Runnable start) {
     launcherBack = null;
-    if (!away) return;
+    if (!away) {
+      start.run();
+      return;
+    }
     if (fw.stack.isEmpty() && fw.launcher.enabled()) {
       if (locked) {
         unlock();
         fw.launcher.showDefault();
       }
+      start.run();
       return;
     }
     fw.launcher.leave();
     away = false;
     unlock();
-    for (int i = visible.size() - 1; i >= 0; i--) if (fw.stack.contains(visible.get(i)) && !visible.get(i).recreate) fw.restart(visible.get(i));
+    Screen before = fw.stack.peek();
+    start.run();
     Screen top = fw.stack.peek();
-    if (top != null && !top.recreate) { // otherwise a new one is made on the next turn
+    if (top == before || top != null && !fw.covers(top))
+      for (int i = visible.size() - 1; i >= 0; i--) if (fw.stack.contains(visible.get(i)) && !visible.get(i).recreate) fw.restart(visible.get(i));
+    if (top != null && !top.recreate && !top.resumed) { // otherwise a new one is made on the next turn
       fw.restart(top);
       fw.resume(top);
     }
@@ -105,8 +119,8 @@ final class Behind {
 
   /** On the user's word, who has just tapped or asked for something: if that starts an activity, the phone is unlocked for it. */
   void open() {
-    if (!fw.pending.isEmpty()) back();
-    fw.tick();
+    if (locked && !fw.pending.isEmpty()) back();
+    fw.tick(); // from behind the home screen the start itself brings the app back
   }
 
   /**
@@ -122,7 +136,7 @@ final class Behind {
       if (s.finishing) continue;
       visible.add(s);
       fw.stop(s);
-      if (!s.translucent() && (fw.manifest == null || !fw.manifest.dialog(s.activity.type))) break;
+      if (fw.covers(s)) break;
     }
   }
 
