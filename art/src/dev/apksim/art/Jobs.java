@@ -4,11 +4,13 @@ import dev.apksim.ArtManifest.Info;
 import dev.apksim.ArtManifest.Kind;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * JobScheduler for the app's own jobs while it runs. The simulated phone is charging, awake and has free storage, and
@@ -166,6 +168,21 @@ final class Jobs {
     return (int) vm.call(request, "hasTransport", "(I)Z", 0) != 0 ? 4 : 1;
   }
 
+  private static final Set<String> KNOWN_INFO = Set.of(
+      "id", "service", "Extras", "TransientExtras", "ClipData", "ClipGrantFlags",
+      "periodic", "interval", "flex", "MinimumLatency", "OverrideDeadline",
+      "backoff", "backoffPolicy", "RequiredNetworkType", "RequiredNetwork",
+      "RequiresCharging", "RequiresBatteryNotLow", "RequiresDeviceIdle", "RequiresStorageNotLow",
+      "Persisted", "Expedited", "UserInitiated", "Prefetch", "ImportantWhileForeground", "Priority",
+      "triggers", "TriggerContentUpdateDelay", "TriggerContentMaxDelay",
+      "down", "up", "MinimumNetworkChunkBytes");
+
+  private static long initialBackoff(Obj info) { return Math.max(10_000L, (long) get(info, "backoff", 30_000L)); }
+  private static int backoffPolicy(Obj info) { return (int) get(info, "backoffPolicy", 1); }
+  private static int priority(Obj info) {
+    return number(info, "Expedited") != 0 || number(info, "UserInitiated") != 0 ? 500 : (int) get(info, "Priority", 300);
+  }
+
   private Obj build(Obj self) {
     if (number(self, "periodic") != 0) {
       if (time(self, "OverrideDeadline") != 0) throw illegal("Can't call setOverrideDeadline() on a periodic job.");
@@ -175,10 +192,13 @@ final class Jobs {
     if (number(self, "Persisted") != 0 && !triggers(self).isEmpty()) throw illegal("Can't call addTriggerContentUri() on a persisted job");
     if (number(self, "RequiresDeviceIdle") != 0 && self.fields.containsKey("backoffPolicy"))
       throw illegal("An idle mode job will not respect any back-off policy, so calling setBackoffCriteria with setRequiresDeviceIdle is an error.");
-    return Beans.copy(vm, self, INFO);
+    Obj made = Beans.copy(vm, self, INFO);
+    if (made.fields.get("Extras") instanceof Obj e && e.data instanceof Extras) made.fields.put("Extras", Extras.copy(e));
+    if (made.fields.get("TransientExtras") instanceof Obj e && e.data instanceof Extras) made.fields.put("TransientExtras", Extras.copy(e));
+    return made;
   }
 
-  private Object info(String method, Obj self) {
+  private Object info(String method, Obj self, Object[] a) {
     return switch (method.substring(0, method.indexOf('('))) {
       case "getId" -> number(self, "id");
       case "getService" -> get(self, "service", null);
@@ -186,7 +206,7 @@ final class Jobs {
       case "getTransientExtras" -> bundle(self, "TransientExtras", Extras.BUNDLE);
       case "getClipData" -> get(self, "ClipData", null);
       case "getClipGrantFlags" -> number(self, "ClipGrantFlags");
-      case "getPriority" -> number(self, "Expedited") != 0 || number(self, "UserInitiated") != 0 ? 500 : (int) get(self, "Priority", 300);
+      case "getPriority" -> priority(self);
       case "isRequireCharging" -> number(self, "RequiresCharging");
       case "isRequireBatteryNotLow" -> number(self, "RequiresBatteryNotLow");
       case "isRequireDeviceIdle" -> number(self, "RequiresDeviceIdle");
@@ -215,10 +235,136 @@ final class Jobs {
       case "isUserInitiated" -> number(self, "UserInitiated");
       case "isPrefetch" -> number(self, "Prefetch");
       case "isImportantWhileForeground" -> number(self, "ImportantWhileForeground");
-      case "getInitialBackoffMillis" -> Math.max(10_000L, (long) get(self, "backoff", 30_000L));
-      case "getBackoffPolicy" -> (int) get(self, "backoffPolicy", 1);
+      case "getInitialBackoffMillis" -> initialBackoff(self);
+      case "getBackoffPolicy" -> backoffPolicy(self);
+      case "equals" -> a.length == 1 && a[0] instanceof Obj o && INFO.equals(o.type) && sameInfo(self, o) ? 1 : 0;
+      case "hashCode" -> hashInfo(self);
       default -> Platform.MISSING;
     };
+  }
+
+  private boolean sameInfo(Obj a, Obj b) {
+    if (a == b) return true;
+    if (a == null || b == null) return false;
+    if (number(a, "id") != number(b, "id")) return false;
+    if (!Objects.equals(Component.of(get(a, "service", null)), Component.of(get(b, "service", null)))) return false;
+    if (!sameBundle((Obj) get(a, "Extras", null), (Obj) get(b, "Extras", null))) return false;
+    if (!sameBundle((Obj) get(a, "TransientExtras", null), (Obj) get(b, "TransientExtras", null))) return false;
+    if (get(a, "ClipData", null) != get(b, "ClipData", null)) return false;
+    if (number(a, "ClipGrantFlags") != number(b, "ClipGrantFlags")) return false;
+    boolean periodic = number(a, "periodic") != 0;
+    if (periodic != (number(b, "periodic") != 0)) return false;
+    if (periodic && (interval(a) != interval(b) || flex(a) != flex(b))) return false;
+    if (time(a, "MinimumLatency") != time(b, "MinimumLatency")) return false;
+    if (time(a, "OverrideDeadline") != time(b, "OverrideDeadline")) return false;
+    if (initialBackoff(a) != initialBackoff(b) || backoffPolicy(a) != backoffPolicy(b)) return false;
+    if (number(a, "RequiredNetworkType") != number(b, "RequiredNetworkType")) return false;
+    if (!sameValue(get(a, "RequiredNetwork", null), get(b, "RequiredNetwork", null))) return false;
+    for (String flag : new String[]{"RequiresCharging", "RequiresBatteryNotLow", "RequiresDeviceIdle",
+        "RequiresStorageNotLow", "Persisted", "Expedited", "UserInitiated", "Prefetch", "ImportantWhileForeground"}) {
+      if ((number(a, flag) != 0) != (number(b, flag) != 0)) return false;
+    }
+    if (priority(a) != priority(b)) return false;
+    if (!sameTriggers(triggers(a), triggers(b))) return false;
+    for (String field : new String[]{"TriggerContentUpdateDelay", "TriggerContentMaxDelay",
+        "down", "up", "MinimumNetworkChunkBytes"}) {
+      if (!Objects.equals(get(a, field, -1L), get(b, field, -1L))) return false;
+    }
+    return sameExtraFields(a, b);
+  }
+
+  private static int hashInfo(Obj self) {
+    boolean periodic = number(self, "periodic") != 0;
+    return Objects.hash(number(self, "id"), Component.of(get(self, "service", null)), periodic,
+        periodic ? interval(self) : 0L, periodic ? flex(self) : 0L,
+        time(self, "MinimumLatency"), time(self, "OverrideDeadline"),
+        number(self, "RequiredNetworkType"), priority(self));
+  }
+
+  private static boolean sameTrigger(Obj a, Obj b) {
+    if (a == b) return true;
+    if (a == null || b == null || !(a.data instanceof GuestContent.Registration ra) || !(b.data instanceof GuestContent.Registration rb)) return false;
+    return ra.descendants() == rb.descendants() && Objects.equals(ra.address(), rb.address());
+  }
+
+  private static boolean sameTriggers(List<?> a, List<?> b) {
+    if (a.size() != b.size()) return false;
+    for (int i = 0; i < a.size(); i++) {
+      if (!sameTrigger((Obj) a.get(i), (Obj) b.get(i))) return false;
+    }
+    return true;
+  }
+
+  private static Map<String, Object> extraFields(Obj o) {
+    Map<String, Object> out = new HashMap<>();
+    synchronized (o) {
+      if (o.fields == null) return out;
+      for (Map.Entry<String, Object> e : o.fields.entrySet()) {
+        if (KNOWN_INFO.contains(e.getKey())) continue;
+        Object v = e.getValue();
+        if (v != null && !v.equals(0) && !v.equals(0L)) out.put(e.getKey(), v);
+      }
+    }
+    return out;
+  }
+
+  private boolean sameExtraFields(Obj a, Obj b) {
+    Map<String, Object> fa = extraFields(a), fb = extraFields(b);
+    if (fa.size() != fb.size()) return false;
+    for (Map.Entry<String, Object> e : fa.entrySet()) {
+      if (!fb.containsKey(e.getKey()) || !sameValue(e.getValue(), fb.get(e.getKey()))) return false;
+    }
+    return true;
+  }
+
+  private boolean sameBundle(Obj a, Obj b) {
+    if (a == b) return true;
+    Map<String, Object> sa = snapshot(a), sb = snapshot(b);
+    if (sa.size() != sb.size()) return false;
+    for (Map.Entry<String, Object> e : sa.entrySet()) {
+      if (!sb.containsKey(e.getKey()) || !sameValue(e.getValue(), sb.get(e.getKey()))) return false;
+    }
+    return true;
+  }
+
+  private static Map<String, Object> snapshot(Obj bundle) {
+    if (bundle == null || !(bundle.data instanceof Extras e)) return Map.of();
+    synchronized (e.values) { return new HashMap<>(e.values); }
+  }
+
+  private boolean sameValue(Object a, Object b) {
+    a = Interpreter.identity(a);
+    b = Interpreter.identity(b);
+    if (a == b) return true;
+    if (a == null || b == null) return false;
+    if (a instanceof Obj oa && b instanceof Obj ob) {
+      if (oa.data instanceof Extras && ob.data instanceof Extras) return sameBundle(oa, ob);
+      if (oa.data instanceof Component ca && ob.data instanceof Component cb) return ca.equals(cb);
+      if (oa.data instanceof GuestUri ua && ob.data instanceof GuestUri ub) return ua.equals(ub);
+      return (int) vm.call(oa, "equals", "(Ljava/lang/Object;)Z", ob) != 0;
+    }
+    if (a instanceof boolean[] x && b instanceof boolean[] y) return Arrays.equals(x, y);
+    if (a instanceof byte[] x && b instanceof byte[] y) return Arrays.equals(x, y);
+    if (a instanceof short[] x && b instanceof short[] y) return Arrays.equals(x, y);
+    if (a instanceof char[] x && b instanceof char[] y) return Arrays.equals(x, y);
+    if (a instanceof int[] x && b instanceof int[] y) return Arrays.equals(x, y);
+    if (a instanceof long[] x && b instanceof long[] y) return Arrays.equals(x, y);
+    if (a instanceof float[] x && b instanceof float[] y) return Arrays.equals(x, y);
+    if (a instanceof double[] x && b instanceof double[] y) return Arrays.equals(x, y);
+    if (a instanceof Object[] x && b instanceof Object[] y) {
+      if (x.length != y.length) return false;
+      for (int i = 0; i < x.length; i++) if (!sameValue(x[i], y[i])) return false;
+      return true;
+    }
+    return Objects.equals(a, b);
+  }
+
+  private Obj copyItem(Obj item) {
+    Obj copy = Beans.copy(vm, item, ITEM);
+    if (copy.data instanceof Obj intent) copy.data = Intents.copy(intent);
+    if (copy.fields.get("Extras") instanceof Obj e && e.data instanceof Extras) copy.fields.put("Extras", Extras.copy(e));
+    copy.fields.remove("delivery");
+    return copy;
   }
 
   private Object bundle(Obj self, String name, String type) {
@@ -239,18 +385,28 @@ final class Jobs {
       if (!"android.permission.BIND_JOB_SERVICE".equals(service.attribute("permission")))
         throw illegal("Scheduled service " + component + " does not require android.permission.BIND_JOB_SERVICE permission");
     }
+    Obj copy = item == null ? null : copyItem(item);
     Key key = new Key(namespace, number(info, "id"));
     Job old = pending.get(key);
-    if (item != null && old != null) { // enqueue() joins a job that is already there
-      old.work.add(item);
+    if (copy != null && old != null && sameInfo(old.info, info)) { // enqueue() joins an unchanged job
+      old.work.add(copy);
       return 1;
     }
     // JobScheduler checks the count before scheduling, including a replacement, across namespaces.
     if (pending.size() > 150)
       throw new Vm.Thrown(new IllegalStateException("Apps may not schedule more than 150 distinct jobs"));
+    List<Obj> carried = new ArrayList<>();
+    if (old != null) {
+      // A replacement inherits outstanding deliveries first (keeping their delivery count), then waiting work.
+      carried.addAll(old.dispatched.values());
+      carried.addAll(old.work);
+      old.dispatched.clear();
+      old.work.clear();
+    }
     cancel(key);
     Job job = new Job(key, info);
-    if (item != null) job.work.add(item);
+    job.work.addAll(carried);
+    if (copy != null) job.work.add(copy);
     long now = vm.framework.now();
     if (number(info, "periodic") != 0) window(job, now);
     else {
@@ -297,14 +453,16 @@ final class Jobs {
         Obj params = job.params;
         vm.framework.loopers.postMain(() -> {
           Obj runner, service;
+          java.util.function.IntConsumer stopRemote;
           synchronized (this) {
             if (job.params != params || pending.get(job.key) != job || networkMet(job.info)) return;
             runner = job.runner;
             service = job.service;
+            stopRemote = job.stopRemote;
             Beans.set(params, "stopReason", 7); // STOP_REASON_CONSTRAINT_CONNECTIVITY
           }
-          if (job.stopRemote != null) {
-            job.stopRemote.accept(7); // The service reports its retry decision through end().
+          if (stopRemote != null) {
+            stopRemote.accept(7); // The service reports its retry decision through end().
             return;
           }
           boolean retry = runner != null && (int) vm.call(runner, runner == service ? "onStopJob" : "stop", "(" + PARAMS + ")Z", params) != 0;
@@ -355,8 +513,11 @@ final class Jobs {
       job.uris.clear();
     }
     if (vm.processes != null) {
-      job.stopRemote = vm.processes.runJob(job.info, job.key.namespace, params, triggered);
-      if (job.stopRemote != null) return;
+      var stop = vm.processes.runJob(job.info, job.key.namespace, params, triggered);
+      if (stop != null) {
+        synchronized (this) { if (job.params == params) job.stopRemote = stop; }
+        return;
+      }
     }
     service = Services.of(vm).hold(service(job.info));
     synchronized (this) { job.service = service; }
@@ -445,15 +606,17 @@ final class Jobs {
           // Preserve the interrupted trigger ahead of changes that arrived during this run.
           // Otherwise reconnecting after backoff still waits for a new content change.
           job.uris.addAll(0, triggeringUris(params));
+        } else {
+          // A job that finishes without requesting retry drops any remaining enqueued work.
+          job.work.clear();
         }
         job.dispatched.clear();
         if (again) retry(job);
         else if (number(job.info, "periodic") != 0) { job.failures = 0; window(job, Math.max(job.latest, vm.framework.now())); consider(job); }
-        else if (!job.work.isEmpty()) { job.earliest = 0; consider(job); }
         else pending.remove(job.key);
       }
     }
-    if (service != null) Services.of(vm).release(service);
+    if (service != null) vm.framework.loopers.postMain(() -> Services.of(vm).release(service));
   }
 
   synchronized String describe() {
@@ -505,21 +668,25 @@ final class Jobs {
   private synchronized void cancel(Key key) {
     Job job = pending.remove(key);
     if (job == null) return;
+    job.work.clear();
+    job.dispatched.clear();
     if (job.alarm != null) vm.framework.loopers.remove(job.alarm, job.alarm);
     Obj params = job.params;
     if (params == null) return;
     vm.framework.loopers.postMain(() -> {
       Obj service, runner;
+      java.util.function.IntConsumer stopRemote;
       synchronized (this) {
         if (job.params != params) return;
         service = job.service;
         runner = job.runner;
+        stopRemote = job.stopRemote;
+        job.stopRemote = null;
         Beans.set(params, "stopReason", CANCELLED);
         job.params = null;
       }
-      if (job.stopRemote != null) {
-        job.stopRemote.accept(CANCELLED);
-        job.stopRemote = null;
+      if (stopRemote != null) {
+        stopRemote.accept(CANCELLED);
         return;
       }
       if (service == null) return;
@@ -542,7 +709,7 @@ final class Jobs {
         case "getMinPeriodMillis()J" -> MIN_PERIOD;
         case "getMinFlexMillis()J" -> MIN_FLEX;
         default -> Platform.MISSING;
-      } : all.info(method, self);
+      } : all.info(method, self, a);
       case TRIGGER -> all.trigger(method, self, a);
       case PARAMS -> all.params(method, self, a);
       case SERVICE -> all.service(method, self, a);
@@ -559,6 +726,11 @@ final class Jobs {
       }
       case "getUri()Landroid/net/Uri;" -> { return ((GuestContent.Registration) self.data).observer(); }
       case "getFlags()I" -> { return ((GuestContent.Registration) self.data).descendants() ? 1 : 0; }
+      case "equals(Ljava/lang/Object;)Z" -> { return a[0] instanceof Obj o && sameTrigger(self, o) ? 1 : 0; }
+      case "hashCode()I" -> {
+        GuestContent.Registration mine = (GuestContent.Registration) self.data;
+        return Objects.hash(mine.address(), mine.descendants());
+      }
     }
     return Platform.MISSING;
   }
@@ -620,8 +792,12 @@ final class Jobs {
   // The scheduling process owns both queues. A callback from a replaced or cancelled run cannot touch either.
   synchronized Dequeued dequeue(Obj params) {
     Job job = (Job) params.data;
-    if (job.params != params || pending.get(job.key) != job) return new Dequeued(null, true);
-    if (job.work.isEmpty()) return new Dequeued(null, job.dispatched.isEmpty());
+    if (job.params != params || pending.get(job.key) != job) return new Dequeued(null, false);
+    if (job.work.isEmpty()) {
+      boolean drained = job.dispatched.isEmpty();
+      if (drained) finished(params, false);
+      return new Dequeued(null, drained);
+    }
     // A caller can enqueue the same object twice. Each delivery needs its own identity and count.
     Obj item = Beans.copy(vm, job.work.remove(0), ITEM);
     Beans.set(item, "deliveries", number(item, "deliveries") + 1);
@@ -630,9 +806,11 @@ final class Jobs {
     return new Dequeued(item, false);
   }
 
+  /** Whether the run held that item; also true once its job is cancelled, replaced or finished, as on Android. */
   synchronized boolean complete(Obj params, int delivery) {
     Job job = (Job) params.data;
-    return job.params == params && pending.get(job.key) == job && job.dispatched.remove(delivery) != null;
+    if (job.params != params || pending.get(job.key) != job) return true;
+    return job.dispatched.remove(delivery) != null;
   }
 
   private Object params(String method, Obj self, Object[] a) {
@@ -641,10 +819,10 @@ final class Jobs {
     switch (method.substring(0, method.indexOf('('))) {
       case "getJobId" -> { return job.key.id; }
       case "getJobNamespace" -> { return job.key.namespace; }
-      case "getExtras" -> { return info("getExtras()", job.info); }
-      case "getTransientExtras" -> { return info("getTransientExtras()", job.info); }
-      case "getClipData" -> { return info("getClipData()", job.info); }
-      case "getClipGrantFlags" -> { return info("getClipGrantFlags()", job.info); }
+      case "getExtras" -> { return info("getExtras()", job.info, new Object[0]); }
+      case "getTransientExtras" -> { return info("getTransientExtras()", job.info, new Object[0]); }
+      case "getClipData" -> { return info("getClipData()", job.info, new Object[0]); }
+      case "getClipGrantFlags" -> { return info("getClipGrantFlags()", job.info, new Object[0]); }
       case "isExpeditedJob" -> { return number(job.info, "Expedited"); }
       case "isUserInitiatedJob" -> { return number(job.info, "UserInitiated"); }
       case "isOverrideDeadlineExpired" -> { return number(self, "expired"); }
@@ -660,14 +838,22 @@ final class Jobs {
         return result;
       }
       case "dequeueWork" -> {
-        Dequeued next = job.remote == null ? dequeue(self) : job.remote.dequeue();
-        if (next.drained) vm.framework.loopers.postMain(() -> finished(self, false));
-        return next.item;
+        if (job.remote != null) {
+          synchronized (this) { if (job.params != self) return null; }
+          Dequeued next = job.remote.dequeue();
+          if (next.drained) finished(self, false);
+          return next.item;
+        }
+        return dequeue(self).item;
       }
       case "completeWork" -> {
         int delivery = number((Obj) Objects.requireNonNull(a[0]), "delivery");
-        boolean active = job.remote == null ? complete(self, delivery) : job.remote.complete(delivery);
-        if (!active) throw illegal("Given work is not active: " + a[0]);
+        if (job.remote != null) {
+          synchronized (this) { if (job.params != self) return null; }
+          if (!job.remote.complete(delivery)) throw illegal("Given work is not active: " + a[0]);
+          return null;
+        }
+        if (!complete(self, delivery)) throw illegal("Given work is not active: " + a[0]);
         return null;
       }
     }
@@ -678,10 +864,7 @@ final class Jobs {
     switch (method) {
       case "<init>()V", "onNetworkChanged(" + PARAMS + ")V" -> { return null; }
       case "jobFinished(" + PARAMS + "Z)V" -> {
-        Obj params = (Obj) Objects.requireNonNull(a[0]);
-        boolean again = (int) a[1] != 0;
-        if (params.data instanceof Job job && job.remote != null) finished(params, again);
-        else vm.framework.loopers.postMain(() -> finished(params, again));
+        finished((Obj) Objects.requireNonNull(a[0]), (int) a[1] != 0);
         return null;
       }
     }

@@ -241,11 +241,16 @@ dump and listening ports for both cases.
   Service callbacks use a fresh registration number on the process binder after each bind. Unbind and death remove
   that registration and its death listener, so a delayed callback cannot reach the next binding.
   The scheduling process keeps the work queue. A remote `JobService` calls back on each `dequeueWork` and
-  `completeWork`, so a running service sees later enqueues. Each delivery gets a new number. On retry the
-  scheduler puts uncompleted deliveries ahead of waiting work in their original order and increments their
-  delivery counts when it hands them out again. An empty queue ends the run only after all deliveries are complete.
-  A remote `jobFinished` queues its reply before returning, so `sendPending` can flush it if the caller immediately
-  kills its process. Releasing the service still runs on the main looper.
+  `completeWork`, so a running service sees later enqueues. Each enqueue copies its item, and each delivery gets a new
+  number. On retry the scheduler puts uncompleted deliveries ahead of waiting work in their original order and
+  increments their delivery counts when it hands them out again. An empty queue ends the run only after all deliveries
+  are complete, settling synchronously so an immediate `enqueue` starts the next job. `jobFinished(params, false)` ends
+  the job and drops any remaining work (periodic jobs stay for their next window without it); `schedule` and an
+  `enqueue` with a changed `JobInfo` replace the job and carry outstanding deliveries (first, keeping their delivery
+  count) then waiting work to the replacement; `completeWork` from a cancelled, replaced or finished run returns
+  cleanly (`JobsTest`, issue 1851). A remote `jobFinished` queues its reply before returning, so `sendPending` can flush
+  it if the caller immediately kills its process, and the scheduling process settles `ENDED` synchronously before the
+  next `enqueue` can join the finished run (`app-processes-check.sh`). Releasing the service still runs on the main looper.
   The scheduling process sends trigger URIs and deadline status with each run. Stops use the scheduler's
   callback binder and run number so an old stop cannot cancel a replacement. Connectivity loss respects
   the service's retry decision. Retried jobs keep their original trigger URIs ahead of subsequent changes.
