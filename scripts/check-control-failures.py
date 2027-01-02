@@ -16,6 +16,7 @@ OTHER = re.compile(r"^(AdbShell\.java|(?!gpu/GpuFallbackCheck)(\w+/)*\w+(Check|T
 KEPT = {
     ("FlightRecorder.java", 'done.add("error: no channel '),
     ("Inspect.java", 'error = "error: the snapshot failed: '),
+    ("ScreenReader.java", 'if (i.getError() != null && i.getError().length() > 0) parts.add("error: "'),  # an app's error on a field, read as TalkBack does
     ("WearTiles.java", 'return error != null ? "error: " + error : String.valueOf(status)'),  # part of what `tile status` says
     ("WearComplications.java", 'if (error != null) return b.append("error: '),  # and `complication status`
     ("WearWatchFaces.java", 'if (error != null) return b.append("error: '),  # and `watchface status`
