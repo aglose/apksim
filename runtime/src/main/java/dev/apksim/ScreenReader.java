@@ -157,13 +157,12 @@ final class ScreenReader {
         String did = s.says();
         if (sub.equals("action")) {
           // One of the actions the app named (TalkBack's Actions menu), by its label: the rest of the line.
-          String label = String.join(" ", Arrays.asList(a).subList(2, a.length));
+          String label = words(String.join(" ", Arrays.asList(a).subList(2, a.length)));
           if (label.isEmpty()) return Answers.failed(USAGE);
           what = "the action " + label;
           AccessibilityNodeInfo.AccessibilityAction found = null;
           for (AccessibilityNodeInfo.AccessibilityAction one : named(s.node())) {
-            // The line's words come with one space between them, whatever the app's label has.
-            if (label.equalsIgnoreCase(one.getLabel().toString().trim().replaceAll("\\s+", " "))) found = one;
+            if (label.equalsIgnoreCase(words(one.getLabel().toString()))) found = one;
           }
           if (found == null) return Answers.failed("error: " + s.says() + " has no action " + label + actionsOf(s.node()));
           action = found.getId();
@@ -233,6 +232,11 @@ final class ScreenReader {
   private static String actionsOf(Nodes.Node n) {
     List<String> named = labels(n);
     return named.isEmpty() ? "" : " (it has " + String.join(", ", named) + ")";
+  }
+
+  /** With one space between the words, for the line that was typed and the app's label alike. */
+  private static String words(String s) {
+    return s.trim().replaceAll("\\s+", " ");
   }
 
   /** The actions with a label, a standard one such as dismiss too; what the app calls its click or long click is none. */

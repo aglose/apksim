@@ -288,7 +288,7 @@ def reader():
         return
     check('"Inbox, heading"' in say("screenreader next heading") and '"Older, heading, ' in say("screenreader next heading"), "`next heading` goes from heading to heading, one in a clickable row too")
     check("no next heading" in say("screenreader next heading") and '"Inbox, heading"' in say("screenreader previous heading"), "it says when there is none, and `previous heading` goes back")
-    for command, did in (("activate", "opened"), ("longclick", "selected"), ("action move to archive", "archived")):
+    for command, did in (("activate", "opened"), ("longclick", "selected"), ("action  move to archive", "archived")):
         say(f"screenreader focus {letter}")
         answer = say("screenreader " + command)
         settle()
