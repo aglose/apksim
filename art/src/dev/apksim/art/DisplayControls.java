@@ -69,11 +69,12 @@ final class DisplayControls {
           app.launcher.deviceChanged();
         }
         case "rotate" -> {
+          int upright = app.rotation == 1 ? 3 : 1; // the quarter turn that does not end upside down
           int turn = switch (arg) {
             case "", "right" -> 1;
             case "left" -> 3;
-            case "portrait" -> app.width > app.height ? 1 : 0;
-            case "landscape" -> app.width < app.height ? 1 : 0;
+            case "portrait" -> app.width > app.height ? upright : 0;
+            case "landscape" -> app.width < app.height ? upright : 0;
             // The display's own rotation, as Surface.ROTATION_* counts it.
             case "0", "90", "180", "270" -> (Integer.parseInt(arg) / 90 - app.rotation) & 3;
             default -> throw new IllegalArgumentException("rotate left|right|portrait|landscape|0|90|180|270");

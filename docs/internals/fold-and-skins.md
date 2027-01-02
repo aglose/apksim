@@ -20,8 +20,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   window areas) for every device, as phones have it. `FoldExtensions` tells each listener its window's layout as it
   registers and after every posture, rotation or display change (`Fold.changed()`): a FoldingFeature per fold
   (`Fold.bounds`: lines across the inner display, flat or half-opened; none when closed or on other devices).
-  Whether the display is turned is read from its shape against the inner panel's, not from the rotation: the
-  framework reports a display wider than tall as ROTATION_90, and the TriFold's inner one is. `-Dapksim.windowExtensions=false` reports level
+  Whether the display is turned is read from its shape against the inner panel's, not from the rotation.
+  `-Dapksim.windowExtensions=false` reports level
   0 (no extensions). The hinge has an angle (`Fold.angle()`: 0 closed, 90 half, 180 open, or `fold angle N`, which is
   a posture by the emulator's ranges: under 30 closed, under 150 half-open, else open), which a folding device's
   hinge-angle sensor reports on change (`Sensors` HINGE: TYPE_HINGE_ANGLE, wake-up, feature

@@ -227,6 +227,8 @@ Elsewhere it can access host files and the network even when the guest runs offl
 commands ([app-widgets.md](internals/app-widgets.md)). With `--launcher`, "Widgets" on the phone's home screen lists the app's (`launcher widgets`).
 
 For an interactive instance add `--adb auto` to a launch. Connect adb to the printed loopback port.
+With `--adb emulator` it is listed as `emulator-N`, and `adb emu` reaches its console: `geo fix LONGITUDE LATITUDE`,
+`finger touch ID`, `kill` and the others of the default engine's.
 Try `adb shell input tap 100 200`, `adb exec-out screencap -p`, `adb shell uiautomator dump` or
 `adb pull /sdcard/window_dump.xml`. Use `adb forward tcp:0 tcp:PORT` or
 `adb forward tcp:0 localabstract:NAME` to reach a guest Java or translated ARM64 stream listener.
@@ -843,7 +845,8 @@ apply to host JNI libraries and plugins.
 
 - **Reads.** ART can read the JDK, macOS system files, engine options, runtime files and class archive.
   It can read the APK and files you supply with `--instrument`, `--plugin`, `--watchface-apk`, `--network replay`,
-  `--control-token-file` and `APKSIM_ART_FFMPEG`. With `--adb` it can read the Android SDK build tools.
+  `--control-token-file` and `APKSIM_ART_FFMPEG`. With `--adb` it can read the Android SDK build tools,
+  and with `--adb emulator` the emulator console's token file.
   The rest of the checkout, home folders, mounted volumes and temporary folders are private.
 - **Writes.** Each launch gets its own temporary folder, normally removed on exit. `--data-slots NAME` lets the
   app read and write that package's slots with that name. The launcher protects its options and class archive.

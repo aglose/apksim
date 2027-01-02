@@ -1155,12 +1155,23 @@ def device_reads(serial, pkg):
         for command, want in (("settings put system accelerometer_rotation 0", ("1", True)),
                               ("settings put system user_rotation 3", ("3", True)),
                               ("settings put system user_rotation 2", ("2", False)),
-                              ("settings put system user_rotation 0", ("0", False))):
+                              ("settings put system user_rotation 0", ("0", False)),
+                              # A row that is gone counts as 0, auto-rotate's too (DisplayRotation.updateSettings).
+                              ("settings put system user_rotation 1", ("1", True)),
+                              ("settings delete system user_rotation", ("0", False)),
+                              ("settings put system accelerometer_rotation 1; settings put system user_rotation 3", ("0", False)),
+                              ("settings delete system accelerometer_rotation", ("3", True))):
             adb(serial, "shell", command)
             if turned() != want:
                 fail(f"{command}: (rotation, landscape) is {turned()}, not {want}")
+        # Dark mode has nothing to do with the display: the app's DisplayListener hears nothing, least of all another rotation.
+        heard = adb(serial, "logcat", "-d").count("ComposeApp: display: ")
+        adb(serial, "shell", "cmd uimode night yes")
+        said = re.findall("ComposeApp: (display: .*)", adb(serial, "logcat", "-d"))
+        if turned() != ("3", True) or not heard or len(said) != heard:
+            fail(f"dark mode changed the display: {turned()}, {said[heard:]} (after {heard} changes)")
     finally:
-        adb(serial, "shell", "settings put system user_rotation 0; settings put system accelerometer_rotation 1")
+        adb(serial, "shell", "cmd uimode night no; settings put system user_rotation 0; settings put system accelerometer_rotation 1")
 
     def frames(*args):
         out = adb(serial, "shell", "dumpsys", "gfxinfo", pkg, *args)

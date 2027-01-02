@@ -926,7 +926,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   It also fails when a registered shadow breaks the chain: every framework class below one whose shadow apksim replaces
   must have a shadow that extends the replacement (`checkReplacements`, robolectric-overrides.md "Replaced shadows"); that half has no table),
   and when a framework method that runs here calls a method of `java.io.FileDescriptor` only ART has (`checkDescriptorCalls`,
-  issue 1053; no table either),
+  issue 1053; no table either), and when a shadow calls `RuntimeEnvironment.setQualifiers` and is neither
+  `ShadowSimDisplayManagerGlobal` nor replaced (`checkQualifierCalls`, issue 1847: that call turns a wide display),
   `shadow-check.py` (on a Mac only, by hand, starts its own two instances: a blurred path shadow and a hardware layer that did not
   change are not drawn again, and look as stock HWUI draws them, on `testapks/shadow-fixture`; rendering.md "What HWUI's CPU pipeline drew again"),
   `picture-check.py` (the same way: after each step on `testapks/picture-fixture` the screen is what stock HWUI draws, and a

@@ -36,6 +36,7 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowDisplay;
 import org.robolectric.shadows.ShadowInstrumentation;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowSimDisplayManagerGlobal;
 import org.robolectric.shadows.ShadowUiAutomation;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -1001,7 +1002,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     if (!TestActivities.testRun()) {
       // A running instance: the Host's device controls turn the display, so the window and renderer follow.
       if (Looper.myLooper() == Looper.getMainLooper()) return false;  // would wait on this thread's own loop
-      return live(true, "rotate", rotation % 2 == 0 ? "portrait" : "landscape");
+      return live(true, "rotate", String.valueOf(rotation * 90));
     }
     return onMain(() -> {
       Context app = RuntimeEnvironment.getApplication();
@@ -1032,8 +1033,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
         if (decor != null && decor.getVisibility() == View.VISIBLE) shown.add(c);
       }
       // Robolectric's instrumentation recreates the activities ActivityScenario launched here, itself.
-      RuntimeEnvironment.setQualifiers("+w" + Math.round(w / d) + "dp-h" + Math.round(h / d) + "dp-" + (w > h ? "land" : "port"));
-      shadowOf(display).setRotation(rotation);
+      ShadowSimDisplayManagerGlobal.setQualifiers("+w" + Math.round(w / d) + "dp-h" + Math.round(h / d) + "dp-" + (w > h ? "land" : "port"), rotation);
       Configuration config = new Configuration(app.getResources().getConfiguration());
       int changed = before.diff(config);
       if (changed != 0) {

@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowSimDisplayManagerGlobal;
 
 /**
  * What a simulator's hardware menu does: appearance, locale, text size, animation speed, memory warnings, the Home
@@ -170,7 +171,7 @@ final class DeviceControls {
   static void applyLaunchOptions() {
     String appearance = System.getProperty("apksim.appearance");
     if (appearance == null && Device.current().glasses()) appearance = "dark";
-    if (appearance != null) overlayQualifiers(nightQualifier(appearance));
+    if (appearance != null) ShadowSimDisplayManagerGlobal.overlay(nightQualifier(appearance));
     String locale = System.getProperty("apksim.locale");
     if (locale != null) applyLocale(locale);
     deviceLocale = app().getResources().getConfiguration().getLocales().get(0);
@@ -834,7 +835,7 @@ final class DeviceControls {
         // appearance dark|light|toggle
         String mode = a.length > 1 ? a[1] : "toggle";
         if (mode.equals("toggle")) mode = isNight() ? "light" : "dark";
-        overlayQualifiers(nightQualifier(mode));
+        ShadowSimDisplayManagerGlobal.overlay(nightQualifier(mode));
         SimWindow.setMenuState(TAG_APPEARANCE, isNight());
         DeviceSettings.nightMode(app, isNight());
         return configurationChanged(before) + " (" + mode + ")";
@@ -1401,22 +1402,17 @@ final class DeviceControls {
       case "rotate" -> {
         // rotate left|right (a quarter turn), rotate portrait|landscape, or rotate 0|90|180|270 (the display's rotation)
         String to = a.length > 1 ? a[1] : "right";
-        boolean landscapeNow = w > h;
+        int upright = rotation == 1 ? 3 : 1;  // the quarter turn that does not end upside down
         int turn = switch (to) {
           case "left" -> 3;
           case "right" -> 1;
-          case "portrait" -> landscapeNow ? (rotation == 1 ? 3 : 1) : 0;
-          case "landscape" -> landscapeNow ? 0 : 1;
+          case "portrait" -> w > h ? upright : 0;
+          case "landscape" -> w < h ? upright : 0;  // nothing to turn on a square one
           case "0", "90", "180", "270" -> (Integer.parseInt(to) / 90 - rotation + 4) % 4;
           default -> -1;
         };
         if (turn < 0) return Answers.failed("usage: rotate left|right|portrait|landscape|0|90|180|270");
-        if (turn == 0) {
-          // Robolectric counts a display wider than tall as turned: a tablet's upright one is ROTATION_0 when asked for.
-          if (to.equals(String.valueOf(rotation * 90))) setRotation(app, rotation);
-          return "unchanged";
-        }
-        return rotate(turn, before);
+        return turn == 0 ? "unchanged" : rotate(turn, before);
       }
       case "open" -> {
         // open URL: a deep link into the app, as a link tapped elsewhere or `am start -a VIEW -d URL` would deliver it.
@@ -1790,10 +1786,8 @@ final class DeviceControls {
     int nw = half ? w : h;
     int nh = half ? h : w;
     float d = app.getResources().getDisplayMetrics().density;
-    RuntimeEnvironment.setQualifiers("+w" + Math.round(nw / d) + "dp-h" + Math.round(nh / d) + "dp-" + (nw > nh ? "land" : "port"));
-    org.robolectric.shadows.ShadowDisplay display = org.robolectric.Shadows.shadowOf(
-        app.getSystemService(android.view.WindowManager.class).getDefaultDisplay());
-    display.setRotation(rotation);
+    ShadowSimDisplayManagerGlobal.setQualifiers(
+        "+w" + Math.round(nw / d) + "dp-h" + Math.round(nh / d) + "dp-" + (nw > nh ? "land" : "port"), rotation);
     w = nw;
     h = nh;
     if (!half) resizer.resize(nw, nh, false);
@@ -1843,21 +1837,6 @@ final class DeviceControls {
   }
 
   /**
-   * After setQualifiers gave the display its size: how far a folding or square one is turned, which Robolectric gets
-   * wrong. It counts any display not taller than wide as ROTATION_90. On the Galaxy Z TriFold's inner one that turned the
-   * skin's cutout half a turn (SkinShape reads the framework's rotation), and on a watch androidx.wear.input put the
-   * buttons a quarter turn away. {@code turned} is what `rotate` has asked for since the device was chosen, 0 at a start.
-   */
-  static void naturalRotation(Application app, int turned) {
-    android.util.DisplayMetrics m = app.getResources().getDisplayMetrics();
-    if (Fold.spec(Device.current()) != null || m.widthPixels == m.heightPixels) setRotation(app, turned);
-  }
-
-  private static void setRotation(Application app, int rotation) {
-    org.robolectric.Shadows.shadowOf(app.getSystemService(android.view.WindowManager.class).getDefaultDisplay()).setRotation(rotation);
-  }
-
-  /**
    * A new display: another device (kind, density, system bars), or the same one at another size. The qualifiers
    * are rewritten whole (Device.withQualifiers), the renderer and window take the new size, and activities get the
    * configuration change, as on a resizable emulator or a device in a freeform window.
@@ -1876,16 +1855,11 @@ final class DeviceControls {
     }
     if (recording != null) run(new String[] {"record", "stop"});  // a movie keeps one frame size
     float fontScale = app.getResources().getConfiguration().fontScale;
-    RuntimeEnvironment.setQualifiers(now.withQualifiers(RuntimeEnvironment.getQualifiers()));
+    if (newDevice) rotation = 0;
+    ShadowSimDisplayManagerGlobal.setQualifiers(now.withQualifiers(RuntimeEnvironment.getQualifiers()),
+        newDevice || displayRotation < 0 ? rotation : displayRotation);
     if (fontScale != 1f) RuntimeEnvironment.setFontScale(fontScale);  // not a qualifier: a full string resets it
     Device.setCurrent(now);
-    if (newDevice) {
-      rotation = 0;
-      setRotation(app, 0);
-    } else {
-      naturalRotation(app, rotation);
-      if (displayRotation >= 0) setRotation(app, displayRotation);
-    }
     String skinOff = "";
     dev.apksim.skin.Skin skin = Skinning.current();
     if (skin != null && !Skinning.fits(skin, now, now.widthPx(), now.heightPx())) {
@@ -1989,7 +1963,7 @@ final class DeviceControls {
         String.valueOf(rotation), String.valueOf(app.getSystemService(android.view.WindowManager.class).getDefaultDisplay().getRotation()), Fold.state().name(), String.valueOf(Fold.angle()), skin == null ? "" : skin});
   }
 
-  /** In another process, the default one's: what an app there is told, which is not always {@link #rotation} (naturalRotation). -1 until known. */
+  /** In another process, the default one's: what an app there is told. -1 until known. */
   private int displayRotation = -1;
 
   /** In another process: the default one's display. */
@@ -2017,7 +1991,9 @@ final class DeviceControls {
     displayRotation = shown;
     String r = reshape(to, pxW, pxH, false, before);
     if (r.equals("unchanged")) {
-      if (turns) setRotation(app, shown);  // a square display: its size says nothing
+      if (turns) {  // a square display: its size says nothing
+        org.robolectric.Shadows.shadowOf(org.robolectric.shadows.ShadowDisplay.getDefaultDisplay()).setRotation(shown);
+      }
       if (folds) Fold.changed();
       if (!java.util.Objects.equals(was, skin)) skinChanged();
     }
@@ -2113,7 +2089,7 @@ final class DeviceControls {
   /** "fr-FR" or "fr": sets the resource qualifier and the JVM default the app's formatting uses. */
   private static void applyLocale(String tag) {
     Locale locale = Locale.forLanguageTag(tag);
-    overlayQualifiers("+" + localeQualifier(locale));
+    ShadowSimDisplayManagerGlobal.overlay("+" + localeQualifier(locale));
     Locale.setDefault(locale);
   }
 
@@ -2124,19 +2100,6 @@ final class DeviceControls {
   static String localeQualifier(Locale locale) {
     String country = locale.getCountry();
     return locale.getLanguage() + (country.length() == 2 ? "-r" + country : "");
-  }
-
-  /**
-   * RuntimeEnvironment.setQualifiers("+night") (or a locale), keeping the display as it is. Robolectric first rebuilds
-   * the default display from the overlay alone (ShadowDisplayManager.changeDisplay), which turned a landscape display
-   * portrait: on a tablet, dark mode left the configuration at 2560x1600 and gave new windows 1600x2560. So the
-   * display is set again from the full qualifiers the overlay produced.
-   */
-  private static void overlayQualifiers(String q) {
-    int rotation = app().getSystemService(android.view.WindowManager.class).getDefaultDisplay().getRotation();
-    RuntimeEnvironment.setQualifiers(q);
-    org.robolectric.shadows.ShadowDisplayManager.changeDisplay(android.view.Display.DEFAULT_DISPLAY, RuntimeEnvironment.getQualifiers());
-    org.robolectric.Shadows.shadowOf(app().getSystemService(android.view.WindowManager.class).getDefaultDisplay()).setRotation(rotation);
   }
 
   private static Application app() {

@@ -207,18 +207,29 @@ class Plan:
 
     def command(self, steps, off, cmd):
         name, args = cmd[0], cmd[1:]
-        if name == "rotate" and args:
-            # DeviceControls: right is one quarter turn up, left three; portrait/landscape are absolute.
-            if args[0] == "right":
-                self.rot = (self.rot + 1) % 4
-            elif args[0] == "left":
-                self.rot = (self.rot + 3) % 4
-            elif args[0] == "portrait":
-                self.rot = 0
-            elif args[0] == "landscape":
-                self.rot = 1 if self.rot % 2 == 0 else self.rot
+        if name == "rotate":
+            # As DeviceControls turns it. self.rot counts from the checkpoint's display, which `wm size` makes the device's
+            # upright one: on a tablet that is the wide one, and `rotate 90` is no turn when the checkpoint was at 90.
+            to = args[0] if args else "right"
+            first = self.device.get("rotation") or 0
+            now = (first + self.rot) % 4
+            w, h = self.device.get("width") or 822, self.device.get("height") or 1782
+            if self.rot % 2 == 1:
+                w, h = h, w
+            upright = 3 if now == 1 else 1
+            if to == "right":
+                turn = 1
+            elif to == "left":
+                turn = 3
+            elif to == "portrait":
+                turn = upright if w > h else 0
+            elif to == "landscape":
+                turn = upright if w < h else 0
+            elif to in ("0", "90", "180", "270"):
+                turn = int(to) // 90 - now
             else:
-                return self.skip("rotate " + args[0])
+                return self.skip("rotate " + to)
+            self.rot = (self.rot + turn) % 4
             steps.append((off, "rotate", self.rot))
         elif name == "appearance" and args and args[0] in ("dark", "light"):
             steps.append((off, "shell", "cmd uimode night " + ("yes" if args[0] == "dark" else "no")))

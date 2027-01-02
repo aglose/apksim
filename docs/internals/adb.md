@@ -54,7 +54,9 @@ launch or the last `reset`, apart from the counters the `fps` and `frames` comma
 than one period of the display's rate. `framestats` is accepted and gives no row per frame. `meminfo [PKG]` is `Footprint` as
 `TOTAL PSS`, with the JVM and the framework in it, which a device counts apart: compare it with itself, not with a phone.
 `cmd package query-activities [--brief|--components]` prints what PackageManagerShellCommand does. `settings put system
-user_rotation 0-3` turns the display (`rotate 0|90|180|270`) while `accelerometer_rotation` is 0, as does turning that off;
+user_rotation 0-3` turns the display (`rotate 0|90|180|270`) while `accelerometer_rotation` is 0, as does turning that off.
+`settings delete` of either counts as 0 (issue 1847): `DisplayRotation.updateSettings` (android-16.0.0_r1) reads both with
+0 when the row is missing, so without `accelerometer_rotation` auto-rotate is off, whatever the device came with;
 an app that fixes its orientation is turned all the same, and a new process starts upright whatever the setting says. In a
 test run the setting alone changes. agent-device (github.com/callstack/agent-device) reads all of these.
 Not done: the dumps' device-wide sections, `dumpsys battery|...`, and an `activity` subcommand other
@@ -362,12 +364,12 @@ of the next five took 25.7 ms over adb. Running after `adb-check.py` on the same
   the tablet. Both formats matched byte for byte at those sizes, at 1080×2400 and on a 454×454 watch with lazy
   raster. No window measured.
 
-`--adb emulator` (issue 879; `EmulatorConsole`): adb's client sends `adb emu CMD` to an emulator's console, not to the
+`--adb emulator` (issue 879; `EmulatorConsole`, which both engines serve: `EmulatorConsole.Device` is the instance behind it): adb's client sends `adb emu CMD` to an emulator's console, not to the
 device: `adb_send_emulator_command` takes the console port from an `emulator-N` serial (N; any other serial fails
 before connecting) or from the only `emulator-*` line of `adb devices`, connects to localhost:N, writes `auth TOKEN\n`
 (from `~/.emulator_console_auth_token`, when it has one), the command and `quit\n`, and prints what follows the
 second `OK\r\n` (the banner's and the auth reply's), all checked against a stand-in console with adb 35.0.1. So
-`emu` cannot reach an instance added with `adb connect`. `AdbServer.startEmulator` binds the first free pair in
+`emu` cannot reach an instance added with `adb connect`. `EmulatorConsole.ports` takes the first free pair in
 adb's emulator range (console N even, 5554-5584, adb N + 1, loopback only, never `--control-bind`), and sends the adb
 server (5037 or `$ANDROID_ADB_SERVER_PORT`) `host:emulator:N+1`, as the emulator does at its start: the server connects
 to N + 1 and lists `emulator-N`; a server started later scans 5555-5585 itself. The console speaks the emulator's
@@ -386,7 +388,7 @@ line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am ali
 altitude, satellites and velocity are taken and dropped), `finger touch ID` (`biometrics match` for 1, `nomatch` for any other,
 OK with no prompt showing, as on an emulator) and `finger remove`, `help`,
 and `status` (apksim's: state, package, top activity, seconds since launch, adb port; the emulator has no such
-command, the issue asked for one). A line that looks like an HTTP request ends the session (`Control.looksLikeHttp`: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher always passes its adb server port as `-Dapksim.adbServerPort` (`$ANDROID_ADB_SERVER_PORT`, else 5037): a warm launch has the environment its standby booted with, which may name another port. Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (sms, power, network, sensor,
+command, the issue asked for one). A line that looks like an HTTP request ends the session (the test the control channel has: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher always passes its adb server port as `-Dapksim.adbServerPort` (`$ANDROID_ADB_SERVER_PORT`, else 5037): a warm launch has the environment its standby booted with, which may name another port. Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (sms, power, network, sensor,
 rotate, screenrecord...; their control commands are `adb shell apksim CMD`), `--adb emulator` with serve or beam
 (they choose ports themselves), and a check in CI (`scripts/adb-emu-check.py`, Mac, by hand: listed, shell, ping, avd,
 status, geo, finger, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`; then under
@@ -513,6 +515,12 @@ not its button), cold boot and snapshots (no effect on app data), `-netspeed`/`-
 Edit wizard keeps `emulatorBinary` (`avd status` says when it is gone; `install` again repairs).
 
 ## Standalone ART device
+**As an emulator** (issue 1847): `--adb emulator` is the console described above, from the same class, so `adb emu` takes `geo fix`,
+`finger touch|remove`, `kill`, `ping`, `avd name|id|status`, `status` and `help`. It starts once the app is up. The launcher passes ART the
+adb server's port and the token file, and the Mac sandbox lets it read that one file. A token file made after such a
+launch cannot be read, so the console refuses its clients. With `--no-network` the sandbox stops ART from telling the adb server of
+itself: `adb connect` the port, or start the adb server afterwards. `AdbTest` speaks to the console over a socket. Not run on a Mac. `--avd` is not there for ART.
+
 `./apksim --engine art --headless --no-network --adb auto APP.apk` prints the address to connect to and
 writes `tmp/<pid>/adb.port` under its state folder. ART's `AdbServer` listens only on IPv4 loopback, with
 no authentication or TLS. Any local user who connects can drive the app. Combining it with
@@ -537,7 +545,7 @@ the guest's two adb stores, and `ps` lists the app's own processes only, never t
   `test` or `grep`. `AdbServer` puts what such a command printed on standard output and the status in the exit packet.
   UiAutomation's shell has no status to give, so a test reads only the output there.
 - `rotate 0|90|180|270` sets the display's rotation. `settings put system user_rotation 0-3` does the same over adb once
-  `accelerometer_rotation` is 0, as on a device. So does a served tab's shell. UiAutomation's only writes the row.
+  `accelerometer_rotation` is 0, or either row is deleted, as on a device. So does a served tab's shell. UiAutomation's only writes the row.
 - `dumpsys gfxinfo` counts every frame since the launch or `gfxinfo PKG reset`, with the main thread's work of the last
   8192. The `frames` command keeps its own count.
 - `grep` gives up after 20 s, or when adb has gone ("Patterns from outside" above).

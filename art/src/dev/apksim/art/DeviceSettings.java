@@ -17,12 +17,16 @@ final class DeviceSettings {
 
   private String androidId;
   private final Map<String, String> overrides = new HashMap<>();
+  private final Set<String> deleted = new java.util.HashSet<>(); // of the rows that text() has a value for
   private int storedCount, storedBytes;
   private static final int MAX_KEY_BYTES = 65535; // DataOutput.writeUTF includes a two-byte length.
   private static final String ANIM = "global.animator_duration_scale", FONT = "system.font_scale";
   private static final Set<String> LIVE = Set.of(ANIM, FONT, "global.bluetooth_on", "global.airplane_mode_on",
       "global.wifi_on", "global.mobile_data", "global.zen_mode", "global.adb_enabled", "secure.ui_night_mode",
       "system.show_touches");
+  /** Further rows that text() reads from the device's state. */
+  private static final Set<String> FOLLOWS = Set.of("secure.location_mode", "secure.location_providers_allowed",
+      "secure.navigation_mode", "system.volume_music", "global.transition_animation_scale", "global.window_animation_scale");
 
   private static DeviceSettings of(Vm vm) { return vm.state(DeviceSettings.class, ignored -> new DeviceSettings()); }
 
@@ -117,6 +121,7 @@ final class DeviceSettings {
     int total = storedBytes - replaced + added;
     if (total > DataSlot.MAX_SETTING_BYTES) throw new IllegalArgumentException("ART slot settings too large");
     overrides.putAll(pending);
+    deleted.removeAll(pending.keySet());
     storedCount = count;
     storedBytes = total;
   }
@@ -127,6 +132,13 @@ final class DeviceSettings {
       storedCount--;
       storedBytes -= rowBytes(key, old);
     }
+  }
+
+  // The value the row had at the start does not come back. One that follows the device's state is that state again.
+  private synchronized void delete(Vm vm, String table, String name) {
+    String key = table + "." + name;
+    remove(key);
+    if (!LIVE.contains(key) && !FOLLOWS.contains(key) && text(vm, table, name) != null) deleted.add(key);
   }
 
   // Writing a setting does not operate a radio. Only a change to the corresponding control replaces it.
@@ -176,7 +188,7 @@ final class DeviceSettings {
       if (op.equals("put") && words.size() == 5) {
         try { state.merge(Map.of(key, words.get(4)), false); }
         catch (IllegalArgumentException bad) { throw new IOException(bad.getMessage(), bad); }
-      } else if (op.equals("delete") && words.size() == 4) state.remove(key);
+      } else if (op.equals("delete") && words.size() == 4) state.delete(vm, table, name);
       else throw new IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
     }
     if (vm.processes != null) vm.processes.settingChanged(words);
@@ -199,6 +211,7 @@ final class DeviceSettings {
     AndroidContext context = vm.framework.context;
     String override = overrides.get(table + "." + name);
     if (override != null) return override;
+    if (deleted.contains(table + "." + name)) return null;
     return switch (table + "." + name) {
       case "secure.android_id" -> {
         if (androidId == null) androidId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);

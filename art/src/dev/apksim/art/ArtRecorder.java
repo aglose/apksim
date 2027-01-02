@@ -64,6 +64,7 @@ final class ArtRecorder {
       int width,
       int height,
       int dpi,
+      int rotation,
       byte[] stackJson,
       byte[] stateBin,
       byte[] dataZip) {}
@@ -491,7 +492,7 @@ final class ArtRecorder {
     byte[] dataZip = dz.toByteArray();
 
     Checkpoint cp = new Checkpoint(id, wall, up, reason, List.copyOf(activities), qualifiers,
-        app.width, app.height, app.dpi, stackJson, stateBin, dataZip);
+        app.width, app.height, app.dpi, app.rotation, stackJson, stateBin, dataZip);
     synchronized (checkpoints) {
       checkpoints.add(cp);
       while (checkpoints.size() > 8) checkpoints.remove(0);
@@ -788,6 +789,7 @@ final class ArtRecorder {
           for (String act : cp.activities) m.str(act);
           m.endArr().key("device").obj()
               .kv("qualifiers", cp.qualifiers).kv("width", cp.width).kv("height", cp.height).kv("dpi", cp.dpi)
+              .kv("rotation", cp.rotation)
               .endObj().endObj();
         }
         if (b.crash != null) m.kv("crash", b.crash);

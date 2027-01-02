@@ -77,7 +77,7 @@ emulator's does (adb sends it), or for none when that file is missing or empty; 
 read, the console refuses every command. It answers `kill`, `ping`, `avd name`
 (`apksim_phone`, or the AVD's name below), `avd path`, `avd status`, `geo fix LONGITUDE LATITUDE`, `finger touch ID` (1 matches, any other finger does not), `help` and apksim's own `status`; the emulator's other console commands (`sms`,
 `power`, `network`, `sensor`...) answer `KO: unknown command`: use `adb shell apksim CMD` (location, network, sensor,
-battery). The ports are on loopback only, whatever `--control-bind` says. `scripts/adb-emu-check.py` checks it.
+battery). The ports are on loopback only, whatever `--control-bind` says. `--engine art` has the same console, without the AVD of `apksim avd`. `scripts/adb-emu-check.py` checks it.
 
 Tools that run an on-device server, such as the Android CLI's `android layout`, `input` and `screen capture`, work too.
 So does [agent-device](agent-device.md). `scripts/adb-check.py` checks all of this.

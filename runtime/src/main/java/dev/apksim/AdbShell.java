@@ -1842,8 +1842,7 @@ final class AdbShell {
           put(ns, key, value);
           return null;
         });
-        if (ns.equals("system") && key.matches("user_rotation|accelerometer_rotation")) return userRotation();
-        return 0;
+        return rotates(ns, key) ? userRotation() : 0;
       }
       case "delete" -> {
         onMain(() -> {
@@ -1851,7 +1850,7 @@ final class AdbShell {
           return null;
         });
         print("Deleted 1 rows\n");
-        return 0;
+        return rotates(ns, key) ? userRotation() : 0;
       }
       default -> {
         return usage("settings get|put|delete NAMESPACE KEY [VALUE]");
@@ -1859,15 +1858,21 @@ final class AdbShell {
     }
   }
 
+  private static boolean rotates(String ns, String key) {
+    return ns.equals("system") && key.matches("user_rotation|accelerometer_rotation");
+  }
+
   /**
    * With auto-rotate off, `user_rotation` is how the display is turned (Surface.ROTATION_*); with it on, the sensor says,
-   * and here nothing turns by itself. A test run keeps the setting alone.
+   * and here nothing turns by itself. A row that is not there counts as 0, auto-rotate's too (DisplayRotation.updateSettings).
+   * A test run keeps the setting alone.
    */
   private int userRotation() throws Exception {
-    if (TestActivities.testRun() || !"0".equals(onMain(() -> get("system", "accelerometer_rotation")))) return 0;
-    String to = onMain(() -> get("system", "user_rotation"));
-    if (to == null || !to.matches("[0-3]")) return 0;
-    Control.Pending p = new Control.Pending(new String[] {"rotate", String.valueOf(Integer.parseInt(to) * 90)});
+    android.content.ContentResolver cr = app().getContentResolver();
+    if (TestActivities.testRun() || onMain(() -> Settings.System.getInt(cr, "accelerometer_rotation", 0)) != 0) return 0;
+    int to = onMain(() -> Settings.System.getInt(cr, "user_rotation", 0));
+    if (to < 0 || to > 3) return 0;
+    Control.Pending p = new Control.Pending(new String[] {"rotate", String.valueOf(to * 90)});
     String r = control(p);
     if (!failed(p, r)) return 0;
     print(r + "\n");

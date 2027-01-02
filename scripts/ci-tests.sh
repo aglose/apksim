@@ -343,6 +343,10 @@ EOF
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-square.xml -e class dev.apksim.composeapp.DisplayDetailsTest#aSquareDisplayStartsUpright -- --device watch
   python3 scripts/ci-no-skips.py tests/junit-square.xml 1
+  # A tablet's wide one
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-wide.xml -e class dev.apksim.composeapp.DisplayDetailsTest#aWideDisplayStartsUpright,dev.apksim.composeapp.DisplayDetailsTest#aGrammaticalGenderLeavesTheDisplay -- --device tablet
+  python3 scripts/ci-no-skips.py tests/junit-wide.xml 2
   # AI glasses' own screen, which is dark
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-glasses.xml -e class dev.apksim.composeapp.NightModeTest -e device glasses -- --device glasses

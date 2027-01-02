@@ -57,6 +57,7 @@ public final class Main {
   private float fontScale = 1, animScale = 1;
   private final java.util.List<String> dataFiles = new java.util.ArrayList<>(), sdcardFiles = new java.util.ArrayList<>();
   private int adbPort = -1;
+  private boolean adbEmulator;
   private String exitTag = "";
   private final java.util.Set<Path> faces = new java.util.HashSet<>();
   private final java.util.List<Path> plugins = new java.util.ArrayList<>();
@@ -240,7 +241,10 @@ public final class Main {
             watchfaceApk = face.toString();
           }
           case "--plugin" -> plugins.add(Path.of(value).toAbsolutePath());
-          case "--adb" -> adbPort = value.equals("auto") ? 0 : number(value, 65535);
+          case "--adb" -> {
+            adbEmulator = value.equals("emulator");
+            adbPort = adbEmulator || value.equals("auto") ? 0 : number(value, 65535);
+          }
           case "--instrument" -> {
             if (testApk != null) throw new IllegalArgumentException("expected just one --instrument TEST.apk");
             testApk = Standby.testApk(value);
@@ -968,7 +972,7 @@ public final class Main {
         listening = true;
       }
       Display.Options winOpts = new Display.Options(windowMode, windowX, floatOnTop);
-      try (AdbServer adb = AdbServer.listen(adbPort, vm, control);
+      try (AdbServer adb = adbEmulator ? AdbServer.emulator(vm, control) : AdbServer.listen(adbPort, vm, control);
            Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
           new Display(manifest.packageName(), control.requests, winOpts)) {
         activeWindow = window;

@@ -41,7 +41,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Refuse `--capture` on apksim before install or force-stop. `AdbShell.screenrecord` waits for a time
   limit or disconnect and its shell lacks PID expansion, kill, stat and rmdir. A disconnect gives no
   confirmation of a finished movie. Try each display reset, capture and logcat independently on exit.
-  Publish a log only after a successful dump and local write. `replay-adb-check.py` exercises these
+  Publish a log only after a successful dump and local write. `rotate` in every form becomes `user_rotation`, counted from the checkpoint's
+  display, which `wm size` makes the upright one, and its `rotation`, which both engines record. `replay-adb-check.py` exercises these
   failures and per-run staging with a stand-in adb.
   The device path has only been run against apksim's own adb device, not a phone or emulator. Serve and beam give the instance `--rec-crash-id RID` (and serve `--rec-crash-dir`): a crash's bundle is then written as `RID.apkrec` in the session's recordings folder (a beam instance: its out folder's `rec/`, `BeamSandbox.recDir`), `Session.claimCrashBundle` makes it one of the session's recordings once the instance has gone, and the tab's end message carries `"rec":"RID"` (issue 516; `serve-check.py --crash-app ID --crash-rec`, by hand: not in CI; the beam side not run).
 - `ReplayPlan`, `Replay`: `apksim replay BUNDLE` (docs/replay.md): the checkpoint's slot, device and stack, `input.jsonl` fed to

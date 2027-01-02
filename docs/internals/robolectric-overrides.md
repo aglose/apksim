@@ -200,7 +200,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   number pad without Num Lock falls back to no arrow or Home.
 - `org.robolectric.shadows.ShadowSimDisplayManagerGlobal` (host.md) is apksim's subclass, not a copy: it overrides
   `ShadowDisplayManagerGlobal.addDisplay` and `changeDisplay`. Check both still exist at a Robolectric upgrade (the
-  `@Override`s fail the build).
+  `@Override`s fail the build). A shadow of Robolectric's that calls `RuntimeEnvironment.setQualifiers` itself needs a
+  replacement, as `ShadowSimGrammaticalInflectionManager` and `ShadowSimUiAutomation` are: `scripts/stub-census.sh` fails for the next one.
 - `TimeZones.ShadowSimAlarmManager` subclasses `ShadowAlarmManager` and reflects on its private `scheduledAlarms` field
   so every context's `AlarmManager` in a running instance shares the first manager's queue and `nextWallClockAt` can be
   recomputed without copying it. Re-check that field name and type (`PriorityQueue<InternalScheduledAlarm>`, a

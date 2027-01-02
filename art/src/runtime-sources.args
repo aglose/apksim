@@ -9,6 +9,7 @@ runtime/src/main/java/dev/apksim/CommandLog.java
 runtime/src/main/java/dev/apksim/CompatTable.java
 runtime/src/main/java/dev/apksim/DataSeeds.java
 runtime/src/main/java/dev/apksim/DeviceProfile.java
+runtime/src/main/java/dev/apksim/EmulatorConsole.java
 runtime/src/main/java/dev/apksim/FrameStream.java
 runtime/src/main/java/dev/apksim/HostLinks.java
 runtime/src/main/java/dev/apksim/HostOs.java

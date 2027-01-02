@@ -103,6 +103,23 @@ open class ComposeApp : Application() {
     if (packageManager.hasSystemFeature(FRAME_MONITOR)) monitorFrames()
     listenForTheNetwork()
     listenForFlags()
+    listenForTheDisplay()
+  }
+
+  /** The display's rotation at each change since onCreate (DisplayDetailsTest; logged for adb-check.py). */
+  val displayRotations = ArrayList<Int>()
+
+  private fun listenForTheDisplay() {
+    val displays = getSystemService(DisplayManager::class.java)
+    displays.registerDisplayListener(object : DisplayManager.DisplayListener {
+      override fun onDisplayAdded(id: Int) {}
+      override fun onDisplayRemoved(id: Int) {}
+      override fun onDisplayChanged(id: Int) {
+        if (id != Display.DEFAULT_DISPLAY) return
+        displayRotations += displays.getDisplay(id).rotation
+        Log.i("ComposeApp", "display: rotation ${displayRotations.last()}")
+      }
+    }, null)
   }
 
   /**
