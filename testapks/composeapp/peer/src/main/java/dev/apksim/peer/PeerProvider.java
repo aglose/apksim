@@ -8,6 +8,7 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -16,15 +17,18 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * An exported provider another app reaches through its ContentResolver (docs/multi-app.md phase 4): a table of notes
  * at content://dev.apksim.peer.notes/notes (query, insert, update, delete, getType), a file at .../file, and call
  * "whoami", which answers who called it as the provider sees it (Binder.getCallingUid, getCallingPackage), and how the
- * two apps' signatures compare.
+ * two apps' signatures compare; "types" answers the classes of what it was given and the thread.
  */
 public class PeerProvider extends ContentProvider {
   private final List<String> notes = new ArrayList<>();
+  private ContentValues inserted;
 
   @Override
   public boolean onCreate() {
@@ -49,6 +53,7 @@ public class PeerProvider extends ContentProvider {
 
   @Override
   public synchronized Uri insert(Uri uri, ContentValues values) {
+    inserted = values;
     notes.add(values.getAsString("text"));
     return Uri.withAppendedPath(uri, String.valueOf(notes.size()));
   }
@@ -85,7 +90,18 @@ public class PeerProvider extends ContentProvider {
         // not the same
       }
     }
+    if ("types".equals(method)) {  // of the values of the last insert, and of this call's extras
+      Map<String, String> types = new TreeMap<>();
+      for (String key : inserted.keySet()) types.put(key, type(inserted.get(key)));
+      for (String key : extras.keySet()) types.put("extra " + key, type(extras.get(key)));
+      b.putString("types", types.toString());
+      b.putBoolean("main", Looper.getMainLooper().isCurrentThread());
+    }
     return b;
+  }
+
+  private static String type(Object value) {
+    return value == null ? "null" : value.getClass().getSimpleName();
   }
 
   @Override

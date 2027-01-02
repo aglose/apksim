@@ -38,6 +38,14 @@ final class Binders {
   }
   private static final ThreadLocal<Caller> CALLER = new ThreadLocal<>();
 
+  static final int SHELL = 2000;
+
+  /** Whether the call being served comes from the shell, and has not cleared its identity. */
+  static boolean fromShell() {
+    Caller c = CALLER.get();
+    return c != null && c.uid == SHELL && !c.cleared;
+  }
+
   /** Runs {@code action} with {@code Binder.getCallingUid()} returning {@code uid}. */
   static void runWithCallingUid(int uid, Runnable action) {
     Caller prev = CALLER.get();

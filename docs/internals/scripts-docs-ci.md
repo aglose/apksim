@@ -1815,8 +1815,8 @@ phone. A broadcast's reply leaves the app behind the home screen, an activity's 
 `scripts/wear-debug-surface-check.sh WEARAPP.apk WATCHFACE.apk OUT [IMAGE]` sends Wear OS's `DEBUG_SURFACE` and `DEBUG_SYSUI` broadcasts with
 adb (wear-home.md), last in part `wear`. It needs adb, which the arm64 job does not have, and is skipped there.
 
-`scripts/content-check.py [--engine art] [PEER_APK]` (CI's `mac-native`, both engines; the test app's peer, 10 s) puts `adb shell content` through the peer's provider of notes: rows, an insert, an update, a delete, `call`, `read`, a provider that is
-not exported, what is refused, and the log.
+`scripts/content-check.py [--engine art] [PEER_APK]` (CI's `mac-native`, both engines, and the `device` part of `ci-smoke.sh` on the default one; the test app's peer, 10 s) puts `adb shell content` through the peer's provider of notes: rows, an insert, an update, a delete, `call`, `read`, a provider that is
+not exported, what is refused, and two lines over `--adb`.
 
 `scripts/build-tile-host.sh` builds the tile host APK (wear-tiles.md) and `scripts/wear-tile-check.sh APK OUT [IMAGE]` drives the
 fixture's tiles and widget with it, after the complications; `wear-tile-pixels.py` reads its two screenshots. The `minified` job builds the
