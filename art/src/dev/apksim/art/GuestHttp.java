@@ -915,7 +915,7 @@ final class GuestHttp {
             exchange(c, sf, hv, headers, body);
           } catch (IOException e) {
             // One that could not connect has an entry of its own.
-            if ((closed || sent) && tee == null) {
+            if ((closed || sent) && tee == null && !failedByRule) {
               HarFile.Entry failed = makeEntry(start, System.currentTimeMillis() - start, request.method,
                   request.url.toExternalForm(), headers, body, begun == null ? 0 : begun.status, begun == null ? "" : begun.reason,
                   begun == null ? List.of() : begun.headers, new byte[0], false);
@@ -949,6 +949,8 @@ final class GuestHttp {
       if (!delegated) request.tooMany(); // otherwise JdkHttp throws it once, after saving the last response
     }
 
+    private boolean failedByRule;
+
     private void exchange(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv,
                           List<Header> reqHeaders, byte[] reqBody) throws IOException {
       String method = request.method, urlStr = request.url.toExternalForm();
@@ -961,6 +963,7 @@ final class GuestHttp {
         try {
           reply = dispatchLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv, c.getConnectTimeout(), c.getReadTimeout(), this);
         } catch (RuleFailure e) {
+          failedByRule = true; // it keeps the request's row
           throw e.end(c.getReadTimeout(), () -> closed);
         }
         status = reply.status();

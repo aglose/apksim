@@ -79,6 +79,8 @@ final class ReplayTls extends SSLSocket {
   @Override public OutputStream getOutputStream() throws IOException { startHandshake(); return raw.getOutputStream(); }
   @Override public void connect(SocketAddress to, int timeout) throws IOException { throw new SocketException("already connected"); }
   @Override public void connect(SocketAddress to) throws IOException { connect(to, 0); }
+  @Override public void setSoTimeout(int ms) throws SocketException { raw.setSoTimeout(ms); } // its wire reads it
+  @Override public int getSoTimeout() throws SocketException { return raw.getSoTimeout(); }
   @Override public boolean isConnected() { return raw.isConnected(); }
   @Override public boolean isClosed() { return config.isClosed() || raw.isClosed(); }
   @Override public InetAddress getInetAddress() { return raw.getInetAddress(); }

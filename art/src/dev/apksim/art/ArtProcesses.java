@@ -2372,7 +2372,7 @@ final class ArtProcesses implements AutoCloseable {
     if (verb.equals("network")) {
       var radios = Connectivity.radios(vm);
       switch (a[0]) {
-        case "unmatched" -> { return null; }
+        case "unmatched", "failures", "rule", "exchanges", "detail", "save" -> { return null; } // each process's own
         case "airplane-off" -> { return new String[]{verb, Connectivity.profile(vm).spec()}; } // the conditions it restored
         case "wifi", "cellular", "mobile", "data" -> {
           if (a.length < 2) return null;
