@@ -66,6 +66,30 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
   and screenshots), and returns the process to start: wrap the command in `bwrap`, or set a working folder or environment.
 - **Warm launches** work as from a shell: on Linux set `APKSIM_STANDBY=1` in that process's environment.
 
+## Several apps on one device
+
+```java
+try (ApksimInstance device = ApksimLaunch.of(launcher, Path.of("shop.apk"))
+    .beside(Path.of("wallet.apk"))
+    .apps(apps -> System.err.println(apps))  // at each change
+    .start()) {                              // returns once shop answers
+  device.run("tap-text Pay");                // shop starts an activity of wallet's
+  device.run("tap-text Confirm");            // wallet is in front now
+  device.run("app wallet back");             // an app by its name, in front or not
+}
+```
+
+`beside` starts [`apksim os --headless`](multi-app.md#without-a-window), on a Mac or Linux: the apps reach each other as on a device, each in an instance of its own.
+The launch's own app is opened; another starts when it is opened or an app needs it.
+
+- Commands, `info`, `shell` and screenshots are the app's in front, and fail while the home screen is there. So are the frames of
+  `frames()` and `rawFrames()`, which go on over the change from one app to another, over the home screen (the last frame stays) and
+  over an app that restarts itself.
+- `open NAME`, `close NAME`, `home` and `back` are the device's. An app's own `open URI` is `app NAME open URI`.
+- `apps()` has each app's name (its APK's file name without `.apk`), whether it runs, and which one is in front.
+- The options are every app's. The log is all of them together. An app that ends leaves the device running: `apps` tells it, and `onExit()`
+  is the device's own end.
+
 ## Live frames
 
 `screenshot()` is for one picture. To show an app as it runs, open a frame stream:

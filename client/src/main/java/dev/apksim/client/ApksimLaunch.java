@@ -34,8 +34,10 @@ public final class ApksimLaunch {
 
   final Path launcher;
   final Path apk;
+  final List<Path> beside = new ArrayList<>();
   final List<String> options = new ArrayList<>();
   Consumer<String> output = line -> {};
+  Consumer<List<ApksimApp>> apps;
   Consumer<ApksimLogLine> log; // null: the app keeps none for it
   Duration readyTimeout = Duration.ofSeconds(60);
   Duration commandTimeout = Duration.ofSeconds(70);
@@ -59,6 +61,30 @@ public final class ApksimLaunch {
       }
       options.add(option);
     }
+    return this;
+  }
+
+  /**
+   * Other apps, installed on the same device: {@code apksim os --headless}, which has an instance for each. The apps can
+   * start each other's activities, bind services, send broadcasts and use content providers.
+   *
+   * <p>The {@link ApksimInstance} is then the device. {@link #start} opens this launch's own APK; the others start when
+   * they are opened or an app needs them. Commands, screenshots and frames are those of the app in front, and fail
+   * while there is none. The device has commands of its own too: {@code open NAME}, {@code close NAME}, {@code home},
+   * {@code back}, and {@code app NAME COMMAND} for an app that need not be in front. {@link ApksimInstance#apps} has the
+   * names. The options are every app's, the log is all of them together, and an app that ends does not end the device.
+   */
+  public ApksimLaunch beside(Path... apks) {
+    for (Path other : apks) beside.add(other.toAbsolutePath());
+    return this;
+  }
+
+  /**
+   * Told the apps of the device when the launch is ready and at each change, from one thread of the client's. Only for
+   * a launch with apps {@link #beside} it.
+   */
+  public ApksimLaunch apps(Consumer<List<ApksimApp>> changes) {
+    apps = Objects.requireNonNull(changes);
     return this;
   }
 
@@ -109,6 +135,7 @@ public final class ApksimLaunch {
    *     time, in which case it is stopped
    */
   public ApksimInstance start() throws IOException, InterruptedException {
+    if (apps != null && beside.isEmpty()) throw new IllegalStateException("apps() is for a launch with apps beside its own");
     return ApksimInstance.start(this);
   }
 }

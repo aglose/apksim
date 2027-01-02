@@ -1578,6 +1578,9 @@ device_net_cache_crossapp() {
     cp "$PEER_APK" "$OUT/peer.apk"
     docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
       /checks/crossapp-check.py apksim app.apk peer.apk
+    # The same two on one device, with apksim's own system process and one control port (`apksim os --headless --control`).
+    docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+      /checks/os-headless-check.py apksim app.apk peer.apk
     # `apksim os --headless` itself as the system process, with a third app.
     cp "$ROOT/testapks/result-fixture/result-fixture.apk" "$OUT/result-fixture.apk"
     docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 -e APKSIM=apksim "$IMAGE" \
