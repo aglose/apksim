@@ -2945,6 +2945,9 @@ final class AdbShell {
       case "ble" -> {
         return dev.apksim.ble.Ble.command(a);  // until the next test's setup, which loads --ble again
       }
+      case "battery" -> {
+        return Battery.command(app(), a);  // until the next test's setup
+      }
       case "thermal" -> {
         return Thermal.command(a);
       }

@@ -605,7 +605,7 @@ public final class Main {
       vm.framework.realtimeClock = realtimeClock;
       vm.framework.graphics.gles = gles;
       if (rec != null && rec.active() && vm.recorder == null) vm.recorder = new ArtRecorder(vm, null, rec);
-      if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
+      if (clock != null) vm.clock(clock);
       if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
       vm.framework.setMaxFps(maxFps);
       ArtFold.of(vm).initial(foldState);

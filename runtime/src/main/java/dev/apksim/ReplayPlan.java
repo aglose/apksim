@@ -284,7 +284,7 @@ public final class ReplayPlan {
     // given to the replay comes after and wins.
     long clock = device != null && device.get("clock") instanceof Number n ? n.longValue() : Math.round(dnum(cp.get("wall")));
 
-    if (clock > 0) p.setProperty("clock", String.valueOf(clock));
+    if (clock > 0) p.setProperty("clock", clock + (device != null && Boolean.TRUE.equals(device.get("clockFrozen")) ? SimClock.FROZEN : ""));
     java.io.ByteArrayOutputStream planned = new java.io.ByteArrayOutputStream();
     p.store(planned, "apksim replay");
     Files.write(dir.resolve("plan.properties"), planned.toByteArray());
@@ -312,7 +312,7 @@ public final class ReplayPlan {
     }
     if (clock > 0) {
       launch.add("--clock");
-      launch.add(String.valueOf(clock));
+      launch.add(p.getProperty("clock"));
     }
     return launch;
   }

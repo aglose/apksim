@@ -551,7 +551,7 @@ Any other value is used as given.
 
 | Option | Effect |
 |---|---|
-| `--clock ISO\|epoch-ms\|real` | The wall clock the app sees starts there and runs on (screenshot tests) |
+| `--clock ISO[,frozen]\|epoch-ms[,frozen]\|real` | The wall clock the app sees starts there and runs on, or stays there with `,frozen` (screenshot tests) |
 | `--snapshot` | Deterministic drawing for [screenshot tests](screenshot-tests.md): CPU only, carets that don't blink |
 
 ### Debugging options

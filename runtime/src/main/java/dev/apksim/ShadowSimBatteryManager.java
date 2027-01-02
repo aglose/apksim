@@ -10,7 +10,7 @@ import org.robolectric.util.ReflectionHelpers;
 
 /**
  * BatteryManager's properties from the battery the sticky ACTION_BATTERY_CHANGED tells of (SystemBroadcasts: full, not
- * charging), so the two agree; Robolectric answers MIN_VALUE for a property no test set, which an app showed as a
+ * charging, until the `battery` command), so the two agree; Robolectric answers MIN_VALUE for a property no test set, which an app showed as a
  * percentage or took for an empty battery. A value a test set wins, whichever of the two getters reads it (a device
  * has one value behind both), and setIsCharging(true) counts as charging here too.
  */
@@ -18,6 +18,15 @@ import org.robolectric.util.ReflectionHelpers;
 public class ShadowSimBatteryManager extends ShadowBatteryManager {
   private static final long FULL_MICRO_AMP_HOURS = 4_000_000;
   private static final long MICRO_AMPERES = 300_000;
+
+  /** On a charger, as the broadcast says (`battery ac`), or once a test set it true. */
+  @Implementation
+  @Override
+  protected boolean isCharging() {
+    if (super.isCharging()) return true;
+    Intent battery = SystemBroadcasts.lastSticky(Intent.ACTION_BATTERY_CHANGED);
+    return battery != null && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+  }
 
   @Implementation
   @Override
@@ -42,7 +51,7 @@ public class ShadowSimBatteryManager extends ShadowBatteryManager {
     Intent battery = SystemBroadcasts.lastSticky(Intent.ACTION_BATTERY_CHANGED);
     int level = battery == null ? 100 : battery.getIntExtra(BatteryManager.EXTRA_LEVEL, 100);
     int scale = battery == null ? 100 : battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-    int status = isCharging() ? BatteryManager.BATTERY_STATUS_CHARGING
+    int status = super.isCharging() ? BatteryManager.BATTERY_STATUS_CHARGING
         : battery == null ? BatteryManager.BATTERY_STATUS_DISCHARGING
         : battery.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
     long percent = scale > 0 ? 100L * level / scale : level;

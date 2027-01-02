@@ -22,7 +22,7 @@ final class DeviceSettings {
   private static final int MAX_KEY_BYTES = 65535; // DataOutput.writeUTF includes a two-byte length.
   private static final String ANIM = "global.animator_duration_scale", FONT = "system.font_scale";
   private static final Set<String> LIVE = Set.of(ANIM, FONT, "global.bluetooth_on", "global.airplane_mode_on",
-      "global.wifi_on", "global.mobile_data", "global.zen_mode", "global.adb_enabled", "secure.ui_night_mode",
+      "global.wifi_on", "global.mobile_data", "global.zen_mode", "global.adb_enabled", "global.low_power", "secure.ui_night_mode",
       "system.show_touches");
   /** Further rows that text() reads from the device's state. */
   private static final Set<String> FOLLOWS = Set.of("secure.location_mode", "secure.location_providers_allowed",
@@ -242,8 +242,9 @@ final class DeviceSettings {
       case "global.bluetooth_on" -> Bluetooth.enabled(vm) ? "1" : "0";
       case "global.adb_enabled" -> AdbListeners.enabled(vm) ? "1" : "0";
       case "global.data_roaming", "global.mode_ringer_streams_affected",
-           "global.stay_on_while_plugged_in", "global.debug_view_attributes", "global.zen_mode", "global.low_power", "global.http_proxy_on" -> "0";
+           "global.stay_on_while_plugged_in", "global.debug_view_attributes", "global.zen_mode", "global.http_proxy_on" -> "0";
       case "global.auto_time", "global.auto_time_zone", "global.device_provisioned", "global.boot_count", "global.usb_mass_storage_enabled", "global.install_non_market_apps" -> "1";
+      case "global.low_power" -> ArtBattery.of(vm).saver() ? "1" : "0";
       case "global.mode_ringer" -> "2";
       case "global.animator_duration_scale", "global.transition_animation_scale", "global.window_animation_scale" -> Float.toString(vm.framework.animScale);
       case "global.device_name" -> String.valueOf(vm.callField("Landroid/os/Build;", "MODEL", S));

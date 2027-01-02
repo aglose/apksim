@@ -291,7 +291,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --glasses                     AI glasses connected to the phone, with a display of their own (docs/internals/glasses.md)
   --processes one|declared      declared: run the app's android:process components in processes of their own (one)
   --peer OTHER.apk              another app on the device, known from the app's first line (repeatable)
-  --appearance dark|light, --locale xx-YY, --timezone ZONE, --font-scale N
+  --appearance dark|light, --locale xx-YY, --timezone ZONE, --clock ISO[,frozen]|epoch-ms[,frozen], --font-scale N
   --engine apksim|art|droidsim  art: experimental standalone DEX interpreter (docs/art.md)
                                 droidsim: run the app with your own Android CLI's preview simulator instead, for an app
                                 apksim cannot run; Google's tool, not part of apksim (docs/droidsim-engine.md)

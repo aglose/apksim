@@ -72,7 +72,7 @@ final class Configs {
     now.put("locales", locales);
     int shorter = Math.min(dp, high), longer = Math.max(dp, high);
     int size = shorter >= 720 && longer >= 960 ? 4 : shorter >= 480 && longer >= 640 ? 3 : longer >= 470 ? 2 : 1;
-    now.put("screenLayout", size | (longer * 3 / 5 >= shorter - 1 ? 0x20 : 0x10) | direction(locales) | (vm.framework.profile.watch() ? 0x200 : 0x100));
+    now.put("screenLayout", size | (longer * 3 / 5 >= shorter - 1 ? 0x20 : 0x10) | direction(vm, locales) | (vm.framework.profile.watch() ? 0x200 : 0x100));
     shared.fields = now;
     setMetrics(metrics);
     Resources.units(units(shared));
@@ -87,8 +87,8 @@ final class Configs {
     return before == null ? 0 : diff(before, now);
   }
 
-  private static int direction(List<Locale> locales) { return !locales.isEmpty() && rtl(locales.get(0)) ? 0x80 : 0x40; }
-  private static boolean rtl(Locale locale) { return !java.awt.ComponentOrientation.getOrientation(locale).isLeftToRight(); }
+  private static int direction(Vm vm, List<Locale> locales) { return !locales.isEmpty() && rtl(vm, locales.get(0)) ? 0x80 : 0x40; }
+  private static boolean rtl(Vm vm, Locale locale) { return vm.framework.forcedRtl() || !java.awt.ComponentOrientation.getOrientation(locale).isLeftToRight(); }
 
   String description() { return text(shared.fields); }
   void language(String tag) {
@@ -144,14 +144,14 @@ final class Configs {
   Obj overlay(Obj base, Obj delta) {
     Obj made = vm.allocate(CONFIG);
     made.fields = new HashMap<>((base == null ? shared : base).fields);
-    update(made, (Obj) Objects.requireNonNull(delta));
+    update(vm, made, (Obj) Objects.requireNonNull(delta));
     return made;
   }
 
   /** Resources.updateConfiguration: the app changes its own configuration in place. */
   synchronized void change(Obj config) {
     if (config == null) return;
-    if (config != shared) update(shared, config);
+    if (config != shared) update(vm, shared, config);
     List<Locale> locales = locales(shared.fields);
     if (!locales.isEmpty()) vm.resources.locale(locales.get(0));
     int mode = value(shared.fields, "uiMode") & 48;
@@ -230,7 +230,7 @@ final class Configs {
     return mask;
   }
 
-  private static int update(Obj into, Obj delta) {
+  private static int update(Vm vm, Obj into, Obj delta) {
     Map<String, Object> f = into.fields, d = delta.fields;
     int changed = diff(f, d);
     for (Object[] field : FIELDS) {
@@ -245,7 +245,7 @@ final class Configs {
       f.put("locales", locales(d));
       // setLayoutDirection can explicitly override the direction inferred by setLocale.
       if ((value(d, "screenLayout") & 0xc0) == 0)
-        f.put("screenLayout", value(f, "screenLayout") & ~0xc0 | direction(locales(d)));
+        f.put("screenLayout", value(f, "screenLayout") & ~0xc0 | direction(vm, locales(d)));
     }
     return changed;
   }
@@ -304,7 +304,7 @@ final class Configs {
     switch (method) {
       case "setToDefaults()V" -> self.fields = blank(true);
       case "setTo(" + CONFIG + ")V" -> self.fields = new HashMap<>(Objects.requireNonNull(other).fields);
-      case "updateFrom(" + CONFIG + ")I" -> { return update(self, Objects.requireNonNull(other)); }
+      case "updateFrom(" + CONFIG + ")I" -> { return update(vm, self, Objects.requireNonNull(other)); }
       case "diff(" + CONFIG + ")I" -> { return diff(f, Objects.requireNonNull(other).fields); }
       case "compareTo(" + CONFIG + ")I", "compareTo(Ljava/lang/Object;)I" -> { return compare(f, Objects.requireNonNull(other).fields); }
       case "equals(" + CONFIG + ")Z", "equals(Ljava/lang/Object;)Z" -> { return other != null && compare(f, other.fields) == 0 ? 1 : 0; }
@@ -312,9 +312,9 @@ final class Configs {
       case "toString()" + S -> { return text(f); }
       case "describeContents()I" -> { return 0; }
       case "getLocales()" + Locales.TYPE -> { return Locales.of(vm, locales(f)); }
-      case "setLocale(" + LOCALE + ")V" -> setLocales(f, a[0] == null ? List.of() : List.of((Locale) Interpreter.identity(a[0])));
-      case "setLocales(" + Locales.TYPE + ")V" -> setLocales(f, a[0] == null ? List.of() : Locales.list((Obj) a[0]));
-      case "setLayoutDirection(" + LOCALE + ")V" -> f.put("screenLayout", layout & ~0xc0 | (rtl((Locale) Interpreter.identity(a[0])) ? 0x80 : 0x40));
+      case "setLocale(" + LOCALE + ")V" -> setLocales(vm, f, a[0] == null ? List.of() : List.of((Locale) Interpreter.identity(a[0])));
+      case "setLocales(" + Locales.TYPE + ")V" -> setLocales(vm, f, a[0] == null ? List.of() : Locales.list((Obj) a[0]));
+      case "setLayoutDirection(" + LOCALE + ")V" -> f.put("screenLayout", layout & ~0xc0 | (rtl(vm, (Locale) Interpreter.identity(a[0])) ? 0x80 : 0x40));
       case "getLayoutDirection()I" -> { return (layout & 0xc0) == 0x80 ? 1 : 0; }
       case "isLayoutSizeAtLeast(I)Z" -> { return (layout & 15) != 0 && (layout & 15) >= (int) a[0] ? 1 : 0; }
       case "isNightModeActive()Z" -> { return (value(f, "uiMode") & 48) == 32 ? 1 : 0; }
@@ -328,9 +328,9 @@ final class Configs {
     return null;
   }
 
-  private static void setLocales(Map<String, Object> f, List<Locale> locales) {
+  private static void setLocales(Vm vm, Map<String, Object> f, List<Locale> locales) {
     f.put("locales", locales);
-    f.put("screenLayout", value(f, "screenLayout") & ~0xc0 | direction(locales));
+    f.put("screenLayout", value(f, "screenLayout") & ~0xc0 | direction(vm, locales));
   }
 
   // Fields

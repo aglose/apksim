@@ -363,6 +363,7 @@ public class TextUtils {
   }
 
   public static int getLayoutDirectionFromLocale(Locale locale) {
+    if (android.os.SystemProperties.getBoolean("debug.force_rtl", false)) return 1;
     if (locale == null || locale.equals(Locale.ROOT)) return 0;
     if (!locale.getScript().isEmpty()) {
       switch (locale.getScript()) {

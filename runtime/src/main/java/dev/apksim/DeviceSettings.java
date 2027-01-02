@@ -28,7 +28,7 @@ final class DeviceSettings {
    * launch's airplane mode would outlive the network that had it. {@code --setting} of one is still applied.
    */
   static final Set<String> LIVE = Set.of("global/airplane_mode_on", "global/wifi_on", "global/mobile_data",
-      "global/zen_mode", "global/adb_enabled", "secure/ui_night_mode",
+      "global/zen_mode", "global/adb_enabled", "global/low_power", "secure/ui_night_mode",
       // Show taps (TapSpots): a debugging aid of this launch's, not app data; a device has no value until it is used.
       "system/show_touches");
 

@@ -130,7 +130,51 @@ final class Vm {
   TestCoverage coverage; // installed only for --instrument --coverage
   ArtProcesses processes; // non-null only for --processes declared or --process FILE
   volatile long clockOffset;
-  long currentTimeMillis() { return System.currentTimeMillis() + clockOffset; }
+  private static final long RUNS = Long.MIN_VALUE;
+  /** The instant a frozen wall clock stays at. */
+  private volatile long frozenAt = RUNS;
+  static final String FROZEN = ",frozen";
+  long currentTimeMillis() {
+    long at = frozenAt;
+    return at != RUNS ? at : System.currentTimeMillis() + clockOffset;
+  }
+
+  /** `--clock` and `clock`: ISO or epoch-ms, which {@link #FROZEN} keeps there, or real. */
+  void clock(String value) {
+    boolean frozen = value.endsWith(FROZEN);
+    if (frozen) value = value.substring(0, value.length() - FROZEN.length());
+    if (value.equals("real") && !frozen) {
+      followClock("0");
+      return;
+    }
+    long at = value.matches("-?\\d+") ? Long.parseLong(value) : java.time.Instant.parse(value).toEpochMilli();
+    clockOffset = at - System.currentTimeMillis();
+    frozenAt = frozen ? at : RUNS;
+  }
+
+  /** The clock as it runs now, for {@link #followClock} in another process of the app: an instant would be later there. */
+  String clockState() {
+    long at = frozenAt;
+    return at != RUNS ? at + FROZEN : Long.toString(clockOffset);
+  }
+
+  void followClock(String state) {
+    if (state.endsWith(FROZEN)) {
+      clock(state);
+      return;
+    }
+    clockOffset = Long.parseLong(state);
+    frozenAt = RUNS;
+  }
+
+  boolean realClock() { return clockOffset == 0 && frozenAt == RUNS; }
+
+  /** The wall clock for java.time. */
+  java.time.Clock clock(java.time.ZoneId zone) {
+    long at = frozenAt, offset = clockOffset;
+    return at != RUNS ? java.time.Clock.fixed(java.time.Instant.ofEpochMilli(at), zone) : offset == 0 ? java.time.Clock.system(zone)
+        : java.time.Clock.offset(java.time.Clock.system(zone), java.time.Duration.ofMillis(offset));
+  }
   final GuestFiles storage;
   final Resources resources = new Resources(this);
   final Dynamic dynamic = new Dynamic();

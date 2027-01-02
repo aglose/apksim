@@ -58,7 +58,7 @@ final class ArtProcesses implements AutoCloseable {
   static final int KS_ALIASES = 1, KS_GET = 2, KS_PUT = 3, KS_DELETE = 4, KS_CONTAINS = 5, KS_SIZE = 6;
 
   /** What a child process receives through its private stdin pipe. */
-  record Told(String name, int uid, String endpoint, int handle, long clockOffset,
+  record Told(String name, int uid, String endpoint, int handle, String clock,
               List<String> permissions, String timezone, float animScale,
               Map<String, String> settings, String networkProfile, String locale,
               int nightMode, float fontScale) {}
@@ -159,7 +159,7 @@ final class ArtProcesses implements AutoCloseable {
     vm.framework.context.preferenceFiles = true;
     if (told != null) {
       shutdownHook = null;
-      vm.clockOffset = told.clockOffset;
+      vm.followClock(told.clock);
       if (told.timezone != null && !told.timezone.isEmpty()) TimeZone.setDefault(TimeZone.getTimeZone(told.timezone));
       vm.framework.animScale = told.animScale;
       if (!told.settings.isEmpty()) DeviceSettings.putAll(vm, told.settings);
@@ -195,7 +195,7 @@ final class ArtProcesses implements AutoCloseable {
         Integer.parseInt(p.getProperty("uid", "10000")),
         p.getProperty("endpoint"),
         Integer.parseInt(p.getProperty("handle")),
-        Long.parseLong(p.getProperty("clockOffset", "0")),
+        p.getProperty("clock", "0"),
         permList,
         p.getProperty("timezone", ""),
         Float.parseFloat(p.getProperty("animScale", "1.0")),
@@ -593,7 +593,7 @@ final class ArtProcesses implements AutoCloseable {
     p.setProperty("uid", String.valueOf(uid()));
     p.setProperty("endpoint", binders.endpoint());
     p.setProperty("handle", String.valueOf(binders.export(node())));
-    p.setProperty("clockOffset", String.valueOf(vm.clockOffset));
+    p.setProperty("clock", vm.clockState());
     p.setProperty("capture", Boolean.toString(vm.movies != null));
     p.setProperty("permissions", String.join(",", vm.framework.context.permissions.granted()));
     p.setProperty("timezone", TimeZone.getDefault().getID());
@@ -2359,8 +2359,10 @@ final class ArtProcesses implements AutoCloseable {
       case "fontscale" -> { return new String[]{verb, Float.toString(vm.framework.fontScale)}; }
       case "timezone" -> { return new String[]{verb, TimeZone.getDefault().getID()}; }
       case "animscale" -> { return new String[]{verb, Float.toString(vm.framework.animScale)}; }
-      case "clock" -> { return new String[]{verb, Long.toString(vm.clockOffset)}; } // an instant would be a little later there
+      case "clock" -> { return new String[]{verb, vm.clockState()}; }
     }
+    if (verb.equals("battery")) return a[0].isEmpty() ? null : reply.replaceAll("[:%,]", "").split(" "); // the answer names all of it
+    if (verb.equals("debug")) return new String[]{verb, "rtl", vm.framework.forcedRtl() ? "on" : "off"};
     if (a[0].isEmpty() || a[0].equals("status") && !verb.equals("bars")) return null;
     if (verb.equals("biometrics")) {
       if (a[0].matches("enroll|unenroll|auto|toggle")) return new String[]{verb, switch (Biometrics.of(vm).mode()) {
@@ -2409,7 +2411,7 @@ final class ArtProcesses implements AutoCloseable {
             DisplayControls.command(fw, "rotate", Integer.toString(Integer.parseInt(c[2]) * 90));
           }
           case "bars" -> reply = ArtSystemBars.of(vm).command(vm, arg);
-          case "clock" -> vm.clockOffset = Long.parseLong(arg);
+          case "clock" -> vm.followClock(arg);
           case "timezone" -> Commands.applyTimezone(vm, arg);
           case "animscale" -> vm.framework.animScale = Float.parseFloat(arg);
           case "settings" -> DeviceSettings.shell(vm, Arrays.asList(c));

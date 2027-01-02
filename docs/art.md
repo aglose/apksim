@@ -392,7 +392,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   but does not open a settings screen. The `key` command accepts Android key names. For example,
   `key NUMPAD_ADD` types a plus and `key NUMPAD_7 numlock` types a digit. Caps Lock reverses
   the case of letters only. In an `EditText`, Backspace removes a joined emoji in one press.
-- The battery broadcast and BatteryManager report a full battery on mains power.
+- The battery broadcast and BatteryManager report a full battery on mains power, until `battery 12 unplugged saver on` or the
+  like. A screen in any language is laid out right to left with `debug rtl on`.
   Use `thermal` to read the simulated thermal state and `thermal severe` to change it.
   The status, headroom and listener callbacks follow the same state. Each test starts at `none`.
 - A phone or foldable can route calls between the earpiece and speaker. AudioManager reports
@@ -779,7 +780,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `--gles off` gives the app a device without an EGL display, as described above. `--move-shared-data` lets a Mac run
   [a library made for 4 KB pages](art-jni.md#arm64-android-libraries-on-an-apple-silicon-mac) natively. Interpreted libraries do not need it.
 - Control listens on IPv4 loopback. Try `ping`, `ui tree`, `ui find text=Save`, `settle`, `config`, `display`, `device tablet`, `rotate [left|right|0|90|180|270]`, `appearance dark`, `fontscale 1.3`, `network offline`, `frames`, `fps`, `activity`, `stack`, `nodes`, `viewtree`, `insets`, `tap X Y`, `tap-text LABEL`,
-  `drag X Y X2 Y2`, `hover X Y` (the mouse with no button down), `pinch CX CY FROM TO`, `key NAME [COUNT] [ctrl|shift|alt|meta]`, `type TEXT`, `keyboard status`, `back`, `backgesture start X Y left|right`, `backgesture progress X Y P`, `backgesture cancel|commit`, `recreate`, `home`, `resume`, `process-death`, `lock`, `unlock`, `timezone ZONE`, `clock TIME`, `animscale N`, `jobs [run ID]`, `services`, `logcat on|off`, `shot FILE`, `redraw`, `stats` and `quit`.
+  `drag X Y X2 Y2`, `hover X Y` (the mouse with no button down), `pinch CX CY FROM TO`, `key NAME [COUNT] [ctrl|shift|alt|meta]`, `type TEXT`, `keyboard status`, `back`, `backgesture start X Y left|right`, `backgesture progress X Y P`, `backgesture cancel|commit`, `recreate`, `home`, `resume`, `process-death`, `lock`, `unlock`, `timezone ZONE`, `clock TIME [frozen]`, `animscale N`, `jobs [run ID]`, `services`, `logcat on|off`, `shot FILE`, `redraw`, `stats` and `quit`.
   `clipboard set TEXT` sets the app's clipboard. `clipboard` reads it and `paste` types it into the focused field.
   A copied content URI supplies just the text its provider shares. The Mac's clipboard stays separate.
   `windows`, `tasks [PACKAGE]`, `alarms`, `memory [moderate|low|critical]`, `a11y` and `clear-text` also work on ART.

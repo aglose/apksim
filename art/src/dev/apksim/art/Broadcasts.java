@@ -16,7 +16,7 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Broadcasts inside the one app: receivers registered in code and in the manifest, ordered and sticky ones. Nothing
- * reaches another app. System events include the state of a full battery on mains, as BatteryManager and Jobs have it.
+ * reaches another app. System events include the battery's state, as BatteryManager has it (ArtBattery).
  */
 final class Broadcasts {
   static final String TYPE = "Landroid/content/BroadcastReceiver;", RESULT = "Landroid/content/BroadcastReceiver$PendingResult;";
@@ -71,25 +71,21 @@ final class Broadcasts {
   /** Only a request for battery state should need the platform's drawable table. */
   private synchronized void battery() {
     if (sticky.containsKey(BATTERY)) return;
-    Intents battery = new Intents();
-    battery.action = BATTERY;
-    battery.flags = 0x60000000;
-    Map<String, Object> extras = battery.extras().values;
-    extras.putAll(Map.of("status", 5, "health", 2, "present", true, "level", 100, "scale", 100, "plugged", 1,
-        "voltage", 4300, "temperature", 250, "technology", "Li-ion", "battery_low", false));
-    // BatteryService uses the charging icon while full on mains. The emulator reports an unspecified charging state,
-    // independent of the battery's STATUS_FULL and whether current is flowing.
-    int icon = vm.resources.identifier("stat_sys_battery_charge", "drawable", "android");
-    extras.putAll(Map.of("icon-small", icon, "seq", 1, "invalid_charger", 0, "charge_counter", 4_000_000,
-        "max_charging_current", 2_000_000, "max_charging_voltage", 5_000_000,
-        "android.os.extra.CYCLE_COUNT", 1, "android.os.extra.CHARGING_STATUS", 0, "android.os.extra.CAPACITY_LEVEL", 5));
-    sticky.put(battery.action, Intents.peer(battery));
+    hold(BATTERY, 0x60000000, ArtBattery.of(vm).extras());
   }
 
-  private void hold(String action, Map<String, Object> extras) {
+  /** The `battery` command: kept for who registers later, and sent to those who have. */
+  synchronized void batteryChanged(Map<String, Object> extras) {
+    hold(BATTERY, 0x60000000, extras);
+    send(BATTERY);
+  }
+
+  private void hold(String action, Map<String, Object> extras) { hold(action, 0x20000000, extras); }
+
+  private void hold(String action, int flags, Map<String, Object> extras) {
     Intents i = new Intents();
     i.action = action;
-    i.flags = 0x20000000;
+    i.flags = flags;
     i.extras().values.putAll(extras);
     sticky.put(action, Intents.peer(i));
   }
@@ -141,7 +137,10 @@ final class Broadcasts {
 
   private void publish(String action, Map<String, Object> extras, boolean changed) {
     hold(action, extras);
-    if (!changed) return;
+    if (changed) send(action);
+  }
+
+  private void send(String action) {
     Obj sent = sticky.get(action);
     for (Registration r : receivers) if (matches(vm, r.filter, Intents.of(sent)))
       Tasks.post(vm, r.handler, () -> deliver(r.context, r.receiver, Intents.copy(sent), new Pending(false, false)));

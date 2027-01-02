@@ -1183,6 +1183,10 @@ final class DeviceControls {
         if (!Device.current().watch()) return Answers.failed("error: whs: the device is not a watch");
         return dev.apksim.wear.HealthServices.command(a);
       }
+      case "battery" -> {
+        // battery [LEVEL] [ac|usb|wireless|unplugged] [saver on|off] (Battery).
+        return Battery.command(app, a);
+      }
       case "thermal" -> {
         // thermal [none|light|moderate|severe|critical|emergency|shutdown]: PowerManager's thermal status (Thermal).
         // A listener's exception is the app's crash (Crashes), not a command error; bad arguments answer error: as usual.
@@ -1246,9 +1250,18 @@ final class DeviceControls {
         return processDeath();
       }
       case "debug" -> {
+        if (a.length == 3 && a[1].equals("rtl") && a[2].matches("on|off|toggle")) {
+          // debug rtl on|off: Developer options' "Force RTL layout direction", in any language. TextUtils reads the
+          // property whenever a configuration's direction is worked out from its locale.
+          boolean on = a[2].equals("toggle") ? !forcedRtl() : a[2].equals("on");
+          org.robolectric.shadows.ShadowSystemProperties.override(FORCE_RTL, String.valueOf(on));
+          Locale locale = app.getResources().getConfiguration().getLocales().get(0);
+          ShadowSimDisplayManagerGlobal.overlay(android.text.TextUtils.getLayoutDirectionFromLocale(locale) == android.view.View.LAYOUT_DIRECTION_RTL ? "+ldrtl" : "+ldltr");
+          return configurationChanged(before);
+        }
         if (a.length >= 2 && a[1].equals("taps")) return showTaps(a.length > 2 ? a[2] : null);
         // debug layout on|off: Developer options' "Show layout bounds" (views and Compose).
-        if (a.length < 3 || !a[1].equals("layout") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug layout on|off|toggle, debug taps [on|off|toggle]");
+        if (a.length < 3 || !a[1].equals("layout") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug layout|rtl on|off|toggle, debug taps [on|off|toggle]");
         boolean on = a[2].equals("toggle") ? !layoutBounds() : a[2].equals("on");
         SysProps.set("debug.layout", String.valueOf(on));
         showLayoutBounds();
@@ -2196,6 +2209,13 @@ final class DeviceControls {
       case "light", "day", "notnight" -> "+notnight";
       default -> throw new IllegalArgumentException("appearance is dark or light, not " + mode);
     };
+  }
+
+  private static final String FORCE_RTL = "debug.force_rtl";
+
+  /** `debug rtl on`: every language is laid out right to left. */
+  static boolean forcedRtl() {
+    return android.os.SystemProperties.getBoolean(FORCE_RTL, false);
   }
 
   /** "fr-FR" or "fr": sets the resource qualifier and the JVM default the app's formatting uses. */

@@ -92,6 +92,11 @@ final class DisplayControls {
           if (arg.isEmpty()) return configs.locale().toLanguageTag();
           configs.language(arg);
         }
+        // Developer options' "Force RTL layout direction".
+        case "debug" -> {
+          if (!arg.matches("rtl (on|off|toggle)")) return "error: usage: debug rtl on|off|toggle";
+          app.forceRtl(arg.endsWith("toggle") ? !app.forcedRtl() : arg.endsWith("on"));
+        }
         case "appearance" -> app.context.nightMode = arg.isEmpty() || arg.equals("toggle")
             ? app.context.nightMode == 2 ? 1 : 2 : appearance(arg);
         case "fontscale" -> {

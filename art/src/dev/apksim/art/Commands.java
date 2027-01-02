@@ -444,7 +444,7 @@ final class Commands {
       }
       case "camera" -> { return Camera.of(vm).command(arg); }
       case "mic" -> { return Microphone.of(vm).command(arg); }
-      case "sensor", "thermal", "location", "network", "bluetooth", "biometrics" -> { return device(vm, verb, arg); }
+      case "sensor", "thermal", "battery", "debug", "location", "network", "bluetooth", "biometrics" -> { return device(vm, verb, arg); }
       case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }
       case "health" -> { return HealthConnect.of(vm).command(vm, arg); }
@@ -463,11 +463,12 @@ final class Commands {
       case "clock" -> {
         if (arg.isEmpty()) return java.time.Instant.ofEpochMilli(vm.currentTimeMillis()).toString();
         try {
-          long targetMs = java.time.Instant.parse(arg.trim()).toEpochMilli();
-          vm.clockOffset = targetMs - System.currentTimeMillis();
+          String[] words = arg.trim().split("\\s+");
+          if (words.length > 2 || words.length == 2 && !words[1].equals("frozen")) throw new IllegalArgumentException();
+          vm.clock(words.length == 2 ? words[0] + Vm.FROZEN : words[0]);
           if (fw.launcher.isShown()) fw.dirty = true;
-        } catch (Exception e) {
-          return "error: usage: clock ISO-8601";
+        } catch (java.time.DateTimeException | IllegalArgumentException e) {
+          return "error: usage: clock [ISO|epoch-ms [frozen]|real]";
         }
         if (vm.processes != null) vm.processes.deviceChanged("clock", arg, "ok");
         return "ok";
@@ -852,6 +853,7 @@ final class Commands {
     String reply = switch (verb) {
       case "sensor" -> SensorControls.command(vm, arg);
       case "thermal" -> Thermal.of(vm).command(arg);
+      case "battery" -> ArtBattery.of(vm).command(arg);
       case "location" -> Locations.command(vm, arg);
       case "network" -> Connectivity.command(vm, arg);
       case "bluetooth" -> Bluetooth.command(vm, arg);

@@ -608,7 +608,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   A rejected send or removal leaves the original intact. DeviceStateTest checks the resource,
   charge and status against BatteryManager. Unsupported integer properties return zero for
   targets below 28 and Integer.MIN_VALUE for newer ones.
-- `ShadowSimBatteryManager`: the properties come from the sticky ACTION_BATTERY_CHANGED (`SystemBroadcasts.battery`: full, discharging, as before; now with its
+- `ShadowSimBatteryManager`: the properties come from the sticky ACTION_BATTERY_CHANGED (`SystemBroadcasts.battery`: full, discharging, as before, until the `battery` command (control-commands.md); now with its
   icon, cycle count and charging status), so the two agree, also after a sticky broadcast a test sends. 4,000 mAh when full; the current is negative while
   discharging. The energy counter stays `Long.MIN_VALUE`, as on the emulator.
 - `ShadowSimUiModeManager`: the mode type and night mode of the system's Configuration, so `--device tv` and `appearance dark` are seen; not the caller's
