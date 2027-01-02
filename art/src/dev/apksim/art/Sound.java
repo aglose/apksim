@@ -12,6 +12,7 @@ final class Sound {
   static final String MANAGER = "Landroid/media/AudioManager;", DEVICE = "Landroid/media/AudioDeviceInfo;", CALLBACK = "Landroid/media/AudioDeviceCallback;";
   private static final String FOCUS = "Landroid/media/AudioManager$OnAudioFocusChangeListener;", REQUEST = "Landroid/media/AudioFocusRequest;";
   static final String TRACK = "Landroid/media/AudioTrack;", PROFILE = "Landroid/media/AudioProfile;";
+  static final String ROUTER = "Landroid/media/MediaRouter;", ROUTER2 = "Landroid/media/MediaRouter2;";
   private static final int SAMPLE_RATE = 48000;
   static final String BUILDER = "Landroid/media/AudioFocusRequest$Builder;";
   // Highest volume of each stream: voice call, system, ring, music, alarm, notification, Bluetooth, enforced, DTMF, TTS, accessibility.
@@ -38,6 +39,7 @@ final class Sound {
   private final List<Listener> listeners = new ArrayList<>();
   private final ArrayDeque<Runnable> routeChanges = new ArrayDeque<>();
   private boolean drainingRoutes;
+  private volatile boolean mediaRouter, mediaRouter2;
   private int capture = 1, ringer = 2, mode, sessions = 16;
   private boolean speaker, micMuted;
   private Obj focus, handler;
@@ -77,10 +79,44 @@ final class Sound {
     return all;
   }
 
+  private dev.apksim.ClassicDevices.Output media(Vm vm) {
+    return outputSnapshot == null ? Bluetooth.classic(vm).devices.media() : null;
+  }
+
+  /** Initial Bluetooth route for MediaRouter, and marks it used so later route changes reach it. */
+  String routerBluetooth(Vm vm) {
+    mediaRouter = true;
+    var o = media(vm);
+    return o == null ? null : o.name();
+  }
+
+  /** Initial Bluetooth route (address, name) for MediaRouter2, and marks it used so later changes reach it. */
+  String[] router2Bluetooth(Vm vm) {
+    mediaRouter2 = true;
+    var o = media(vm);
+    return o == null ? null : new String[]{o.address(), o.name()};
+  }
+
+  /** Media plays on another Bluetooth device, or back on the speaker: update MediaRouter and MediaRouter2 on the main thread. */
+  void routed(Vm vm) {
+    boolean tell1 = mediaRouter, tell2 = mediaRouter2;
+    if (!tell1 && !tell2) return;
+    var o = media(vm);
+    String address = o == null ? null : o.address();
+    String name = o == null ? null : o.name();
+    vm.framework.loopers.postMain(() -> {
+      if (tell1) vm.callStatic(ROUTER, "updateBluetooth", "(Ljava/lang/String;)V", (Object) name);
+      if (tell2) vm.callStatic(ROUTER2, "updateBluetooth", "(Ljava/lang/String;Ljava/lang/String;)V", address, name);
+    });
+  }
+
   /** At a test's end: no Bluetooth output is left. */
-  synchronized void forget() {
-    bluetooth.clear();
-    headset = null;
+  void forget(Vm vm) {
+    synchronized (this) {
+      bluetooth.clear();
+      headset = null;
+    }
+    routed(vm);
   }
 
   /** A Bluetooth output came or went, by now: the callbacks hear of it, and a call no longer goes to one that went. */
@@ -327,7 +363,7 @@ final class Sound {
         int usage = (int) Beans.value((Obj) a[0], "usage", "I");
         List<Obj> devices = outputs(vm);
         if (devices.isEmpty()) return List.of();
-        var headphones = outputSnapshot == null ? Bluetooth.classic(vm).devices.media() : null;
+        var headphones = media(vm);
         if (usage != 2 && headphones != null) return List.of(port(vm, headphones));
         return List.of(usage == 2 ? communicationDevice(vm) : devices.get(0));
       }

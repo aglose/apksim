@@ -157,6 +157,208 @@ public final class BluetoothTest {
     drain(vm);
   }
 
+  /** MediaRouter and MediaRouter2 follow connected Bluetooth headphones, with callbacks on the main thread. */
+  private static void mediaRouters(Apk apk) {
+    String rType = Sound.ROUTER, infoType = rType.replace(";", "$RouteInfo;"), cbType = rType.replace(";", "$Callback;");
+    String r2Type = Sound.ROUTER2, info2Type = "Landroid/media/MediaRoute2Info;", ctrlType = r2Type.replace(";", "$RoutingController;");
+    String rcb2Type = r2Type.replace(";", "$RouteCallback;"), ccb2Type = r2Type.replace(";", "$ControllerCallback;"),
+        tcb2Type = r2Type.replace(";", "$TransferCallback;"), prefType = "Landroid/media/RouteDiscoveryPreference;",
+        prefBuilder = prefType.replace(";", "$Builder;");
+    String p1 = "00:11:22:33:44:55", p2 = "00:11:22:33:44:66";
+
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+    vm.framework.manifest = apk.manifest();
+    vm.networkAllowed = vm.network = false;
+    vm.framework.clock = () -> now;
+    vm.framework.launch("Landroid/app/Activity;");
+    Object router = vm.framework.context.instance(rType);
+    Object initial = vm.call(router, "getSelectedRoute", "(I)" + infoType, 1);
+    expect("Phone", vm.call(initial, "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(2, vm.call(initial, "getDeviceType", "()I"));
+    expect(1, vm.call(router, "getRouteCount", "()I"));
+
+    List<String> events = new ArrayList<>(), videoEvents = new ArrayList<>();
+    Obj audioCb = new Obj(cbType);
+    audioCb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onRoute"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        expect(guest.framework.loopers.mainLooper(), guest.framework.loopers.looper());
+        if (key.startsWith("onRouteAdded(")) events.add("add:" + guest.call(words[2], "getName", "()Ljava/lang/CharSequence;"));
+        else if (key.startsWith("onRouteRemoved(")) events.add("rem:" + guest.call(words[2], "getName", "()Ljava/lang/CharSequence;"));
+        else if (key.startsWith("onRouteChanged(")) events.add("chg:" + guest.call(words[2], "getName", "()Ljava/lang/CharSequence;"));
+        else if (key.startsWith("onRouteSelected(")) events.add("sel:" + guest.call(words[3], "getName", "()Ljava/lang/CharSequence;") + ":" + words[2]);
+        else if (key.startsWith("onRouteUnselected(")) events.add("unsel:" + guest.call(words[3], "getName", "()Ljava/lang/CharSequence;") + ":" + words[2]);
+        return null;
+      }
+    };
+    Obj videoCb = new Obj(cbType);
+    videoCb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onRoute"); }
+      public Object call(Vm guest, String key, Object[] words) { videoEvents.add(key); return null; }
+    };
+    vm.call(router, "addCallback", "(I" + cbType + ")V", 1, audioCb);
+    vm.call(router, "addCallback", "(I" + cbType + ")V", 2, videoCb);
+
+    Object router2 = vm.callStatic(r2Type, "getInstance", "(Landroid/content/Context;)" + r2Type, vm.framework.app);
+    Object sys = vm.call(router2, "getSystemController", "()" + ctrlType);
+    Object speaker2 = ((List<?>) vm.call(sys, "getSelectedRoutes", "()Ljava/util/List;")).get(0);
+    expect("Phone", vm.call(speaker2, "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(List.of(), vm.call(sys, "getTransferableRoutes", "()Ljava/util/List;"));
+
+    List<String> r2Events = new ArrayList<>();
+    Obj r2Cb = new Obj(rcb2Type);
+    r2Cb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onRoutes"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        expect(guest.framework.loopers.mainLooper(), guest.framework.loopers.looper());
+        List<?> list = guest.bridge.elements(words[1], Object.class);
+        List<String> names = new ArrayList<>();
+        for (Object item : list) names.add(guest.call(item, "getName", "()Ljava/lang/CharSequence;").toString());
+        r2Events.add(key.substring(0, key.indexOf('(')) + ":" + names);
+        return null;
+      }
+    };
+    Obj c2Cb = new Obj(ccb2Type);
+    c2Cb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("onControllerUpdated(" + ctrlType + ")V"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        expect(guest.framework.loopers.mainLooper(), guest.framework.loopers.looper());
+        List<?> sel = (List<?>) guest.call(words[1], "getSelectedRoutes", "()Ljava/util/List;");
+        r2Events.add("ctrl:" + guest.call(sel.get(0), "getName", "()Ljava/lang/CharSequence;"));
+        return null;
+      }
+    };
+    Obj t2Cb = new Obj(tcb2Type);
+    t2Cb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onTransfer("); }
+      public Object call(Vm guest, String key, Object[] words) {
+        expect(guest.framework.loopers.mainLooper(), guest.framework.loopers.looper());
+        r2Events.add("xfer");
+        return null;
+      }
+    };
+    Object pb = vm.construct(prefBuilder, "(Ljava/util/List;Z)V", List.of("android.media.route.feature.LIVE_AUDIO"), 0);
+    Object pref = vm.call(pb, "build", "()" + prefType);
+    Object mainExec = vm.framework.loopers.mainExecutor();
+    vm.call(router2, "registerRouteCallback", "(Ljava/util/concurrent/Executor;" + rcb2Type + prefType + ")V", mainExec, r2Cb, pref);
+    vm.call(router2, "registerControllerCallback", "(Ljava/util/concurrent/Executor;" + ccb2Type + ")V", mainExec, c2Cb);
+    vm.call(router2, "registerTransferCallback", "(Ljava/util/concurrent/Executor;" + tcb2Type + ")V", mainExec, t2Cb);
+    drain(vm);
+    expect(List.of("onRoutesUpdated:[Phone]"), r2Events);
+    r2Events.clear();
+
+    // Connect first headphones.
+    expect("ok (connected)", command(vm, "connect " + p1 + " name=Buds"));
+    expect(List.of(), events);
+    drain(vm);
+    expect(List.of("add:Buds", "unsel:Phone:1", "sel:Buds:1"), events);
+    expect(List.of(), videoEvents);
+    Object sel = vm.call(router, "getSelectedRoute", "(I)" + infoType, 1);
+    expect("Buds", vm.call(sel, "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(3, vm.call(sel, "getDeviceType", "()I"));
+    expect(1, vm.call(sel, "getSupportedTypes", "()I"));
+    expect("Phone", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 2), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect("Phone", vm.call(vm.call(router, "getDefaultRoute", "()" + infoType), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(2, vm.call(router, "getRouteCount", "()I"));
+
+    Object buds2 = ((List<?>) vm.call(sys, "getSelectedRoutes", "()Ljava/util/List;")).get(0);
+    expect("Buds", vm.call(buds2, "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(8, vm.call(buds2, "getType", "()I"));
+    expect(1, vm.call(buds2, "isSystemRoute", "()Z"));
+    expect(true, ((String) vm.call(buds2, "getId", "()" + STRING)).endsWith(":" + p1));
+    expect(List.of(speaker2), vm.call(sys, "getTransferableRoutes", "()Ljava/util/List;"));
+    Object session = vm.call(sys, "getRoutingSessionInfo", "()Landroid/media/RoutingSessionInfo;");
+    expect(List.of(vm.call(buds2, "getId", "()" + STRING)), vm.call(session, "getSelectedRoutes", "()Ljava/util/List;"));
+    expect(List.of(vm.call(speaker2, "getId", "()" + STRING)), vm.call(session, "getTransferableRoutes", "()Ljava/util/List;"));
+    expect(List.of("onRoutesAdded:[Buds]", "onRoutesUpdated:[Phone, Buds]", "ctrl:Buds"), r2Events);
+
+    // MediaRouter2 transferTo and setRouteVolume.
+    r2Events.clear();
+    vm.call(router2, "transferTo", "(" + info2Type + ")V", speaker2);
+    drain(vm);
+    expect(List.of("xfer", "ctrl:Phone"), r2Events);
+    expect(List.of(speaker2), vm.call(sys, "getSelectedRoutes", "()Ljava/util/List;"));
+    expect(List.of(buds2), vm.call(sys, "getTransferableRoutes", "()Ljava/util/List;"));
+    vm.call(router2, "setRouteVolume", "(" + info2Type + "I)V", buds2, 9);
+    Object audio = vm.framework.context.instance(Sound.MANAGER);
+    expect(9, vm.call(audio, "getStreamVolume", "(I)I", 3));
+    vm.call(router2, "transferTo", "(" + info2Type + ")V", buds2);
+    drain(vm);
+
+    // Connect a second pair, then disconnect it: route updates to Pro, then back to Buds.
+    events.clear();
+    r2Events.clear();
+    expect("ok (connected)", command(vm, "connect " + p2 + " name=Pro"));
+    drain(vm);
+    expect(List.of("chg:Pro"), events);
+    expect("Pro", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(2, vm.call(router, "getRouteCount", "()I"));
+    expect("Pro", vm.call(((List<?>) vm.call(sys, "getSelectedRoutes", "()Ljava/util/List;")).get(0), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(List.of("onRoutesRemoved:[Buds]", "onRoutesAdded:[Pro]", "onRoutesUpdated:[Phone, Pro]", "ctrl:Pro"), r2Events);
+
+    events.clear();
+    expect("ok (disconnected)", command(vm, "disconnect " + p2));
+    drain(vm);
+    expect(List.of("chg:Buds"), events);
+    expect("Buds", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+
+    // Removing a selected UserRouteInfo falls back to connected Bluetooth rather than speaker.
+    Object cat = vm.call(router, "createRouteCategory", "(Ljava/lang/CharSequence;Z)Landroid/media/MediaRouter$RouteCategory;", "Cast", 0);
+    Object user = vm.call(router, "createUserRoute", "(Landroid/media/MediaRouter$RouteCategory;)Landroid/media/MediaRouter$UserRouteInfo;", cat);
+    vm.call(user, "setName", "(Ljava/lang/CharSequence;)V", "TV");
+    vm.call(router, "addUserRoute", "(Landroid/media/MediaRouter$UserRouteInfo;)V", user);
+    vm.call(router, "selectRoute", "(I" + infoType + ")V", 8388608, user);
+    expect("TV", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 8388608), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect("Buds", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+    vm.call(router, "removeUserRoute", "(Landroid/media/MediaRouter$UserRouteInfo;)V", user);
+    expect("Buds", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+
+    // Turning Bluetooth off removes the route and re-selects speaker.
+    events.clear();
+    r2Events.clear();
+    expect("ok (off)", command(vm, "off"));
+    drain(vm);
+    expect(List.of("unsel:Buds:1", "sel:Phone:1", "rem:Buds"), events);
+    expect("Phone", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(1, vm.call(router, "getRouteCount", "()I"));
+    expect(List.of(speaker2), vm.call(sys, "getSelectedRoutes", "()Ljava/util/List;"));
+    expect(List.of(), vm.call(sys, "getTransferableRoutes", "()Ljava/util/List;"));
+    expect(List.of("onRoutesRemoved:[Buds]", "onRoutesUpdated:[Phone]", "ctrl:Phone"), r2Events);
+
+    // Bluetooth.forget() clears connected routes between shared-VM tests.
+    command(vm, "on");
+    expect("ok (connected)", command(vm, "connect " + p1 + " name=Left"));
+    drain(vm);
+    expect("Left", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+    Bluetooth.forget(vm);
+    drain(vm);
+    expect("Phone", vm.call(vm.call(router, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(1, vm.call(router, "getRouteCount", "()I"));
+    expect(List.of(speaker2), vm.call(sys, "getSelectedRoutes", "()Ljava/util/List;"));
+
+    // Headphones connected BEFORE MediaRouter / MediaRouter2 are first instantiated are already selected.
+    Vm early = new Vm(apk.files(), apk.manifest().packageName());
+    early.framework.manifest = apk.manifest();
+    early.networkAllowed = early.network = false;
+    early.framework.clock = () -> now;
+    early.framework.launch("Landroid/app/Activity;");
+    expect("ok (connected)", command(early, "connect " + p1 + " name=Early"));
+    Object earlyRouter = early.framework.context.instance(rType);
+    Object earlySel = early.call(earlyRouter, "getSelectedRoute", "(I)" + infoType, 1);
+    expect("Early", early.call(earlySel, "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(3, early.call(earlySel, "getDeviceType", "()I"));
+    expect(2, early.call(earlyRouter, "getRouteCount", "()I"));
+    Object earlyRouter2 = early.callStatic(r2Type, "getInstance", "(Landroid/content/Context;)" + r2Type, early.framework.app);
+    Object earlySys = early.call(earlyRouter2, "getSystemController", "()" + ctrlType);
+    Object earlyBt2 = ((List<?>) early.call(earlySys, "getSelectedRoutes", "()Ljava/util/List;")).get(0);
+    expect("Early", early.call(earlyBt2, "getName", "()Ljava/lang/CharSequence;").toString());
+    expect(8, early.call(earlyBt2, "getType", "()I"));
+    Bluetooth.forget(early);
+    drain(early);
+    expect("Phone", early.call(early.call(earlyRouter, "getSelectedRoute", "(I)" + infoType, 1), "getName", "()Ljava/lang/CharSequence;").toString());
+    expect("Phone", early.call(((List<?>) early.call(earlySys, "getSelectedRoutes", "()Ljava/util/List;")).get(0), "getName", "()Ljava/lang/CharSequence;").toString());
+  }
+
   private static void advertising(Vm vm, Object adapter, Object scanner, Object uuid, Object filter) {
     Object advertiser = vm.call(adapter, "getBluetoothLeAdvertiser", "()" + BleAdvertising.ADVERTISER);
     String start = "(" + BleAdvertising.SETTINGS + BleAdvertising.DATA + BleAdvertising.CALLBACK + ")V";
@@ -350,6 +552,7 @@ public final class BluetoothTest {
     denied(vm, () -> vm.call(adapter, "getName", "()" + STRING));
     profile(vm, adapter);
     classic(vm, adapter);
+    mediaRouters(apk);
     expect("02:00:00:00:00:00", vm.call(adapter, "getAddress", "()" + STRING));
     expect(1, vm.call(adapter, "disable", "()Z"));
     expect(10, vm.call(adapter, "getState", "()I"));

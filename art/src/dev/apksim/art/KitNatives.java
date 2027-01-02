@@ -167,6 +167,8 @@ final class KitNatives {
       case "Landroid/media/ImageWriter;.size(Landroid/view/Surface;)J" -> a[0] instanceof Vm.Obj s && s.data instanceof GuestSurface to && to.valid() ? (long) to.width() << 32 | to.height() : 0L;
       case "Landroid/media/ImageWriter;.producer(Landroid/view/Surface;)Landroid/view/Surface;" -> a[0] instanceof Vm.Obj s && s.data instanceof GuestSurface to ? to.wrapper() : a[0];
       case "Landroid/media/ImageWriter;.post(Landroid/view/Surface;[BII)V" -> { ((GuestSurface) ((Vm.Obj) a[0]).data).post((byte[]) a[1], (int) a[2], (int) a[3]); yield null; }
+      case Sound.ROUTER + ".bluetoothRoute()Ljava/lang/String;" -> Sound.of(vm).routerBluetooth(vm);
+      case Sound.ROUTER2 + ".bluetoothRoute()[Ljava/lang/String;" -> Sound.of(vm).router2Bluetooth(vm);
       default -> throw new UnsupportedOperationException("kit native " + owner + "." + key);
     };
   }

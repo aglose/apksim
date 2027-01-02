@@ -49,7 +49,7 @@ final class Bluetooth {
     ClassicDevices devices = of(vm).classic.devices;
     if (devices.all().isEmpty()) return;
     devices.clear();
-    Sound.of(vm).forget();
+    Sound.of(vm).forget(vm);
   }
   static boolean enabled(Vm vm) { return of(vm).on; }
   static boolean address(String text) { return text != null && ADDRESS.matcher(text).matches(); }

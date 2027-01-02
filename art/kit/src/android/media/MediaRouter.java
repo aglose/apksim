@@ -8,43 +8,92 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** The first media router: the phone's own speaker as the default route, and the routes the app makes itself. */
+/** The first media router: the phone's own speaker, connected Bluetooth headphones, and the routes the app makes itself. */
 public class MediaRouter {
   public static final int CALLBACK_FLAG_PERFORM_ACTIVE_SCAN = 1, CALLBACK_FLAG_UNFILTERED_EVENTS = 2,
       ROUTE_TYPE_LIVE_AUDIO = 1, ROUTE_TYPE_LIVE_VIDEO = 2, ROUTE_TYPE_USER = 8388608;
-  private static List<RouteInfo> routes;
+  private static volatile List<RouteInfo> routes;
   private static final List<RouteCategory> CATEGORIES = new ArrayList<>();
   private static final List<Registration> CALLBACKS = new CopyOnWriteArrayList<>();
-  private static RouteInfo speaker, selected;
+  private static RouteCategory system;
+  private static volatile RouteInfo speaker, bluetooth, selected;
   private static Context app;
+
+  private static native String bluetoothRoute();
 
   private static final class Registration {
     final MediaRouter router;
     final Callback callback;
     int types, flags;
+    volatile boolean active = true;
     Registration(MediaRouter router, Callback callback) { this.router = router; this.callback = callback; }
-    boolean wants(RouteInfo route) { return (types & route.types) != 0 || (flags & CALLBACK_FLAG_UNFILTERED_EVENTS) != 0; }
+    boolean wants(int routeTypes) { return active && ((types & routeTypes) != 0 || (flags & CALLBACK_FLAG_UNFILTERED_EVENTS) != 0); }
+    boolean wants(RouteInfo route) { return wants(route.types); }
   }
 
   // One set of routes for the app, whatever context a router came from.
   MediaRouter(Context context) {
-    if (routes != null) return;
-    app = context;
-    routes = new ArrayList<>();
-    RouteCategory system = new RouteCategory("System", ROUTE_TYPE_LIVE_AUDIO | ROUTE_TYPE_LIVE_VIDEO, false);
-    CATEGORIES.add(system);
-    speaker = new RouteInfo(system);
-    speaker.name = "Phone";
-    routes.add(speaker);
-    selected = speaker;
+    synchronized (MediaRouter.class) {
+      if (routes != null) return;
+      app = context;
+      routes = new CopyOnWriteArrayList<>();
+      system = new RouteCategory("System", ROUTE_TYPE_LIVE_AUDIO | ROUTE_TYPE_LIVE_VIDEO, false);
+      CATEGORIES.add(system);
+      speaker = new RouteInfo(system, ROUTE_TYPE_LIVE_AUDIO | ROUTE_TYPE_LIVE_VIDEO, RouteInfo.DEVICE_TYPE_SPEAKER);
+      speaker.name = "Phone";
+      routes.add(speaker);
+      String bt = bluetoothRoute();
+      if (bt != null) {
+        bluetooth = makeBluetooth(bt);
+        routes.add(bluetooth);
+        selected = bluetooth;
+      } else {
+        selected = speaker;
+      }
+    }
+  }
+
+  private static RouteInfo makeBluetooth(String name) {
+    RouteInfo info = new RouteInfo(system, ROUTE_TYPE_LIVE_AUDIO, RouteInfo.DEVICE_TYPE_BLUETOOTH);
+    info.name = name;
+    info.description = "Bluetooth audio";
+    return info;
+  }
+
+  /** Called on the main looper when connected Bluetooth A2DP headphones change or disconnect. */
+  private static void updateBluetooth(String name) {
+    synchronized (MediaRouter.class) {
+      if (routes == null) return;
+    }
+    if (name == null) {
+      RouteInfo gone = bluetooth;
+      if (gone == null) return;
+      bluetooth = null;
+      routes.remove(gone);
+      if (selected == gone) select(ROUTE_TYPE_LIVE_AUDIO, speaker);
+      for (Registration r : CALLBACKS) if (r.wants(gone)) r.callback.onRouteRemoved(r.router, gone);
+      return;
+    }
+    if (bluetooth == null) {
+      bluetooth = makeBluetooth(name);
+      routes.add(bluetooth);
+      for (Registration r : CALLBACKS) if (r.wants(bluetooth)) r.callback.onRouteAdded(r.router, bluetooth);
+    } else if (!name.equals(bluetooth.name)) {
+      bluetooth.name = name;
+      for (Registration r : CALLBACKS) if (r.wants(bluetooth)) r.callback.onRouteChanged(r.router, bluetooth);
+    }
+    if ((selected.types & ROUTE_TYPE_LIVE_AUDIO) != 0) select(ROUTE_TYPE_LIVE_AUDIO, bluetooth);
   }
 
   static AudioManager audio() { return app.getSystemService(AudioManager.class); }
 
   public RouteInfo getDefaultRoute() { return speaker; }
   public RouteInfo getSelectedRoute(int types) {
-    if (selected.types != 0 && (selected.types & types) != 0) return selected;
-    return types == ROUTE_TYPE_USER ? null : speaker;
+    RouteInfo s = selected;
+    if (s.types != 0 && (s.types & types) != 0) return s;
+    if (types == ROUTE_TYPE_USER) return null;
+    RouteInfo bt = bluetooth;
+    return bt != null && (types & ROUTE_TYPE_LIVE_AUDIO) != 0 ? bt : speaker;
   }
   public int getRouteCount() { return routes.size(); }
   public RouteInfo getRouteAt(int index) { return routes.get(index); }
@@ -59,15 +108,26 @@ public class MediaRouter {
     r.types |= types;
     r.flags |= flags;
   }
-  public void removeCallback(Callback callback) { CALLBACKS.removeIf(r -> r.router == this && r.callback == callback); }
+  public void removeCallback(Callback callback) {
+    CALLBACKS.removeIf(r -> {
+      if (r.router == this && r.callback == callback) { r.active = false; return true; }
+      return false;
+    });
+  }
 
   public void selectRoute(int types, RouteInfo route) {
     if (route == null) throw new IllegalArgumentException("Route cannot be null.");
+    select(types, route);
+  }
+
+  private static void select(int types, RouteInfo route) {
     if (route == selected || (route.types & types) == 0) return;
     RouteInfo before = selected;
     selected = route;
-    for (Registration r : CALLBACKS) if (r.wants(before)) r.callback.onRouteUnselected(r.router, types & before.types, before);
-    for (Registration r : CALLBACKS) if (r.wants(route)) r.callback.onRouteSelected(r.router, types & route.types, route);
+    int unselected = types & before.types;
+    int picked = types & route.types;
+    for (Registration r : CALLBACKS) if (unselected != 0 ? r.wants(unselected) : r.wants(before)) r.callback.onRouteUnselected(r.router, unselected, before);
+    for (Registration r : CALLBACKS) if (r.wants(picked)) r.callback.onRouteSelected(r.router, picked, route);
   }
 
   public RouteCategory createRouteCategory(CharSequence name, boolean groupable) { return new RouteCategory(name, ROUTE_TYPE_USER, groupable); }
@@ -95,7 +155,7 @@ public class MediaRouter {
     boolean last = true;
     for (RouteInfo r : routes) if (r.category == info.category) last = false;
     if (last) CATEGORIES.remove(info.category);
-    if (info == selected) selectRoute(ROUTE_TYPE_LIVE_AUDIO | ROUTE_TYPE_LIVE_VIDEO | ROUTE_TYPE_USER, speaker);
+    if (info == selected) select(ROUTE_TYPE_LIVE_AUDIO | ROUTE_TYPE_LIVE_VIDEO | ROUTE_TYPE_USER, bluetooth != null ? bluetooth : speaker);
     for (Registration r : CALLBACKS) if (r.wants(info)) r.callback.onRouteRemoved(r.router, info);
   }
 
@@ -109,20 +169,26 @@ public class MediaRouter {
         PLAYBACK_VOLUME_VARIABLE = 1;
     final RouteCategory category;
     final int types;
+    final int deviceType;
     CharSequence name, status, description;
     RouteGroup group;
     Drawable icon;
     int playback = PLAYBACK_TYPE_LOCAL, stream = AudioManager.STREAM_MUSIC, handling = PLAYBACK_VOLUME_VARIABLE, volume = 15, volumeMax = 15;
     private Object tag;
 
-    RouteInfo(RouteCategory category) { this.category = category; types = category.types; }
+    RouteInfo(RouteCategory category) { this(category, category.types, DEVICE_TYPE_UNKNOWN); }
+    RouteInfo(RouteCategory category, int types, int deviceType) {
+      this.category = category;
+      this.types = types;
+      this.deviceType = deviceType;
+    }
 
     public CharSequence getName() { return name; }
     public CharSequence getName(Context context) { return name; }
     public CharSequence getDescription() { return description; }
     public CharSequence getStatus() { return status; }
     public int getSupportedTypes() { return types; }
-    public int getDeviceType() { return this == speaker ? DEVICE_TYPE_SPEAKER : DEVICE_TYPE_UNKNOWN; }
+    public int getDeviceType() { return deviceType; }
     public RouteGroup getGroup() { return group; }
     public RouteCategory getCategory() { return category; }
     public Drawable getIconDrawable() { return icon; }

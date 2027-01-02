@@ -673,7 +673,7 @@ setters win, an empty list too. `AudioDevicesTest` (three of its tests pass on t
 to its handler (the main thread's without one), as a device; Robolectric called back from inside it. Not done: the route does not change what is heard,
 `AudioTrack.getRoutedDevice`, a wired headset coming and going. Bluetooth headphones do (`ClassicBluetooth`, docs/bluetooth.md):
 their outputs are listed after the built-in ones, media goes to the A2DP one, every AudioManager's callbacks hear of
-them on their handlers, and a call sent to a headset that goes falls back to the device's own choice. Devices a test
+them on their handlers, `MediaRouter` (and on ART, `MediaRouter2` too, via `ClassicPeers.routed` -> `Sound.routed` -> `updateBluetooth` on the main looper) adds, selects and removes the Bluetooth route, and a call sent to a headset that goes falls back to the device's own choice. Devices a test
 adds through Robolectric's shadow are still told from inside its call, not on the handler.
 
 ## Microphone
