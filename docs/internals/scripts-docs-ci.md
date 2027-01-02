@@ -1835,7 +1835,9 @@ wrapper's process tree by PID. Stopping only the wrapper leaves its Java process
 and a temporary-directory cleanup error can hide the failed assertion.
 
 The `mac-native` job builds ART and runs `python3 scripts/art-check.py` against the checkout and the
-same sample APKs as the Linux suite. On pull requests, `art_re` in scripts/ci-changes.sh selects this job
+same sample APKs as the Linux suite. The split fixture runs from a directory and from local and loopback
+`.apks`, `.apkm` and `.xapk` files. `SplitPackageTest` checks archive paths, checksums, directory hashes and the
+split library name on both ARM64 paths. On pull requests, `art_re` in scripts/ci-changes.sh selects this job
 and release.yml's package check for changes to the engine, its shared Java sources, options and resources
 (including text files). Run `art/kit/build.sh` after editing the platform classes in `art/kit/src`,
 the guest half of plugins in `art/kit/plugin` or the plugin API, and `testapks/guest-plugin/build.sh` after editing those fixtures.

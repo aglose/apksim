@@ -102,7 +102,7 @@ public final class Splits {
     return s == null ? List.of() : s.splits;
   }
 
-  static List<Path> apksIn(Path dir) throws IOException {
+  public static List<Path> apksIn(Path dir) throws IOException {
     List<Path> out = new ArrayList<>();
     try (var s = Files.list(dir)) {
       for (Path p : (Iterable<Path>) s::iterator) {

@@ -136,7 +136,7 @@ def test_jar(tmp):
     java, javac = art_jdk.tool("java"), art_jdk.tool("javac")
     sources = list((ROOT / "art/test").rglob("*.java"))
     subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", JAR, "-d", tmp, *sources], check=True)
-    tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "RollbackTest", "VmTest", "FrameworkTest", "GuestFilesTest", "JdkZonesTest", "ResourcesTest", "ThreadTest", "ArmDetachedTest", "ArmUnixTest", "ArmSignalFdTest", "GraphicsTest", "EglMappingTest", "TextTest"]
+    tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "RollbackTest", "VmTest", "FrameworkTest", "GuestFilesTest", "SplitPackageTest", "JdkZonesTest", "ResourcesTest", "ThreadTest", "ArmDetachedTest", "ArmUnixTest", "ArmSignalFdTest", "GraphicsTest", "EglMappingTest", "TextTest"]
     tests += ["RecoveryTest", "VerifiedApkTest"]
     tests += ["RegionTest", "IdleTrimTest", "HeapPagesTest", "ClassArchiveTest", "StatsTest"]
     tests += ["ArtMovieTest", "MovieFramesTest", "SurfaceMovieTest"]
@@ -221,7 +221,7 @@ def test_jar(tmp):
                        env=font_env if test in ("FontsTest", "DrawingTest", "MeasuresTest") else None)
     if sys.platform == "darwin" and platform.machine() == "arm64" and (ROOT / "work/runtime/libartelf.dylib").exists():
         # The runs above interpret ARM64 libraries. These run them on the processor, and fail if they do not.
-        native = ["HostArmTest", "ArmUnixTest", "InterpreterTest", "GuestFilesTest", "DescriptorStatusTest", "NativeActivityTest", "NativeInputTest"]
+        native = ["HostArmTest", "ArmUnixTest", "InterpreterTest", "GuestFilesTest", "SplitPackageTest", "DescriptorStatusTest", "NativeActivityTest", "NativeInputTest"]
         for test in native + (["ComposeTest"] if "ComposeTest" in tests else []):
             extra = [COMPOSE] if test in ("GuestFilesTest", "ComposeTest") and COMPOSE.exists() else []
             subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", "-Dapksim.art.test.native=true",
@@ -760,7 +760,10 @@ def split_apks(cmd, tmp):
     def run(target):
         # Automatic native detection must look inside the ABI split too.
         flags = [] if target == bundle else ["--translate-arm64"]
-        return subprocess.run([*cmd, "--headless", "--no-network", *flags, "--locale", "de-DE",
+        # The Mac sandbox blocks loopback too. Only the download cases need the local HTTP server.
+        if isinstance(target, Path):
+            flags.append("--no-network")
+        return subprocess.run([*cmd, "--headless", *flags, "--locale", "de-DE",
                                "--exit-after-first-frame", target], capture_output=True, timeout=60)
 
     # Main also checks splitSourceDirs and lists and opens assets across the base and feature.
@@ -770,6 +773,25 @@ def split_apks(cmd, tmp):
         result = run(target)
         check(result.returncode == 0 and expected in result.stderr and b"first-frame" in result.stderr,
               (target, result.returncode, result.stderr[-2000:]))
+    class Download(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = downloads[self.path.split("?")[0]]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    downloads = {"/" + f.name: f.read_bytes() for f in (bundle, apkm, xapk)}
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Download) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for path in downloads:
+                result = run(f"http://127.0.0.1:{server.server_port}{path}?file=ignored.apk")
+                check(result.returncode == 0 and expected in result.stderr and b"first-frame" in result.stderr,
+                      (path, result.returncode, result.stderr[-2000:]))
+        finally:
+            server.shutdown()
+
     for stem, error in (("base-master", b"more than one base APK"), ("feature-master", b"two splits named feature")):
         (folder / "extra.apk").write_bytes(parts[stem])
         result = run(folder)

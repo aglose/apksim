@@ -38,6 +38,26 @@ public final class MappedResources {
 
   private MappedResources() {}
 
+  /** LoadedArsc skips RES_TABLE_OVERLAYABLE_TYPE. Walk only the chunk headers, on demand, without moving the buffer. */
+  public static boolean definesOverlayable(ByteBuffer table) {
+    ByteBuffer b = table.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+    return b.limit() >= 8 && b.getShort(0) == 0x0002 && hasOverlayable(b, 0, b.limit(), false);
+  }
+
+  private static boolean hasOverlayable(ByteBuffer b, int start, int limit, boolean inPackage) {
+    int header = b.getChar(start + 2), size = b.getInt(start + 4);
+    if (header < 8 || size < header || size > limit - start) return false;
+    int end = start + size;
+    for (int p = start + header; p <= end - 8; ) {
+      int type = b.getChar(p), h = b.getChar(p + 2), n = b.getInt(p + 4);
+      if (h < 8 || n < h || n > end - p) return false;
+      if (inPackage && type == 0x0204) return true;
+      if (!inPackage && type == 0x0200 && hasOverlayable(b, p, end, true)) return true;
+      p += n;
+    }
+    return false;
+  }
+
   /** How many tables this process has mapped (MappedResourcesCheck). */
   public static int mapped() {
     return MAPPED.get();

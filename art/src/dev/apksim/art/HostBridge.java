@@ -19,6 +19,7 @@ public final class HostBridge implements ArmHost {
   private static int tid() { return calls.tid(); }
   private static String name(int tid, String set) { return calls.name(tid, set); }
 
+  @Override public native void splitLibrary(String path);
   @Override public String refuses(String path) { return refuses0(path); }
   @Override public long call(long function, long registers, long stack, int words) { return call0(function, registers, stack, words); }
   @Override public long loader() { return loader0(); }

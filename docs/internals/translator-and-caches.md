@@ -727,6 +727,10 @@ with several APKs.
   use a temporary ZIP of just the library entries for cross-split dependencies. The common single ABI split needs no copy.
   Checked headless with `scripts/art-check.py`'s split fixture in all four formats, including asset listing, split names,
   translated ARM64 and rejection of duplicate bases and features.
+- **ART downloads and hashes.** `ArtDownloader` preserves the split suffix from the original or final URL path.
+  For a directory, `ArtRecorder.sha256Hex` and `TestCoverage.computeKey` use sorted APKs, hashing each UTF-8 filename,
+  a zero byte, an eight-byte big-endian length and its contents. Changing a feature changes the key. A single file
+  still uses its original digest.
 - **Libraries.** `ElfLoader` extracts `lib/<abi>/` from the base and then each split into the entry's `lib/`.
 - **adb.** `pm path` lists the base and each split. `adb install-multiple` (`pm install-create/-write/-commit` with
   several APKs, or `pm install-multiple`) of the running app succeeds when every APK is the one it runs (a split for

@@ -116,8 +116,10 @@ final class AdbTests {
     Path jar = verifier();
     try (var loader = new URLClassLoader(new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
       Class<?> builder = loader.loadClass("com.android.apksig.ApkVerifier$Builder");
-      if (!verified(builder, file).equals(verified(builder, launch.apk)))
-        throw new IOException("instrumentation signature differs from target");
+      var signers = verified(builder, file);
+      for (Resources.Source part : vm.resources.installed())
+        if (!signers.equals(verified(builder, part.apk)))
+          throw new IOException("instrumentation signature differs from target");
     } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
       throw new IOException("could not verify APK signatures");
     }

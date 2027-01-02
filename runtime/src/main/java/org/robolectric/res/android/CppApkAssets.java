@@ -1,10 +1,11 @@
 package org.robolectric.res.android;
 
-// apksim's copy of Robolectric 4.18.1's CppApkAssets, ahead of it on the class path. Two changes. In LoadImpl: the
+// apksim's copy of Robolectric 4.18.1's CppApkAssets, ahead of it on the class path. Three changes. In LoadImpl: the
 // resource table is handed to LoadedArsc as a mapped file (dev.apksim.MappedResources) rather than read into a
 // byte[] on the Java heap (the framework's is 16.7 MB in every process). When it cannot be mapped, or with
 // -Dapksim.mappedResources=false, LoadImpl does what Robolectric's does. And ForEachFile (AssetManager.list) answers
-// as a device does, from an index of the archive's assets/ entries. Everything else is Robolectric's file.
+// as a device does, from an index of the archive's assets/ entries. The package parser can ask about
+// the table's backing and overlayable declarations.
 //
 // transliterated from
 // https://android.googlesource.com/platform/frameworks/base/+/android-9.0.0_r12/libs/androidfw/include/androidfw/ApkAssets.h
@@ -122,7 +123,17 @@ public class CppApkAssets {
   Asset resources_asset_;
   Asset idmap_asset_;
   private volatile LoadedArsc loaded_arsc_;
-  private ByteBuffer mappedArsc_;
+  private ByteBuffer tableBytes_;
+
+  // A compressed table can still be mapped after inflation into the cache. An APK without a table has neither.
+  public boolean hasAllocatedTable() {
+    return tableBytes_ != null && !tableBytes_.isDirect();
+  }
+
+  public boolean definesOverlayable() {
+    return tableBytes_ != null && dev.apksim.MappedResources.definesOverlayable(tableBytes_);
+  }
+
   private LoadedIdmap loadedIdmap_;
   private boolean loadAsSharedLib_;
 
@@ -168,10 +179,10 @@ public class CppApkAssets {
       parseAllSystemLocales_ = true;
       try {
         CppApkAssets sys = systemApkAssets_;
-        if (sys != null && sys.mappedArsc_ != null) {
+        if (sys != null && sys.tableBytes_ != null) {
           LoadedArsc old = sys.loaded_arsc_;
           LoadedArsc all =
-              LoadedArsc.Load(new StringPiece(sys.mappedArsc_, 0), sys.loadedIdmap_, true, sys.loadAsSharedLib_);
+              LoadedArsc.Load(new StringPiece(sys.tableBytes_, 0), sys.loadedIdmap_, true, sys.loadAsSharedLib_);
           keepGlobalStringPool(old, all);
           sys.loaded_arsc_ = all;
           systemTableGeneration_++;
@@ -307,6 +318,7 @@ public class CppApkAssets {
       byte[] bytes = ByteStreams.toByteArray(new FileInputStream(fd));
 
       StringPiece data = new StringPiece(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+      loadedApk.tableBytes_ = data.myBuf();
       loadedApk.loaded_arsc_ = LoadedArsc.Load(data, null, false, false);
 
     } catch (IOException e) {
@@ -415,7 +427,7 @@ public class CppApkAssets {
     }
     if (mapped != null) {
       loaded_apk.idmap_asset_ = idmap_asset;
-      loaded_apk.mappedArsc_ = mapped;
+      loaded_apk.tableBytes_ = mapped;
       loaded_apk.loadedIdmap_ = loaded_idmap;
       loaded_apk.loadAsSharedLib_ = load_as_shared_library;
       if (system) {
@@ -457,6 +469,7 @@ public class CppApkAssets {
             ByteBuffer.wrap(loaded_apk.resources_asset_.getBuffer(true /*wordAligned*/))
                 .order(ByteOrder.LITTLE_ENDIAN),
             0 /*(int) loaded_apk.resources_asset_.getLength()*/);
+    loaded_apk.tableBytes_ = data.myBuf();
     loaded_apk.loaded_arsc_ = LoadedArsc.Load(data, loaded_idmap, system, load_as_shared_library);
 
     // Need to force a move for mingw32.

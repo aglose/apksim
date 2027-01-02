@@ -28,7 +28,8 @@ public final class ArtManifest implements Axml.Visitor {
   private final Map<String, Integer> permissionFlags = new LinkedHashMap<>();
   /** The permissions, groups and permission trees the app declares. */
   public final PermissionTable declared = new PermissionTable(this::integer);
-  private final Map<String, Info> permissionInfos = new HashMap<>();
+  private final Map<String, Info> permissionInfos = new HashMap<>(), permissionGroups = new HashMap<>();
+  public Info permissionGroup(String name) { return permissionGroups.get(name); }
   /** The element that declares a permission. These have no kind. */
   public Info permission(String name) { return permissionInfos.get(name); }
   private final List<Info> instrumentations = new ArrayList<>();
@@ -92,11 +93,17 @@ public final class ArtManifest implements Axml.Visitor {
     public int theme() { return reference("theme"); }
     public int label() { return reference("label"); }
     /** With those that Android 17 makes no activity again for, unless it names them (ParsedActivityUtils.getActivityConfigChanges). */
-    public int configChanges() { return number("configChanges", 0) | ~number("recreateOnConfigChanges", 0) & 0x407b; }
+    public int configChanges() {
+      Info activity = resolved();
+      return activity.number("configChanges", 0) | ~activity.number("recreateOnConfigChanges", 0) & 0x407b;
+    }
+    public Info resolved() {
+      Info target = target() == null ? null : component(kind, target());
+      return target == null ? this : target;
+    }
     /** ActivityInfo.flags, or those of a service or a provider. */
     public int flags() {
-      Info target = target() == null ? null : component(kind, target());
-      return ManifestFlags.component(this, target == null ? this : target, appFlags);
+      return ManifestFlags.component(this, resolved(), appFlags);
     }
     /** The split that has it, as its manifest says or as it is in that one's. */
     public String splitName() { return literal("splitName") == null ? split : literal("splitName"); }
@@ -230,7 +237,9 @@ public final class ArtManifest implements Axml.Visitor {
       }
       case "supports-screens" -> screens = new Info(null, null, attrs);
       // For its meta-data. PermissionTable has the rest.
-      case "permission" -> { if (name != null) permissionInfos.put(name.trim(), current = new Info(null, name, attrs)); }
+      case "permission", "permission-group" -> {
+        if (name != null) (tag.equals("permission") ? permissionInfos : permissionGroups).put(name.trim(), current = new Info(null, name, attrs));
+      }
       case "queries" -> inQueries = true;
       case "package" -> { if (inQueries && name != null) queriedPackages.add(name); }
       case "uses-sdk" -> {
@@ -314,7 +323,7 @@ public final class ArtManifest implements Axml.Visitor {
         filter = null;
       }
       case "activity", "activity-alias", "service", "receiver", "provider" -> { if (!inQueries) current = appInfo; }
-      case "application", "instrumentation", "permission" -> current = null;
+      case "application", "instrumentation", "permission", "permission-group" -> current = null;
     }
   }
 

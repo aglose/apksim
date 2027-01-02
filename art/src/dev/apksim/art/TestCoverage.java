@@ -324,10 +324,11 @@ final class TestCoverage {
     Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
   }
 
-  private static String computeKey(Path apk, Path testApk, List<String> packages) {
+  static String computeKey(Path apk, Path testApk, List<String> packages) {
     try {
       MessageDigest md = MessageDigest.getInstance("SHA-256");
-      String info = apk.toAbsolutePath() + ":" + Files.size(apk) + ":" + Files.getLastModifiedTime(apk)
+      String info = apk.toAbsolutePath() + ":" + (Files.isDirectory(apk) ? ArtRecorder.sha256Hex(apk)
+          : Files.size(apk) + ":" + Files.getLastModifiedTime(apk))
           + "|" + testApk.toAbsolutePath() + ":" + Files.size(testApk) + ":" + Files.getLastModifiedTime(testApk)
           + "|" + String.join(",", packages) + "|art";
       md.update(info.getBytes(StandardCharsets.UTF_8));

@@ -26,6 +26,8 @@ public interface ArmHost {
   void start(String library, String folder, boolean moveSharedData, Calls calls);
   /** Why this library cannot run natively, or null. */
   String refuses(String path);
+  /** Record the guest location before any library constructors run. */
+  void splitLibrary(String path);
   /** Run code with x0 to x7 and v0 to v7 from {@code registers}, and {@code words} of stack arguments. */
   long call(long function, long registers, long stack, int words);
   /** A function that loads a library: (path, error text, its size), giving the module or 0. */

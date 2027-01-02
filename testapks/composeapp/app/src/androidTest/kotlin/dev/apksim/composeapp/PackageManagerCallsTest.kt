@@ -508,6 +508,9 @@ class PackageManagerCallsTest {
   fun theSystemItself() {
     val all = PackageManager.GET_SIGNATURES or PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_PERMISSIONS
     val info = pm.getPackageInfo("android", all)
+    assertEquals(Process.SYSTEM_UID, pm.getInstalledPackages(all).single { it.packageName == "android" }.applicationInfo!!.uid)
+    assertEquals(Process.SYSTEM_UID, pm.getInstalledApplications(0).single { it.packageName == "android" }.uid)
+    assertEquals(Process.SYSTEM_UID, pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0)).single { it.packageName == "android" }.uid)
     assertEquals(listOf("android", "android.uid.system", Build.VERSION.SDK_INT), listOf(info.packageName, info.sharedUserId, info.versionCode))
     assertEquals(Build.VERSION.RELEASE, info.versionName)
     assertTrue(android.Manifest.permission.CAMERA in info.permissions!!.map { it.name })

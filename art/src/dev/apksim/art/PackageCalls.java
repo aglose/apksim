@@ -124,13 +124,14 @@ final class PackageCalls {
   /** A filter of the manifest with its groups' types. The manifest itself stays as it was read: the next guest of a test run has it too. */
   ArtFilter filter(ArtFilter declared) { return declared.groups.isEmpty() ? declared : filled.getOrDefault(declared, declared); }
 
-  private Object checksums(String name, int required, Object trusted, Object listener) {
+  private Object checksums(String name, boolean includeSplits, int required, Object trusted, Object listener) {
     Objects.requireNonNull(name);
     Objects.requireNonNull(listener);
     if (Objects.requireNonNull(trusted) != TRUST_ALL && trusted != TRUST_NONE && Beans.list(vm, trusted).isEmpty())
       throw illegal("trustedInstallers has to be one of TRUST_ALL/TRUST_NONE or a non-empty list of certificates.");
     application(name); // or not found
-    java.nio.file.Path apk = name.equals(own()) ? vm.resources.apk() : null; // no other package has a file here
+    List<Resources.Source> files = name.equals(own()) ? vm.resources.installed() : List.of();
+    String[] splits = vm.resources.splitNames();
     ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
       Thread thread = new Thread(r, "apksim-checksums");
       thread.setDaemon(true);
@@ -139,20 +140,26 @@ final class PackageCalls {
     try {
       vm.threads.track(worker);
       worker.execute(() -> {
-        List<Object> found = new ArrayList<>();
-        try {
-          if (apk != null) dev.apksim.ApkDigests.of(apk, required, ArtManifest.DEVICE_SDK).forEach((type, value) ->
-              found.add(Beans.make(vm, P + "ApkChecksum;", "type", type, "value", value)));
-        } catch (java.io.IOException | RuntimeException e) {
-          System.err.println("[apksim] checksums of " + name + ": " + e); // the system leaves the file out too
-        }
-        vm.call(listener, "onChecksumsReady", "(" + LIST + ")V", found);
+        vm.call(listener, "onChecksumsReady", "(" + LIST + ")V", digests(name, files, splits, includeSplits, required));
       });
     } catch (RejectedExecutionException closed) {
       // the app is going away
     }
     worker.shutdown();
     return null;
+  }
+
+  List<Object> digests(String name, List<Resources.Source> files, String[] splits, boolean includeSplits, int required) {
+    List<Object> found = new ArrayList<>();
+    for (int i = 0; i < files.size() && (i == 0 || includeSplits); i++) try {
+      String split = i == 0 ? null : splits[i - 1];
+      var apk = files.get(i).apk;
+      if (apk != null) dev.apksim.ApkDigests.of(apk, required, ArtManifest.DEVICE_SDK).forEach((type, value) ->
+          found.add(Beans.make(vm, P + "ApkChecksum;", "splitName", split, "type", type, "value", value)));
+    } catch (java.io.IOException | RuntimeException e) {
+      System.err.println("[apksim] checksums of " + name + ": " + e); // the system leaves the file out too
+    }
+    return found;
   }
 
   private List<Packages.Found> launchers(Object name, String category) {
@@ -296,17 +303,21 @@ final class PackageCalls {
   }
 
   /** Every group, or the one with that name. */
-  private List<Object> permissionGroups(String name) {
+  private List<Object> permissionGroups(String name, int flags) {
     Map<String, Obj> found = new java.util.LinkedHashMap<>();
     SystemPermissions.TABLE.groups.values().forEach(each -> found.put(each.name(), group(each, "android")));
-    declared().groups.values().forEach(each -> found.putIfAbsent(each.name(), group(each, own())));
+    for (var each : declared().groups.values()) {
+      Obj info = group(each, own());
+      if ((flags & 128) != 0) Beans.set(info, "metaData", Packages.metadata(vm.resources, vm.framework.manifest.permissionGroup(each.name())));
+      found.putIfAbsent(each.name(), info);
+    }
     if (name != null) found.keySet().retainAll(Set.of(name));
     return new ArrayList<>(found.values());
   }
 
   /** The permissions whose declaration names the group, which for the platform's is not the one that a phone shows them in. */
   private List<Object> inGroup(String group, int flags) {
-    if (group != null && permissionGroups(group).isEmpty()) throw Packages.missing(vm, group);
+    if (group != null && permissionGroups(group, 0).isEmpty()) throw Packages.missing(vm, group);
     Map<String, Obj> found = new java.util.LinkedHashMap<>();
     for (PermissionTable table : List.of(SystemPermissions.TABLE, declared())) for (PermissionTable.Item each : table.permissions.values())
       if (Objects.equals(each.group(), group)) found.putIfAbsent(each.name(), permission(each.name(), flags));
@@ -366,9 +377,9 @@ final class PackageCalls {
         if (info == null) throw Packages.missing(vm, a[0]);
         return info;
       }
-      case "getAllPermissionGroups(I)" + LIST -> { return permissionGroups(null); }
+      case "getAllPermissionGroups(I)" + LIST -> { return permissionGroups(null, (int) a[0]); }
       case "getPermissionGroupInfo(" + S + "I)" + P + "PermissionGroupInfo;" -> {
-        List<Object> found = a[0] == null ? List.of() : permissionGroups((String) a[0]);
+        List<Object> found = a[0] == null ? List.of() : permissionGroups((String) a[0], (int) a[1]);
         if (found.isEmpty()) throw Packages.missing(vm, a[0]);
         return found.get(0);
       }
@@ -424,7 +435,7 @@ final class PackageCalls {
         group((String) a[0], types);
         return null;
       }
-      case "requestChecksums(" + S + "ZI" + LIST + LISTENER + ")V" -> { return checksums((String) a[0], (int) a[2], a[3], a[4]); }
+      case "requestChecksums(" + S + "ZI" + LIST + LISTENER + ")V" -> { return checksums((String) a[0], (int) a[1] != 0, (int) a[2], a[3], a[4]); }
       case "setApplicationCategoryHint(" + S + "I)V" -> {
         if (installed(a[0]) == null) throw illegal("Unknown target package " + a[0]);
         throw illegal("Calling package " + own() + " is not installer for " + a[0]);

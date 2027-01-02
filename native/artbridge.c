@@ -479,6 +479,29 @@ JNIEXPORT void JNICALL Java_dev_apksim_art_HostBridge_start0(JNIEnv *env, jclass
   elf_set_move_shared_data(move);
 }
 
+// One loader per guest. Like its modules, names passed to dladdr stay valid for the process lifetime.
+// Populated before the first load, then read-only even on a library's own threads.
+typedef struct SplitLibrary { struct SplitLibrary *next; const char *file; char path[]; } SplitLibrary;
+static SplitLibrary *splits;
+JNIEXPORT void JNICALL Java_dev_apksim_art_HostBridge_splitLibrary(JNIEnv *env, jobject self, jstring path) {
+  const char *text = (*env)->GetStringUTFChars(env, path, NULL);
+  if (!text) return;
+  size_t n = strlen(text) + 1;
+  SplitLibrary *lib = malloc(sizeof *lib + n);
+  if (lib) {
+    memcpy(lib->path, text, n);
+    const char *slash = strrchr(lib->path, '/');
+    lib->file = slash ? slash + 1 : lib->path;
+    lib->next = splits;
+    splits = lib;
+  }
+  (*env)->ReleaseStringUTFChars(env, path, text);
+}
+const char *art_library_path(const char *file) {
+  for (SplitLibrary *lib = splits; lib; lib = lib->next) if (!strcmp(file, lib->file)) return lib->path;
+  return file;
+}
+
 // Called as native code is (call0): a library's initializers run in here.
 static Module *load_here(const char *path, char *error, size_t size) { return elf_load(path, error, size); }
 JNIEXPORT jlong JNICALL Java_dev_apksim_art_HostBridge_loader0(JNIEnv *env, jclass c) { return (jlong)load_here; }

@@ -39,10 +39,26 @@ final class GuestRequest {
     handler = vm.system.cookies == null ? null : (CookieHandler) vm.bridge.toHost(vm.system.cookies, CookieHandler.class);
   }
 
+  // URLConnection lists a header's values newest first on some JDKs (17), oldest first
+  // on others (23 and 24). Check the local implementation once, without opening a connection.
+  private static final class Values {
+    static final boolean REVERSED;
+    static {
+      var sample = new java.net.URLConnection(null) { @Override public void connect() {} };
+      sample.addRequestProperty("X-Test", "one");
+      sample.addRequestProperty("X-Test", "two");
+      REVERSED = sample.getRequestProperties().get("X-Test").get(0).equals("two");
+    }
+  }
+
   void capture(HttpURLConnection c) {
     List<Header> captured = new ArrayList<>();
     c.getRequestProperties().forEach((k, vs) -> {
-      if (k != null && vs != null) for (String v : vs) captured.add(new Header(k, v));
+      if (k == null || vs == null) return;
+      if (vs.size() > 1 && Values.REVERSED) {
+        var values = vs.listIterator(vs.size());
+        while (values.hasPrevious()) captured.add(new Header(k, values.previous()));
+      } else for (String v : vs) captured.add(new Header(k, v));
     });
     properties = List.copyOf(captured);
   }
@@ -65,14 +81,22 @@ final class GuestRequest {
 
   /** The first request's headers, from the APP's. BODY is null when the app never asked for the output stream, or when the JDK sends it. */
   List<Header> first(HttpURLConnection c, List<Header> app, byte[] body) throws IOException {
+    return first(c, app, body == null ? -1 : body.length, false);
+  }
+
+  List<Header> streaming(HttpURLConnection c, long length, boolean chunked) throws IOException {
+    return first(c, properties, length, chunked);
+  }
+
+  private List<Header> first(HttpURLConnection c, List<Header> app, long length, boolean chunked) throws IOException {
     url = c.getURL();
     followed = 0;
     method = c.getRequestMethod();
     List<Header> sent = new ArrayList<>(app);
     sent.removeIf(h -> frames(h.name()));
-    if (body != null) {
+    if (chunked || length >= 0) {
       if (!method.equals("PUT")) add(sent, new Header("Content-Type", "application/x-www-form-urlencoded"));
-      sent.add(new Header("Content-Length", String.valueOf(body.length)));
+      sent.add(chunked ? new Header("Transfer-Encoding", "chunked") : new Header("Content-Length", String.valueOf(length)));
     }
     if (!c.getUseCaches()) {
       add(sent, new Header("Cache-Control", "no-cache"));
@@ -154,7 +178,7 @@ final class GuestRequest {
     return Collections.unmodifiableMap(all);
   }
 
-  private static URI uri(URL url) {
+  static URI uri(URL url) {
     try { return url.toURI(); } catch (URISyntaxException e) {
       // A query may hold characters that a URI has to quote.
       try { return new URI(url.getProtocol(), url.getAuthority(), url.getPath(), url.getQuery(), null); }

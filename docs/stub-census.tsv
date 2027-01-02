@@ -65,18 +65,18 @@ android.app.backup.FileBackupHelperBase	performBackup_native	(Ljava/io/FileDescr
 android.app.backup.FileBackupHelperBase	writeFile_native	(JLjava/lang/String;J)I	unshadowed	internal
 android.app.backup.FileBackupHelperBase	writeSnapshot_native	(JLjava/io/FileDescriptor;)I	unshadowed	internal
 android.app.backup.FullBackup	backupToTar	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/app/backup/FullBackupDataOutput;)I	unshadowed	public
-android.content.res.ApkAssets	nativeDefinesOverlayable	(J)Z	unshadowed	internal
+android.content.res.ApkAssets	nativeDefinesOverlayable	(J)Z	shadowed-by dev.apksim.ShadowSimApkAssets	internal
 android.content.res.ApkAssets	nativeDestroy	(J)V	native-runtime	internal
-android.content.res.ApkAssets	nativeGetAssetPath	(J)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowArscApkAssets9	internal
+android.content.res.ApkAssets	nativeGetAssetPath	(J)Ljava/lang/String;	shadowed-by dev.apksim.ShadowSimApkAssets	internal
 android.content.res.ApkAssets	nativeGetDebugName	(J)Ljava/lang/String;	unshadowed	internal
 android.content.res.ApkAssets	nativeGetOverlayableInfo	(JLjava/lang/String;)Landroid/content/om/OverlayableInfo;	unshadowed	internal
-android.content.res.ApkAssets	nativeGetStringBlock	(J)J	shadowed-by org.robolectric.shadows.ShadowArscApkAssets9	internal
+android.content.res.ApkAssets	nativeGetStringBlock	(J)J	shadowed-by dev.apksim.ShadowSimApkAssets	internal
 android.content.res.ApkAssets	nativeIsUpToDate	(J)I	unshadowed	internal
 android.content.res.ApkAssets	nativeLoad	(ILjava/lang/String;ILandroid/content/res/loader/AssetsProvider;)J	native-runtime	internal
 android.content.res.ApkAssets	nativeLoadEmpty	(ILandroid/content/res/loader/AssetsProvider;)J	unshadowed	internal
 android.content.res.ApkAssets	nativeLoadFd	(ILjava/io/FileDescriptor;Ljava/lang/String;ILandroid/content/res/loader/AssetsProvider;)J	unshadowed	internal
 android.content.res.ApkAssets	nativeLoadFdOffsets	(ILjava/io/FileDescriptor;Ljava/lang/String;JJILandroid/content/res/loader/AssetsProvider;)J	unshadowed	internal
-android.content.res.ApkAssets	nativeOpenXml	(JLjava/lang/String;)J	shadowed-by org.robolectric.shadows.ShadowArscApkAssets9	internal
+android.content.res.ApkAssets	nativeOpenXml	(JLjava/lang/String;)J	shadowed-by dev.apksim.ShadowSimApkAssets	internal
 android.content.res.AssetManager	getAssetAllocations	()Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	public
 android.content.res.AssetManager	getGlobalAssetCount	()I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	public
 android.content.res.AssetManager	getGlobalAssetManagerCount	()I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	public
@@ -89,7 +89,7 @@ android.content.res.AssetManager	nativeAssetRead	(J[BII)I	shadowed-by org.robole
 android.content.res.AssetManager	nativeAssetReadChar	(J)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeAssetSeek	(JJI)J	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeAttributeResolutionStack	(JJIII)[I	unshadowed	internal
-android.content.res.AssetManager	nativeContainsAllocatedTable	(J)Z	unshadowed	internal
+android.content.res.AssetManager	nativeContainsAllocatedTable	(J)Z	shadowed-by org.robolectric.shadows.ShadowArscAssetManager14	internal
 android.content.res.AssetManager	nativeCreate	()J	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeDestroy	(J)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetAssignedPackageIdentifiers	(JZZ)Landroid/util/SparseArray;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal

@@ -205,8 +205,8 @@ final class Packages {
     };
   }
 
-  private static Obj metadata(Resources resources, Info info) {
-    if (info.metadata().isEmpty()) return null;
+  static Obj metadata(Resources resources, Info info) {
+    if (info == null || info.metadata().isEmpty()) return null;
     Map<String, Object> values = new LinkedHashMap<>();
     info.metadata().forEach((key, raw) -> values.put(key, value(resources, raw)));
     return Extras.metadata(values);
@@ -295,8 +295,7 @@ final class Packages {
   private static Obj info(Origin from, Info info, int flags) {
     Vm vm = from.vm;
     ArtManifest manifest = from.manifest;
-    Info target = info.target() == null ? info : manifest.component(Kind.ACTIVITY, info.target());
-    if (target == null) target = info;
+    Info target = info.resolved();
     String type = switch (info.kind()) {
       case APPLICATION -> "ApplicationInfo";
       case ACTIVITY, RECEIVER -> "ActivityInfo";
@@ -876,6 +875,7 @@ final class Packages {
         ArrayList<Object> result = new ArrayList<>();
         result.add(app ? application(vm, flags) : packages.describe(flags));
         if (!WEBVIEW.equals(pkg(vm))) result.add(webView(vm, app));
+        if (!SYSTEM.equals(pkg(vm))) result.add(SystemApps.platform(vm, app, flags));
         SystemApps.installed(vm, result, app);
         if (vm.framework.peers != null) vm.framework.peers.installed(result, app, flags);
         if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app, flags);

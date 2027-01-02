@@ -227,8 +227,8 @@ def main():
         for _, items in variants:
             for index in [i for i in items if 1 << 24 | kind << 16 | i not in seen]: del items[index]
 
-    # Of the translations, the strings that an app or a widget can name: what stands on a dialog's buttons.
-    named = set(public(jar) + kit(paths))
+    # Of the translations, public strings, widget text and the labels and descriptions of permissions.
+    named = set(public(jar) + kit(paths) + asked)
     for kind, variants in translated.items():
         for cfg, items in variants:
             kept = {i: item for i, item in items.items() if 1 << 24 | kind << 16 | i in named}

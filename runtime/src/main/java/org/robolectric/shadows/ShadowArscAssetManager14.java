@@ -1,9 +1,10 @@
 package org.robolectric.shadows;
 
-// apksim's copy of Robolectric 4.18.1's ShadowArscAssetManager14, ahead of it on the class path. One change:
+// apksim's copy of Robolectric 4.18.1's ShadowArscAssetManager14, ahead of it on the class path. Two changes:
 // nativeSetConfiguration stores the API 34+ grammaticalGender on the target CppAssetManager2 instead of dropping it,
 // so AConfiguration_fromAssetManager (dev.apksim.NativeAssets / native/aconfig.c) reads the per-AssetManager gender
-// for configuration contexts as well as the Application's own AssetManager.
+// for configuration contexts as well as the Application's own AssetManager. nativeContainsAllocatedTable checks
+// the backing buffers of the resource tables when the framework parses a package.
 
 import android.content.res.ApkAssets;
 import android.content.res.AssetManager;
@@ -18,6 +19,13 @@ import org.robolectric.res.android.CppAssetManager2;
     minSdk = 34,
     shadowPicker = ShadowAssetManager.Picker.class)
 public class ShadowArscAssetManager14 extends ShadowArscAssetManager10 {
+
+  @Implementation
+  protected static boolean nativeContainsAllocatedTable(long ptr) {
+    var assets = AssetManagerFromLong(ptr).GetApkAssets();
+    if (assets != null) for (var apk : assets) if (apk.hasAllocatedTable()) return true;
+    return false;
+  }
 
   @Implementation(minSdk = 34, maxSdk = 34)
   protected static void nativeSetConfiguration(

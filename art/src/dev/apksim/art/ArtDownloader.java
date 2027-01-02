@@ -119,6 +119,13 @@ final class ArtDownloader {
     return false;
   }
 
+  private static String archiveSuffix(URI uri) {
+    String path = uri.getPath().toLowerCase(Locale.ROOT);
+    for (String suffix : List.of(".apks", ".apkm", ".xapk"))
+      if (path.endsWith(suffix)) return suffix;
+    return ".apk";
+  }
+
   static Path download(String url, Map<String, String> headers, boolean netrc, String networkTrust) throws IOException {
     return download(url, headers, netrc, null, networkTrust, null);
   }
@@ -129,6 +136,7 @@ final class ArtDownloader {
     try { cur = URI.create(url); } catch (IllegalArgumentException e) { throw new IOException("invalid URL: " + url, e); }
     if ((!"https".equalsIgnoreCase(cur.getScheme()) && !"http".equalsIgnoreCase(cur.getScheme())) || cur.getHost() == null)
       throw new IOException("only http(s) URLs are supported: " + url);
+    String suffix = archiveSuffix(cur);
     Map<String, String> curHeaders = headers == null ? Map.of() : new LinkedHashMap<>(headers);
     if (netrc && !hasHeaderIgnoreCase(curHeaders, "authorization")) {
       String basic = readNetrcBasicAuth(cur.getHost(), netrcFile);
@@ -169,7 +177,7 @@ final class ArtDownloader {
       }
       Path dir = targetDir != null ? targetDir : Path.of(System.getProperty("java.io.tmpdir"));
       Files.createDirectories(dir);
-      Path out = Files.createTempFile(dir, "apksim-dl-", ".apk");
+      Path out = Files.createTempFile(dir, "apksim-dl-", suffix.equals(".apk") ? archiveSuffix(cur) : suffix);
       out.toFile().deleteOnExit();
       boolean ok = false;
       try (InputStream in = c.getInputStream(); OutputStream os = Files.newOutputStream(out)) {

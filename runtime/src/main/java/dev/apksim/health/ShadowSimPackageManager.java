@@ -104,6 +104,37 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       applySignatures(pi.packageName, flags, pi);
       asked(pi, flags);
     }
+    if (isPlatform(PlatformPackage.NAME) && all.stream().noneMatch(pi -> PlatformPackage.NAME.equals(pi.packageName))) {
+      try {
+        var withSystem = new java.util.ArrayList<>(all);
+        withSystem.add(platform((int) flags));
+        return withSystem;
+      } catch (PackageManager.NameNotFoundException ignored) {}
+    }
+    return all;
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(int flags) {
+    return applications(super.getInstalledApplications(flags), flags);
+  }
+
+  @Implementation(minSdk = 33)
+  @Override
+  protected java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(
+      @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$ApplicationInfoFlags") Object flags) {
+    return applications(super.getInstalledApplications(flags), (int) ((PackageManager.ApplicationInfoFlags) flags).getValue());
+  }
+
+  private java.util.List<android.content.pm.ApplicationInfo> applications(java.util.List<android.content.pm.ApplicationInfo> all, int flags) {
+    if (isPlatform(PlatformPackage.NAME) && all.stream().noneMatch(app -> PlatformPackage.NAME.equals(app.packageName))) {
+      try {
+        var withSystem = new java.util.ArrayList<>(all);
+        withSystem.add(platform(flags).applicationInfo);
+        return withSystem;
+      } catch (PackageManager.NameNotFoundException ignored) {}
+    }
     return all;
   }
 

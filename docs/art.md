@@ -19,7 +19,8 @@ A resource-only APK with `android:hasCode="false"` can launch `android.app.Activ
 through an activity alias. A custom activity still needs its class in the APK. Launching
 `android.app.NativeActivity` without DEX runs its ARM64 library.
 
-For a split app, pass one local `.apks`, `.xapk`, unencrypted `.apkm` or folder of APKs in place of `APP.apk`.
+For a split app, pass a local folder of APKs or a file or URL ending in `.apks`, `.xapk` or unencrypted `.apkm` in place of `APP.apk`.
+A URL may have a query string.
 For example, `apksim --engine art --headless --locale de-DE app.apks` uses the German resources when available.
 ART selects the base and features by manifest, keeps language and density splits, and selects ARM64 for Android
 libraries. The app sees one class loader and the installed paths in `ApplicationInfo.splitSourceDirs`.
@@ -245,6 +246,7 @@ the device identity, launch settings and initial scales.
 Settings written later by the app or shell stay with the running device. Host network access stays blocked.
 The original activity stays open. The runner starts with fresh data and has
 no native access or plugins. ART ADB cannot install ordinary apps or split packages. For an app launched from splits, `pm path` lists each installed APK.
+A test APK can target that set when its signer matches every installed part.
 
 ADB has no authentication.
 Do not enable it on a shared host. It cannot be combined with a control token.
@@ -506,8 +508,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   pages through PDFKit on macOS and Windows.Data.Pdf on 64-bit Windows with a JDK 22+ build and runtime.
   Neither backend exposes the page's text, links or form fields as data. See [Windows](windows.md) for rendering limits.
 - `HttpURLConnection` sends headers, follows redirects and keeps cookies as on a phone, recorded or not: a redirected POST
-  becomes a GET with the app's other headers, a 307 or 308 is followed for GET and HEAD. On JDK 24, an app's own `Host`
-  header is sent only while recorded or inspected.
+  becomes a GET with the app's other headers, a 307 or 308 is followed for GET and HEAD. On JDK 24, direct requests with a custom
+  `Host` use a new socket per request. With recording and inspection off, they keep the app's timeout and
+  fixed-length or chunked upload mode. Proxies and JDK authentication can still replace that header.
 - `--network record FILE.har`, `--network replay FILE.har`, `--network-inspect`, `--network-host` and
   `--network-trust` work across `HttpURLConnection`, OkHttp, raw sockets, native sockets and `--webview on`.
   For `HttpURLConnection`, each redirect is a separate HAR entry. Replay follows the recorded
@@ -591,7 +594,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   A program can send the cameras' pictures (`camerawatch`), as `scripts/webcam.py` does with a webcam's.
   Pass `--mic synthetic`, `--mic live` or `--mic FILE.wav` (and `mic` commands, or a program's sound over `micwatch`) for a simulated
   microphone (`PackageManager.FEATURE_MICROPHONE`, `AudioRecord`, `Visualizer`); `--audio on|mute|off`
-  controls playback. On Apple Silicon Macs, windowed `--audio on` plays `AudioTrack`, `SoundPool` and
+  controls playback. On Apple Silicon Macs and Windows, windowed `--audio on` plays `AudioTrack`, `SoundPool` and
   `MediaPlayer` through the default speaker. Headless and muted runs stay silent. Off also disables
   audio codecs. Supported files include PCM WAV, Ogg Opus, FLAC, MP3, ADTS AAC and AAC in MP4.
   If the guest looper stalls, real-time MediaPlayer playback finishes queued audio before reporting completion.
@@ -644,9 +647,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   v4 signature is unavailable. `RecoverySystem.verifyPackage` checks an update against a supplied
   certificate ZIP and reports progress. The guest has no default OTA trust store and cannot install an update.
 - `PackageManager` answers all its public methods, as for an ordinary app that adb installed. `getPackageArchiveInfo` and
-  `parseAndroidManifest` read an APK file that the app wrote or downloaded, and the first also a folder of split APKs.
-  The package "android" is known, signed with AOSP's public test certificate, without its components. The platform's permissions and groups are Android 17's,
-  with their texts in English. MIME groups, the instant app cookie and permissions added with `addPermission` last for one launch.
+  `parseAndroidManifest` read an APK file that the app wrote or downloaded. `getPackageArchiveInfo` also reads a directory of
+  split APKs. `requestChecksums` includes the named splits when requested. The `android` package supplies framework resources and uses the AOSP public test certificate. Its components are unavailable.
+  Android 17 permission and group labels and descriptions follow the device language when a translation is available.
+  Pass `GET_META_DATA` to read metadata declared on permissions and groups. MIME groups, the instant app cookie and permissions added with `addPermission` last for one launch.
 - `ZipFile` and `JarFile` open the installed APKs and the app's own files. `JarFile` uses the JDK's
   signature checks. Read a signed entry to its end before asking for its signers. A relative resource
   URL can name another entry with `../` or a section of the same entry with `#`.

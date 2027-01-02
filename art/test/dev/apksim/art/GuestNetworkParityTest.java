@@ -80,7 +80,7 @@ public final class GuestNetworkParityTest {
           for (String line; (line = r.readLine()) != null && !line.isEmpty(); ) {
             if (line.toLowerCase(Locale.ROOT).startsWith("host:")) host = line.substring(5).trim();
           }
-          byte[] body = (responseBody + ":" + host).getBytes(StandardCharsets.UTF_8);
+          byte[] body = req.contains(" /empty ") ? new byte[0] : (responseBody + ":" + host).getBytes(StandardCharsets.UTF_8);
           String resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + body.length
               + "\r\nConnection: close\r\n\r\n";
           OutputStream os = client.getOutputStream();
@@ -152,6 +152,32 @@ public final class GuestNetworkParityTest {
       expect(200, s.getResponseCode());
       expect("tls-ok:api.mapped.test", new String(s.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
       check(s.getServerCertificates().length >= 1, "expected peer certificate");
+
+      // Unmapped, so the JDK handles any challenge. An empty answer releases its socket immediately.
+      Vm auth = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(auth);
+      auth.net.trust(cert.pem.toString());
+      HttpsURLConnection named = (HttpsURLConnection) JdkHttp.open(auth, new URL("https://127.0.0.1:" + tlsPort + "/secure?q=a|b"), null);
+      named.setRequestProperty("Host", "app.test");
+      named.setHostnameVerifier((host, session) -> host.equals("127.0.0.1"));
+      named.setSSLSocketFactory(auth.net.defaultSslSocketFactory());
+      expect("tls-ok:app.test", new String(named.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+      expect(named.getCipherSuite(), named.getSSLSession().orElseThrow().getCipherSuite());
+      named.disconnect();
+
+      auth.callStatic("Ljava/net/Authenticator;", "setDefault", "(Ljava/net/Authenticator;)V", new java.net.Authenticator() {});
+      for (boolean observed : List.of(true, false)) {
+        URL url = new URL("https://127.0.0.1:" + tlsPort + "/empty");
+        HttpsURLConnection empty = (HttpsURLConnection) (observed ? GuestHttp.open(auth, url) : JdkHttp.open(auth, url, null));
+        empty.setHostnameVerifier((host, session) -> host.equals("127.0.0.1"));
+        empty.setSSLSocketFactory(auth.net.defaultSslSocketFactory());
+        expect(200, empty.getResponseCode());
+        expect(-1, empty.getInputStream().read());
+        expect(s.getServerCertificates()[0], empty.getServerCertificates()[0]);
+        check(empty.getCipherSuite().startsWith("TLS_"), "missing cipher");
+        expect(empty.getCipherSuite(), empty.getSSLSession().orElseThrow().getCipherSuite());
+        empty.disconnect();
+      }
 
       // Guest TrustManagerFactory.init(null) and SSLContext.init(null, tms, null) honor per-VM trust.
       TrustManagerFactory tmf = (TrustManagerFactory) trusted.callStatic("Ljavax/net/ssl/TrustManagerFactory;",
@@ -658,6 +684,7 @@ public final class GuestNetworkParityTest {
 
       checkRedirectHops(dir, site, asked);
       checkDisconnect(srv, site);
+      checkCustomHostStreaming(srv, site);
 
       // A form that a replay fetches has its type and length too.
       Vm fetch = new Vm(List.of(), "dev.apksim.test");
@@ -814,11 +841,23 @@ public final class GuestNetworkParityTest {
         connection(vm, "GET", site + "/x", "Origin", "https://app.test", "Access-Control-Request-Method", "PUT", "Via", "1.1 app").getResponseCode();
         same.accept(List.of("GET /x |Host=" + host + "|Origin=https://app.test|Access-Control-Request-Method=PUT|Via=1.1 app" + agent), List.copyOf(asked));
 
-        // Its own Host, after a redirect too. JDK 24's connection, and no other's, puts the address's there.
-        if (!watch.equals("nothing") || Runtime.version().feature() != 24) {
+        // Its own Host, after a redirect too, including on JDK 24.
+        asked.clear();
+        same.accept(200, code(connection(vm, "GET", site + "/302/same", "Host", "app.test")));
+        same.accept(List.of("GET /302/same |Host=app.test" + agent, "GET /end |Host=app.test" + agent), List.copyOf(asked));
+
+        asked.clear();
+        HttpURLConnection many = connection(vm, "GET", site + "/x", "Host", "app.test");
+        many.addRequestProperty("X-App", "first");
+        many.addRequestProperty("X-App", "second");
+        same.accept(200, code(many));
+        same.accept(List.of("GET /x |Host=app.test" + agent + "|X-App=first,second"), List.copyOf(asked));
+
+        if (watch.equals("nothing")) {
           asked.clear();
-          same.accept(200, code(connection(vm, "GET", site + "/302/same", "Host", "app.test")));
-          same.accept(List.of("GET /302/same |Host=app.test" + agent, "GET /end |Host=app.test" + agent), List.copyOf(asked));
+          // A replay fetch can supply an empty byte array even though the GET had no body.
+          GuestHttp.executeLive(vm, "GET", site + "/x", List.of(), new byte[0], null, null, 0, 0, 8192, null);
+          same.accept(List.of("GET /x |Host=" + host + agent), List.copyOf(asked));
         }
 
         // A null value changes nothing.
@@ -872,7 +911,7 @@ public final class GuestNetworkParityTest {
         // Twenty redirects, and no more.
         same.accept(200, code(connection(vm, "GET", site + "/hops/20")));
         asked.clear();
-        c = connection(vm, "GET", site + "/hops/21");
+        c = connection(vm, "GET", site + "/hops/21", "Host", "app.test");
         same.accept("java.net.ProtocolException: Too many follow-up requests: 21", code(c));
         same.accept(302, code(c)); // told once, then the app has the last answer
         same.accept("/hops/0", c.getHeaderField("Location"));
@@ -1075,6 +1114,51 @@ public final class GuestNetworkParityTest {
       expect(2, asked.size());
       check(asked.get(1).startsWith("GET /home body= "), asked.toString());
     }
+  }
+
+  /** Streaming is observable before the app closes its output. The reply survives disconnect. */
+  private static void checkCustomHostStreaming(HttpServer srv, String site) throws Exception {
+    Vm vm = new Vm(List.of(), "dev.apksim.test");
+    Connectivity.Profile.ONLINE.initialize(vm);
+    for (boolean chunked : new boolean[]{false, true}) {
+      String path = chunked ? "/stream-chunks" : "/stream-fixed";
+      CountDownLatch first = new CountDownLatch(1);
+      srv.createContext(path, ex -> {
+        try {
+          var h = ex.getRequestHeaders();
+          boolean framing = chunked ? "chunked".equals(h.getFirst("Transfer-Encoding")) : "2".equals(h.getFirst("Content-Length"));
+          if (framing && "app.test".equals(h.getFirst("Host")) && ex.getRequestBody().read() == 1) first.countDown();
+          int last = ex.getRequestBody().read();
+          ex.getResponseHeaders().add("X-Reply", "received");
+          ex.sendResponseHeaders(last == 2 && ex.getRequestBody().read() == -1 ? 200 : 400, -1);
+        } finally { ex.close(); }
+      });
+      HttpURLConnection c = JdkHttp.open(vm, new URL(site + path), Proxy.NO_PROXY);
+      c.setDoOutput(true);
+      if (chunked) c.setChunkedStreamingMode(64);
+      else c.setFixedLengthStreamingMode(2L);
+      c.setRequestProperty("Host", "app.test");
+      try (var out = c.getOutputStream()) {
+        out.write(1);
+        out.flush();
+        check(first.await(3, TimeUnit.SECONDS), "missing streamed byte for " + path);
+        out.write(2);
+      }
+      expect(200, c.getResponseCode());
+      c.disconnect();
+      expect(200, c.getResponseCode());
+      expect("received", c.getHeaderField("X-Reply"));
+    }
+    HttpURLConnection missing = JdkHttp.open(vm, new URL(site + "/stream-fixed"), Proxy.NO_PROXY);
+    missing.setRequestProperty("Host", "app.test");
+    missing.setDoOutput(true);
+    missing.setFixedLengthStreamingMode(2);
+    try {
+      missing.getResponseCode();
+      throw new AssertionError("accepted a missing fixed-length body");
+    } catch (IOException expected) {
+      check(expected.getMessage().contains("insufficient data"), expected.toString());
+    } finally { missing.disconnect(); }
   }
 
   /** Disconnect while the application thread is waiting for the first response byte. */

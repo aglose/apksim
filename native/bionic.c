@@ -2017,10 +2017,15 @@ static int s_cxa_thread_atexit(void (*f)(void *), void *a, void *d) { return 0; 
 
 // dynamic loader, for libraries that look things up themselves
 typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } ADlInfo;
+#ifdef APKSIM_ART_BRIDGE
+const char *art_library_path(const char *file);
+#else
+static const char *art_library_path(const char *file) { return file; }
+#endif
 static int s_dladdr(const void *a, ADlInfo *i) {
   Module *m = elf_module_for(a);
   if (!m) return dladdr(a, (Dl_info *)i);
-  i->dli_fname = m->name;
+  i->dli_fname = art_library_path(m->name);
   i->dli_fbase = (void *)m->base;
   i->dli_sname = NULL;
   i->dli_saddr = NULL;
@@ -2029,7 +2034,7 @@ static int s_dladdr(const void *a, ADlInfo *i) {
 typedef struct { uint64_t addr; const char *name; const void *phdr; uint16_t phnum; } APhdrInfo;
 static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data) {
   for (Module *m = elf_modules(); m; m = m->next) {
-    APhdrInfo i = {m->base, m->name, m->phdr, (uint16_t)m->phnum};
+    APhdrInfo i = {m->base, art_library_path(m->name), m->phdr, (uint16_t)m->phnum};
     int r = cb(&i, sizeof i, data);
     if (r) return r;
   }

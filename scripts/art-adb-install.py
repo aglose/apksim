@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -61,6 +62,28 @@ def connected(server, log, command):
         run(*server, "kill-server", ok=False)
 
 
+def split_install(launcher, server, folder, signer, app, tests):
+    """One target, including the feature, must have the test APK's signer."""
+    target = folder / "split"
+    target.mkdir()
+    shutil.copyfile(app, target / "base.apk")
+    manifest = folder / "AndroidManifest.xml"
+    manifest.write_text('<manifest package="dev.apksim.manifestfixture" split="feature"><application /></manifest>')
+    unsigned = folder / "feature.apk"
+    aapt = signer.parent.parent / ("aapt2.exe" if os.name == "nt" else "aapt2")
+    run(aapt, "link", "--manifest", manifest, "-o", unsigned)
+    for key in ("two", "one"):
+        run(art_jdk.tool("java"), "-jar", signer, "sign", "--ks", folder / (key + ".jks"),
+            "--ks-pass", "pass:fixture", "--out", target / "feature.apk", unsigned)
+        command = [*launcher, "--headless", "--no-network", "--adb", "auto", "--timeout", "60",
+                   "--activity", ".LowLauncher", target]
+        with connected(server, folder / "split.log", command) as (_, client):
+            reply = run(*client, "install", "-t", tests, ok=False)
+            if ("Success" if key == "one" else "signature differs") not in reply:
+                raise AssertionError(reply)
+    print("Signed split target accepted, mismatched feature refused")
+
+
 def compose_settings(launcher, server, folder, apks):
     command = [*launcher, "--headless", "--no-network", "--timeout", "110", "--adb", "auto",
                "--bluetooth", "off", "--setting", "global:apksim_slot_seed=seeded",
@@ -108,6 +131,7 @@ def main():
                     [art_jdk.tool("java"), "@art/jvm.options", "-jar", args.jar or "work/art.jar"])
         command = [*launcher, "--headless", "--no-network", "--network-profile", "offline",
                    "--adb", "auto", "--timeout", "110", "--activity", ".LowLauncher", app]
+        split_install(launcher, server, folder, signer, app, tests)
         if args.compose_apks:
             compose_settings(launcher, server, folder, args.compose_apks)
         with connected(server, log, command) as (sim, client):
@@ -191,7 +215,18 @@ def main():
             reply = run(*shell, "am", "start", "-W", pkg)
             if "Status: ok" not in reply or "Activity: " + pkg + "/" not in reply:
                 raise AssertionError(reply)
-            if sim.wait(10) != 0 or "started=Main injected as .Alias for .Alias" not in log.read_text(errors="replace"):
+            # Main is above LowLauncher. finishAndRemoveTask on a non-root finishes just Main.
+            deadline = time.monotonic() + 10
+            while True:
+                messages = log.read_text(errors="replace")
+                if ("started=Main injected as .Alias for .Alias" in messages and "done=true" in messages
+                        and "LowLauncher" in run(*shell, "apksim", "activity")):
+                    break
+                if sim.poll() is not None or time.monotonic() >= deadline:
+                    raise AssertionError(messages[-1000:])
+                time.sleep(0.05)
+            run(*shell, "apksim", "quit")
+            if sim.wait(10) != 0:
                 raise AssertionError(log.read_text(errors="replace")[-500:])
             print("Signed adb install, refusals, isolated instrumentation, uninstall, radio, raw capture and launcher passed")
 
