@@ -188,6 +188,93 @@ public final class NativeTest {
     }
   }
 
+  private static Vm extraDexFixture(Path scratch, Path base, Path extraDex, Path lib, String entry) throws Exception {
+    Path apk = Files.createTempFile(scratch, "native init ", ".apk");
+    try (ZipFile source = new ZipFile(base.toFile());
+         ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      for (var item : source.stream().filter(it -> it.getName().matches("AndroidManifest.xml|classes[0-9]*\\.dex")).toList()) {
+        zip.putNextEntry(new ZipEntry(item.getName()));
+        try (var in = source.getInputStream(item)) { in.transferTo(zip); }
+      }
+      zip.putNextEntry(new ZipEntry("classes2.dex"));
+      Files.copy(extraDex, zip);
+      zip.putNextEntry(new ZipEntry(entry));
+      Files.copy(lib, zip);
+    }
+    Apk data = Apk.read(apk);
+    Vm vm = new Vm(data.files(), data.manifest().packageName());
+    vm.natives.enable(apk, GuestNatives.Mode.ALLOW_HOST);
+    return vm;
+  }
+
+  private static void nativeInitializers(Path gaps, Path lib, String host) throws Exception {
+    Path scratch = lib.getParent();
+    Path noCode = Path.of("testapks/translator-fixture/no-code.dex");
+    // Unbound native <clinit>, interface <clinit> and native <init> throw UnsatisfiedLinkError from HotSpot
+    // (not NoSuchMethodException from GuestNatives.target).
+    Vm unbound = extraDexFixture(scratch, gaps, noCode, lib, host);
+    try {
+      unbound.slot("Lfixture/Checks$NativeInit;", "held", "Ljava/lang/Object;", null).get();
+      throw new AssertionError("expected UnsatisfiedLinkError");
+    } catch (Vm.Thrown e) {
+      if (!(e.value instanceof UnsatisfiedLinkError ule) || String.valueOf(ule.getMessage()).contains("NoSuchMethodException"))
+        throw new AssertionError("unexpected unbound native <clinit> error: " + e.value);
+    }
+    expect("", extraDexFixture(scratch, gaps, noCode, lib, host).callStatic("Lfixture/Checks;", "run", "()Ljava/lang/String;"));
+
+    if (!System.getProperty("os.name").equals("Linux")) return;
+    Path bridge = Path.of(GuestNatives.class.getProtectionDomain().getCodeSource().getLocation().toURI()).resolveSibling("art-elf.so");
+    if (!Files.isRegularFile(bridge)) return;
+
+    String abi = host.contains("-arm64/") ? "arm64-v8a" : "x86_64";
+    Path nativeInit = Path.of("testapks/composeapp/app/src/androidTest/assets/native-init.dex");
+
+    // 1. Registered <clinit> (class + interface) and exported <clinit> + <init> via art-elf.so.
+    Vm vm = extraDexFixture(scratch, gaps, nativeInit, lib, "lib/" + abi + "/libinitfixture.so");
+    var log = new ByteArrayOutputStream();
+    vm.system.err = new PrintStream(log, true);
+    expect("0 0 null 0", vm.callStatic("Lfixture/NativeInit;", "run", "()Ljava/lang/String;"));
+    expect(java.util.List.of(
+        "gapsfixture: registered <clinit>",
+        "gapsfixture: exported <clinit>",
+        "gapsfixture: face <clinit>",
+        "gapsfixture: exported <init>"),
+        log.toString().lines().toList());
+
+    // 2. Overloaded exported <clinit> (__), overloaded exported <init> (__I), interface <clinit> via
+    // RegisterNatives, exception from native <init>, late RegisterNatives for <init>, and engine failure propagation.
+    Vm checks = extraDexFixture(scratch, gaps, noCode, lib, "lib/" + abi + "/libgapsfixture.so");
+    var checksLog = new ByteArrayOutputStream();
+    checks.system.err = new PrintStream(checksLog, true);
+    checks.natives.load("gapsfixture");
+    checks.slot("Lfixture/Checks$NativeInit;", "held", "Ljava/lang/Object;", null).get();
+    checks.slot("Lfixture/Checks$NativeFace;", "HELD", "Ljava/lang/Object;", null).get();
+    checks.construct("Lfixture/Checks$NativeNew;", "(I)V", 3);
+    fails(IllegalArgumentException.class, () -> checks.construct("Lfixture/Checks$NativeNew;", "(I)V", -1));
+    expect(1, checks.callStatic(GAPS, "missing", "()I"));
+    checks.construct("Lfixture/Checks$NativeNew;", "(I)V", 9);
+    expect(java.util.List.of(
+        "gapsfixture: overloaded <clinit>",
+        "gapsfixture: checks face <clinit>",
+        "gapsfixture: overloaded <init>",
+        "gapsfixture: registered <init>"),
+        checksLog.toString().lines().toList());
+    var gap = new UnsupportedOperationException("no console in native <init>");
+    checks.system.err = console(gap);
+    try {
+      checks.construct("Lfixture/Checks$NativeNew;", "(I)V", 9);
+      throw new AssertionError("expected engine failure");
+    } catch (UnsupportedOperationException e) { expect(gap, e); }
+
+    // 3. Real checked-in Android libinitfixture.so loads and binds both exports and JNI_OnLoad RegisterNatives
+    // (its bodies access guest fields without null-checking jfieldID, which host JNI does not support).
+    Path checkedIn = Path.of("testapks/composeapp/app/src/main/jniLibs", abi, "libinitfixture.so");
+    if (Files.isRegularFile(checkedIn)) {
+      Vm real = extraDexFixture(scratch, gaps, nativeInit, checkedIn, "lib/" + abi + "/libinitfixture.so");
+      real.natives.load("initfixture");
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     Path lib = Path.of(args[0]), gaps = Path.of("testapks/gaps-fixture/gaps-fixture.apk");
     String host = GuestNatives.hostEntry("gapsfixture");
@@ -205,6 +292,7 @@ public final class NativeTest {
       calls(fixture(gaps, lib, elf, true));
       onLoad(gaps, lib, elf);
     }
+    nativeInitializers(gaps, lib, host);
     Path app = Path.of("testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk");
     if (args.length > 1) original(app, lib.getParent());
     if (Files.exists(app)) {

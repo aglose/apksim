@@ -248,16 +248,22 @@ native method or `JNI_OnLoad` is the app's exception, whatever its type: the lib
 may throw `UnsupportedOperationException` as Android's does. Only a call back into Java that the engine cannot answer is not.
 It is marked (`GuestStack.failed`, launch.md), so it ends the run and the app cannot catch it, unless the native code clears it (`NativeTest`).
 `run_onload` clears it too, on the Linux ELF bridge: a `JNI_OnLoad` that returns `JNI_ERR` gives an `UnsatisfiedLinkError` in its place.
-Looking up a peer class leaves the guest's static initializer untouched. Native calls cache a method handle
+Looking up a peer class leaves the guest's static initializer untouched. Native `<clinit>` and `<init>`
+declarations (issue 1855) are emitted on the peer as `$apksim$clinit` and `$apksim$init` because HotSpot
+rejects `ACC_NATIVE` on `<clinit>` and verified `<init>`, and `target` looks them up under those names.
+Native calls cache a method handle
 and marshal raw DEX words through the interpreter's primitive conversions. The receiver and its peer hold
 each other directly so a JNI global reference keeps the guest alive, without a VM-wide map that could
-invoke guest equals or hashCode. Guest fields and guest constructors remain unavailable to JNI.
+invoke guest equals or hashCode. Guest fields and JNI object construction (`NewObject`) remain unavailable to JNI.
 
 On Linux `scripts/build-art-elf.sh` builds `work/art-elf.so` from the Docker loader sources with
-`APKSIM_STANDALONE_ART`. In that build `nativeLoad` leaves the global JNI table intact and skips bindings
-to the default framework's classes. The interpreter's separate `dev.apksim.ElfLoader` has the same
+`APKSIM_STANDALONE_ART`. In that build `nativeLoad` skips bindings to the default framework's classes and
+its class-lookup hooks; `nativeInstallInitHook` installs a once-per-process `RegisterNatives` wrapper
+(pinning its bridge copy with `RTLD_NODELETE`) that only rewrites `"<clinit>"` and `"<init>"` to
+`"$apksim$clinit"` and `"$apksim$init"`. The interpreter's separate `dev.apksim.ElfLoader` has the same
 binary name to match the existing JNI entry points and lives only on the standalone class path.
-The bridge and ABI directory are private copies per loader. The loader binds exports before `JNI_OnLoad`,
+The bridge and ABI directory are private copies per loader. The loader binds exports before `JNI_OnLoad`
+(including `Java_...__0003cclinit_0003e` and `_0003cinit_0003e`),
 dependencies first, recording which modules have already been bound. The existing Linux ABI supports
 direct JNI function pointers. Windows and macOS take host builds on this path.
 
@@ -670,13 +676,17 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   Not done: classes of an instrumentation installed over adb (`LiveInstrumentation`), an array whose functions are all outside the
   app's libraries (libc's, or code made at run time), whose class is not asked about, and natives registered without a
   signature that matches the DEX file's, which fail anyway.
-- **A native `<clinit>`** (issue 1836): protectors leave static initializers native in the DEX file and register them in
+- **A native `<clinit>`** (issue 1836, 1855): protectors leave static initializers native in the DEX file and register them in
   `JNI_OnLoad`. HotSpot has no native `<clinit>`, so the translated one calls `$apksim$clinit` (translator-and-caches.md "Code
   notes"), and both bridges give HotSpot that name for it (`hotspot_name` in `native/criticalnative.h`). Before, `RegisterNatives`
   refused it. An exported `Java_..._0003cclinit_0003e` or `..._0003cinit_0003e` is bound too:
-  `ElfLoader.nativeMethods` reads these two from the DEX file, as reflection does not list them. ART's ARM64 interpreter took all
-  of these already; with `--allow-native`, code run on the processor does not have them (`GuestNatives.findClass`). Tests: `initfixture.c` /
-  `DexLoadingTest.nativeInitializersRun` on both engines (ART needs `--translate-arm64 --no-network`), `scripts/critical-thunk-check.sh`
+  `ElfLoader.nativeMethods` reads these two from the DEX file, as reflection does not list them. ART's ARM64 interpreter and Mac
+  native ARM64 (`HostArm`) took all of these already; on the host JNI path (`--allow-native`, issue 1855), `GuestNatives.findClass`
+  and `NativeClass` now emit native `<clinit>` and `<init>` as `$apksim$clinit` and `$apksim$init`, standalone `ElfLoader` binds
+  their exports, and `art-elf.so` rewrites `RegisterNatives` for them on Linux (host JNI builds loaded directly through `System.load`
+  without `art-elf.so` do not rewrite `"<clinit>"`/`"<init>"` in HotSpot). Tests: `initfixture.c` /
+  `DexLoadingTest.nativeInitializersRun` on both engines (ART needs `--translate-arm64 --no-network`), `scripts/art-jni-check.py`
+  (`NativeTest.nativeInitializers`) on Linux with `work/art-elf.so`, and `scripts/critical-thunk-check.sh`
   for the name on Linux. The Mac's bridge was not built for this change.
 - `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: TIOCOUTQ/SIOCOUTQ
   (0x5411, SO_NWRITE on sockets and host TIOCOUTQ on other descriptors, checked on TCP and a pseudo-terminal by `tiocoutq.c`), FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/

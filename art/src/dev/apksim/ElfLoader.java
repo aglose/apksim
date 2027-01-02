@@ -12,6 +12,7 @@ import java.util.function.Function;
 public final class ElfLoader {
   private ElfLoader() {}
 
+  public static native void nativeInstallInitHook();
   public static native void nativeMainTid(int tid);
   private static native long nativeLoad(String path, String directory, long space);
   private static native long[] nativeLocalGroup(long module);
@@ -59,19 +60,31 @@ public final class ElfLoader {
       Map<String, Integer> methods = declarations.apply("L" + name + ";");
       if (methods != null) {
         String suffix = symbol.substring(i + 1);
-        for (String key : methods.keySet()) {
+        for (var entry : methods.entrySet()) {
+          String key = entry.getKey();
+          int flags = entry.getValue();
           int paren = key.indexOf('(');
           String method = key.substring(0, paren), descriptor = key.substring(paren);
           String shortName = mangle(method);
           if (!suffix.equals(shortName) && !suffix.equals(shortName + "__" +
               mangle(descriptor.substring(1, descriptor.indexOf(')'))))) continue;
+          if (key.equals("finalize()V")) continue;
+          String peer = peerMethodName(method, descriptor, flags);
+          if (peer == null) continue;
           ClassLoader loader = ElfLoader.class.getClassLoader();
           Class<?> owner = Class.forName(name.toString().replace('/', '.'), false, loader);
-          if (owner.getClassLoader() == loader) nativeBind(module, owner, method, descriptor, symbol);
+          if (owner.getClassLoader() == loader) nativeBind(module, owner, peer, descriptor, symbol);
         }
       }
       name.append('/');
     }
+  }
+
+  private static String peerMethodName(String name, String descriptor, int flags) {
+    if (!name.startsWith("<")) return name;
+    if (name.equals("<clinit>") && descriptor.equals("()V") && (flags & 8) != 0) return "$apksim$clinit";
+    if (name.equals("<init>") && (flags & 8) == 0) return "$apksim$init";
+    return null;
   }
 
   private static String mangle(String name) {

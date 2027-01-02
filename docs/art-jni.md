@@ -279,7 +279,9 @@ must already be available to the host. The Android ARM64 libraries of an APK nee
 - Static and instance native methods can take and return Java primitives, strings and arrays of those
   types. The interpreter preserves a receiver's identity for calls on the same declaring class.
 - The JVM supplies JNI operations on these values. The library can export JNI `Java_*` functions or call
-  `RegisterNatives` from `JNI_OnLoad`. A native exception reaches guest code.
+  `RegisterNatives` from `JNI_OnLoad`. On Linux with `work/art-elf.so`, native `<clinit>` and `<init>`
+  methods also bind through both exported names and `RegisterNatives` (host JNI builds loaded without
+  `work/art-elf.so` do not rewrite `"<clinit>"` or `"<init>"` in HotSpot). A native exception reaches guest code.
 - With `FindClass`, `GetStaticMethodID` and `CallStatic*Method`, a library can call an ordinary DEX
   method, including one in a class without native declarations. Instance methods work on the receiver
   passed to a native call. The same restrictions on parameter and return types apply in both directions.
@@ -296,7 +298,9 @@ must already be available to the host. The Android ARM64 libraries of an APK nee
 
 After building, `python3 scripts/art-jni-check.py` compiles a small host library using the JDK headers and
 a C compiler. It runs the checked-in gaps fixture's DEX with this library, including duplicate loads, two
-independent VMs, a thrown exception and refusal when disabled. An existing local ComposeApp build adds
+independent VMs, a thrown exception, refusal when disabled, and native `<clinit>` / `<init>` checks (with
+exported symbols, `RegisterNatives` in `JNI_OnLoad` and later, and the checked-in `libinitfixture.so` when
+`work/art-elf.so` is built on Linux). An existing local ComposeApp build adds
 instance method checks. The test library calls the activity's own `say(String)` during `JNI_OnLoad`.
 
 On Linux, after building the ELF bridge and the repository's ComposeApp debug APK, run

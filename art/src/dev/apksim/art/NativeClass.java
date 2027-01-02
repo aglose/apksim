@@ -12,7 +12,22 @@ import java.util.Map;
  * calls a typed MethodHandle with the original receiver and parameters. DEX still runs in Vm.
  */
 final class NativeClass {
+  /** HotSpot rejects native {@code <clinit>} and {@code <init>} in verified peer classes, so peers declare them under these names. */
+  static final String CLINIT = "$apksim$clinit";
+  static final String INIT = "$apksim$init";
+
   private NativeClass() {}
+
+  static boolean isNativeInitializer(String key, int flags) {
+    return Modifier.isNative(flags) && (key.equals("<clinit>()V") && Modifier.isStatic(flags)
+        || key.startsWith("<init>(") && !Modifier.isStatic(flags));
+  }
+
+  static String peerMethodName(String name, boolean isStatic) {
+    if (isStatic && name.equals("<clinit>")) return CLINIT;
+    if (!isStatic && name.equals("<init>")) return INIT;
+    return name;
+  }
 
   private static void utf(DataOutputStream out, String text) throws IOException {
     out.writeByte(1);
@@ -102,9 +117,10 @@ final class NativeClass {
       utf(out, "invokeExact");                         // 20
       utf(out, "(Ljava/lang/Object;)V");               // 21
       int index = 22;
-      for (String key : methods.keySet()) {
+      for (var method : methods.entrySet()) {
+        String key = method.getKey();
         int args = key.indexOf('(');
-        utf(out, key.substring(0, args));
+        utf(out, peerMethodName(key.substring(0, args), Modifier.isStatic(method.getValue())));
         utf(out, key.substring(args));
         index += 2;
         if (callbacks.containsKey(key)) {
