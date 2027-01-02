@@ -1552,10 +1552,10 @@ final class AppProcesses {
     later(process == null ? defaultName() : process, startOrCall(process, what, token, away(what, token, more)));
   }
 
-  /** ActivityManager.AppTask's calls in another process: the default one has the task whole, so it is removed there, or brought to the front. */
-  static void tellTask(boolean remove) {
+  /** A call about the task in another process, one of AppTasks.ASK_*, and the activity here that it is of: the default process has the task whole. */
+  static void tellTask(int what, android.app.Activity a) {
     forwardActivities();  // what was started before
-    tellAway(null, AwayActivities.TASK, 0, d -> d.writeInt(remove ? 1 : 0));
+    tellAway(null, AwayActivities.TASK, a == null ? 0 : AwayActivities.token(TestActivities.controller(a)), d -> d.writeInt(what));
   }
 
   private static Call startOrCall(String process, int what, int token, Parcel data) {
@@ -1687,8 +1687,8 @@ final class AppProcesses {
         if (a != null) Host.awayBack(a);
       });
       case AwayActivities.TASK -> {
-        boolean remove = data.readInt() != 0;
-        main.post(() -> AppTasks.asked(remove));
+        int ask = data.readInt();
+        main.post(() -> AppTasks.asked(ask, AwayActivity.of(token)));
       }
       default -> throw new IllegalArgumentException("screen " + what);
     }

@@ -277,10 +277,13 @@ final class ActivityResults {
     forOther.put(c, token);
   }
 
-  /** Whether A started C for the result CODE. */
-  boolean startedBy(ActivityController<? extends Activity> c, Activity a, int code) {
-    Request r = inApp.get(c);
-    return r != null && r.requester() == a && r.code() == code;
+  /** What A started for the result CODE, on whichever stack. */
+  List<Activity> startedBy(Activity a, int code) {
+    List<Activity> out = new ArrayList<>();
+    inApp.forEach((c, r) -> {
+      if (r.requester() == a && r.code() == code) out.add(c.get());
+    });
+    return out;
   }
 
   /** A direct return to a live requester, rather than a task clear or an activity finishing under another. */
@@ -310,7 +313,7 @@ final class ActivityResults {
     held.removeIf(h -> h.request.record() == done);
     answerOther(done);
     Request r = inApp.remove(done);
-    if (r == null) return;
+    if (r == null || r.requester().isFinishing()) return;  // one that ends, too, hears of no result
     ShadowActivity s = shadowOf((Activity) done.get());
     Intent data = s.getResultIntent();
     String from = done.get().getPackageName(), to = r.requester().getPackageName();

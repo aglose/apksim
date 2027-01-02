@@ -558,8 +558,15 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   `moveToFront` comes back from `home` (not from `lock`; not under `apksim os`, where the shell
   says who is in front: one stderr line). `addAppTask` answers -1. Not done: there is no Recents screen, so an app whose last activity has finished has no
   task, where a device keeps the entry until it is removed; none in Application.onCreate before the first activity; `moveTaskTo` and
-  `requestWindowingLayer` never call back; `getRunningTasks` and `getRecentTasks` are still empty; `Activity.finishAndRemoveTask` finishes
-  only the caller (a device takes the rest of its task too; in a test run it is destroyed as finish() does, `FinishLifecycleTest`), and `isTaskRoot` is Robolectric's (true).
+  `requestWindowingLayer` never call back; `getRunningTasks` and `getRecentTasks` are still empty; `isTaskRoot` is Robolectric's (true).
+  `Activity.finishAffinity` ends the caller and those below it, down to the first of another `taskAffinity`; those above stay. It throws for an activity that has set a result.
+  `Activity.finishAndRemoveTask` ends the whole task when the caller is its root, and otherwise only the caller, whose result it sends. Before #1880 both ended only the caller on the
+  default engine. All of them are finishing before the first is destroyed, so none comes up in between, and what one below had set as its result is not sent. The app's own `finish()` is not
+  called, except that of one in another process, which its stand-in asks to finish. An activity in another process asks the default one, which has the task whole (`AppTasks.asked`). The
+  activities on the glasses are a task of their own here, and the home screen with the widgets is part of none. `finishActivity(int)` ends what was started for that result, and sends none that it had set
+  (`Host.finishChild`); in a test run such a start is only recorded, and in another process the call does nothing. One that is finishing hears of no result any more (`ActivityResults.finished`).
+  `FinishTaskTest` in a test run and `Client$Ends` of the results fixture in a running app, on both engines and an API 37 emulator. ART has the calls in `Activities`; there both calls of an
+  activity in another process still see only those of its own process. `navigateUpTo` is not done on the default engine.
 - ART keeps a full battery on mains power. Broadcasts resolves the charging drawable when
   the battery sticky is first requested and checks protected actions before any sticky change.
   A rejected send or removal leaves the original intact. DeviceStateTest checks the resource,

@@ -21,7 +21,7 @@
     <activity android:name=".DeepBinder" android:exported="true" />
     <service android:name=".DeepService" android:process=":remote" android:exported="false" />
     <activity android:name=".HereDialog" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" android:exported="false" />
-    <activity android:name=".AnswerActivity" android:exported="false" />
+    <activity android:name=".AnswerActivity" android:taskAffinity=":answer" android:exported="false" />
     <activity android:name=".WebActivity" android:process=":web" android:exported="false" />
     <activity android:name=".BackActivity" android:process=":web" android:exported="false" android:enableOnBackInvokedCallback="true" />
     <activity android:name=".CrashActivity" android:process=":web" android:exported="false" />

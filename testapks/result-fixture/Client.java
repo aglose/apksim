@@ -365,6 +365,67 @@ public class Client extends Activity {
     }
   }
 
+  /** The ways to end more than oneself, or another. The last one is for all that there is. */
+  public static class Ends extends Activity {
+    private int step;
+
+    @Override protected void onResume() {
+      super.onResume();
+      switch (step++) {
+        case 0:  // it has an affinity of its own, so it is left
+          startActivityForResult(new Intent(this, Ending.class).putExtra("name", "lower"), 71);
+          break;
+        case 1:
+          startActivityForResult(new Intent(this, Ending.class).putExtra("name", "sub"), 72);
+          later(() -> finishActivity(72));
+          break;
+        case 2:
+          startActivityForResult(new Intent(this, Ending.class).putExtra("name", "remove"), 73);
+          break;
+        default:  // the root, from under another
+          startActivityForResult(new Intent(this, Ending.class).putExtra("name", "over"), 74);
+          later(this::finishAndRemoveTask);
+      }
+    }
+
+    private void later(Runnable r) {
+      new Handler(getMainLooper()).postDelayed(r, 1000);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      note("ends result " + request + " " + result);
+    }
+
+    @Override protected void onDestroy() {
+      note("ends gone");
+      super.onDestroy();
+    }
+  }
+
+  public static class Ending extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      String name = name();
+      if (!name.equals("upper")) setResult(RESULT_OK);
+      if (name.equals("lower")) startActivityForResult(new Intent(this, Ending.class).putExtra("name", "upper"), 75);
+      else if (name.equals("upper")) getWindow().getDecorView().postDelayed(this::finishAffinity, 1000);
+      else if (name.equals("remove")) getWindow().getDecorView().postDelayed(this::finishAndRemoveTask, 1000);
+    }
+
+    private String name() {
+      return getIntent().getStringExtra("name");
+    }
+
+    @Override protected void onResume() {
+      super.onResume();
+      note("ending resumed " + name());
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      note("ending result " + request + " " + result);  // never: it ends with who would answer
+    }
+  }
+
   /** {@link Late} by itself, which says that it has its answer. */
   public static class Alone extends Late {
     @Override protected void onActivityResult(int request, int result, Intent data) {

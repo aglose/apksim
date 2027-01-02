@@ -4,9 +4,11 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.IAppTask;
 import android.app.IApplicationThread;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Rect;
 import android.os.Binder;
 import android.os.Bundle;
@@ -18,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
@@ -25,6 +28,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAppTask;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -294,10 +298,95 @@ final class AppTasks {
 
   /** The task's activities that are not finishing, bottom first. Any thread. */
   static List<Activity> activities() {
-    List<Activity> out = new ArrayList<>(TestActivities.testRun() ? TestActivities.withWindows() : Host.activities());
-    out.removeIf(a -> !inTask(a));
-    for (Activity a : launched()) if (inTask(a) && !out.contains(a)) out.add(a);
+    return activities(null);
+  }
+
+  /** The same, with {@code caller} also while it finishes. */
+  private static List<Activity> activities(Activity caller) {
+    List<Activity> out = new ArrayList<>(TestActivities.testRun() ? TestActivities.withWindows(caller) : Host.activities());
+    out.removeIf(a -> !listed(a, caller));
+    for (Activity a : launched()) if (listed(a, caller) && !out.contains(a)) out.add(a);
     return out;
+  }
+
+  private static boolean listed(Activity a, Activity caller) {
+    return a != null && (a == caller || inTask(a));
+  }
+
+  /** The activities of {@code a}'s task, bottom first, and {@code a} also while it finishes. */
+  private static List<Activity> withTaskOf(Activity a) {
+    DesktopTasks desktop = TestActivities.testRun() ? null : Host.desktop();
+    int id = of(a);
+    List<Activity> all = desktop == null ? activities(a) : slotActivities(desktop.slotByTaskId(id), a);
+    boolean glasses = Glasses.has(a);  // their activities are a task of their own, in Glasses' order
+    if (glasses && !TestActivities.testRun()) all = Glasses.activities();
+    all.removeIf(x -> of(x) != id || Glasses.has(x) != glasses);
+    int at = all.indexOf(a), from = 0, to = all.size();
+    if (at < 0) return new ArrayList<>(List.of(a));
+    // apksim's home screen with the widgets is no part of the app's task.
+    for (int i = 0; i < all.size(); i++) {
+      if (i == at || !WidgetScreen.HOME.equals(all.get(i).getClass().getName())) continue;
+      if (i < at) from = i + 1;
+      else to = Math.min(to, i);
+    }
+    return new ArrayList<>(all.subList(from, to));
+  }
+
+  /**
+   * Activity.finishAffinity: {@code a} and those below it in its task, down to the first of another affinity, as the
+   * system's ActivityRecord.finishIfSameAffinity. Main thread.
+   */
+  static void finishAffinity(Activity a) {
+    Throwable by = new Throwable("Activity.finishAffinity()");
+    if (AppProcesses.on && AppProcesses.other()) {
+      AppProcesses.tellTask(ASK_AFFINITY, a);  // the default one has the task whole
+      end(a, List.of(a), by);
+      return;
+    }
+    List<Activity> all = withTaskOf(a), ending = new ArrayList<>();
+    String affinity = affinity(a);
+    for (int i = all.indexOf(a); i >= 0 && Objects.equals(affinity, affinity(all.get(i))); i--) ending.add(all.get(i));
+    end(a, ending, by);
+  }
+
+  /** Activity.finishAndRemoveTask: {@code a}, and all over it when it is its task's root, which ends with it then. Main thread. */
+  static void finishAndRemoveTask(Activity a) {
+    Throwable by = new Throwable("Activity.finishAndRemoveTask()");
+    List<Activity> ending = List.of(a);
+    if (AppProcesses.on && AppProcesses.other()) {
+      AppProcesses.tellTask(ASK_REMOVE_ROOT, a);
+    } else {
+      List<Activity> all = withTaskOf(a);
+      if (all.get(0) == a) {
+        ending = all;
+        Collections.reverse(ending);
+      }
+    }
+    removed(ending);
+    end(a, ending, by);
+  }
+
+  /** {@code ending}, top first, finish at once, so none of them comes up in between. {@code caller}, one of them, asked for it. */
+  private static void end(Activity caller, List<Activity> ending, Throwable by) {
+    if (caller instanceof AwayActivity && ending.size() == 1) return;  // its own process says that it finished, and with what result
+    for (Activity a : ending) ((TestActivities.ShadowSimActivity) Shadow.extract(a)).ended(by, a == caller);
+    DesktopTasks desktop = Host.desktop();
+    if (desktop != null) desktop.changed = true;
+    if (!TestActivities.testRun()) return;  // Host's loop takes finishing activities off its stack
+    onMain(() -> ending.forEach(TestActivities::finished));
+  }
+
+  /** {@code a} finishes for another that asked for it. */
+  static void endOther(Activity a, Throwable by) {
+    ((TestActivities.ShadowSimActivity) Shadow.extract(a)).ended(by, false);
+  }
+
+  private static String affinity(Activity a) {
+    try {
+      return a.getPackageManager().getActivityInfo(new ComponentName(a.getPackageName(), AwayActivity.className(a)), PackageManager.MATCH_DISABLED_COMPONENTS).taskAffinity;
+    } catch (PackageManager.NameNotFoundException e) {  // a test's own, which no manifest names
+      return a.getPackageName();
+    }
   }
 
   private static boolean inTask(Activity a) {
@@ -354,6 +443,11 @@ final class AppTasks {
 
   /** Non-finishing activities in {@code slot}, bottom first. Any thread. */
   private static List<Activity> slotActivities(DesktopTasks.TaskSlot slot) {
+    return slotActivities(slot, null);
+  }
+
+  /** The same, with {@code caller} also while it finishes. */
+  private static List<Activity> slotActivities(DesktopTasks.TaskSlot slot, Activity caller) {
     List<Activity> out = new ArrayList<>();
     if (slot == null) return out;
     Object[] topFirst = {};
@@ -368,7 +462,7 @@ final class AppTasks {
     for (int i = topFirst.length - 1; i >= 0; i--) {
       if (topFirst[i] instanceof org.robolectric.android.controller.ActivityController<?> c) {
         Activity a = (Activity) c.get();
-        if (inTask(a)) out.add(a);
+        if (listed(a, caller)) out.add(a);
       }
     }
     return out;
@@ -461,10 +555,24 @@ final class AppTasks {
     return t;
   }
 
-  /** Another process of the app's removed the task, or brought it to the front ({@link AppProcesses#tellTask}). Main thread. */
-  static void asked(boolean remove) {
-    if (!remove) Host.taskToFront();
-    else if (!activities().isEmpty()) new Task(id()).finishAndRemoveTask();
+  /** What another process of the app's asks of the task ({@link AppProcesses#tellTask}): the last two for an activity of its own. */
+  static final int ASK_FRONT = 0, ASK_REMOVE = 1, ASK_AFFINITY = 2, ASK_REMOVE_ROOT = 3;
+
+  /** Another process of the app's asks {@code what}, {@code a} the stand-in of its activity, or null. Main thread. */
+  static void asked(int what, Activity a) {
+    switch (what) {
+      case ASK_FRONT -> Host.taskToFront();
+      case ASK_REMOVE -> {
+        if (!activities().isEmpty()) new Task(id()).finishAndRemoveTask();
+      }
+      case ASK_AFFINITY -> {
+        if (a != null) finishAffinity(a);
+      }
+      case ASK_REMOVE_ROOT -> {
+        if (a != null) finishAndRemoveTask(a);
+      }
+      default -> throw new IllegalArgumentException("task " + what);
+    }
   }
 
   private static void onMain(Runnable r) {
@@ -502,7 +610,7 @@ final class AppTasks {
         return;
       }
       List<Activity> removed = activities(id);
-      if (AppProcesses.on && AppProcesses.other()) AppProcesses.tellTask(true);  // with those of the other processes
+      if (AppProcesses.on && AppProcesses.other()) AppProcesses.tellTask(ASK_REMOVE, null);  // with those of the other processes
       removed(removed);  // the system removes the task in the call: gone from getAppTasks at once
       onMain(() -> {
         List<Activity> all = new ArrayList<>(removed);
@@ -526,7 +634,7 @@ final class AppTasks {
     @Override
     public void moveToFront(IApplicationThread thread, String callingPackage) {
       if (AppProcesses.on && AppProcesses.other()) {
-        AppProcesses.tellTask(false);
+        AppProcesses.tellTask(ASK_FRONT, null);
         return;
       }
       onMain(() -> {

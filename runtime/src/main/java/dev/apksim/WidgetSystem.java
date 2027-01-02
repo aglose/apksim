@@ -63,7 +63,7 @@ final class WidgetSystem {
     }
   };
 
-  /** Finishes what HOME started for the result REQUEST. (Robolectric's Activity.finishActivity does nothing.) */
+  /** Finishes what HOME started for the result REQUEST. */
   static void finishChild(Activity home, int request) {
     Host.finishChild(home, request);
   }

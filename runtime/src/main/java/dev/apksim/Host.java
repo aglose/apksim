@@ -2978,13 +2978,12 @@ public class Host {
   /** What a `restart` ends beside the activities: a widget's settings ({@link WidgetScreen}). Null until those are used. */
   static Runnable onRestart;
 
-  /** As Activity.finishActivity: what A started for the result REQUEST. */
+  /** As Activity.finishActivity: what A started for the result REQUEST. A result that one has set is not sent. */
   static void finishChild(Activity a, int request) {
+    Throwable by = new Throwable("Activity.finishActivity()");
     current.takeStarts();
     current.asked.removeIf(ask -> ask.start.requestCode == request && ask.by != null && ask.by.get() == a);  // not there yet
-    for (ActivityController<? extends Activity> c : List.copyOf(current.stack)) {
-      if (current.controls.results().startedBy(c, a, request)) c.get().finish();
-    }
+    for (Activity started : current.controls.results().startedBy(a, request)) if (!started.isFinishing()) AppTasks.endOther(started, by);
   }
 
   /** What those of GONE asked to start in their own task does not start any more. */
