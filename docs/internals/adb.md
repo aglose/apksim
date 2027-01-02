@@ -502,8 +502,8 @@ writes `tmp/<pid>/adb.port` under its state folder. ART's `AdbServer` listens on
 no authentication or TLS. Any local user who connects can drive the app. Combining it with
 `--control-token-file` is refused. The server starts after the guest boots. It never starts a host adb daemon.
 
-The ART transport handles `shell:`, `exec:` and single-command shell v2 with separate error and exit packets.
-`AdbShell` runs input and inspection on ART's main thread through the same queue as control. Try
+The ART transport handles `shell:`, `exec:` and shell v2 with separate stdout, stderr and exit packets (including Ctrl-C
+over v2 stdin). `AdbShell` runs input and inspection on ART's main thread through the same queue as control. Try
 `getprop`, `pm list packages`, `pm path PKG`, `wm size`, `dumpsys activity`, `input tap|swipe|text|keyevent`,
 `am start -n PKG/.Activity`, `am start -a android.intent.action.VIEW -d URI`, `screencap -p`,
 `uiautomator dump [--compressed] [/dev/tty|FILE]` and `apksim nodes`. Dump walks the real and virtual accessibility
@@ -513,21 +513,47 @@ Before the first activity, ART answers `dumpsys window` and `dumpsys activity` w
 resumed activity. This lets an instrumentation fixture inspect focus during teardown (`Target28Test`).
 ART also accepts a leading `/system/bin/`, `touch`, `ls -a` and `ls -A` within the simulated file system.
 
-**What automation tools ask for** (issue 1846; `AdbTools`): `test` and `[`, `stat -c`, `head`, `grep [-cqivFE] PATTERN FILE`,
-`mv`, `pidof`, `ps [-A] [-p PID] [-o pid=,name=]`, `pm query-activities` and `resolve-activity`, and
-`dumpsys display|meminfo|gfxinfo`, in the forms and layouts of the default engine's (`ShellTools`, `Dumpsys`). Files are
-the guest's two adb stores, and `ps` lists the app's own processes only, never the host's.
-- `AdbTools.Exit` carries an exit status: 1 with no output for a false `test`, no match or no process, 2 for a wrong
-  `test` or `grep`. `AdbServer` puts what such a command printed on standard output and the status in the exit packet.
-  UiAutomation's shell has no status to give, so a test reads only the output there.
-- `rotate 0|90|180|270` sets the display's rotation. `settings put system user_rotation 0-3` does the same over adb once
-  `accelerometer_rotation` is 0, as on a device. So does a served tab's shell. UiAutomation's only writes the row.
+**What automation tools ask for** (issues 1846, 1847; `AdbTools`, `AdbJobs`, `ArtEmulatorConsole`): `test` and `[`,
+`stat -c`, `head`, `grep [-cqivFE] PATTERN [FILE]`, `mv`, `printf`, `kill [-SIGNAL] PID`, `pkill -f screenrecord`,
+`pidof`, `ps [-A] [-p PID] [-o pid=,name=]`, `screenrecord` (foreground and `&`), `am force-stop`,
+`pm query-activities` and `resolve-activity`, and `dumpsys display|meminfo|gfxinfo`, in the forms and layouts of the
+default engine's (`ShellTools`, `ShellJobs`, `Dumpsys`). Files are the guest's two adb stores, and `ps`/`kill` see only
+the app's own processes and synthetic background `screenrecord` jobs, never the host's.
+- **Shell operators and builtins** (`AdbShell`): `;`, `&&`, `||`, `|` (in-memory pipes up to 8 MiB into `cat`, `head`,
+  `grep`), `&` (background `screenrecord`, with `$!` expanding to its synthetic PID), `>`, `>>`, `2>`, `2>>`, `2>&1`,
+  `</dev/null` (any other `< FILE` is refused), `#` comments, `echo [-n]`, `true`, `:`, `false`, `exit [N]`, `sleep`,
+  `id`, `whoami`, `uname`, and multi-file `cat` and `rm [-f]`. Backticks and `$(...)` remain refused.
+- **`screenrecord` and `/proc`** (`AdbJobs`): accepts `--time-limit N` (1-180 s), `--size`, `--bit-rate`,
+  `--display-id`, `--output-format`, `--verbose`, `--bugreport`, `--show-frame-time`, `--rotate`, `--help`. Writes
+  H.264 MP4 via `ScreenEncoder` + `ContainerWriter` when a native H.264 encoder is available and the path ends in
+  `.mp4`, else Motion-JPEG AVI via `ArtMovie`, saved into guest adb storage. Background `screenrecord ... &` uses
+  synthetic PIDs from 5,000,001, appears in `ps`, `pidof screenrecord`, and `/proc/PID/{cmdline,stat}`, and stops
+  cleanly on `kill -2 PID`, `pkill -f screenrecord`, or server close. `/proc/uptime`, `/proc/mounts`,
+  `/proc/sys/kernel/random/boot_id`, `/proc/PID/cmdline`, and `/proc/PID/stat` are served to `cat`, `head`, `grep`,
+  and `test`/`[`.
+- **`am force-stop`** (`AppRestarts`, `Main`): another package is a silent no-op; the running app tears down the guest
+  VM and boots a fresh stopped VM (`Application.onCreate` only, no activity) while keeping `AdbServer` (and
+  `ArtEmulatorConsole`) open so the adb connection and subsequent commands in the same shell line continue on the new
+  VM. Storage, persistent settings, runtime permissions, `setprop` values, `/data/local/tmp`, and any installed adb
+  test package survive; while stopped, `pidof`/`ps`/`/proc/PID` omit the app, `dumpsys activity|window` show null,
+  and input or a second `am force-stop` do nothing until `am start`/`monkey`/`open`/`restart`. Refused with status 1
+  when `--no-relaunch-on-exit`, `--exit-after-first-frame`, `--allow-native`, `--webview`, plugins, multiple processes,
+  or network replay/record is active.
+- **`--adb emulator`** (`ArtEmulatorConsole`): binds the first free even/odd pair in 5554-5585 on loopback, announces
+  `host:emulator:N+1` to the local adb server, and serves the emulator console (`ping`, `avd name|id|path|status`,
+  `status`, `geo fix LON LAT`, `finger touch ID`, `finger remove`, `help`, `auth` with `~/.emulator_console_auth_token`
+  fail-closed, HTTP drop, and `kill` logging `[apksim] exit 0: adb emu kill`).
+- `AdbTools.Exit` carries an exit status (and optional separate stdout/stderr): 1 with no output for a false `test`,
+  no match or no process, 2 for a wrong `test`, `grep`, or `screenrecord`. UiAutomation's shell has no status to give,
+  so a test reads only the output there.
+- `rotate 0|90|180|270` sets the display's rotation. `settings [--user 0|current] put|delete system user_rotation` does
+  the same over adb once `accelerometer_rotation` is 0, as on a device (deleting `user_rotation` reverts to 0 and turns
+  the display back). So does a served tab's shell. UiAutomation's only writes the row.
 - `dumpsys gfxinfo` counts every frame since the launch or `gfxinfo PKG reset`, with the main thread's work of the last
   8192. The `frames` command keeps its own count.
 - `grep` gives up after 20 s, or when adb has gone: Java's matcher can try a bad pattern for hours.
-- Not done: shell operators (`;`, `|`, `&`, redirects), `screenrecord`, `am force-stop`, `printf`, `kill` and `/proc` files. An
-  instrumentation with a package of its own, such as an automation tool's helper, is refused: `AdbTests` runs only tests
-  that target the app and share its signers.
+- Not done: an instrumentation with a package of its own, such as an automation tool's helper, is still refused on
+  purpose (`AdbTests` runs only tests that target the app and share its signers; #1846).
 `am broadcast` waits up to ten seconds for the local ordered result, including asynchronous completion.
 `dumpsys alarm` shows the guest's alarm tags, windows and flags. The simulated shell has its own serial.
 Java log filtering uses tag and default log properties. Native property reads report UTF-8 byte lengths
@@ -536,7 +562,8 @@ Java log filtering uses tag and default log properties. Native property reads re
 and `/data/local/tmp` (a separate GuestFiles map for this adb server). Each push stages a hidden sibling
 until DONE. The latter volume never enters the app's data slot or file observers, is unavailable to guest
 UiAutomation and is cleared on server close. No app-private paths, interactive input or host file commands.
-The one redirection spelling accepted is adb's `rm FILE </dev/null` after a staged install. It reads no input.
+`</dev/null` is accepted for input redirection (as `adb install --no-streaming`'s cleanup sends); other `< FILE`
+redirections are refused.
 The shell exposes
 `pm list features`, `dumpsys bluetooth_manager`, `svc bluetooth enable|disable`, `cmd bluetooth_manager enable|disable`
 and `apksim bluetooth` and `apksim ble`. The guest and the shell share the same simulated radio.

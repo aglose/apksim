@@ -214,16 +214,20 @@ Elsewhere it can access host files and the network even when the guest runs offl
 `widget add PROVIDER` puts one of the app's home screen widgets on a home screen, as on the default engine and with the same
 commands ([app-widgets.md](internals/app-widgets.md)). With `--launcher`, "Widgets" on the phone's home screen lists the app's (`launcher widgets`).
 
-For an interactive instance add `--adb auto` to a launch. Connect adb to the printed loopback port.
-Try `adb shell input tap 100 200`, `adb exec-out screencap -p`, `adb shell uiautomator dump` or
+For an interactive instance add `--adb auto` (or `--adb emulator` for `emulator-N` and `adb emu`, including
+`geo fix`, `finger touch`/`remove`, `ping`, `avd`, `status` and `kill`) to a launch. Connect adb to the printed
+loopback port (with `--adb emulator`, the local adb server lists `emulator-N` automatically).
+Try `adb shell input tap 100 200`, `adb exec-out screencap -p`, `adb shell screenrecord`, `adb shell uiautomator dump` or
 `adb pull /sdcard/window_dump.xml`. Use `adb forward tcp:0 tcp:PORT` or
 `adb forward tcp:0 localabstract:NAME` to reach a guest Java or translated ARM64 stream listener.
 This also works offline. It cannot reach a host port. Filesystem sockets and reverse forwarding are unavailable.
 Use `adb push` and `adb pull` with `/sdcard` for files the app can see or `/data/local/tmp` for temporary
 files that stay inside this adb server. The app's private data folder is unavailable through adb.
-Scripts can use `test`, `stat -c`, `head`, `grep`, `mv`, `pidof`, `ps`, `cmd package query-activities` and
-`dumpsys display|meminfo|gfxinfo` there, and `settings put system user_rotation 1` turns the display once
-`accelerometer_rotation` is 0. Each adb command is a single one: pipes, `;` and `&` are refused.
+Scripts can use `test`, `stat -c`, `head`, `grep`, `mv`, `printf`, `kill`, `pkill -f screenrecord`, `pidof`, `ps`,
+`screenrecord` (foreground and with `&`), `am force-stop`, `cmd package query-activities`,
+`dumpsys display|meminfo|gfxinfo`, `/proc` files (`uptime`, `mounts`, `boot_id`, `PID/cmdline`, `PID/stat`), and shell
+operators (`;`, `&&`, `||`, `|`, `&`, `>`, `>>`, `2>`, `2>&1`). `settings put|delete system user_rotation` turns the
+display once `accelerometer_rotation` is 0.
 
 With Android SDK Build Tools under `ANDROID_HOME` or `ANDROID_SDK_ROOT`, `adb install -t TEST.apk`
 can install one instrumentation package up to 128 MiB. The SDK's `lib/apksigner.jar` must verify both

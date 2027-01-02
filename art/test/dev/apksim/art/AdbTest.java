@@ -609,10 +609,307 @@ public final class AdbTest {
       say(shell, "settings put system accelerometer_rotation 0"); // a served tab's shell
       say(shell, "settings put system user_rotation 1");
       expect(app.rotation == 1);
-      say(shell, "settings put system user_rotation 0");
+      // Deleting user_rotation reverts to default 0 and turns the display back.
+      say(shell, "settings delete system user_rotation");
       expect(app.rotation == 0);
+      say(shell, "settings --user 0 put system user_rotation 3");
+      expect(app.rotation == 3);
+      say(shell, "settings --user 0 delete system user_rotation");
+      expect(app.rotation == 0);
+      say(shell, "settings delete system accelerometer_rotation");
+      expect(say(shell, "settings get system accelerometer_rotation").equals("1\n"));
       expect(DisplayControls.command(app, "rotate", "45").startsWith("error:"));
       links(app, shell);
+    }
+  }
+
+  private static void shellOperators() throws Exception {
+    Apk apk = Apk.read(java.nio.file.Path.of("testapks/platform-fixture/platform-fixture.apk"));
+    String pkg = apk.manifest().packageName(), pid = Long.toString(ProcessHandle.current().pid());
+    Vm vm = new Vm(apk.files(), pkg);
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      vm.framework.manifest = apk.manifest();
+      vm.networkAllowed = vm.network = false;
+      AdbSync storage = new AdbSync(vm);
+      AdbShell shell = new AdbShell(vm, null, storage);
+
+      // ; && || comments exit builtins
+      expect(say(shell, "echo one; echo two").equals("one\ntwo\n"));
+      expect(say(shell, "true && echo yes").equals("yes\n"));
+      exits(shell, "false && echo no", 1, "");
+      expect(say(shell, "false || echo fallback").equals("fallback\n"));
+      expect(say(shell, "true || echo skip").equals(""));
+      expect(say(shell, "echo one # comment; false").equals("one\n"));
+      expect(say(shell, "echo a#b").equals("a#b\n"));
+      expect(say(shell, "FOO=1 exec echo -n ok").equals("ok"));
+      expect(say(shell, "id").contains("uid=0(root)") && say(shell, "whoami").equals("root\n") && say(shell, "uname").equals("Linux\n"));
+      exits(shell, "exit 3", 3, "");
+      exits(shell, "false; exit", 1, "");
+      exits(shell, "echo first; exit 7; echo second", 7, "first\n");
+      shell.run("sleep 0.01");
+
+      // printf
+      expect(say(shell, "printf '%s=%d%%\\n' count 42").equals("count=42%\n"));
+      expect(say(shell, "printf '%s\\t%s\\n' a b c d").equals("a\tb\nc\td\n"));
+      expect(say(shell, "printf '%d'").equals("0"));
+      exits(shell, "printf '%x' 1", 1, null);
+
+      // pipes |
+      expect(say(shell, "pm list packages | grep " + pkg).equals("package:" + pkg + "\n"));
+      expect(say(shell, "printf 'one\\ntwo\\nthree\\n' | grep t | head -n 1").equals("two\n"));
+      expect(say(shell, "echo piped | cat").equals("piped\n"));
+      exits(shell, "echo hi | grep nope", 1, "");
+      expect(say(shell, "echo hi | grep nope || echo miss").equals("miss\n"));
+      expect(say(shell, "cat /proc/mounts | grep /storage/emulated | head -n 1").contains("/storage/emulated"));
+
+      // redirects > >> 2> 2>&1 </dev/null
+      expect(say(shell, "printf %s 'a b' > /data/local/tmp/r && mv -f /data/local/tmp/r /data/local/tmp/r2 && cat /data/local/tmp/r2").equals("a b"));
+      expect(say(shell, "echo ' c' >> /data/local/tmp/r2 && cat /data/local/tmp/r2").equals("a b c\n"));
+      expect(say(shell, "echo hidden > /dev/null").equals(""));
+      expect(say(shell, "cat /proc/999999999/cmdline 2>&1 | grep 'No such file'").contains("No such file"));
+      shell.run("cat /proc/999999999/cmdline 2>/data/local/tmp/err || true");
+      expect(say(shell, "cat /data/local/tmp/err").contains("No such file"));
+      shell.run("rm -f /data/local/tmp/r2 /data/local/tmp/err");
+      exits(shell, "test -e /data/local/tmp/r2", 1, "");
+      exits(shell, "test -e /data/local/tmp/err", 1, "");
+      try { shell.run("echo x > /system/x; exit"); throw new AssertionError("wrote outside adb storage"); }
+      catch (AdbTools.Exit expected) { expect(expected.status == 1 && expected.err != null && expected.err.contains("Read-only")); }
+      for (String bad : List.of("echo `id`", "echo $(id)", "echo 'unterminated", "cat /sdcard/a |")) {
+        try { shell.run(bad); throw new AssertionError(bad); }
+        catch (IOException expected) {}
+      }
+
+      // /proc files & kill
+      expect(say(shell, "cat /proc/uptime").matches("[0-9]+\\.[0-9]{2} 0\\.00\n"));
+      expect(say(shell, "grep -c ' /storage/emulated ' /proc/mounts").equals("1\n"));
+      String bootId = say(shell, "cat /proc/sys/kernel/random/boot_id");
+      expect(bootId.length() > 30 && bootId.equals(say(shell, "cat /proc/sys/kernel/random/boot_id")));
+      expect(say(shell, "cat /proc/" + pid + "/cmdline").equals(pkg + "\0"));
+      expect(say(shell, "cat /proc/" + pid + "/stat").startsWith(pid + " ("));
+      expect(shell.run("test -d /proc").length == 0 && shell.run("test -d /proc/self").length == 0);
+      expect(shell.run("test -d /proc/" + pid).length == 0 && shell.run("test -f /proc/uptime").length == 0);
+      exits(shell, "test -d /proc/999999999", 1, "");
+      exits(shell, "cat /proc/999999999/cmdline", 1, null);
+      expect(shell.run("kill -0 " + pid).length == 0);
+      exits(shell, "kill -0 999999999", 1, "kill: bad pid '999999999': No such process\n");
+      exits(shell, "kill -2 999999999", 1, "kill: bad pid '999999999': No such process\n");
+      exits(shell, "kill -2 " + pid, 1, "apksim shell: kill: " + pid + " is the app; use am force-stop\n");
+
+      // am force-stop on another package is a silent no-op; on the app without control it fails with status 1.
+      expect(say(shell, "am force-stop com.example.other").equals(""));
+      expect(say(shell, "am kill com.example.other").equals(""));
+      exits(shell, "am force-stop " + pkg, 1, null);
+      // While stopped, pidof/ps//proc hide the app process and a second force-stop is a no-op.
+      vm.framework.stopped = true;
+      exits(shell, "pidof " + pkg, 1, "");
+      exits(shell, "test -d /proc/" + pid, 1, "");
+      expect(say(shell, "ps -A -o pid=,name=").equals(""));
+      expect(say(shell, "am force-stop " + pkg).equals(""));
+      vm.framework.stopped = false;
+      storage.close();
+    }
+  }
+
+  private static String blankPngBase64() throws IOException {
+    var img = new java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_RGB);
+    var out = new ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(img, "png", out);
+    return Base64.getEncoder().encodeToString(out.toByteArray());
+  }
+
+  private void screenrecordAndForceStop(Vm vm, Control control) throws Exception {
+    String png = blankPngBase64();
+    Thread driver = new Thread(() -> {
+      try {
+        while (!Thread.currentThread().isInterrupted()) {
+          Control.Request req = control.requests.poll(50, TimeUnit.MILLISECONDS);
+          if (req == null) continue;
+          if (req.line().equals("screencap -p")) req.answer().complete(png);
+          else if (req.line().equals("force-stop")) { vm.framework.stopped = true; req.answer().complete("ok"); }
+          else req.answer().complete("ok");
+        }
+      } catch (InterruptedException ignored) {}
+    }, "adbtest-driver");
+    driver.setDaemon(true);
+    driver.start();
+    try {
+      // Bad screenrecord arguments
+      open("shell,v2,raw:screenrecord");
+      expect(result(2).contains("Usage: screenrecord"));
+      open("shell,v2,raw:screenrecord --time-limit 0 /sdcard/bad.avi");
+      expect(result(2).contains("1 to 180"));
+      open("shell,v2,raw:screenrecord --unknown /sdcard/bad.avi");
+      expect(result(2).contains("Unknown option"));
+      open("shell,v2,raw:screenrecord --time-limit 1 /system/bad.avi");
+      expect(result(1).contains("Read-only"));
+
+      // Foreground screenrecord
+      open("shell,v2,raw:screenrecord --time-limit 1 --size 640x360 --bit-rate 4000000 /sdcard/fg.avi");
+      expect(Arrays.equals(read("WRTE"), new byte[]{3, 1, 0, 0, 0, 0}));
+      read("CLSE");
+      byte[] fg = vm.storage.read("/storage/emulated/0/fg.avi");
+      expect(fg != null && fg.length > 500 && new String(fg, 0, 4, UTF_8).equals("RIFF"));
+
+      // Background screenrecord with & + $! + /proc + ps + pidof + kill -2
+      open("shell,v2,raw:screenrecord --bit-rate 8000000 '/sdcard/bg.avi' >/dev/null 2>'/sdcard/bg.err' & echo pid:$!");
+      String started = result(0).trim();
+      expect(started.startsWith("pid:"));
+      String jobPid = started.substring(4);
+      expect(Long.parseLong(jobPid) > 5_000_000);
+      open("shell,v2,raw:cat /proc/" + jobPid + "/cmdline");
+      String cmdline = result(0);
+      expect(cmdline.startsWith("screenrecord\0") && cmdline.contains("/sdcard/bg.avi"));
+      open("shell,v2,raw:ps -A -o pid=,name=");
+      expect(result(0).contains(jobPid + " screenrecord"));
+      open("shell,v2,raw:pidof screenrecord");
+      expect(result(0).equals(jobPid + "\n"));
+      Thread.sleep(150);
+      open("shell,v2,raw:kill -2 " + jobPid);
+      expect(Arrays.equals(read("WRTE"), new byte[]{3, 1, 0, 0, 0, 0}));
+      read("CLSE");
+      boolean gone = false;
+      for (int i = 0; i < 40; i++) {
+        open("shell,v2,raw:test -d /proc/" + jobPid);
+        byte[] pkt = read("WRTE");
+        read("CLSE");
+        if (pkt.length == 6 && pkt[5] == 1) { gone = true; break; }
+        Thread.sleep(50);
+      }
+      expect(gone);
+      byte[] bg = vm.storage.read("/storage/emulated/0/bg.avi");
+      expect(bg != null && bg.length > 500 && new String(bg, 0, 4, UTF_8).equals("RIFF"));
+
+      // pkill -f screenrecord stops a background recording too
+      open("shell,v2,raw:screenrecord /sdcard/bg2.avi >/dev/null 2>&1 & echo $!");
+      String job2 = result(0).trim();
+      Thread.sleep(100);
+      open("shell,v2,raw:pkill -f screenrecord");
+      expect(Arrays.equals(read("WRTE"), new byte[]{3, 1, 0, 0, 0, 0}));
+      read("CLSE");
+      gone = false;
+      for (int i = 0; i < 40; i++) {
+        open("shell,v2,raw:test -d /proc/" + job2);
+        byte[] pkt = read("WRTE");
+        read("CLSE");
+        if (pkt.length == 6 && pkt[5] == 1) { gone = true; break; }
+        Thread.sleep(50);
+      }
+      expect(gone);
+      byte[] bg2 = vm.storage.read("/storage/emulated/0/bg2.avi");
+      expect(bg2 != null && bg2.length > 500);
+
+      // am force-stop over adb shell_v2
+      open("shell,v2,raw:am force-stop " + vm.framework.context.pkg);
+      expect(Arrays.equals(read("WRTE"), new byte[]{3, 1, 0, 0, 0, 0}));
+      read("CLSE");
+      expect(vm.framework.stopped);
+      vm.framework.stopped = false;
+    } finally {
+      driver.interrupt();
+      driver.join(2000);
+    }
+  }
+
+  private static String consoleExchange(int port, String send) throws IOException {
+    try (Socket s = new Socket("127.0.0.1", port)) {
+      s.setSoTimeout(5000);
+      s.getOutputStream().write(send.getBytes(UTF_8));
+      s.getOutputStream().flush();
+      return new String(s.getInputStream().readAllBytes(), UTF_8);
+    }
+  }
+
+  private static void emulatorConsole() throws Exception {
+    Vm vm = new Vm(List.of(), "dev.apksim.fixture");
+    vm.network = false;
+    vm.framework.noActivity = true;
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("art-emu-console-");
+    java.nio.file.Path tokenPath = dir.resolve("token");
+    String prevTokenProp = System.getProperty("apksim.consoleTokenFile");
+    String[] killed = new String[1];
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads;
+         Control control = new Control(-1, null);
+         ServerSocket server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+         ArtEmulatorConsole console = new ArtEmulatorConsole(server, 5555, () -> vm, control)) {
+      console.start();
+      Thread driver = new Thread(() -> {
+        try {
+          while (!Thread.currentThread().isInterrupted()) {
+            Control.Request req = control.requests.poll(50, TimeUnit.MILLISECONDS);
+            if (req == null) continue;
+            if (req.line().startsWith("quit ")) {
+              killed[0] = req.line();
+              req.answer().complete("ok");
+            } else {
+              try { req.answer().complete(vm.framework.command(req.line())); }
+              catch (IOException e) { req.answer().complete("error: " + e.getMessage()); }
+            }
+          }
+        } catch (InterruptedException ignored) {}
+      }, "adbtest-console-driver");
+      driver.setDaemon(true);
+      driver.start();
+      try {
+        int port = console.port();
+        // Missing token file -> no auth required, two-OK banner.
+        System.setProperty("apksim.consoleTokenFile", tokenPath.toString());
+        String r = consoleExchange(port, "ping\r\navd name\r\navd status\r\nstatus\r\ngeo fix 2.35 48.85\r\nfinger touch 1\r\nfinger remove\r\nsms send 1 2\r\nquit\r\n");
+        expect(r.contains("no authentication required\r\nOK\r\n"));
+        expect(r.contains("I am alive!\r\nOK\r\n"));
+        expect(r.contains("apksim_phone\r\nOK\r\n"));
+        expect(r.contains("virtual device is running\r\nOK\r\n"));
+        expect(r.contains("package: dev.apksim.fixture\r\n"));
+        expect(r.contains("KO: unknown command, try 'help'\r\n"));
+        expect(vm.framework.command("location").equals("48.850000, 2.350000"));
+
+        // Invalid geo/finger arguments return specific KO reasons (not "unknown command").
+        for (String bad : List.of("geo fix 999 99", "geo fix 1 none", "geo fix 2,35 48,85", "geo", "finger touch")) {
+          String resp = consoleExchange(port, bad + "\r\nquit\r\n");
+          expect(resp.contains("KO: ") && !resp.contains("unknown command"));
+        }
+
+        // finger touch with no prompt is OK; with an active prompt, 9999 -> nomatch (stays showing), 1 -> match (dismissed).
+        expect(vm.framework.command("biometrics enroll").equals("ok"));
+        String noPrompt = consoleExchange(port, "finger touch 9999\r\nquit\r\n");
+        expect(noPrompt.endsWith("OK\r\n"));
+        vm.framework.manifest = Apk.read(java.nio.file.Path.of("testapks/platform-fixture/platform-fixture.apk")).manifest();
+        vm.framework.manifest.startTag("uses-permission", Map.of("android:name", "android.permission.USE_BIOMETRIC"));
+        List<String> bioEvents = Collections.synchronizedList(new ArrayList<>());
+        Vm.Obj bioCb = Guest.callback("Ljava/lang/Object;", (k, a) -> { bioEvents.add(k); return null; });
+        Biometrics.of(vm).nativeCall("start(Ljava/lang/String;ILandroid/os/CancellationSignal;Ljava/lang/Runnable;Z)V",
+            new Object[]{bioCb, "Unlock", 0xff, null, null, 0});
+        expect(vm.framework.command("biometrics").contains("prompt showing: Unlock"));
+        expect(consoleExchange(port, "finger touch 9999\r\nquit\r\n").endsWith("OK\r\n"));
+        expect(vm.framework.command("biometrics").contains("prompt showing: Unlock"));
+        expect(consoleExchange(port, "finger touch 1\r\nquit\r\n").endsWith("OK\r\n"));
+        expect(!vm.framework.command("biometrics").contains("prompt showing"));
+        while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+        expect(bioEvents.equals(List.of("failure", "success")));
+
+        // HTTP request is dropped before reading body (kill never runs).
+        String http = consoleExchange(port, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\n\r\nkill\n");
+        expect(!http.contains("killing") && killed[0] == null);
+
+        // Token authentication: wrong token refused, right token accepted, multi-line fails closed.
+        java.nio.file.Files.writeString(tokenPath, "secret-token-42\n");
+        String badAuth = consoleExchange(port, "auth wrong\r\nping\r\nquit\r\n");
+        expect(badAuth.contains("KO: authentication token does not match") && !badAuth.contains("I am alive"));
+        String okAuth = consoleExchange(port, "auth secret-token-42\r\nping\r\nkill\r\n");
+        expect(okAuth.contains("I am alive!\r\nOK\r\n") && okAuth.contains("OK: killing emulator, bye bye\r\n"));
+        expect("quit adb emu kill".equals(killed[0]));
+
+        java.nio.file.Files.writeString(tokenPath, "line1\nline2\n");
+        String multi = consoleExchange(port, "ping\r\nquit\r\n");
+        expect(multi.contains("KO: ") && !multi.contains("I am alive"));
+      } finally {
+        driver.interrupt();
+        driver.join(2000);
+      }
+    } finally {
+      if (prevTokenProp == null) System.clearProperty("apksim.consoleTokenFile");
+      else System.setProperty("apksim.consoleTokenFile", prevTokenProp);
+      java.nio.file.Files.deleteIfExists(tokenPath);
+      java.nio.file.Files.deleteIfExists(dir);
     }
   }
 
@@ -622,6 +919,8 @@ public final class AdbTest {
     launcher();
     commands();
     tools();
+    shellOperators();
+    emulatorConsole();
     Vm vm = new Vm(List.of(), "dev.apksim.fixture");
     vm.network = false;
     scratch(vm);
@@ -651,6 +950,7 @@ public final class AdbTest {
       adb.statuses(control);
       adb.sync(vm.storage);
       adb.forward(vm);
+      adb.screenrecordAndForceStop(vm, control);
     }
     System.out.println("ART adb passed");
   }

@@ -1,18 +1,25 @@
 package dev.apksim.art;
 
 import dev.apksim.ArtManifest;
+import java.awt.image.BufferedImage;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Shell verbs are guest operations, never passed to a host shell. One instance per adb stream. */
 final class AdbShell {
-  private final Framework app;
+  private final Supplier<Vm> vmRef;
+  private Framework app;
   private final Control control;
   private final AdbSync transport;
-  private final String pkg;
+  private final AdbJobs jobRegistry;
+  private String pkg;
   private Control.Request pending;
+  private String lastJob = "";
+  private int lastStatus;
+  private boolean exited;
   volatile Process instrumentation;
   volatile boolean closed;
 
@@ -22,14 +29,33 @@ final class AdbShell {
     if (process != null) process.destroyForcibly();
   }
 
-  AdbShell(Vm vm, Control control) { this(vm, control, null); }
+  AdbShell(Vm vm, Control control) { this(() -> vm, control, null, null); }
 
-  AdbShell(Vm vm, Control control, AdbSync transport) {
+  AdbShell(Vm vm, Control control, AdbSync transport) { this(() -> vm, control, transport, null); }
+
+  AdbShell(Supplier<Vm> vmRef, Control control, AdbSync transport, AdbJobs jobs) {
+    this.vmRef = vmRef;
     this.transport = transport;
-    app = vm.framework;
+    this.jobRegistry = jobs;
     this.control = control;
+    syncVm();
+  }
+
+  private void syncVm() {
+    Vm current = vmRef.get();
+    app = current.framework;
     pkg = app.context.pkg;
   }
+
+  Vm vm() {
+    syncVm();
+    return app.vm;
+  }
+
+  AdbJobs jobs() { return jobRegistry != null ? jobRegistry : AdbJobs.of(vm()); }
+
+  /** Independent shell sharing the same guest/transport/jobs, unaffected when the caller's stream closes. */
+  AdbShell detached() { return new AdbShell(vmRef, control, transport, jobs()); }
 
   // Main waits for this when a command ends the app. Release it after the last reply is on the wire.
   void sent() {
@@ -149,16 +175,279 @@ final class AdbShell {
     return out;
   }
 
+  /** Stands for {@code $!} in a parsed word until the command runs. */
+  private static final char JOB = '\ue000';
+  private static final int MAX_PIPE = 8 << 20;
+
+  private static final class Command {
+    final List<String> args = new ArrayList<>();
+    String after = ";"; // operator before this command: ; && || |
+    String redirect;
+    boolean append;
+    String errors;
+    boolean errorsAppend;
+    boolean mergeErrors;
+    String inputFile;
+    boolean background;
+  }
+
+  private static List<Command> parse(String line, boolean sh) throws IOException {
+    List<Command> cmds = new ArrayList<>();
+    Command c = new Command();
+    StringBuilder word = null;
+    boolean redirectNext = false, errorsNext = false, inputNext = false;
+    for (int i = 0; i <= line.length(); i++) {
+      char ch = i < line.length() ? line.charAt(i) : '\n';
+      boolean end = ch == '\n' || ch == ';' || ch == '&' || ch == '|';
+      if (Character.isWhitespace(ch) || end || ch == '>' || ch == '<') {
+        String fd = null;
+        if (ch == '>' && word != null && word.toString().matches("[0-9]")) {
+          fd = word.toString();
+          word = null;
+        }
+        if (word != null) {
+          String w = word.toString();
+          if (inputNext) { c.inputFile = w; inputNext = false; }
+          else if (errorsNext) { c.errors = w; errorsNext = false; }
+          else if (redirectNext) { c.redirect = w; redirectNext = false; }
+          else c.args.add(w);
+          word = null;
+        }
+        if (ch == '<') {
+          inputNext = true;
+        } else if (ch == '>') {
+          boolean twice = i + 1 < line.length() && line.charAt(i + 1) == '>';
+          if (twice) i++;
+          if (fd != null && !fd.equals("1")) {
+            if (fd.equals("2") && !twice && i + 2 < line.length() && line.charAt(i + 1) == '&' && line.charAt(i + 2) == '1') {
+              c.mergeErrors = true;
+              i += 2;
+            } else {
+              c.errorsAppend = twice;
+              errorsNext = true;
+            }
+          } else {
+            c.append = twice;
+            redirectNext = true;
+          }
+        } else if (end) {
+          if (redirectNext || errorsNext || inputNext) throw new IOException("missing redirection target");
+          cmds.add(c);
+          c = new Command();
+          boolean doubled = i + 1 < line.length() && line.charAt(i + 1) == ch;
+          if (ch == '&' && doubled) { c.after = "&&"; i++; }
+          else if (ch == '|' && doubled) { c.after = "||"; i++; }
+          else if (ch == '|') { c.after = "|"; }
+          else if (ch == '&') { cmds.get(cmds.size() - 1).background = true; }
+        }
+        continue;
+      }
+      if (sh && word == null && ch == '#') {
+        int eol = line.indexOf('\n', i);
+        i = (eol < 0 ? line.length() : eol) - 1;
+        continue;
+      }
+      if (ch == '`') throw new IOException("unsupported shell syntax");
+      if (word == null) word = new StringBuilder();
+      if (ch == '\'') {
+        int close = line.indexOf('\'', i + 1);
+        if (close < 0) throw new IOException("unterminated quote");
+        word.append(line, i + 1, close);
+        i = close;
+      } else if (ch == '"') {
+        int j = i + 1;
+        boolean closedQuote = false;
+        while (j < line.length()) {
+          char q = line.charAt(j);
+          if (q == '"') { closedQuote = true; break; }
+          if (q == '`') throw new IOException("unsupported shell syntax");
+          if (q == '$' && j + 1 < line.length() && line.charAt(j + 1) == '(') throw new IOException("unsupported shell syntax");
+          if (sh && line.startsWith("$!", j)) {
+            word.append(JOB);
+            j += 2;
+            continue;
+          }
+          if (q == '\\' && j + 1 < line.length()) {
+            char next = line.charAt(j + 1);
+            if ("\"\\$`\n".indexOf(next) >= 0) { word.append(next); j += 2; continue; }
+          }
+          word.append(q);
+          j++;
+        }
+        if (!closedQuote) throw new IOException("unterminated quote");
+        i = j;
+      } else if (ch == '\\') {
+        if (++i >= line.length()) throw new IOException("missing escaped character");
+        word.append(line.charAt(i));
+      } else if (ch == '$' && i + 1 < line.length() && line.charAt(i + 1) == '(') {
+        throw new IOException("unsupported shell syntax");
+      } else if (sh && line.startsWith("$!", i)) {
+        word.append(JOB);
+        i++;
+      } else {
+        word.append(ch);
+      }
+    }
+    return cmds;
+  }
+
+  private static String quoteCommand(List<String> args) {
+    StringBuilder b = new StringBuilder();
+    for (int i = 0; i < args.size(); i++) {
+      if (i > 0) b.append(' ');
+      String w = args.get(i);
+      if (w.isEmpty() || w.matches(".*[\\s'\"\\\\;|&<>`].*")) {
+        b.append('\'').append(w.replace("'", "'\\''")).append('\'');
+      } else {
+        b.append(w);
+      }
+    }
+    return b.toString();
+  }
+
   byte[] run(String line) throws IOException { return run(line, null, null); }
 
   byte[] run(String line, InputStream stdin, OutputStream stdout) throws IOException {
-    // adb install --no-streaming cleans up with rm 'FILE' </dev/null. rm never reads stdin.
-    String redirect = " </dev/null";
-    if (transport != null && line.startsWith("rm ") && line.endsWith(redirect))
-      line = line.substring(0, line.length() - redirect.length());
-    line = line.stripLeading();
-    if (line.startsWith("/system/bin/")) line = line.substring("/system/bin/".length());
-    List<String> a = words(line);
+    syncVm();
+    boolean sh = control != null || transport != null;
+    List<Command> cmds = parse(line, sh);
+    // Drop trailing empty commands after ; or newline, keeping pipe syntax checks intact.
+    boolean hasNonEmpty = false;
+    for (int i = 0; i < cmds.size(); i++) {
+      Command c = cmds.get(i);
+      if (!c.args.isEmpty()) hasNonEmpty = true;
+      if (c.after.equals("|") && (i == 0 || cmds.get(i - 1).args.isEmpty() || c.args.isEmpty()))
+        throw new IOException("syntax error near unexpected token '|'");
+    }
+    if (!hasNonEmpty) throw new IOException("interactive shell unsupported");
+
+    // Fast path: single simple command without operators or redirections preserves exact exception/exit semantics.
+    List<Command> active = new ArrayList<>();
+    for (Command c : cmds) if (!c.args.isEmpty() || c.redirect != null || c.errors != null || c.inputFile != null) active.add(c);
+    if (active.size() == 1 && !active.get(0).background && active.get(0).redirect == null
+        && active.get(0).errors == null && !active.get(0).mergeErrors && active.get(0).inputFile == null) {
+      Command only = active.get(0);
+      only.args.replaceAll(w -> w.replace(String.valueOf(JOB), lastJob));
+      return execSingle(only.args, stdin, stdout, false);
+    }
+
+    ByteArrayOutputStream totalOut = new ByteArrayOutputStream();
+    StringBuilder totalErr = new StringBuilder();
+    int status = 0;
+    exited = false;
+    lastStatus = 0;
+
+    int idx = 0;
+    while (idx < cmds.size()) {
+      Command first = cmds.get(idx);
+      int end = idx + 1;
+      while (end < cmds.size() && cmds.get(end).after.equals("|")) end++;
+
+      boolean skip = first.after.equals("&&") && status != 0 || first.after.equals("||") && status == 0;
+      if (!skip) {
+        if (end - idx == 1 && first.args.isEmpty() && first.redirect == null && first.errors == null && first.inputFile == null) {
+          idx = end;
+          continue;
+        }
+        byte[] pipeBytes = null;
+        for (int j = idx; j < end; j++) {
+          Command stage = cmds.get(j);
+          boolean pipedOut = j + 1 < end;
+          boolean pipedIn = j > idx;
+          stage.args.replaceAll(w -> w.replace(String.valueOf(JOB), lastJob));
+          if (stage.inputFile != null && !stage.inputFile.equals("/dev/null"))
+            throw new IOException("unsupported input redirection: " + stage.inputFile);
+          if (stage.args.isEmpty()) continue;
+
+          if (!pipedOut && !pipedIn && stage.background && control != null
+              && stripBin(stage.args.get(0)).equals("screenrecord")) {
+            List<String> recArgs = new ArrayList<>(stage.args);
+            recArgs.set(0, "screenrecord");
+            long jobPid = jobs().startRecord(this, recArgs, stage.redirect, stage.errors);
+            lastJob = Long.toString(jobPid);
+            status = lastStatus = 0;
+            continue;
+          }
+
+          InputStream stageIn = pipedIn ? new ByteArrayInputStream(pipeBytes == null ? new byte[0] : pipeBytes) : stdin;
+          byte[] outBytes = new byte[0];
+          String errText = null;
+          int stageStatus = 0;
+          try {
+            outBytes = execSingle(stage.args, stageIn, pipedOut ? null : stdout, pipedIn);
+          } catch (AdbTools.Exit e) {
+            stageStatus = e.status;
+            if (e.out != null) outBytes = e.out.getBytes(UTF_8);
+            if (e.err != null) errText = e.err;
+            else if (e.out == null) errText = e.getMessage() + "\n";
+          } catch (IOException | IllegalArgumentException e) {
+            stageStatus = 1;
+            errText = "error: " + e.getMessage() + "\n";
+          }
+
+          if (stage.mergeErrors && errText != null) {
+            ByteArrayOutputStream merged = new ByteArrayOutputStream(outBytes.length + errText.length());
+            merged.write(outBytes);
+            merged.write(errText.getBytes(UTF_8));
+            outBytes = merged.toByteArray();
+            errText = null;
+          }
+          if (stage.errors != null && errText != null) {
+            try { writeRedirect(stage.errors, errText.getBytes(UTF_8), stage.errorsAppend); }
+            catch (IOException bad) {
+              totalErr.append("sh: ").append(stage.errors).append(": Read-only file system\n");
+              stageStatus = 1;
+            }
+            errText = null;
+          }
+          if (errText != null) totalErr.append(errText);
+
+          if (stage.redirect != null) {
+            try {
+              writeRedirect(stage.redirect, outBytes, stage.append);
+            } catch (IOException bad) {
+              totalErr.append("sh: ").append(stage.redirect).append(": Read-only file system\n");
+              stageStatus = 1;
+            }
+            pipeBytes = new byte[0];
+          } else if (pipedOut) {
+            if (outBytes.length > MAX_PIPE) throw new IOException("pipe buffer exceeds 8 MiB");
+            pipeBytes = outBytes;
+          } else {
+            totalOut.write(outBytes);
+          }
+
+          status = lastStatus = stageStatus;
+          if (exited || closed) break;
+        }
+        if (exited) break;
+        if (closed) { status = lastStatus = 130; break; }
+      }
+      idx = end;
+    }
+
+    if (status == 0) {
+      if (totalErr.length() > 0 && stdout != null) {
+        // Rare: an earlier stage wrote stderr before a later stage succeeded; include nothing on stdout.
+      }
+      return totalOut.toByteArray();
+    }
+    String outStr = totalOut.toString(UTF_8);
+    String errStr = totalErr.length() > 0 ? totalErr.toString() : null;
+    if (errStr == null) throw AdbTools.Exit.answer(status, outStr);
+    throw AdbTools.Exit.combined(status, outStr, errStr);
+  }
+
+  private static String stripBin(String cmd) {
+    return cmd.startsWith("/system/bin/") ? cmd.substring("/system/bin/".length()) : cmd;
+  }
+
+  private byte[] execSingle(List<String> rawArgs, InputStream stdin, OutputStream stdout, boolean pipedIn) throws IOException {
+    syncVm();
+    List<String> a = new ArrayList<>(rawArgs);
+    while (!a.isEmpty() && (a.get(0).matches("[A-Za-z_][A-Za-z0-9_]*=.*") || a.get(0).equals("exec"))) a.remove(0);
+    if (a.isEmpty()) return new byte[0];
+    a.set(0, stripBin(a.get(0)));
     if (a.size() >= 2 && a.get(0).equals("cmd") && a.get(1).equals("package")) {
       a.remove(0);
       a.set(0, "pm");
@@ -169,8 +458,58 @@ final class AdbShell {
           || a.get(0).equals("am") && a.get(1).equals("instrument")))
       return AdbTests.of(app.vm).execute(a.get(1), a.subList(2, a.size()), stdin, stdout, this).getBytes(UTF_8);
     int n = a.size();
-    if (n == 0) throw new IOException("interactive shell unsupported");
     String cmd = a.get(0);
+    switch (cmd) {
+      case "export", "true", ":", "set", "stty", "umask", "unset" -> { return new byte[0]; }
+      case "false" -> throw AdbTools.Exit.answer(1, "");
+      case "exit" -> {
+        exited = true;
+        int code = lastStatus;
+        if (n > 1) {
+          if (!a.get(1).matches("[0-9]{1,9}")) throw new AdbTools.Exit(1, "sh: exit: " + a.get(1) + ": bad number");
+          code = Integer.parseInt(a.get(1)) & 0xff;
+        }
+        if (code == 0) return new byte[0];
+        throw AdbTools.Exit.answer(code, "");
+      }
+      case "echo" -> {
+        boolean newline = !(n > 1 && a.get(1).equals("-n"));
+        List<String> parts = newline ? a.subList(1, n) : a.subList(2, n);
+        return (String.join(" ", parts) + (newline ? "\n" : "")).getBytes(UTF_8);
+      }
+      case "sleep" -> {
+        double secs;
+        try { secs = n > 1 ? Double.parseDouble(a.get(1)) : 0; }
+        catch (NumberFormatException e) { throw new AdbTools.Exit(1, "sleep: invalid time interval '" + a.get(1) + "'"); }
+        if (!Double.isFinite(secs) || secs < 0) throw new AdbTools.Exit(1, "sleep: invalid time interval '" + a.get(1) + "'");
+        long until = System.nanoTime() + (long) (secs * 1_000_000_000.0);
+        while (!closed) {
+          long leftMs = (until - System.nanoTime()) / 1_000_000L;
+          if (leftMs <= 0) break;
+          try { Thread.sleep(Math.min(leftMs, 50)); }
+          catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        }
+        if (closed) throw AdbTools.Exit.answer(130, "");
+        return new byte[0];
+      }
+      case "id" -> { return "uid=0(root) gid=0(root) groups=0(root) context=u:r:su:s0\n".getBytes(UTF_8); }
+      case "whoami" -> { return "root\n".getBytes(UTF_8); }
+      case "uname" -> {
+        List<String> opts = a.subList(1, n);
+        if (opts.contains("-a")) return ("Linux localhost 6.1.0-apksim #1 SMP PREEMPT " + System.getProperty("os.arch") + " Toybox\n").getBytes(UTF_8);
+        if (opts.contains("-m")) return "aarch64\n".getBytes(UTF_8);
+        return "Linux\n".getBytes(UTF_8);
+      }
+      case "screenrecord" -> {
+        jobs().record(this, a.subList(1, n), () -> closed, stdin);
+        return new byte[0];
+      }
+      case "pkill" -> {
+        if (control == null || !a.subList(1, n).equals(List.of("-f", "screenrecord"))) throw AdbTools.Exit.answer(1, "");
+        jobs().pkillScreenrecord();
+        return new byte[0];
+      }
+    }
     if (cmd.equals("screencap")) {
       boolean png = n > 1 && a.get(1).equals("-p");
       int file = png ? 2 : 1;
@@ -194,27 +533,95 @@ final class AdbShell {
       save(location(path), xml.getBytes(UTF_8));
       return status.getBytes(UTF_8);
     }
-    if (cmd.equals("cat") && n == 2) {
-      AdbSync.Location path = location(a.get(1));
-      GuestFiles.Info info = path.info();
-      if (info == null || info.folder() || info.size() > 8 << 20) throw new IOException("expected file up to 8 MiB");
-      try (InputStream in = path.open()) { return in.readNBytes(8 << 20); }
+    if (cmd.equals("cat")) {
+      return cat(a.subList(1, n), pipedIn ? stdin : null);
     }
     if (cmd.equals("settings")) {
-      boolean rotates = n >= 4 && a.get(2).equals("system") && a.get(3).matches("user_rotation|accelerometer_rotation") && !a.get(1).equals("get");
+      int opIdx = n >= 3 && a.get(1).equals("--user") ? 3 : 1;
+      boolean rotates = n >= opIdx + 3 && a.get(opIdx + 1).equals("system")
+          && a.get(opIdx + 2).matches("user_rotation|accelerometer_rotation") && !a.get(opIdx).equals("get");
       if (control == null) {
         String result = DeviceSettings.shell(app.vm, a);
         if (rotates && app.vm.instrumentation == null) turn(); // a served tab's shell, not a test's
         return result.getBytes(UTF_8);
       }
-      String result = command("settings " + line.stripLeading().substring("settings".length()).stripLeading());
+      String result = command(quoteCommand(a));
       if (rotates) turn();
-      return (a.size() > 1 && a.get(1).equals("get") ? result + "\n" : result).getBytes(UTF_8);
+      return (n > opIdx && a.get(opIdx).equals("get") ? result + "\n" : result).getBytes(UTF_8);
     }
     if (cmd.equals("perfetto")) return perfetto(a.subList(1, n), stdin);
     if (cmd.equals("atrace")) return atrace(a.subList(1, n));
-    byte[] tool = new AdbTools(this, app).run(a);
+    byte[] tool = new AdbTools(this, app).run(a, pipedIn ? stdin : null);
     return tool != null ? tool : text(a).getBytes(UTF_8);
+  }
+
+  private byte[] cat(List<String> files, InputStream stdin) throws IOException {
+    if (files.isEmpty() || (files.size() == 1 && files.get(0).equals("-"))) {
+      if (stdin == null) throw new IOException("usage: cat FILE...");
+      byte[] data = stdin.readNBytes(MAX_PIPE + 1);
+      if (data.length > MAX_PIPE) throw new IOException("expected file up to 8 MiB");
+      return data;
+    }
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    for (String f : files) {
+      String norm = AdbTools.normalize(f);
+      byte[] proc = jobs().proc(app.vm, norm);
+      if (proc != null) {
+        out.write(proc);
+        continue;
+      }
+      if (norm.equals("/proc") || norm.startsWith("/proc/"))
+        throw new AdbTools.Exit(1, "cat: " + f + ": No such file or directory");
+      AdbSync.Location path = location(f);
+      GuestFiles.Info info = path.info();
+      if (info == null || info.folder() || info.size() > MAX_PIPE) throw new IOException("expected file up to 8 MiB");
+      try (InputStream in = path.open()) {
+        byte[] data = in.readNBytes(MAX_PIPE);
+        if (out.size() + data.length > MAX_PIPE) throw new IOException("expected file up to 8 MiB");
+        out.write(data);
+      }
+    }
+    return out.toByteArray();
+  }
+
+  /** Captures a display frame for {@code screenrecord}; returns a black frame if no activity is shown. */
+  BufferedImage captureImage() throws IOException {
+    syncVm();
+    byte[] png;
+    try {
+      png = Base64.getDecoder().decode(command("screencap -p"));
+    } catch (IOException noActivity) {
+      if (noActivity.getMessage() != null && noActivity.getMessage().contains("no activity")) {
+        return new BufferedImage(Math.max(16, app.width), Math.max(16, app.height), BufferedImage.TYPE_INT_RGB);
+      }
+      throw noActivity;
+    }
+    try (var stream = new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(png))) {
+      var readers = javax.imageio.ImageIO.getImageReadersByFormatName("png");
+      if (!readers.hasNext()) throw new IOException("no PNG reader");
+      var reader = readers.next();
+      try {
+        reader.setInput(stream);
+        return reader.read(0);
+      } finally { reader.dispose(); }
+    }
+  }
+
+  void writeRedirect(String target, byte[] data, boolean append) throws IOException {
+    if (target.equals("/dev/null")) return;
+    AdbSync.Location loc = location(target);
+    GuestFiles.Info info = loc.info();
+    if (info != null && info.folder()) throw new IOException(target + ": Is a directory");
+    byte[] combined = data;
+    if (append && info != null) {
+      try (InputStream in = loc.open()) {
+        byte[] prev = in.readNBytes(MAX_PIPE);
+        combined = new byte[prev.length + data.length];
+        System.arraycopy(prev, 0, combined, 0, prev.length);
+        System.arraycopy(data, 0, combined, prev.length, data.length);
+      }
+    }
+    save(loc, combined);
   }
 
   // With auto-rotate off, user_rotation is how the display stands. With it on the sensor says, and nothing turns here.
@@ -254,7 +661,7 @@ final class AdbShell {
   }
 
   AdbSync.Location location(String path) throws IOException {
-    return AdbSync.resolve(app.vm, path, transport);
+    return AdbSync.resolve(vm(), path, transport);
   }
 
   /** Whether a path is in one of adb's stores, which hold all the files there are here. */
@@ -265,10 +672,15 @@ final class AdbShell {
   }
 
   private void save(AdbSync.Location path, byte[] data) throws IOException {
+    saveStream(path, new ByteArrayInputStream(data));
+  }
+
+  void saveStream(AdbSync.Location path, InputStream data) throws IOException {
     String p = path.path();
     int slash = p.lastIndexOf('/');
     if (slash > 0) path.files().create(p.substring(0, slash), true, true);
-    try (OutputStream out = path.create()) { out.write(data); }
+    try (OutputStream out = path.create()) { data.transferTo(out); }
+    if (path.files() == vm().storage) path.files().setAttr(p, "apksim.pushed", new byte[]{1});
   }
 
   private byte[] perfetto(List<String> opts, InputStream stdin) throws IOException {
@@ -652,6 +1064,9 @@ final class AdbShell {
       }
       case "am" -> {
         if (verb.equals("broadcast")) return broadcast(a.subList(2, n));
+        if (verb.equals("force-stop") || verb.equals("kill") || verb.equals("kill-all") || verb.equals("stop-app")) {
+          return forceStop(verb, a.subList(2, n));
+        }
         if (verb.equals("start")) {
           String target = null, action = null, category = null;
           boolean scoped = false;
@@ -740,17 +1155,41 @@ final class AdbShell {
         return "";
       }
       case "rm" -> {
-        boolean force = n == 3 && verb.equals("-f");
-        if (!force && n != 2) break;
-        AdbSync.Location path = location(a.get(n - 1));
-        GuestFiles.Info info = path.info();
-        if (force && info == null) return "";
-        if (info == null || info.folder() || !path.remove()) throw new IOException("cannot remove file");
+        boolean force = n >= 3 && verb.equals("-f");
+        int startIdx = force ? 2 : 1;
+        if (n <= startIdx) break;
+        for (int i = startIdx; i < n; i++) {
+          AdbSync.Location path = location(a.get(i));
+          GuestFiles.Info info = path.info();
+          if (force && info == null) continue;
+          if (info == null || info.folder() || !path.remove()) throw new IOException("cannot remove file");
+        }
         return "";
       }
       case "logcat" -> { return GuestLog.of(app.vm).shell(a.subList(1, n)); }
     }
     throw new IOException("unsupported shell command or arguments: " + a.get(0));
+  }
+
+  private String forceStop(String op, List<String> args) throws IOException {
+    int i = 0;
+    if (args.size() >= 2 && args.get(0).equals("--user")) {
+      if (!Set.of("0", "current", "all").contains(args.get(1))) throw new IOException("unknown user");
+      i = 2;
+    }
+    List<String> rest = args.subList(i, args.size());
+    if (!op.equals("kill-all") && rest.size() != 1) throw new IOException("usage: am " + op + " [--user USER] PACKAGE");
+    boolean isApp = op.equals("kill-all") || rest.get(0).equals(pkg);
+    if (!isApp) return "";
+    if (!op.equals("force-stop")) {
+      return "apksim: " + op + " is not supported: the app is this process (quit it with `adb shell apksim quit`)\n";
+    }
+    if (app.stopped) return "";
+    if (control == null)
+      throw new AdbTools.Exit(1, "apksim: force-stop is not supported here (only adb restarts it)");
+    command("force-stop");
+    syncVm();
+    return "";
   }
 
   private String broadcast(List<String> args) throws IOException {
@@ -872,15 +1311,17 @@ final class AdbShell {
     Intents request = Intents.of(intent);
     if (request.component == null) request.component = new Component(app.context.pkg, info.name());
     request.flags = 0x10000000;
-    if (restart) {
-      app.clearForRestart();
+    if (restart || (app.stopped && app.stack.isEmpty())) {
+      if (restart) app.clearForRestart();
       // As with Framework.launch, start the first activity synchronously. An
       // empty stack ends the main loop before it can dispatch a queued start.
       if (!packages.enabled(info)) return "error: activity unavailable";
       app.start(new Framework.Start(intent, info, -1, null), null, null, null);
+      app.stopped = false;
       app.tick();
-      return "ok";
+      return restart ? "ok" : (app.stack.isEmpty() ? info.name() : app.stack.peek().name());
     }
+    app.stopped = false;
     if (app.behind.away) {
       app.behind.back();
       if (!packages.enabled(info)) return "error: activity unavailable";

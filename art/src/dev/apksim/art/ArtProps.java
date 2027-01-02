@@ -26,6 +26,10 @@ final class ArtProps {
     }
   }
 
+  void restore(Map<String, String> saved) {
+    if (saved != null) values.putAll(saved);
+  }
+
   private void put(String name, String value) {
     // Clearing a property leaves a native prop_info with an empty value. Java and getprop apply defaults on read.
     values.put(name, value);

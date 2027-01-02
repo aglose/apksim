@@ -71,13 +71,16 @@ final class Control implements AutoCloseable {
     Bluetooth.classic(vm).devices.sockets.hangUp();
   }
 
-  void restarted() {
+  void restarted() { restarted(null); }
+
+  void restarted(Request keep) {
     stream.cancelInput(); // the connection stays, a press on the old app's screen does not
     if (microphone != null) microphone.close();
     Vm old = cameras;  // whether or not a program had asked: one that comes before the new app is up would get the old one's
     if (old != null) Camera.of(old).close();
     hangUp();
     for (Request request : pending) {
+      if (request == keep) continue;
       String prefix = request.line.startsWith("checked ") ? "failed " : "";
       request.answer.complete(prefix + "error: app restarted");
     }

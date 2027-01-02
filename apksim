@@ -1492,6 +1492,11 @@ elif [[ -n "${ENGINE:-}" ]]; then
       ART_PROFILE_ARGS=() CONF_ARGS=()
       if [[ " ${EXTRA[*]-} " == *" -Dapksim.headless=true "* ]]; then REST=(--standby); else REST=(--standby windowed); fi
     fi
+    for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
+      case "$e" in
+        -Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*) ART_PROPS+=("$e") ;;
+      esac
+    done
     if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
     "$ART_EXEC" ${ART_LISTEN[@]+"${ART_LISTEN[@]}"} ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} "$JAVA" "@$ROOT/art/jvm.options" ${ART_LIMIT[@]+"${ART_LIMIT[@]}"} ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} \
       ${ART_PROPS[@]+"${ART_PROPS[@]}"} ${ART_NATIVE:+"@$ROOT/art/jvm-native.options"} \

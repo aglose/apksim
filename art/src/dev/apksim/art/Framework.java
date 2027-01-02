@@ -96,6 +96,7 @@ final class Framework {
   float fontScale = 1, animScale = 1;
   int modeType() { return tv ? 4 : profile.watch() ? 6 : profile.auto() ? 3 : 1; }
   boolean tv, noActivity, snapshot, recordAttributes, realtimeClock;
+  volatile boolean stopped;
   String launchDescriptor;
   java.util.Map<String, ?> launchFlags = java.util.Map.of();
   int width = 822, height = 1782;
@@ -103,7 +104,7 @@ final class Framework {
   boolean ime, soft, logs = true;
   private boolean inFrame;
   volatile boolean drawingEnabled = true;
-  int frames;
+  volatile int frames;
   final AtomicInteger nextViewId = new AtomicInteger(1);
   volatile boolean modalAttached;
   final Behind behind = new Behind(this);
@@ -447,7 +448,7 @@ final class Framework {
   }
 
   Screen lastStarted;
-  boolean finished() { return !noActivity && !launcher.enabled() && stack.isEmpty(); }
+  boolean finished() { return !stopped && !noActivity && !launcher.enabled() && stack.isEmpty(); }
   int frames() { return frames; }
   final FramePace pace = new FramePace();
 
@@ -540,6 +541,7 @@ final class Framework {
   String restartFresh(String url) {
     if (url != null && !url.isBlank()) return AdbShell.view(this, url.trim(), true);
     if (launchDescriptor == null) return "error: no launcher activity";
+    stopped = false;
     clearForRestart();
     launch(launchDescriptor, launchFlags);
     return "ok";

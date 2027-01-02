@@ -14,26 +14,19 @@ final class AdbServer implements AutoCloseable {
   private static final int CNXN = 0x4e584e43, OPEN = 0x4e45504f, OKAY = 0x59414b4f, WRTE = 0x45545257, CLSE = 0x45534c43;
   private static final int VERSION = 0x01000001, MAX = 65536;
   private final ServerSocket server;
+  private final ArtEmulatorConsole console;
   private final Set<Socket> peers = ConcurrentHashMap.newKeySet();
-  private final Vm vm;
+  private volatile Vm vm;
   private final Control control;
   private final AdbSync storage;
+  private final AdbJobs jobs = new AdbJobs();
 
   static AdbServer listen(int port, Vm vm, Control control) throws IOException {
     if (port < 0) return null;
-    AdbServer adb = new AdbServer(port, vm, control);
+    ServerSocket server = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
+    AdbServer adb = new AdbServer(server, null, vm, control);
     try {
-      String state = System.getProperty("apksim.state");
-      if (state != null) {
-        Path tmp = Files.createDirectories(Path.of(state, "tmp"));
-        if (!Files.isDirectory(tmp, LinkOption.NOFOLLOW_LINKS)) throw new IOException("invalid adb directory");
-        Path dir = tmp.resolve(Long.toString(ProcessHandle.current().pid()));
-        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(dir);
-        dir.toFile().deleteOnExit();
-        Path file = dir.resolve("adb.port");
-        Files.deleteIfExists(file);
-        Files.writeString(file, Integer.toString(adb.port()), StandardOpenOption.CREATE_NEW).toFile().deleteOnExit();
-      }
+      writePort(adb.port());
       daemon(adb::accept);
       System.err.println("[apksim] adb device on localhost:" + adb.port() + " (adb connect localhost:" + adb.port() + ")");
       return adb;
@@ -43,15 +36,69 @@ final class AdbServer implements AutoCloseable {
     }
   }
 
-  private AdbServer(int port, Vm vm, Control control) throws IOException {
+  /** {@code --adb emulator}: binds the first free pair (console N even, adb N + 1) in 5554-5585 and announces to adb. */
+  static AdbServer listenEmulator(Vm vm, Control control) throws IOException {
+    InetAddress lo = InetAddress.getByName("127.0.0.1");
+    ServerSocket consoleSocket = null;
+    ServerSocket adbSocket = null;
+    for (int n = 5554; n <= 5584 && adbSocket == null; n += 2) {
+      try {
+        consoleSocket = new ServerSocket(n, 8, lo);
+        adbSocket = new ServerSocket(n + 1, 4, lo);
+      } catch (IOException e) {
+        if (consoleSocket != null) consoleSocket.close();
+        consoleSocket = null;
+      }
+    }
+    if (adbSocket == null)
+      throw new IOException("--adb emulator: no free port pair in 5554-5585 (each emulator and instance takes two)");
+    AdbServer adb = new AdbServer(adbSocket, consoleSocket, vm, control);
+    try {
+      writePort(adb.port());
+      adb.console.start();
+      daemon(adb::accept);
+      boolean told = ArtEmulatorConsole.announce(adb.port());
+      int n = adb.console.port();
+      System.err.println("[apksim] adb device on localhost:" + adb.port() + " (emulator-" + n + ": adb -s emulator-" + n
+          + " shell|emu ...; console on localhost:" + n
+          + (told ? "" : "; no adb server running: one started later lists it by itself") + ")");
+      return adb;
+    } catch (IOException | RuntimeException e) {
+      adb.close();
+      throw e;
+    }
+  }
+
+  private static void writePort(int port) throws IOException {
+    String state = System.getProperty("apksim.state");
+    if (state == null) return;
+    Path tmp = Files.createDirectories(Path.of(state, "tmp"));
+    if (!Files.isDirectory(tmp, LinkOption.NOFOLLOW_LINKS)) throw new IOException("invalid adb directory");
+    Path dir = tmp.resolve(Long.toString(ProcessHandle.current().pid()));
+    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(dir);
+    dir.toFile().deleteOnExit();
+    Path file = dir.resolve("adb.port");
+    Files.deleteIfExists(file);
+    Files.writeString(file, Integer.toString(port), StandardOpenOption.CREATE_NEW).toFile().deleteOnExit();
+  }
+
+  private AdbServer(ServerSocket server, ServerSocket consoleSocket, Vm vm, Control control) {
     this.vm = vm;
     storage = new AdbSync(vm);
     AdbListeners.enable(vm);
     this.control = control;
-    server = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
+    this.server = server;
+    this.console = consoleSocket == null ? null : new ArtEmulatorConsole(consoleSocket, server.getLocalPort(), () -> this.vm, control);
+  }
+
+  void attach(Vm next) {
+    this.vm = next;
+    storage.attach(next);
+    AdbListeners.enable(next);
   }
 
   int port() { return server.getLocalPort(); }
+  int consolePort() { return console == null ? -1 : console.port(); }
 
   private static void daemon(Runnable task) {
     Thread t = new Thread(task, "apksim-art-adb");
@@ -78,6 +125,8 @@ final class AdbServer implements AutoCloseable {
   }
 
   @Override public void close() throws IOException {
+    jobs.close();
+    if (console != null) try { console.close(); } catch (IOException ignored) {}
     server.close();
     for (Socket peer : peers) peer.close();
     try { AdbTests.of(vm).close(); }
@@ -152,9 +201,11 @@ final class AdbServer implements AutoCloseable {
             switch (cmd) {
               case OKAY -> s.ack.offer(true);
               case WRTE -> {
-                // Backpressure for sync and forwarded bytes. No interactive shell stdin.
-                if (!s.readsInput || len == 0) send(OKAY, local, remote);
-                else if (!s.incoming.offer(data)) return;
+                // Backpressure for sync and forwarded bytes. Watch for Ctrl-C (0x03) on shell_v2 streams.
+                if (!s.readsInput || len == 0) {
+                  if (s.v2 && hasCtrlC(data)) s.shell.cancel();
+                  send(OKAY, local, remote);
+                } else if (!s.incoming.offer(data)) return;
               }
               case CLSE -> s.finish();
               default -> { return; }
@@ -162,6 +213,21 @@ final class AdbServer implements AutoCloseable {
           }
         }
       } finally { for (Stream s : streams.values()) s.stop(); }
+    }
+
+    private static boolean hasCtrlC(byte[] data) {
+      int pos = 0;
+      while (pos + 5 <= data.length) {
+        int id = data[pos] & 0xff;
+        int n = ByteBuffer.wrap(data, pos + 1, 4).order(LITTLE_ENDIAN).getInt();
+        pos += 5;
+        if (n < 0 || pos + n > data.length) break;
+        if (id == 0) {
+          for (int i = pos; i < pos + n; i++) if (data[i] == 0x03) return true;
+        }
+        pos += n;
+      }
+      return false;
     }
 
     void send(int cmd, int a, int b) throws IOException { send(cmd, a, b, null, 0, 0); }
@@ -174,8 +240,8 @@ final class AdbServer implements AutoCloseable {
 
     final class Stream extends OutputStream {
       final int local, remote;
-      final boolean sync, readsInput;
-      final AdbShell shell = new AdbShell(vm, control, storage);
+      final boolean sync, readsInput, v2;
+      final AdbShell shell = new AdbShell(() -> vm, control, storage, jobs);
       final Socket target;
       final BlockingQueue<Boolean> ack = new ArrayBlockingQueue<>(1);
       final BlockingQueue<byte[]> incoming = new ArrayBlockingQueue<>(1);
@@ -185,11 +251,12 @@ final class AdbServer implements AutoCloseable {
         this.local = local;
         this.remote = remote;
         sync = service.equals("sync:");
+        v2 = service.startsWith("shell,v2");
         String cmd = service.indexOf(':') >= 0 ? service.substring(service.indexOf(':') + 1) : "";
         boolean perfettoStdin = cmd.startsWith("perfetto ") && (cmd.contains(" -c -") || cmd.contains(" --config -"));
         readsInput = sync || target != null || service.startsWith("exec:cmd package ") || service.startsWith("exec:pm install ")
             || (service.startsWith("exec:") && perfettoStdin)
-            || ((service.startsWith("shell:") || service.startsWith("shell,v2")) && perfettoStdin);
+            || ((service.startsWith("shell:") || v2) && perfettoStdin);
         this.target = target;
       }
 
@@ -320,8 +387,18 @@ final class AdbServer implements AutoCloseable {
             try { answer = shell.run(service.substring(service.indexOf(':') + 1), streamIn, stdout); }
             catch (AdbTools.Exit e) {
               status = e.status;
-              said = e.out != null;
-              answer = (said ? e.out : "error: " + e.getMessage() + "\n").getBytes(UTF_8);
+              if (e.out != null && !e.out.isEmpty()) {
+                byte[] outBytes = e.out.getBytes(UTF_8);
+                if (v2) write(ByteBuffer.allocate(5).order(LITTLE_ENDIAN).put((byte) 1).putInt(outBytes.length).array());
+                write(outBytes);
+              }
+              String errText = e.err != null ? e.err : (e.out == null ? "error: " + e.getMessage() + "\n" : null);
+              if (errText != null && !errText.isEmpty()) {
+                byte[] errBytes = errText.getBytes(UTF_8);
+                if (v2) write(ByteBuffer.allocate(5).order(LITTLE_ENDIAN).put((byte) 2).putInt(errBytes.length).array());
+                write(errBytes);
+              }
+              answer = new byte[0];
             } catch (IOException | IllegalArgumentException e) {
               status = 1;
               said = false;

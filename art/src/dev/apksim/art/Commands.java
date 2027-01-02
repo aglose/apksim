@@ -376,7 +376,8 @@ final class Commands {
     if (s == null && !fw.launcher.isShown()
         && !(verb.equals("shot") && fw.plugins != null && fw.plugins.showingWear())) switch (verb) {
       case "back", "backgesture", "key", "tap", "tap-text", "touch", "hover", "wheel", "rotary", "swipe", "drag", "pinch",
-           "type", "type64", "keyboard", "ui", "nodes", "insets", "viewtree", "shot", "redraw", "recreate",
+           "type", "type64" -> { return fw.stopped ? "ok" : "error: no activity"; }
+      case "keyboard", "ui", "nodes", "insets", "viewtree", "shot", "redraw", "recreate",
            "process-death" -> { return "error: no activity"; }
       case "home", "resume", "lock", "unlock" -> { if (!fw.launcher.enabled()) return "error: no activity"; }
     }

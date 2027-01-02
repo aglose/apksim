@@ -302,6 +302,16 @@ final class AdbTests {
     catch (InterruptedException e) { Thread.currentThread().interrupt(); }
   }
 
+  synchronized void transferTo(Vm next) {
+    if (active != null) terminate(active);
+    AdbTests target = of(next);
+    synchronized (target) {
+      if (target.launch == null) target.launch = launch;
+      target.installed = installed;
+    }
+    installed = null;
+  }
+
   synchronized void close() throws IOException {
     closed = true;
     if (active != null) terminate(active);

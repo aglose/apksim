@@ -18,9 +18,38 @@ final class AppRestarts implements AutoCloseable {
   private DataSlot slot;
   private FileChannel image;
   private java.util.Map<String, String> settings;
+  private java.util.List<String> permissions;
+  private java.util.Map<String, String> props;
+  private AdbTests previousTests;
   private boolean restarted;
+  private boolean nextStopped;
+  private volatile Restart forceStopRestart;
+  private Control.Request pendingForceStop;
 
   boolean restarted() { return restarted; }
+  boolean consumeForceStopped() { boolean s = nextStopped; nextStopped = false; return s; }
+  Control.Request pendingForceStop() { return pendingForceStop; }
+
+  Restart requestForceStop(Control.Request request) {
+    pendingForceStop = request;
+    nextStopped = true;
+    Restart r = new Restart();
+    forceStopRestart = r;
+    return r;
+  }
+
+  void finishForceStop() {
+    Control.Request r = pendingForceStop;
+    pendingForceStop = null;
+    if (r != null) r.answer().complete("ok");
+  }
+
+  void transferTests(Vm vm) {
+    if (previousTests != null) {
+      previousTests.transferTo(vm);
+      previousTests = null;
+    }
+  }
 
   AutoCloseable enter(Vm vm, String slots, boolean fresh, boolean enabled) throws IOException {
     restarted = slot != null || image != null;
@@ -35,11 +64,22 @@ final class AppRestarts implements AutoCloseable {
       settings = null;
       vm.framework.context.preferenceFiles = true;
     }
+    if (permissions != null) {
+      vm.framework.context.permissions.setGranted(permissions);
+      permissions = null;
+    }
+    if (props != null) {
+      ArtProps.of(vm).restore(props);
+      props = null;
+    }
     Exit exit = enabled ? new Exit(vm) : null;
     if (enabled) vm.system.exit = exit;
     return () -> {
       if (exit != null) exit.discarded = true;
-      leave(vm, exit == null ? null : exit.pending);
+      Restart pending = forceStopRestart;
+      forceStopRestart = null;
+      if (pending == null && exit != null) pending = exit.pending;
+      leave(vm, pending);
     };
   }
 
@@ -114,6 +154,10 @@ final class AppRestarts implements AutoCloseable {
     // The outer scope will only release the slot, never save a partially stopped VM.
     if (restart.getSuppressed().length != 0) return;
     if (vm.threads.active()) throw new IOException("a guest thread did not stop before the restart");
+    permissions = vm.framework.context.permissions.granted();
+    props = ArtProps.of(vm).all();
+    AdbTests tests = AdbTests.of(vm);
+    if (tests.packageName() != null) previousTests = tests;
     if (slot != null) {
       slot.park();
       return;
@@ -131,6 +175,9 @@ final class AppRestarts implements AutoCloseable {
   }
 
   @Override public void close() throws IOException {
+    Control.Request r = pendingForceStop;
+    pendingForceStop = null;
+    if (r != null) r.answer().complete("error: restart failed");
     if (image != null) image.close();
     if (slot != null) slot.release();
   }

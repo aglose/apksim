@@ -18,29 +18,38 @@ final class AdbTools {
     final int status;
     /** What it still prints on standard output, or null when the message is an error. */
     final String out;
+    /** Optional raw standard error text (without added "error: " prefix). */
+    final String err;
 
-    Exit(int status, String message) { this(status, message, null); }
+    Exit(int status, String message) { this(status, message, null, null); }
 
-    private Exit(int status, String message, String out) {
+    private Exit(int status, String message, String out, String err) {
       super(message);
       this.status = status;
       this.out = out;
+      this.err = err;
     }
 
-    static Exit answer(int status, String out) { return new Exit(status, "exit status " + status, out); }
+    static Exit answer(int status, String out) { return new Exit(status, "exit status " + status, out, null); }
+
+    static Exit combined(int status, String out, String err) {
+      return new Exit(status, "exit status " + status, out, err);
+    }
   }
 
   private static final int MAX = 8 << 20;
   private final AdbShell shell;
   private final Framework app;
+  private final AdbJobs jobs;
 
   AdbTools(AdbShell shell, Framework app) {
     this.shell = shell;
     this.app = app;
+    this.jobs = shell.jobs();
   }
 
   /** Null when this is another class's command. */
-  byte[] run(List<String> a) throws IOException {
+  byte[] run(List<String> a, InputStream stdin) throws IOException {
     List<String> args = a.subList(1, a.size());
     return switch (a.get(0)) {
       case "test", "[" -> {
@@ -50,10 +59,15 @@ final class AdbTools {
         yield new byte[0];
       }
       case "stat" -> stat(args).getBytes(UTF_8);
-      case "head" -> head(args);
-      case "grep" -> grep(args).getBytes(UTF_8);
+      case "head" -> head(args, stdin);
+      case "grep" -> grep(args, stdin).getBytes(UTF_8);
       case "mv" -> {
         mv(args);
+        yield new byte[0];
+      }
+      case "printf" -> printf(args).getBytes(UTF_8);
+      case "kill" -> {
+        kill(args);
         yield new byte[0];
       }
       case "pidof" -> pidof(args).getBytes(UTF_8);
@@ -64,7 +78,19 @@ final class AdbTools {
 
   // ---------------------------------------------------------------- files
 
+  static String normalize(String raw) {
+    String path = raw.replaceAll("/+", "/");
+    return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+  }
+
   private InputStream read(String name, int status) throws IOException {
+    String norm = normalize(name);
+    byte[] proc = jobs.proc(app.vm, norm);
+    if (proc != null) return new ByteArrayInputStream(proc);
+    if (norm.equals("/proc") || norm.startsWith("/proc/")) {
+      if (jobs.isProcDir(app.vm, norm)) throw new Exit(status, name + ": Is a directory");
+      throw new Exit(status, name + ": No such file or directory");
+    }
     AdbSync.Location path = shell.location(name);
     GuestFiles.Info info = path.info();
     if (info == null) throw new Exit(status, name + ": No such file or directory");
@@ -93,6 +119,17 @@ final class AdbTools {
     if (op.equals("-n")) return !value.isEmpty();
     if (!op.matches("-[edfsrwxLh]")) throw new Exit(2, "unsupported test: " + op);
     if (value.isEmpty()) return false;
+    String norm = normalize(value);
+    if (norm.equals("/proc") || norm.startsWith("/proc/")) {
+      boolean dir = jobs.isProcDir(app.vm, norm);
+      boolean file = !dir && jobs.proc(app.vm, norm) != null;
+      return switch (op) {
+        case "-d", "-s", "-x" -> dir;
+        case "-f" -> file;
+        case "-w", "-L", "-h" -> false;
+        default -> dir || file;
+      };
+    }
     if (op.equals("-x") && !shell.stored(value)) return false; // a probe for a program, as of /system/bin/su
     AdbSync.Location path = shell.location(value);
     GuestFiles.Info info = path.info();
@@ -158,7 +195,7 @@ final class AdbTools {
     return out.toString();
   }
 
-  private byte[] head(List<String> a) throws IOException {
+  private byte[] head(List<String> a, InputStream stdin) throws IOException {
     int count = 10;
     boolean bytes = false;
     String file = null;
@@ -168,12 +205,14 @@ final class AdbTools {
         bytes = word.equals("-c");
         count = Integer.parseInt(a.get(++i));
       } else if (word.matches("-[0-9]{1,9}")) count = Integer.parseInt(word.substring(1));
-      else if (file != null || word.startsWith("-")) throw new IOException("usage: head [-c BYTES | -n LINES] FILE");
+      else if (file != null || (word.startsWith("-") && !word.equals("-"))) throw new IOException("usage: head [-c BYTES | -n LINES] [FILE]");
       else file = word;
     }
-    if (file == null) throw new IOException("usage: head [-c BYTES | -n LINES] FILE");
+    boolean fromStdin = (file == null || file.equals("-")) && stdin != null;
+    if (file == null && !fromStdin) throw new IOException("usage: head [-c BYTES | -n LINES] FILE");
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    try (InputStream in = read(file, 1)) {
+    InputStream in = fromStdin ? stdin : read(file, 1);
+    try {
       if (bytes) {
         byte[] data = in.readNBytes(Math.min(count, MAX + 1));
         if (data.length > MAX) throw new IOException("head prints up to 8 MiB");
@@ -184,15 +223,18 @@ final class AdbTools {
         out.write(b);
         if (b == '\n') count--;
       }
+    } finally {
+      if (!fromStdin) in.close();
     }
     return out.toByteArray();
   }
 
-  private String grep(List<String> args) throws IOException {
+  private String grep(List<String> args, InputStream stdin) throws IOException {
     List<String> a = new ArrayList<>(args);
     String flags = "";
     while (!a.isEmpty() && a.get(0).matches("-[cqivFE]+")) flags += a.remove(0).substring(1);
-    if (a.size() != 2) throw new Exit(2, "usage: grep [-cqivFE] PATTERN FILE");
+    boolean fromStdin = (a.size() == 1 || (a.size() == 2 && a.get(1).equals("-"))) && stdin != null;
+    if (a.size() != 2 && !fromStdin) throw new Exit(2, "usage: grep [-cqivFE] PATTERN FILE");
     boolean literal = flags.contains("F"), invert = flags.contains("v"), quiet = flags.contains("q"), total = flags.contains("c");
     Pattern pattern;
     try {
@@ -202,7 +244,9 @@ final class AdbTools {
     StringBuilder out = new StringBuilder();
     int found = 0;
     long end = System.nanoTime() + 20_000_000_000L;
-    try (var lines = new BufferedReader(new InputStreamReader(read(a.get(1), 2), UTF_8))) {
+    InputStream source = fromStdin ? stdin : read(a.get(1), 2);
+    try {
+      var lines = new BufferedReader(new InputStreamReader(source, UTF_8));
       for (String line; (line = lines.readLine()) != null; ) {
         if (pattern.matcher(new Watched(line, end)).find() == invert) continue;
         found++;
@@ -214,8 +258,61 @@ final class AdbTools {
     } catch (IllegalStateException e) {
       throw new Exit(2, "grep: the pattern takes too long");
     } catch (StackOverflowError e) { throw new Exit(2, "grep: the pattern is too deep for a line of the file"); }
+    finally {
+      if (!fromStdin) source.close();
+    }
     if (found == 0) throw Exit.answer(1, total && !quiet ? "0\n" : "");
     return total && !quiet ? found + "\n" : out.toString();
+  }
+
+  // printf FORMAT [ARG...]: %s, %d, %% and the escapes \n \t \\, repeating while arguments remain.
+  private static String printf(List<String> a) throws IOException {
+    if (a.isEmpty()) throw new Exit(1, "printf: needs a format");
+    String format = a.get(0);
+    StringBuilder out = new StringBuilder();
+    int next = 1;
+    do {
+      int before = next;
+      for (int i = 0; i < format.length(); i++) {
+        char c = format.charAt(i);
+        char then = i + 1 < format.length() ? format.charAt(i + 1) : 0;
+        if (c == '\\' && "nt\\".indexOf(then) >= 0 && then != 0) {
+          out.append(then == 'n' ? '\n' : then == 't' ? '\t' : '\\');
+          i++;
+        } else if (c == '%' && then == '%') {
+          out.append('%');
+          i++;
+        } else if (c == '%' && (then == 's' || then == 'd')) {
+          out.append(next < a.size() ? a.get(next++) : then == 'd' ? "0" : "");
+          i++;
+        } else if (c == '%') {
+          throw new Exit(1, "apksim shell: printf: only %s, %d and %% are supported");
+        } else {
+          out.append(c);
+        }
+        if (out.length() >= MAX) throw new Exit(1, "printf prints up to 8 MiB");
+      }
+      if (next == before) break;
+    } while (next < a.size());
+    return out.toString();
+  }
+
+  // kill [-SIGNAL] PID...: of a background screenrecord. Never signals a host process.
+  private void kill(List<String> args) throws IOException {
+    List<String> a = new ArrayList<>(args);
+    String signal = !a.isEmpty() && a.get(0).startsWith("-") ? a.remove(0).substring(1) : "TERM";
+    if (signal.equals("s") && !a.isEmpty()) signal = a.remove(0);
+    if (a.isEmpty()) throw new Exit(1, "kill: needs a process id");
+    StringBuilder err = new StringBuilder();
+    for (String o : a) {
+      long pid = o.matches("[0-9]{1,18}") ? Long.parseLong(o) : -1;
+      if (signal.equals("0") ? jobs.isProcDir(app.vm, "/proc/" + pid) : jobs.stop(pid)) continue;
+      if (pid == Processes.pid() && !app.stopped)
+        err.append("apksim shell: kill: ").append(o).append(" is the app; use am force-stop\n");
+      else
+        err.append("kill: bad pid '").append(o).append("': No such process\n");
+    }
+    if (!err.isEmpty()) throw Exit.answer(1, err.toString());
   }
 
   /** A line that stops a match without an end in sight: Java's matcher tries every way, and nothing else interrupts it. */
@@ -290,17 +387,16 @@ final class AdbTools {
 
   // ---------------------------------------------------------------- processes
 
-  /** The app's processes by id, this one first: an app may declare more than one. */
+  /** The app's processes by id (empty while force-stopped), this one first. */
   private Map<Integer, String> processes() {
-    Map<Integer, String> out = new LinkedHashMap<>();
-    ArtProcesses all = app.vm.processes;
-    out.put(Processes.pid(), all == null ? app.context.pkg : all.processName());
-    if (all != null) out.putAll(new TreeMap<>(all.pids()));
-    return out;
+    return AdbJobs.processes(app.vm);
   }
 
   private String pidof(List<String> names) throws IOException {
     List<String> found = new ArrayList<>();
+    if (names.contains("screenrecord")) {
+      for (AdbJobs.Job j : jobs.all()) found.add(Long.toString(j.pid));
+    }
     processes().forEach((pid, name) -> { if (names.contains(name)) found.add(pid.toString()); });
     if (found.isEmpty()) throw Exit.answer(1, "");
     return String.join(" ", found) + "\n";
@@ -335,6 +431,23 @@ final class AdbTools {
         throw new IOException("unsupported ps field: " + title.toLowerCase(Locale.ROOT));
     List<List<String>> rows = new ArrayList<>();
     if (header) rows.add(titles);
+    for (AdbJobs.Job job : jobs.all()) {
+      String pid = Long.toString(job.pid);
+      if (only != null && !only.contains(pid)) continue;
+      String fullArgs = String.join(" ", job.args);
+      List<String> row = new ArrayList<>();
+      for (String title : titles) row.add(switch (title) {
+        case "USER" -> "root";
+        case "UID" -> "0";
+        case "PID" -> pid;
+        case "PPID" -> "1";
+        case "VSZ", "RSS", "WCHAN", "ADDR" -> "0";
+        case "S" -> "S";
+        case "ARGS", "CMD", "CMDLINE" -> fullArgs;
+        default -> "screenrecord";
+      });
+      rows.add(row);
+    }
     int uid = Processes.uid(app.vm);
     for (var process : processes().entrySet()) {
       String pid = process.getKey().toString();
