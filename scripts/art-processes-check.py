@@ -260,7 +260,9 @@ def remote_activity(tmp):
 
 def going_up(tmp):
     """navigateUpTo of an activity in :web finds its parent in the default process, and the other way round."""
-    app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".WebActivity", "--no-network")
+    # WebActivity finishes on the result and intent. Keep the hub alive until it has forwarded both
+    # lines from :web, even if the output reader is still catching up when the last activity ends.
+    app = App(tmp, "--launcher", "--processes", "declared", "--control", "auto", "--activity", ".WebActivity", "--no-network")
     if not app.says("first-frame"):
         report("an activity in :web to go up from", False, app.log()[-1200:])
         app.end()
@@ -287,7 +289,8 @@ def going_up(tmp):
     log = app.log()
     report("and hears the cancelled result for the request 0 before the intent, as in one process",
            0 < log.find("WebActivity result 0 0") < log.find("WebActivity new intent from above"), log[-1200:])
-    app.end()  # that one answers each intent, and ends
+    if app.process.poll() is None:
+        app.quit()
 
     app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".WebActivity", "--no-network")
     app.says("first-frame")

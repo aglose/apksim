@@ -191,7 +191,9 @@ dump and listening ports for both cases.
   this, an Up button in another process would stop both until one gives up. They then come where
   an activity of the default process would have asked, within its callback. What fails among them fails on a turn of its own,
   not in what the hub waits for. `going_up` in `art-processes-check.py` goes up from a
-  process to the default one, and the other way round.
+  process to the default one, and the other way round. The parent in `:web` finishes when it receives the result
+  and intent. The check uses `--launcher` to keep the hub alive until its output thread has copied both lines.
+  Without it, a slow reader lost the last lines at exit. The case without a parent still checks that the app exits.
 - **Parcel bytes.** `Parcels` keeps the cursor apart from the written size. A seek past the end raises
   the reported size until the cursor comes back. A write there must fit the existing capacity.
   A short read stays put. A read across a live object advances but returns zero or null, and a write
