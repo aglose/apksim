@@ -20,11 +20,11 @@ static NSString *lines(ApxTextLayout *l) {  // "Hello |world"
 }
 
 static void metrics(void) {
-  // Widths Xcode gives labels of these texts, in the real San Francisco: ours may be 2 % off.
+  // Widths Apple's San Francisco gives these labels (measured on iOS/macOS).
   UIFont *f17 = [UIFont systemFontOfSize:17];
-  NEAR(width(@"Label", f17), 41.5, 1, "width of Label");
-  NEAR(width(@"Title", f17), 33.5, 1, "width of Title");
-  NEAR(width(@"Button", [UIFont systemFontOfSize:15]), 46, 1, "width of Button");
+  NEAR(width(@"Label", f17), 41.33, 1, "width of Label");
+  NEAR(width(@"Title", f17), 32.84, 1, "width of Title");
+  NEAR(width(@"Button", [UIFont systemFontOfSize:15]), 45.61, 1, "width of Button");
   CGSize s = [@"Hello" sizeWithAttributes:with(f17)];
   NEAR(s.height, 20.287, 0.01, "height of one line");
   NEAR([@"a\nb" sizeWithAttributes:with(f17)].height, 2 * 20.287, 0.02, "height of two lines");
