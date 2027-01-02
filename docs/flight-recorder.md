@@ -268,6 +268,9 @@ instead), starts the checkpoint's top activity with `am start -n`, and plays `in
 as keyevents, typed characters as `input text`, rotate/appearance/locale/font scale/animation scale/open URL as
 `settings`, `cmd` and `am` calls. `--capture` records the device screen next to the bundle's `screen.avi`.
 
+Older ART recordings store the screen density in dpi alone. Both `apksim replay` and the adb script read it
+directly, so you can replay those recordings without making a new one.
+
 Its report says what was not done. The network is live (`network.har` cannot be given to a device); the intent's
 extras and the saved instance state are parcels the script does not unparcel, so only the activity's class is
 started; two-finger gestures, `location`, `push`, biometrics and the other commands adb cannot do are listed and

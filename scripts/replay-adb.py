@@ -65,6 +65,13 @@ class Plan:
         cp = self.man.get("checkpoint")
         self.cp = cp
         self.device = (cp or {}).get("device") or self.man.get("device") or {}
+        # Older ART checkpoints stored only dpi. Use the same value for adb and --dry-run.
+        self.dpi = None
+        for field, factor in (("density", 160), ("dpi", 1)):
+            value = self.device.get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and 1 <= value * factor <= 2**31 - 1:
+                self.dpi = round(value * factor)
+                break
         fs = self.device.get("fontScale")
         if isinstance(fs, (int, float)) and not isinstance(fs, bool) and 0.25 <= fs <= 4:
             self.font = "%g" % fs
@@ -354,7 +361,7 @@ def prepare(adb, plan, z, args, report, warn, resets):
     else:
         restore_data(adb, plan, z, report, warn, args)
     dev = plan.device
-    w, h, dens = dev.get("width"), dev.get("height"), dev.get("density")
+    w, h = dev.get("width"), dev.get("height")
     if plan.font:
         ok, out = adb.try_sh("settings put system font_scale %s" % plan.font)
         (report if ok else warn).append("font scale %s %s" % (plan.font, "set" if ok else "NOT set: " + out))
@@ -371,10 +378,10 @@ def prepare(adb, plan, z, args, report, warn, resets):
     if w and h and not args.scale_coordinates:
         resets.append("size")
         adb.sh("wm size %dx%d" % (w, h))
-        if dens:
+        if plan.dpi:
             resets.append("density")
-            adb.sh("wm density %d" % round(dens * 160))
-        report.append("display set to %dx%d" % (w, h) + (" at %d dpi" % round(dens * 160) if dens else ""))
+            adb.sh("wm density %d" % plan.dpi)
+        report.append("display set to %dx%d" % (w, h) + (" at %d dpi" % plan.dpi if plan.dpi else ""))
     elif w and h:
         out = adb.sh("wm size")
         # With an override, `wm size` prints the physical size first and the override second: the override is in effect.
@@ -629,8 +636,8 @@ def describe(plan, args):
         out.append("restore the checkpoint's app data, /sdcard and Settings values for " + plan.pkg)
     if plan.font:
         out.append("settings put system font_scale %s" % plan.font)
-    if dev.get("width") and not args.scale_coordinates:
-        out.append("wm size %dx%d; wm density %d" % (dev["width"], dev["height"], round((dev.get("density") or 2) * 160)))
+    if dev.get("width") and dev.get("height") and not args.scale_coordinates:
+        out.append("wm size %dx%d" % (dev["width"], dev["height"]) + ("; wm density %d" % plan.dpi if plan.dpi else ""))
     if plan.stack:
         out.append("am start -n %s" % shlex.quote("%s/%s" % (plan.pkg, plan.stack[-1]["class"])))
     for off, kind, a in plan.steps:

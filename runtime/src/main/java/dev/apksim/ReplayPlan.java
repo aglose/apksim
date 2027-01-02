@@ -494,7 +494,10 @@ public final class ReplayPlan {
   }
 
   private static String deviceSpec(Map<String, Object> d) {
-    float density = num(d.get("density"), 2f);
+    // Older ART checkpoints stored only dpi. Prefer the original scale when both are present.
+    float density = num(d.get("density"), 0f);
+    if (!(density > 0 && Float.isFinite(density))) density = num(d.get("dpi"), 0f) / 160f;
+    if (!(density > 0 && Float.isFinite(density))) density = 2f;
     int rotation = (int) num(d.get("rotation"), 0);
     int wDp = d.get("widthDp") != null ? (int) num(d.get("widthDp"), 0) : Math.round(num(d.get("width"), 822) / density);
     int hDp = d.get("heightDp") != null ? (int) num(d.get("heightDp"), 0) : Math.round(num(d.get("height"), 1782) / density);

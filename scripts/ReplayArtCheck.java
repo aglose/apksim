@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -46,6 +47,12 @@ public final class ReplayArtCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    // Old ART bundles give dpi alone. An explicit density still takes precedence.
+    checkDevice(Map.of("width", 1050, "height", 2100, "dpi", 420), "400x800@2.625");
+    checkDevice(Map.of("width", 2100, "height", 1050, "dpi", 420, "rotation", 1), "400x800@2.625");
+    checkDevice(Map.of("width", 1050, "height", 2100, "density", 0, "dpi", 420), "400x800@2.625");
+    checkDevice(Map.of("width", 800, "height", 1600, "density", 2, "dpi", 420), "400x800@2");
+    checkDevice(Map.of("width", 800, "height", 1600), "400x800@2");
     Path root = Path.of(args[0]), apk = root.resolve("app.apk");
     try (var z = new ZipOutputStream(Files.newOutputStream(apk))) {
       z.putNextEntry(new ZipEntry("AndroidManifest.xml"));
@@ -57,6 +64,11 @@ public final class ReplayArtCheck {
       check(root, apk, art, 45, 4);
     }
     System.out.println("PASS: a recording of ART's is replayed as the events it has, at their times");
+  }
+
+  private static void checkDevice(Map<String, Object> device, String want) {
+    List<String> got = ReplayPlan.deviceOptions(device);
+    if (!got.equals(List.of("--device", want))) throw new AssertionError(device + " gave " + got);
   }
 
   private static void check(Path root, Path apk, boolean art, long until, int lines) throws Exception {

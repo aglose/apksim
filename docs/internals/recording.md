@@ -81,6 +81,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the chosen moment. The option belongs to the replay subcommand, outside the launcher's option table.
 - `serve/TraceView`, `resources/dev/apksim/serve/trace-viewer.html`: `apksim rec view [FILE]`, the static trace viewer for
   `.apkrec` and zipped failure bundles (docs/trace-viewer.md; `scripts/trace-viewer-check.py`, `--update-csp` after editing its script).
+- ART checkpoints store the display's `dpi` and its `density` (dpi divided by 160). `ReplayPlan.deviceSpec` and
+  `scripts/replay-adb.py` prefer `density` and read `dpi` when replaying older ART checkpoints. With neither value,
+  `ReplayPlan` defaults to 2 and adb leaves the device's density alone.
 - `ReplayPlan.hosted` shares the CLI's clock, device and cutoff calculation. It takes the catalog APK
   only after matching the package and SHA-256. It checks the checkpoint's launch device with the same
   predicate as journal commands before unpacking state. `deviceSpec` uses the actual size when it differs
