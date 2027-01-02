@@ -68,10 +68,13 @@ public class ShadowSimPackageParser {
     }
   }
 
-  /** android:dataExtractionRules, which this parser predates too: what a backup takes of an app that targets Android 12 (Backups). */
-  private static int extractionRules(XmlResourceParser application) {
+  /**
+   * A resource that the manifest's {@code <application>} names in an attribute that this parser predates too: dataExtractionRules, what a backup takes
+   * of an app that targets Android 12 (Backups), and localeConfig, which the app reads with LocaleConfig.
+   */
+  private static int resource(XmlResourceParser application, int attribute) {
     for (int i = 0; i < application.getAttributeCount(); i++) {
-      if (application.getAttributeNameResource(i) == android.R.attr.dataExtractionRules) return application.getAttributeResourceValue(i, 0);
+      if (application.getAttributeNameResource(i) == attribute) return application.getAttributeResourceValue(i, 0);
     }
     return 0;
   }
@@ -79,9 +82,12 @@ public class ShadowSimPackageParser {
   @Implementation
   protected boolean parseBaseApplication(PackageParser.Package owner, Resources res, XmlResourceParser parser, int flags, String[] outError)
       throws XmlPullParserException, IOException {
-    int extractionRules = extractionRules(parser);
+    int extractionRules = resource(parser, android.R.attr.dataExtractionRules), locales = resource(parser, android.R.attr.localeConfig);
     boolean parsed = reflector(Parser.class, real).parseBaseApplication(owner, res, parser, flags, outError);
-    if (parsed) owner.applicationInfo.dataExtractionRulesRes = extractionRules;
+    if (parsed) {
+      owner.applicationInfo.dataExtractionRulesRes = extractionRules;
+      owner.applicationInfo.setLocaleConfigRes(locales);
+    }
     return parsed;
   }
 

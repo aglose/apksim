@@ -62,7 +62,6 @@ open class ComposeApp : Application() {
   @SuppressLint("HardwareIds", "MissingPermission")
   override fun onCreate() {
     super.onCreate()
-    started = true
     // With `--jvm -Ddev.apksim.testapp.toast_on_create=TEXT` (ToastListenerTest; apksim only) onCreate shows a toast: one a
     // listener of an earlier test's UiAutomation must not hear.
     System.getProperty("dev.apksim.testapp.toast_on_create")?.let { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_SHORT).show() }
@@ -234,9 +233,6 @@ open class ComposeApp : Application() {
   }
 
   companion object {
-    /** Whether onCreate has begun: a restore's backup agent runs before it (TestBackupAgent). */
-    @Volatile var started = false
-      private set
     const val FRAME_MONITOR = "dev.apksim.testapp.frame_monitor"
     const val LAUNCH_OVERLAY = "dev.apksim.testapp.launch_overlay"
     const val CRASH_IN_ATTACH = "dev.apksim.testapp.crash_in_attach"

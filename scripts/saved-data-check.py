@@ -20,8 +20,11 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ART = sys.argv[1:3] == ["--engine", "art"]
 ARGS = sys.argv[3 if ART else 1:]
-APK = ARGS[0] if ARGS else str(ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk")
+APK = os.path.abspath(ARGS[0]) if ARGS else str(ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk")
 PACKAGE = "dev.apksim.composeapp"
+BACKUP_APK = str(ROOT / "testapks/backup-fixture/backup-fixture.apk")
+BACKUP_PACKAGE = "dev.apksim.backupfixture"
+LAUNCHER = os.environ.get("APKSIM", str(ROOT / "apksim"))
 CAMERA = "android.permission.CAMERA"
 failed = 0
 
@@ -33,13 +36,13 @@ def check(what, right, got=""):
 
 
 class App:
-    def __init__(self, tmp, name, *options, env=None):
+    def __init__(self, tmp, name, *options, env=None, apk=None):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.log = tmp / f"{name}.log"
-        self.process = subprocess.Popen([str(ROOT / "apksim"), *(["--engine", "art"] if ART else []), "--headless", "--control", str(self.port),
-                                         *options, APK], env=env,
+        self.process = subprocess.Popen([LAUNCHER, *(["--engine", "art"] if ART else []), "--headless", "--control", str(self.port),
+                                         *options, apk or APK], env=env,
                                         stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         self.connect()
 
@@ -110,23 +113,28 @@ class App:
             self.process.kill()
 
 
-def backups(tmp, slot):
-    """`data backup`: what Android's auto backup takes by the test app's rules, and a new phone started from it."""
+def backups(tmp):
+    """`data backup`: what Android's auto backup takes by the rules and the agent of testapks/backup-fixture, and a new phone started from it."""
     cloud, transfer = tmp / "cloud", tmp / "transfer"
-    with App(tmp, "phone", "--data-from", str(tmp / "saved data"), "--data-slots", "savea",
+    with App(tmp, "phone", "--fresh", "--data-slots", "savea", "--sdcard-file", "Download/note.txt=text:hello",
              "--data-file", "files/this-phone.txt=text:here", "--data-file", "cache/c.txt=text:c",
-             "--sdcard-file", f"Android/data/{PACKAGE}/files/doc.txt=text:doc") as app:
+             "--sdcard-file", f"Android/data/{BACKUP_PACKAGE}/files/doc.txt=text:doc", apk=BACKUP_APK) as app:
+        app.said("settle 30000")
+        shown = app.said("nodes")  # the other resource that the manifest's application names and Robolectric's parser doesn't read
+        check("the app reads its localeConfig", re.search(r"languages \[(en,fi|fi,en)\]", shown), shown[:600])
+        slot = app.slot()
+        app.prefs("mine", 5)
         about = json.loads(app.said(f"data backup {cloud}"))
         kept = {str(p.relative_to(cloud)) for p in cloud.rglob("*") if p.is_file()}
         check("data backup: by the app's rules", about["rules"] == "dataExtractionRules" and about["backup"] == "cloud" and about["notTaken"] > 2
               and "permissions" not in about, about)
         check("data backup: preferences, external files and what the agent adds, but no database, cache, Settings or excluded file",
-              {"data/shared_prefs/mine.xml", "data/files/from-the-agent.txt", f"device/sdcard/Android/data/{PACKAGE}/files/doc.txt"} <= kept
+              {"data/shared_prefs/mine.xml", "data/files/from-the-agent.txt", f"device/sdcard/Android/data/{BACKUP_PACKAGE}/files/doc.txt"} <= kept
               and not any("this-phone" in k or "cache/" in k or "databases" in k or "no_backup" in k or "settings" in k or "Download" in k for k in kept), kept)
         check("data backup: the agent's quota and flags", (cloud / "data/files/from-the-agent.txt").read_text() == f"quota {25 << 20}, flags 0")
         check("data backup: a file the agent deletes after adding it", (cloud / "data/files/export.txt").read_text() == "exported")
-        (pathlib.Path(slot) / "apksim-keystore.properties").touch()
-        beside = pathlib.Path(slot).with_name("savea-0.device") / "user_de/files"
+        (slot / "apksim-keystore.properties").touch()
+        beside = slot.with_name("savea-0.device") / "user_de/files"
         beside.mkdir(parents=True, exist_ok=True)
         (beside / "alarm.txt").write_text("7:00")
         # A database with a row that is only in its log, as one that is open has.
@@ -137,15 +145,19 @@ def backups(tmp, slot):
             db.execute("INSERT INTO t VALUES (7)")
             db.commit()
             for name in ("agent.db", "agent.db-wal"):
-                shutil.copy(tmp / name, pathlib.Path(slot) / "databases" / name)
+                shutil.copy(tmp / name, slot / "databases" / name)
         app.said(f"data backup {transfer} d2d")
         with contextlib.closing(sqlite3.connect(transfer / "data/databases/agent.db")) as db:
             check("data backup d2d: a database that the agent closes, with its log", db.execute("SELECT n FROM t").fetchall() == [(7,)]
-                  and not (pathlib.Path(slot) / "databases/agent.db-wal").exists())
+                  and not (slot / "databases/agent.db-wal").exists())
         kept = {str(p.relative_to(transfer)) for p in transfer.rglob("*") if p.is_file()}
-        check("data backup d2d: with no rules for it, all but caches and keys", {"data/files/this-phone.txt", "data/shared_prefs/mine.xml", "data/databases/trips.db"} <= kept
+        check("data backup d2d: with no rules for it, all but caches and keys", {"data/files/this-phone.txt", "data/shared_prefs/mine.xml", "data/databases/open.db"} <= kept
               and not any("cache/" in k or "no_backup" in k or "keystore" in k or ".lock" in k for k in kept), kept)
         check("data backup d2d: device protected storage", "device/user_de/files/alarm.txt" in kept, kept)
+        for backup in (cloud, transfer):
+            with contextlib.closing(sqlite3.connect(backup / "data/files/export.db")) as db:
+                rows = [n for n, in db.execute("SELECT n FROM t")]
+            check(f"data backup {backup.name}: a database that the agent has just made and keeps open", rows == ([9] if backup == cloud else [9, 10]), rows)
         check("data backup d2d: what the agent writes now, not at the last backup", "flags 2" in (transfer / "data/files/from-the-agent.txt").read_text())
         locks = subprocess.run([sys.executable, "-c", "import fcntl,sys; fcntl.lockf(open(sys.argv[1], 'r+'), fcntl.LOCK_EX | fcntl.LOCK_NB)", f"{slot}/.lock"],
                                capture_output=True, text=True)
@@ -154,26 +166,31 @@ def backups(tmp, slot):
         right, answer = app.send(f"data backup {tmp}/x wifi")
         check("refused: another transport", not right and "usage" in answer, answer)
         app.quit()
-    with App(tmp, "new-phone", "--data-from", str(cloud), "--data-slots", "savea") as app:
-        restored = app.shell(f"run-as {PACKAGE} cat files/restored.txt")
+    with App(tmp, "new-phone", "--data-from", str(cloud), "--data-slots", "savea", apk=BACKUP_APK) as app:
+        restored = app.shell(f"run-as {BACKUP_PACKAGE} cat files/restored.txt")
         new_id = app.shell("settings get secure android_id").strip()
         check("a new phone: the agent hears of it before the app starts, with a plain Application and the ANDROID_ID",
               restored == f"id={new_id} android.app.Application started=false", restored)
         check("a new phone: another ANDROID_ID", len(new_id) == 16 and new_id != old_id, (old_id, new_id))
-        check("device protected storage is kept beside the slot", pathlib.Path(slot).with_name("savea-0.device").joinpath("user_de/files/unlocked.txt").exists())
-        state = app.state()
-        check("a new phone: preferences are back, and nothing of the old phone's", state == dict(prefs=5, db=None, sdcard=state["sdcard"], setting="null", camera=False)
-              and "hello" not in state["sdcard"], state)
-        app.shell(f"am force-stop {PACKAGE}")
+        check("device protected storage is kept beside the slot", slot.with_name("savea-0.device").joinpath("user_de/files/unlocked.txt").exists())
+        check("a new phone: preferences are back, and nothing of the old phone's", app.prefs("mine") == 5 and not (app.slot() / "databases/agent.db").exists()
+              and "hello" not in app.shell("cat /sdcard/Download/note.txt"), list(app.slot().rglob("*")))
+        app.shell(f"am force-stop {BACKUP_PACKAGE}")
         time.sleep(3)
         app.connect()
         check("a new phone: its ANDROID_ID stays", app.shell("settings get secure android_id").strip() == new_id)
         app.quit()
+    with App(tmp, "hangs", "--fresh", "--data-slots", "savea", "--anr-timeout", "2", "--data-file", "files/hang=text:", apk=BACKUP_APK) as app:
+        app.said("settle 30000")  # a launch has longer to answer
+        with contextlib.suppress(OSError):
+            app.send(f"data backup {tmp}/none")
+        code = app.process.wait(15)
+        check("an agent that hangs is an app that does not answer", code == 11 and "Agent.onFullBackup" in app.log.read_text(), (code, app.log.read_text()[-800:]))
 
 
 def refused(what, why, slot, *options):
     slots = ["--data-slots", slot] if slot else []
-    r = subprocess.run([str(ROOT / "apksim"), *(["--engine", "art"] if ART else []), "--headless", *slots, *options, APK],
+    r = subprocess.run([LAUNCHER, *(["--engine", "art"] if ART else []), "--headless", *slots, *options, APK],
                        capture_output=True, text=True, timeout=60)
     check(what, r.returncode != 0 and why in r.stdout + r.stderr, (r.returncode, (r.stdout + r.stderr)[-600:]))
 
@@ -201,10 +218,18 @@ def art():
         check("data save: what it says", about["package"] == PACKAGE and about["path"] == str(saved) and about["engine"] == "art"
               and about["permissions"] == [CAMERA], about)
         check("data save: its owner's alone", saved.stat().st_mode & 0o777 == 0o700, oct(saved.stat().st_mode))
-        for command, why in ((f"data save {typed}", "exists"), (f"data save {tmp} replace", "is not saved data"), ("data", "usage"),
+        mixed = tmp / "mixed"  # saved data with something else beside it
+        shutil.copytree(saved, mixed)
+        (mixed / "other.txt").write_text("mine")
+        for command, why in ((f"data save {typed}", "exists"), (f"data save {tmp} replace", "is not saved data"), (f"data save {mixed} replace", "other.txt too"), ("data", "usage"),
                              (f"data save {typed} over", "usage"), (f"data backup {tmp}/x", "not supported")):
             right, answer = app.send(command)
             check(f"refused: {command.split()[-1]}", not right and why in answer, answer)
+        check("refused: and nothing in a folder with more in it goes", (mixed / "other.txt").read_text() == "mine")
+        shutil.rmtree(mixed)
+        app.said(f"data save {tmp}/new/folder/save")
+        check("data save: makes the folders above", (tmp / "new/folder/save/apksim-data.json").exists())
+        shutil.rmtree(tmp / "new")
         app.said("home")  # also with the home screen over the app
         app.said(f"data save {typed} replace")
         app.said("resume")
@@ -263,7 +288,10 @@ def main():
               and about["permissions"] == [CAMERA] and "notes" not in about, about)
         check("data save: no lock or index of the live database in it", not (saved / "data/.lock").exists() and not list(saved.rglob("*-shm")))
         check("data save: its owner's alone", saved.stat().st_mode & 0o777 == 0o700, oct(saved.stat().st_mode))
-        for command, why in ((f"data save {typed}", "exists"), (f"data save {tmp} replace", "is not saved data"), ("data", "usage"),
+        mixed = tmp / "mixed"  # saved data with something else beside it
+        shutil.copytree(saved, mixed)
+        (mixed / "other.txt").write_text("mine")
+        for command, why in ((f"data save {typed}", "exists"), (f"data save {tmp} replace", "is not saved data"), (f"data save {mixed} replace", "other.txt too"), ("data", "usage"),
                              (f"data save {typed} over", "usage")):
             right, answer = app.send(command)
             check(f"refused: {command.split()[-1]}", not right and why in answer, answer)
@@ -271,6 +299,11 @@ def main():
         right, answer = app.send(f"data save {slot}/copy")
         check("refused: into the app's own data", not right and "own data" in answer, answer)
         app.prefs("mine", 6)
+        check("refused: and nothing in a folder with more in it goes", (mixed / "other.txt").read_text() == "mine")
+        shutil.rmtree(mixed)
+        app.said(f"data save {tmp}/new/folder/save")
+        check("data save: makes the folders above", (tmp / "new/folder/save/apksim-data.json").exists())
+        shutil.rmtree(tmp / "new")
         app.said("home")  # also with the home screen over the app
         app.said(f"data save {typed} replace")
         app.said("resume")
@@ -310,7 +343,7 @@ def main():
         app.quit()
     check("the saved data is unchanged", '"5"' in (saved / "data/shared_prefs/mine.xml").read_text())
 
-    backups(tmp, slot)
+    backups(tmp)
 
     refused("refused: a test run", "not --instrument", "saveb", "--data-from", str(saved), "--instrument", APK)
     inside = pathlib.Path(slot).with_name("saveb-0.device") / "sdcard" / "copy"

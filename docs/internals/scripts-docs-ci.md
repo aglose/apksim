@@ -1817,9 +1817,9 @@ phone. A broadcast's reply leaves the app behind the home screen, an activity's 
 `scripts/wear-debug-surface-check.sh WEARAPP.apk WATCHFACE.apk OUT [IMAGE]` sends Wear OS's `DEBUG_SURFACE` and `DEBUG_SYSUI` broadcasts with
 adb (wear-home.md), last in part `wear`. It needs adb, which the arm64 job does not have, and is skipped there.
 
-`scripts/saved-data-check.py [--engine art] [APK]` (CI's `mac-native`, both engines; test app, 20 s) saves an app's preferences, a row in WorkManager's open database, a file on /sdcard, a Settings
+`scripts/saved-data-check.py [--engine art] [APK]` (CI's `mac-native`, both engines, and ci-smoke's `device_net_cache_crossapp` on the default one; test app, 30 s) saves an app's preferences, a row in WorkManager's open database, a file on /sdcard, a Settings
 value and a permission with `data save`, starts another launch from them with `--data-from`, force-stops it, has it restart itself, and tries what is refused and a copy that fails; then `data backup`
-by the test app's rules and agent (`TestBackupAgent`), and a new phone started from it. With `--engine art` it uses the test app's slot screen (`SlotStateActivity`), without `data backup`.
+by the rules and the agent of `testapks/backup-fixture`, with a database that the agent makes and keeps open, a new phone started from it, and an agent that hangs (status 11). With `--engine art` it uses the test app's slot screen (`SlotStateActivity`), without `data backup`.
 
 `scripts/build-tile-host.sh` builds the tile host APK (wear-tiles.md) and `scripts/wear-tile-check.sh APK OUT [IMAGE]` drives the
 fixture's tiles and widget with it, after the complications; `wear-tile-pixels.py` reads its two screenshots. The `minified` job builds the

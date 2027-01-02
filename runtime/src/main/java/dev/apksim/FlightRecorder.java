@@ -1360,6 +1360,33 @@ final class FlightRecorder {
     }
   }
 
+  /**
+   * Copies one file that the copy of its folder does not have. It is not opened here, as it may be a database that the app has open; such a one is
+   * copied as of one commit, with its log.
+   */
+  static void cloneFile(Path from, Path to, List<String> notes) throws IOException {
+    List<Path> live = openDatabases(from.getParent());
+    cloneTree(from, to, live, notes);
+    if (!sqlite(to)) return;
+    Map<Path, android.database.sqlite.SQLiteDatabase> held = holdDatabases(List.of(from), notes);
+    try {
+      for (String part : List.of("", "-wal", "-journal")) {
+        Path file = from.resolveSibling(from.getFileName() + part);
+        if (Files.exists(file)) cloneTree(file, to.resolveSibling(to.getFileName() + part), live, notes);
+      }
+    } finally {
+      release(held.values());
+    }
+  }
+
+  /** By its first bytes: for a copy, as closing the app's own file would drop its locks. */
+  static boolean sqlite(Path copy) throws IOException {
+    if (!Files.isRegularFile(copy)) return false;
+    try (java.io.InputStream in = Files.newInputStream(copy)) {
+      return new String(in.readNBytes(15), java.nio.charset.StandardCharsets.US_ASCII).equals("SQLite format 3");
+    }
+  }
+
   // ---------------------------------------------------------------- saving
 
   private static volatile String lastSave;

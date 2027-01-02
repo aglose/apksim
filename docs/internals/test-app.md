@@ -140,6 +140,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/access-fixture` declares an overlay permission, an accessibility service and a second one without the
   required bind permission. Guide shows the public checks and result and resume counts, can stay up in PiP, and
   asks for CAMERA. Rebuild the committed APK with its build.sh (SDK 36).
+- `testapks/backup-fixture` has a `BackupAgent` that adds files and a database of its own to a backup, `dataExtractionRules`, and hangs when `files/hang` is there
+  (`scripts/saved-data-check.py`). It is an app of its own because a backup agent in the test app would change what the device probe compares. Rebuild the committed APK with its build.sh.
 - `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog, a
   finish in onCreate, a nested return where the caller finishes in its callback, and a child that finishes while
   an `AlertDialog` still holds window focus, two activities started for a result in one go, and two that leave no history. `Client$Again` is started again with a result waiting for it, has a start refused

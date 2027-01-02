@@ -64,6 +64,7 @@ final class Backups {
     BackupAgent agent = agent(app, cloud ? CLOUD : DEVICE_TRANSFER, FULL);
     sink = to;
     size = 0;
+    Watchdog.release();  // the agent is the app's code, and can be what does not answer
     try {
       agent.onFullBackup(new FullBackupDataOutput(quota, flags));
       if (size > quota) {
@@ -72,7 +73,11 @@ final class Backups {
       }
     } finally {
       sink = null;
-      agent.onDestroy();
+      try {
+        agent.onDestroy();
+      } finally {
+        Watchdog.hold();
+      }
     }
   }
 
@@ -132,10 +137,13 @@ final class Backups {
     protected static int backupToTar(String packageName, String domain, String linkDomain, String rootPath, String path, FullBackupDataOutput out) throws IOException {
       File file = new File(path);
       if (sink == null || !file.isFile()) return 0;
+      Watchdog.hold();
       try {
         size += sink.take(file.toPath());
       } catch (NoSuchFileException e) {
         // deleted by the app since it was listed
+      } finally {
+        Watchdog.release();
       }
       return 0;
     }

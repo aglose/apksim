@@ -50,6 +50,12 @@ final class SavedData {
     if (Files.exists(to, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
       if (!replace) return Answers.failed("error: data: " + to + " exists (`data save DIR replace` writes over saved data)");
       if (!Files.isRegularFile(to.resolve(ABOUT))) return Answers.failed("error: data: " + to + " is not saved data, so it is not replaced");
+      try (Stream<Path> in = Files.list(to)) {
+        Path other = in.filter(p -> !List.of(ABOUT, "data", "device", ".DS_Store").contains(p.getFileName().toString())).findFirst().orElse(null);
+        if (other != null) return Answers.failed("error: data: " + to + " has " + other.getFileName() + " too, which is not saved data, so it is not replaced");
+      } catch (IOException e) {
+        return Answers.failed("error: data: " + e);
+      }
     }
     if (to.startsWith(slot) || to.startsWith(SlotDevice.dirFor(slot))) {
       return Answers.failed("error: data: " + to + " is in the app's own data");
@@ -85,7 +91,7 @@ final class SavedData {
       if (backup) {
         int left;
         try {
-          left = keepOnly(app, !transfer, slot, beside);
+          left = keepOnly(app, !transfer, slot, beside, notes);
         } catch (Backups.Disabled e) {
           return Answers.failed("error: data: nothing is backed up: " + e.getMessage());
         }
@@ -118,7 +124,7 @@ final class SavedData {
    * Puts in DIR what a backup takes, in place of the copy of everything: the app's data, its device protected storage and
    * its own external files. Answers how many of the app's files are not in it.
    */
-  private static int keepOnly(Application app, boolean cloud, Path slot, Path dir) throws Backups.Disabled, IOException {
+  private static int keepOnly(Application app, boolean cloud, Path slot, Path dir, List<String> notes) throws Backups.Disabled, IOException {
     Path all = dir.resolve("all"), data = dir.resolve("data"), device = dir.resolve("device");
     Path realSlot = slot.toRealPath(), beside = SlotDevice.dirFor(realSlot), sdcard = beside.resolve("sdcard"), locked = beside.resolve(DEVICE_PROTECTED);
     Files.createDirectory(all);
@@ -143,14 +149,32 @@ final class SavedData {
       if (name.endsWith("-shm")) return 0;  // made again from the -wal
       Path to = dir.resolve(name), copy = all.resolve(name);
       Files.createDirectories(to.getParent());
-      // A database comes from the copy, where it is whole, and its live file is not opened: closing it would drop the
-      // app's locks. Anything else is as it is now, since the agent may have just written it for this backup.
-      boolean database = database(copy);
-      Files.copy(database ? copy : real, to, StandardCopyOption.REPLACE_EXISTING);
+      String of = name.replaceFirst("-(wal|journal)$", "");
+      if (!of.equals(name)) {  // a log comes with its database, as it was when that was copied
+        Path live = real.resolveSibling(Path.of(of).getFileName().toString());
+        if (FlightRecorder.sqlite(all.resolve(of))) return 0;
+        if (Files.isRegularFile(live) && !Files.exists(all.resolve(of))) {
+          Path probe = all.resolve("probe");
+          FlightRecorder.cloneTree(live, probe, List.of(live), notes);
+          boolean database = FlightRecorder.sqlite(probe);
+          Files.deleteIfExists(probe);
+          if (database) return 0;
+        }
+      }
+      boolean database = FlightRecorder.sqlite(copy);
+      if (!database && changed(real, copy)) {  // since then, for this backup
+        if (!FlightRecorder.sqlite(to)) {  // (one that is there already stays: the app may have gone on with its own)
+          Files.deleteIfExists(to);
+          FlightRecorder.cloneFile(real, to, notes);
+        }
+        return Files.size(to);
+      }
+      // From the copy, where a database is whole, and no live file is opened: closing one would drop the app's locks.
+      Files.copy(copy, to, StandardCopyOption.REPLACE_EXISTING);
       // With the log that belongs to that copy: an agent that closed the database has checkpointed and deleted the live one.
       for (String log : database ? List.of("-wal", "-journal") : List.<String>of()) {
-        Path of = copy.resolveSibling(copy.getFileName() + log);
-        if (Files.isRegularFile(of)) Files.copy(of, to.resolveSibling(of.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
+        Path with = copy.resolveSibling(copy.getFileName() + log);
+        if (Files.isRegularFile(with)) Files.copy(with, to.resolveSibling(with.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
       }
       return Files.size(to);
     });
@@ -169,21 +193,16 @@ final class SavedData {
     return left;
   }
 
+  private static boolean changed(Path file, Path copy) throws IOException {
+    return !Files.exists(copy) || Files.size(file) != Files.size(copy) || !Files.getLastModifiedTime(file).equals(Files.getLastModifiedTime(copy));
+  }
+
   /** The device protected storage, in the slot's device folder (Host.usePersistentDataDir). */
   static final String DEVICE_PROTECTED = "user_de";
 
   /** What the slot's folder has that is no file of the app's: a device keeps its keys to itself, so a new phone has none. */
   private static boolean notTheApps(String name) {
     return name.equals(".lock") || name.startsWith(SimKeyStore.FILE);
-  }
-
-  private static boolean database(Path copy) throws IOException {
-    if (!Files.isRegularFile(copy)) return false;
-    String name = copy.getFileName().toString();
-    if (name.endsWith("-wal") || name.endsWith("-journal")) return true;
-    try (java.io.InputStream in = Files.newInputStream(copy)) {
-      return new String(in.readNBytes(15), java.nio.charset.StandardCharsets.US_ASCII).equals("SQLite format 3");
-    }
   }
 
   /** SharedPreferences.apply() writes later, on a thread of its own: waits for those, as an activity's stop does on a device. */
