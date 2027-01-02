@@ -492,4 +492,4 @@ static NSError *failure(NSError *why) { return why ?: [NSError errorWithDomain:U
 - (UIDocumentBrowserTransitionController *)transitionControllerForDocumentAtURL:(NSURL *)url { return [[UIDocumentBrowserTransitionController alloc] _apxInitFrom:[self _apxRowOf:url]]; }
 - (UIDocumentBrowserTransitionController *)transitionControllerForDocumentURL:(NSURL *)url { return [self transitionControllerForDocumentAtURL:url]; }
 @end
-\n
+

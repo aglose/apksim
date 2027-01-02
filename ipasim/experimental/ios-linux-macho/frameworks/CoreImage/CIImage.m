@@ -352,4 +352,4 @@ CIImage *apx_ci_blur(CIImage *image, double sigma, BOOL box) {
   }];
 }
 
-\n
+
