@@ -36,7 +36,7 @@ final class Peer extends Obj {
     try { result = Platform.invoke(vm, self.type, method, self, args); }
     catch (UnsupportedOperationException e) {
       // A subject that names what it lacks: the type declares neither method, so Object's answer is right.
-      if (e.getMessage() == null || !e.getMessage().endsWith("." + method)) throw e;
+      if (!vm.bridge.engine(e) || e.getMessage() == null || !e.getMessage().endsWith("." + method)) throw e;
       result = Platform.MISSING;
     }
     if (result == Platform.MISSING) IDENTITY.add(self.type);

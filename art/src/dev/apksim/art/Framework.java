@@ -706,8 +706,10 @@ final class Framework {
       return inScope(owner, called, receiver, a);
     } catch (UnsupportedOperationException e) {
       Obj self = receiver instanceof Obj guest ? guest : null;
-      if (!gaps.covers(e, owner, called, self)) throw e;
+      if (!gaps.covers(e, owner, called, self)) throw vm.bridge.passed(e);
       return gaps.answer(owner, called, self);
+    } catch (Throwable t) {
+      throw vm.bridge.passed(t);
     }
   }
 

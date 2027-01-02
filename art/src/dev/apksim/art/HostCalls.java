@@ -279,7 +279,7 @@ final class HostCalls {
     }
     for (int i = words; i < locals; i++) frame(types, file.type("java/lang/Object"));
     b.frameLocals(types.toByteArray(), 1 + n + locals - words);
-    ClassBytes.Label slow = new ClassBytes.Label();
+    ClassBytes.Label slow = new ClassBytes.Label(), start = new ClassBytes.Label(), end = new ClassBytes.Label();
     // All locals have a value before the first jump, which is what the frame says.
     for (int i = 0; i < n; i++) if (shape.kinds().charAt(i) == 'L') {
       b.local(0x19, at[i]);
@@ -302,6 +302,7 @@ final class HostCalls {
       b.jump(0x99, slow);
       b.bind(good);
     }
+    b.place(start);
     if (first == 1) { b.local(0x19, raw[0]); b.type(0xc0, internal(m.getDeclaringClass())); }
     if (own == 1) { b.local(0x19, 0); b.field(0xb4, CODE, "vm", "L" + CallShapes.VM + ";"); }
     for (int i = first; i < n; i++) {
@@ -317,6 +318,7 @@ final class HostCalls {
     String desc = java.lang.invoke.MethodType.methodType(to, params).descriptorString();
     if (m.getDeclaringClass().isInterface()) b.interfaceCall(isStatic, internal(m.getDeclaringClass()), m.getName(), desc);
     else b.invoke(isStatic ? 0xb8 : 0xb6, internal(m.getDeclaringClass()), m.getName(), desc);
+    b.place(end);
     if (key.returns == 'V') {
       if (to != void.class) b.op(to == long.class || to == double.class ? 0x58 : 0x57);
       b.op(0xb1);
@@ -329,6 +331,12 @@ final class HostCalls {
       else if (!to.isPrimitive()) b.invoke(0xb8, SELF, "given", "(" + O + ")" + O);
       b.op(key.returns == 'L' ? 0xb0 : key.returns == 'J' ? 0xad : 0xac);
     }
+    ClassBytes.Label handler = new ClassBytes.Label();
+    b.handler(handler);
+    b.local(0x19, 0);
+    b.invoke(0xb8, SELF, "passed", "(Ljava/lang/Throwable;L" + CODE + ";)Ljava/lang/Throwable;");
+    b.op(0xbf);
+    b.range(start, end, handler);
     b.bind(slow);
     b.local(0x19, 0);
     b.field(0xb4, CODE, "next", "L" + CODE + ";");
@@ -416,6 +424,7 @@ final class HostCalls {
   }
 
   static Throwable thrown(Throwable t, CallCode code) { return code.vm.bridge.toGuest(t); }
+  static Throwable passed(Throwable t, CallCode code) { return code.vm.bridge.passed(t); }
 
   static void arraycopy(Object from, int start, Object to, int offset, int length, CallTarget link) {
     Interpreter.arrayCopy(((MethodLink) link).vm, from, start, to, offset, length);

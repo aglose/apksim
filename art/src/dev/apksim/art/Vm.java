@@ -628,6 +628,7 @@ final class Vm {
    * or the platform's threw it, and has the guest's frames. The engine's own failure is thrown again as it is.
    */
   Thrown thrown(Throwable e) {
+    if (Boolean.FALSE.equals(stack.failure(e))) return bridge.app(e);
     Object value = Interpreter.guest(e);
     if (value == null) {
       stack.failed(e);
@@ -736,7 +737,8 @@ final class Vm {
       try { return framework.invoke(owner, k, receiver, args); }
       catch (UnsupportedOperationException e) {
         // Every object prints as something. Platform classes with text of their own answer before this.
-        if (receiver == null || !key.equals("toString()Ljava/lang/String;") || e.getMessage() == null || !e.getMessage().endsWith("." + key)) throw e;
+        if (receiver == null || !key.equals("toString()Ljava/lang/String;") || !bridge.engine(e)
+            || e.getMessage() == null || !e.getMessage().endsWith("." + key)) throw e;
         return binaryName(type(receiver)) + "@" + Integer.toHexString(Header.hash(receiver));
       }
     }
