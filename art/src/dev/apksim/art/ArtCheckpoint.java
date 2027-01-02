@@ -88,9 +88,23 @@ final class ArtCheckpoint {
 
     boolean[] wasStarted = new boolean[topFirst.size()];
     boolean[] wasResumed = new boolean[topFirst.size()];
+    View[] focusedBefore = new View[topFirst.size()];
+    int[] selStartBefore = new int[topFirst.size()];
+    int[] selEndBefore = new int[topFirst.size()];
     for (int i = 0; i < topFirst.size(); i++) {
-      wasStarted[i] = topFirst.get(i).started;
-      wasResumed[i] = topFirst.get(i).resumed;
+      Screen s = topFirst.get(i);
+      wasStarted[i] = s.started;
+      wasResumed[i] = s.resumed;
+      View focused = s.window.getCurrentFocus();
+      focusedBefore[i] = focused;
+      selStartBefore[i] = selEndBefore[i] = -1;
+      if (focused instanceof Text t) {
+        GuestText gt = t.chars();
+        if (gt != null) {
+          selStartBefore[i] = gt.selectionStart();
+          selEndBefore[i] = gt.selectionEnd();
+        }
+      }
     }
 
     List<SavedActivity> savedActivities = new ArrayList<>();
@@ -127,6 +141,16 @@ final class ArtCheckpoint {
         if (!app.stack.contains(s) || s.finishing) continue;
         if (wasStarted[i]) app.restart(s);
         if (wasResumed[i]) app.resume(s);
+        // Stopping hid the root view (Win.show(false)), which clears view focus; restore focus and cursor selection.
+        if (s.window.getCurrentFocus() == null && focusedBefore[i] instanceof Widget w && w.attached && w.visibility == 0) {
+          w.requestFocus();
+          if (w instanceof Text t && selStartBefore[i] >= 0 && selEndBefore[i] >= 0) {
+            GuestText gt = t.chars();
+            if (gt != null && selStartBefore[i] <= gt.length() && selEndBefore[i] <= gt.length()) {
+              gt.select(selStartBefore[i], selEndBefore[i]);
+            }
+          }
+        }
       }
       app.dirty = true;
       app.invalidate();
