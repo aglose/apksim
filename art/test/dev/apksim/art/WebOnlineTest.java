@@ -157,15 +157,30 @@ public final class WebOnlineTest {
     expect(null, WebMessages.normalizeTargetOrigin("not-a-uri"));
 
     expect("*", WebMessages.normalizeRule("*"));
+    expect("file://", WebMessages.normalizeRule("file://"));
+    expect("file://", WebMessages.normalizeRule("FILE://"));
+    expect("custom://", WebMessages.normalizeRule("custom://"));
+    expect("custom://app.example", WebMessages.normalizeRule("Custom://App.Example"));
+    expect("custom://*.example", WebMessages.normalizeRule("custom://*.Example"));
+    expect("ftp://example.test", WebMessages.normalizeRule("ftp://example.test"));
     expect("https://app.example.test", WebMessages.normalizeRule("https://APP.Example.Test:443"));
+    expect("http://plain.example", WebMessages.normalizeRule("http://plain.example:80"));
     expect("https://*.example.test", WebMessages.normalizeRule("https://*.Example.Test"));
     expect("http://*.example.test:8080", WebMessages.normalizeRule("http://*.example.test:8080"));
+    expect("http://[::1]:8080", WebMessages.normalizeRule("http://[::1]:8080"));
+    expect("https://[2001:db8::1]", WebMessages.normalizeRule("https://[2001:db8::1]:443"));
+    expect(true, WebMessages.matchesAny("file://", List.of("file://")));
+    expect(false, WebMessages.matchesAny("https://good.example", List.of("file://")));
+    expect(true, WebMessages.matchesAny("custom://sub.example", List.of("custom://*.example")));
+    expect(false, WebMessages.matchesAny("custom://example", List.of("custom://*.example")));
     expect(true, WebMessages.matchesAny("https://sub.example.test", List.of("https://*.example.test")));
     expect(false, WebMessages.matchesAny("https://example.test", List.of("https://*.example.test")));
     expect(false, WebMessages.matchesAny("https://evil-example.test", List.of("https://*.example.test")));
     expect(false, WebMessages.matchesAny("http://sub.example.test", List.of("https://*.example.test")));
     expect(true, WebMessages.matchesAny("null", List.of("*")));
-    for (String bad : List.of("", "ftp://example.test", "https://example.test/path", "https://user@example.test", "https://*")) {
+    for (String bad : Arrays.asList(null, "", "good.example", "http://", "https://", "https://example.test/path",
+        "https://user@example.test", "https://*", "https://*.*.example", "file://:80", "file:///android_asset",
+        "custom://host:8080", "ftp://example.test:21", "https://example.test:0", "https://example.test:65536")) {
       boolean threw = false;
       try { WebMessages.normalizeRule(bad); }
       catch (Vm.Thrown expected) { threw = true; }
@@ -433,6 +448,134 @@ public final class WebOnlineTest {
     web.destroy();
   }
 
+  // Minimal d8-compiled DEX declaring org.chromium.support_lib_boundary.WebMessageListenerBoundaryInterface#onPostMessage.
+  private static final String BOUNDARY_LISTENER_DEX_B64 =
+      "ZGV4CjAzOABCraJBtsjL8KviC7kPAmmC3y/lB3+1I+AYAwAAcAAAAHhWNBIAAAAAAAAAAJwCAAALAAAAcAAAAAcAAACcAAAAAQAAALgAAAAAAAAAAAAAAAEAAADEAAAAAQAAAMwAAAAsAgAA7AAAAPoAAAANAQAAJwEAADsBAABiAQAAqwEAAK4BAAC2AQAA4AEAAOMBAADyAQAAAAAAAAEAAAACAAAAAwAAAAQAAAAFAAAACAAAAAYAAAAFAAAA7AAAAAQAAAAJAAAABAAAAAEGAAACAAAAAAAAAAcAAAAAAAAAkwIAAAAAAAAFAAAAAQADAAAABgADABFMYW5kcm9pZC9uZXQvVXJpOwAYTGFuZHJvaWQvd2Via2l0L1dlYlZpZXc7ABJMamF2YS9sYW5nL09iamVjdDsAJUxqYXZhL2xhbmcvcmVmbGVjdC9JbnZvY2F0aW9uSGFuZGxlcjsAR0xvcmcvY2hyb21pdW0vc3VwcG9ydF9saWJfYm91bmRhcnkvV2ViTWVzc2FnZUxpc3RlbmVyQm91bmRhcnlJbnRlcmZhY2U7AAFWAAZWTExMWkwAKFdlYk1lc3NhZ2VMaXN0ZW5lckJvdW5kYXJ5SW50ZXJmYWNlLmphdmEAAVoADW9uUG9zdE1lc3NhZ2UAngF+fkQ4eyJiYWNrZW5kIjoiZGV4IiwiY29tcGlsYXRpb24tbW9kZSI6InJlbGVhc2UiLCJoYXMtY2hlY2tzdW1zIjpmYWxzZSwibWluLWFwaSI6MjYsInNoYS0xIjoiYWJhYWI0NjliNWViZDRkZDJiYjkxYmEwZWQ2ZjQ1Mjc3ZmFhZTRjYSIsInZlcnNpb24iOiI4LjYuMi1kZXYifQAAAAABAIEIAAAKAAAAAAAAAAEAAAAAAAAAAQAAAAsAAABwAAAAAgAAAAcAAACcAAAAAwAAAAEAAAC4AAAABQAAAAEAAADEAAAABgAAAAEAAADMAAAAARAAAAEAAADsAAAAAiAAAAsAAAD6AAAAACAAAAEAAACTAgAAABAAAAEAAACcAgAA";
+
+  private static void checkWebMessageListenerSemantics() throws Exception {
+    DexFile boundaryDex = new DexFile(ByteBuffer.wrap(Base64.getDecoder().decode(BOUNDARY_LISTENER_DEX_B64)));
+    Vm vm = new Vm(List.of(boundaryDex), "dev.apksim.test");
+    vm.framework.launch("Landroid/app/Activity;");
+    Vm.Obj activity = vm.framework.stack.element().activity;
+    Vm.Obj peer = vm.construct("Landroid/webkit/WebView;", "(Landroid/content/Context;)V", activity);
+    Web web = (Web) peer.data;
+    WebMessages wm = new WebMessages(web);
+
+    List<String> heard = new ArrayList<>();
+    List<Vm.Obj> replyHandlers = new ArrayList<>();
+    Vm.Obj listener = vm.valueObject("Ljava/lang/reflect/InvocationHandler;");
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("invoke("); }
+      public Object call(Vm guest, String key, Object[] words) {
+        Object[] callArgs = (Object[]) words[3];
+        Vm.Obj msgH = (Vm.Obj) callArgs[1];
+        Vm.Obj originUri = (Vm.Obj) callArgs[2];
+        boolean isMain = Boolean.TRUE.equals(callArgs[3]);
+        Vm.Obj replyH = (Vm.Obj) callArgs[4];
+        Vm.Obj msgMethod = (Vm.Obj) guest.call(
+            guest.callStatic("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;",
+                "android.webkit.WebMessage"),
+            "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
+            "getData", Interpreter.newArray(guest, "[Ljava/lang/Class;", 0));
+        String data = (String) guest.call(msgH, "invoke",
+            "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;",
+            null, msgMethod, null);
+        heard.add(data + "|" + GuestUri.of(originUri).text() + "|" + isMain);
+        replyHandlers.add(replyH);
+        return null;
+      }
+    };
+
+    // 1. Duplicate listener name throws IllegalArgumentException; removing lets it be added again.
+    wm.addListener("app", new String[]{"https://good.example"}, listener);
+    boolean dupThrew = false;
+    try {
+      wm.addListener("app", new String[]{"*"}, listener);
+    } catch (Vm.Thrown expected) {
+      if (expected.getCause() instanceof IllegalArgumentException) dupThrew = true;
+    }
+    if (!dupThrew) throw new AssertionError("expected duplicate listener name to throw IllegalArgumentException");
+    wm.removeListener("app");
+    wm.addListener("app", new String[]{"https://good.example"}, listener);
+    wm.addListener("other", new String[]{"https://good.example"}, listener);
+    wm.addListener("files", new String[]{"file://"}, listener);
+    wm.addListener("custom", new String[]{"custom://app.example"}, listener);
+
+    // 2. Generated JS is strict, uses window.origin, rejects non-string postMessage, and guards the reply hook.
+    int gen1 = wm.nextGen();
+    wm.onCommit("https://good.example/");
+    String script = wm.script("apksim-bridge-", gen1);
+    if (!script.contains("'use strict';")) throw new AssertionError("expected strict mode in WebMessages script");
+    if (!script.contains("window.origin")) throw new AssertionError("expected window.origin in WebMessages script");
+    if (!script.contains("typeof data!=='string')throw new TypeError")) {
+      throw new AssertionError("expected non-string TypeError guard in WebMessages script");
+    }
+    if (!script.contains("O===\"file://\"")) throw new AssertionError("expected file:// rule check in WebMessages script");
+    if (!script.contains("O===\"custom://app.example\"")) throw new AssertionError("expected custom scheme rule check");
+    if (!script.contains("if(O==='apksim-file://')O='file://';")) {
+      throw new AssertionError("expected apksim-file:// O normalization in WebMessages script");
+    }
+    if (script.contains("LOC==='apksim-file://'")) {
+      throw new AssertionError("LOC must stay raw so replyScript location.origin matches PageTexts frames");
+    }
+    if (!script.contains("for(var any in listeners){DP(window,RKEY,")) {
+      throw new AssertionError("expected reply hook scoped to matching pages only");
+    }
+
+    // 3. Same document + listener name reuses one reply proxy; different name or frame gets its own.
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen1, "doc", "doc-a", "l", "https://good.example",
+        "name", "app", "data", "m1", "ports", List.of()), "https://good.example", true, 10L);
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen1, "doc", "doc-a", "l", "https://good.example",
+        "name", "app", "data", "m2", "ports", List.of()), "https://good.example", true, 11L);
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen1, "doc", "doc-a", "l", "https://good.example",
+        "name", "other", "data", "m3", "ports", List.of()), "https://good.example", true, 12L);
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen1, "doc", "doc-iframe", "l", "null",
+        "name", "app", "data", "m4", "ports", List.of()), "https://good.example", false, 13L);
+    expect(4, replyHandlers.size());
+    if (replyHandlers.get(0) != replyHandlers.get(1)) throw new AssertionError("expected same reply proxy for same doc+name");
+    if (replyHandlers.get(0) == replyHandlers.get(2)) throw new AssertionError("expected distinct reply proxy for different name");
+    if (replyHandlers.get(0) == replyHandlers.get(3)) throw new AssertionError("expected distinct reply proxy for iframe doc");
+
+    // 4. Same-document hash moves keep the active load and reply proxy alive.
+    for (int i = 0; i < 5; i++) wm.nextGen();
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen1, "doc", "doc-a", "l", "https://good.example",
+        "name", "app", "data", "after-hash", "ports", List.of()), "https://good.example", true, 14L);
+    expect(5, replyHandlers.size());
+    if (replyHandlers.get(0) != replyHandlers.get(4)) throw new AssertionError("expected same reply proxy after hash move");
+    String replyJsBeforeCommit = wm.replyJs(1, "app", "hi");
+    if (replyJsBeforeCommit == null || !replyJsBeforeCommit.contains("if(location.origin===\"https://good.example\")")) {
+      throw new AssertionError("expected active reply JS with location.origin guard, got: " + replyJsBeforeCommit);
+    }
+
+    // 5. Navigating to a new document clears old replies and yields a new reply proxy.
+    int gen2 = wm.nextGen();
+    wm.onCommit("https://good.example/next");
+    expect(null, wm.replyJs(1, "app", "secret"));
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen2, "doc", "doc-b", "l", "https://good.example",
+        "name", "app", "data", "next-doc", "ports", List.of()), "https://good.example", true, 15L);
+    expect(6, replyHandlers.size());
+    if (replyHandlers.get(0) == replyHandlers.get(5)) throw new AssertionError("expected new reply proxy after navigation");
+
+    // 6. file:// rule matches file:// origin and reports "null" to the app; custom scheme matches only its origin.
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen2, "doc", "doc-file", "l", "file://",
+        "name", "files", "data", "from-file", "ports", List.of()), "file://", true, 16L);
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen2, "doc", "doc-web", "l", "https://good.example",
+        "name", "files", "data", "rejected", "ports", List.of()), "https://good.example", true, 17L);
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen2, "doc", "doc-custom", "l", "custom://app.example",
+        "name", "custom", "data", "from-custom", "ports", List.of()), "custom://app.example", true, 18L);
+    expect("from-file|null|true", heard.get(6));
+    expect("from-custom|custom://app.example|true", heard.get(7));
+    expect(8, heard.size());
+
+    // 7. Removing a listener stops messages from already-loaded pages.
+    wm.removeListener("app");
+    wm.handle(Map.of("k", "mp", "op", "listener", "g", gen2, "doc", "doc-b", "l", "https://good.example",
+        "name", "app", "data", "ignored", "ports", List.of()), "https://good.example", true, 19L);
+    expect(8, heard.size());
+
+    web.destroy();
+  }
+
   public static void main(String[] args) throws Exception {
     checkLocations();
     checkHosts();
@@ -443,6 +586,7 @@ public final class WebOnlineTest {
     checkWebSocketSecurityAndLifecycle();
     checkNetworkHostAllowedWithoutOnlineWebView();
     checkWebMessageOriginRulesAndPorts();
+    checkWebMessageListenerSemantics();
     checkHeadersAndFramingEdgeCases();
     checkProxyOverrideRulesAndRouting();
     checkIconCacheLifetimeAndFileTitles();

@@ -103,10 +103,9 @@ public final class SupportLibReflectionUtil {
 
   /** Invoked by host WebMessages when a JS page posts to an addWebMessageListener object. */
   static void deliverWebMessage(WebView view, InvocationHandler listener, String data,
-      Uri sourceOrigin, boolean isMainFrame, String name, int gen) {
+      Uri sourceOrigin, boolean isMainFrame, InvocationHandler replyHandler) {
     if (listener == null) return;
     InvocationHandler msgHandler = webMessageHandler(data);
-    InvocationHandler replyHandler = replyProxyHandler(view, gen, name);
     try {
       // onPostMessage(WebView, InvocationHandler, Uri, boolean, InvocationHandler)
       listener.invoke(null, boundary(listener, "WebMessageListenerBoundaryInterface", "onPostMessage"),
@@ -139,14 +138,16 @@ public final class SupportLibReflectionUtil {
     };
   }
 
-  private static InvocationHandler replyProxyHandler(WebView view, int gen, String name) {
+  static InvocationHandler replyProxyHandler(WebView view, int gen, String name) {
     final Object[] peer = new Object[1];
     return (self, method, args) -> switch (method.getName()) {
       case "getOrCreatePeer" -> {
-        if (peer[0] == null && args[0] instanceof Callable<?>) {
-          peer[0] = ((Callable<?>) args[0]).call();
+        synchronized (peer) {
+          if (peer[0] == null && args[0] instanceof Callable<?>) {
+            peer[0] = ((Callable<?>) args[0]).call();
+          }
+          yield peer[0];
         }
-        yield peer[0];
       }
       case "postMessage" -> {
         replyWebMessage(view, gen, name, (String) args[0]);

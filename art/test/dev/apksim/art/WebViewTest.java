@@ -448,9 +448,9 @@ public final class WebViewTest {
     web.loadDataWithBaseURL(base, "<p>removed</p>", "text/html", "utf-8", null);
     settle();
     expect("\"undefined\"", eval("typeof hostBridge"));
-    // The app is told "null" for a file's page, and the reply still finds the frame, which WebKit knows as file://.
+    // The app is told "null" for a file's page, and the rule file:// matches it as on a device.
     listenerHeard.clear();
-    web.addWebMessageListener("fileBridge", new String[]{"*"}, boundaryListener);
+    web.addWebMessageListener("fileBridge", new String[]{"file://"}, boundaryListener);
     web.loadDataWithBaseURL("file:///android_asset/", """
         <!doctype html><script>
           window.replies = [];
