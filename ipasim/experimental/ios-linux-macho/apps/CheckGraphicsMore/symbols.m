@@ -13,8 +13,10 @@ static Px spot(UIImage *image, double x, double y) {
   CGContextTranslateCTM(c, 0, ceil(image.size.height));
   CGContextScaleCTM(c, 1, -1);
   [v.layer renderInContext:c];
-  double k = image.size.height / 24;
-  Px p = at(c, (int)(x * k), (int)(y * k));
+  double k = fmin(image.size.width, image.size.height) / 24;
+  double dx = (image.size.width - 24 * k) / 2;
+  double dy = (image.size.height - 24 * k) / 2;
+  Px p = at(c, (int)(dx + x * k), (int)(dy + y * k));
   CGContextRelease(c);
   return p;
 }

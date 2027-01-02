@@ -322,9 +322,22 @@ void images(void) {
   tints_at_once(shape);
   edges_in_context();
   UIImage *badge = [UIImage systemImageNamed:@"folder.badge.plus" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:60]];
+  w = (int)CGImageGetWidth(badge.CGImage);
   h = (int)CGImageGetHeight(badge.CGImage);  // a disc at the lower right, the plus cut out of it
-  CHECK(pixel(badge.CGImage, h * 18 / 24, h * 18 / 24).a == 0 && pixel(badge.CGImage, h * 215 / 240, h * 215 / 240).a == 255,
+  int dx = (w - h) / 2;
+  CHECK(pixel(badge.CGImage, dx + h * 18 / 24, h * 18 / 24).a == 0 &&
+            pixel(badge.CGImage, dx + h * 215 / 240, h * 215 / 240).a == 255,
         "folder.badge.plus picture", "wrong");
+  // Measured SF Symbol dimensions, baselines, alignment insets, and enclosures (.app, .rectangle).
+  UIImage *plus20 = [UIImage systemImageNamed:@"plus"
+                            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20
+                                                                                              weight:UIImageSymbolWeightMedium
+                                                                                               scale:UIImageSymbolScaleMedium]];
+  NEAR(plus20.size.width, 21.0, 1.0, "plus 20pt medium width");
+  NEAR(plus20.size.height, 20.0, 1.0, "plus 20pt medium height");
+  CHECK(badge.alignmentRectInsets.right > 5.0, "folder.badge.plus right alignment inset", "%g", badge.alignmentRectInsets.right);
+  CHECK([UIImage systemImageNamed:@"plus.app"].size.width > 15, "plus.app enclosure", "no picture");
+  CHECK([UIImage systemImageNamed:@"plus.rectangle.fill"].size.width > 18, "plus.rectangle.fill enclosure", "no picture");
   for (NSString *name in @[ @"bell.and.waves.left.and.right.fill", @"moon.zzz.fill", @"carrot.fill", @"note.text",
                              @"bell.badge", @"bell.badge.fill", @"folder.fill.badge.plus", @"person.crop.circle.badge.checkmark" ])
     CHECK([UIImage systemImageNamed:name].size.width > 15, name.UTF8String, "no picture");

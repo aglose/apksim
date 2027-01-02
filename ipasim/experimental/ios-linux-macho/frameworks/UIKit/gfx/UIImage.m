@@ -41,7 +41,10 @@
 
 @interface UIImageSymbolConfiguration ()
 - (CGFloat)_apxSize;
+- (CGFloat)_apxPointSize;
 - (int)_apxWeight;
+- (int)_apxSymbolWeight;
+- (int)_apxSymbolScale;
 - (NSArray *)_apxColorsOf:(NSString *)name;
 @end
 
@@ -230,12 +233,12 @@ static CGImageRef CF_RETURNS_RETAINED joined(NSArray *parts, NSArray *colors, UI
   UIImageSymbolConfiguration *symbol = [configuration isKindOfClass:[UIImageSymbolConfiguration class]]
                                            ? (id)configuration
                                            : [UIImageSymbolConfiguration unspecifiedConfiguration];
-  CGFloat size = [symbol _apxSize], scale = ApxScreenScale(), aspect = ApxSymbolAspect(name);
-  int weight = [symbol _apxWeight];
+  CGFloat size = [symbol _apxSize], pointSize = [symbol _apxPointSize], scale = ApxScreenScale(), aspect = ApxSymbolAspect(name);
+  int weight = [symbol _apxWeight], symWeight = [symbol _apxSymbolWeight], symScale = [symbol _apxSymbolScale];
   static NSCache *cache;
   static dispatch_once_t once;
   dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; });
-  NSString *key = [NSString stringWithFormat:@"%@/%g/%d/%g/%g/%d", name, size, weight, scale, value < 0 ? -1 : round(value * 100) / 100, (int)how];
+  NSString *key = [NSString stringWithFormat:@"%@/%g/%d/%d/%g/%g/%d", name, pointSize, symWeight, symScale, scale, value < 0 ? -1 : round(value * 100) / 100, (int)how];
   UIImage *image = [cache objectForKey:key];
   if (!image) {
     apx_count(APX_COUNT_symbols);
@@ -250,9 +253,15 @@ static CGImageRef CF_RETURNS_RETAINED joined(NSArray *parts, NSArray *colors, UI
       }
       if (aspect == 0) drawn = name, aspect = 1;
     }
-    // A symbol's image is a little taller than its font's size.
-    CGFloat h = ceil(size * 1.18 * scale) / scale;
-    CGSize box = CGSizeMake(ceil(h * aspect * scale) / scale, h);
+    CGSize box;
+    CGFloat baseline = 0;
+    UIEdgeInsets insets = UIEdgeInsetsZero;
+    if (!ApxSymbolMetrics(name, pointSize, symWeight, symScale, scale, &box, &baseline, &insets)) {
+      // Fallback for unmeasured symbol names: slightly taller than the font size.
+      CGFloat h = ceil(size * 1.18 * scale) / scale;
+      box = CGSizeMake(ceil(h * aspect * scale) / scale, h);
+      baseline = h / 2 - size * 0.7046 / 2;  // capital letters beside it are centred on it
+    }
     CGContextRef c = ApxCreateImageContext(box, NO, scale);
     if (!c) return nil;
     ApxDrawSymbolAt(c, drawn, CGRectMake(0, 0, box.width, box.height), weight, value < 0 ? -1 : round(value * 100) / 100, (int)how);
@@ -265,7 +274,8 @@ static CGImageRef CF_RETURNS_RETAINED joined(NSArray *parts, NSArray *colors, UI
     image->_how = how;
     image->_flips = pointsAlongTheText(name);
     image->_hasBaseline = YES;
-    image->_baseline = h / 2 - size * 0.7046 / 2;  // capital letters beside it are centred on it
+    image->_baseline = baseline;
+    image->_alignmentRectInsets = insets;
     [cache setObject:image forKey:key];
   }
   UIImage *result = [image _apxTwin];
@@ -926,12 +936,21 @@ WITHOUT(configurationWithoutScale, c->_scale = 0)
 WITHOUT(configurationWithoutWeight, c->_weight = 0)
 WITHOUT(configurationWithoutPointSizeAndWeight, (c->_pointSize = 0, c->_weight = 0))
 
+- (CGFloat)_apxPointSize {
+  return _pointSize > 0 ? _pointSize : _style ? [UIFont preferredFontForTextStyle:_style].pointSize : 17;
+}
 - (CGFloat)_apxSize {
-  CGFloat size = _pointSize > 0 ? _pointSize : _style ? [UIFont preferredFontForTextStyle:_style].pointSize : 17;
+  CGFloat size = [self _apxPointSize];
   return size * (_scale == UIImageSymbolScaleSmall ? 0.8 : _scale == UIImageSymbolScaleLarge ? 1.28 : 1);
 }
+- (int)_apxSymbolWeight {
+  return _weight > 0 ? (int)_weight : [_style isEqualToString:UIFontTextStyleHeadline] ? UIImageSymbolWeightSemibold : UIImageSymbolWeightRegular;
+}
+- (int)_apxSymbolScale {
+  return _scale >= UIImageSymbolScaleSmall && _scale <= UIImageSymbolScaleLarge ? (int)_scale : UIImageSymbolScaleMedium;
+}
 - (int)_apxWeight {
-  return _weight > 0 ? (int)_weight * 100 : [_style isEqualToString:UIFontTextStyleHeadline] ? 600 : 400;
+  return [self _apxSymbolWeight] * 100;
 }
 // The colours that everybody expects, where the drawing has parts for them. UNDOCUMENTED: which symbols of Apple's have which.
 static NSArray *natural(NSString *name, int parts) {

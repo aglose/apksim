@@ -10,8 +10,10 @@
 #import "CoreGraphics/CGPrivate.h"
 #include "apx.h"
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "SymbolMetrics.inc.h"
 
 typedef struct { const char *name; int width; const char *line, *fill; } Symbol;  // fill NULL: only a line drawing
 
@@ -1476,13 +1478,24 @@ static bool parse(NSString *name, Parsed *out) {
     name = [name substringToIndex:name.length - 6];
     return (out->base = find(name)) != NULL;
   }
-  if ([name hasSuffix:@".circle"])
+  if ([name hasSuffix:@".rectangle.portrait"]) {
+    out->box = "portrait";
+    name = [name substringToIndex:name.length - 19];
+  } else if ([name hasSuffix:@".rectangle"]) {
+    out->box = "rectangle";
+    name = [name substringToIndex:name.length - 10];
+  } else if ([name hasSuffix:@".circle"]) {
     out->box = "circle";
-  else if ([name hasSuffix:@".square"])
+    name = [name substringToIndex:name.length - 7];
+  } else if ([name hasSuffix:@".square"]) {
     out->box = "square";
-  else
+    name = [name substringToIndex:name.length - 7];
+  } else if ([name hasSuffix:@".app"]) {
+    out->box = "app";
+    name = [name substringToIndex:name.length - 4];
+  } else {
     return false;
-  name = [name substringToIndex:name.length - 7];
+  }
   if ((out->base = find(name))) return true;
   const char *t = name.UTF8String;
   size_t n = strlen(t);
@@ -1508,7 +1521,87 @@ int ApxSymbolLayers(NSString *name) {
 CGFloat ApxSymbolAspect(NSString *name) {
   Parsed s;
   if (!parse(name, &s)) return 0;
-  return s.box || !s.base ? 1 : s.base->width / 24.0;
+  if (s.box) {
+    if (s.box[0] == 'r') return 28.0 / 24.0;
+    if (s.box[0] == 'p') return 21.0 / 24.0;
+    return 1;
+  }
+  return !s.base ? 1 : s.base->width / 24.0;
+}
+
+static const ApxSymbolMetric *find_metric_raw(const char *name, size_t len) {
+  size_t lo = 0, hi = sizeof symbol_metrics / sizeof *symbol_metrics;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    const char *cand = symbol_metrics[mid].name;
+    int cmp = strncmp(cand, name, len);
+    if (cmp == 0 && cand[len] != 0) cmp = 1;
+    if (cmp == 0) return &symbol_metrics[mid];
+    if (cmp < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return NULL;
+}
+
+static const ApxSymbolMetric *lookup_metric(NSString *name) {
+  const char *s = name.UTF8String;
+  if (!s || !*s) return NULL;
+  size_t len = strlen(s);
+  const ApxSymbolMetric *m = find_metric_raw(s, len);
+  if (m) return m;
+  static const char *const langs[] = {".ar", ".he", ".hi", ".ja", ".ko", ".th", ".zh", ".rtl", ".el", ".ru"};
+  for (size_t i = 0; i < sizeof langs / sizeof *langs; i++) {
+    size_t n = strlen(langs[i]);
+    if (len > n && !memcmp(s + len - n, langs[i], n)) {
+      if ((m = find_metric_raw(s, len - n))) return m;
+      len -= n;
+      break;
+    }
+  }
+  if (len > 5 && !memcmp(s + len - 5, ".fill", 5)) len -= 5;
+  static const struct { const char *suffix, *enclosure; } encs[] = {
+      {".rectangle.portrait", "rectangle.portrait"},
+      {".rectangle", "rectangle"},
+      {".circle", "circle"},
+      {".square", "square"},
+      {".app", "app"},
+  };
+  for (size_t i = 0; i < sizeof encs / sizeof *encs; i++) {
+    size_t n = strlen(encs[i].suffix);
+    if (len > n && !memcmp(s + len - n, encs[i].suffix, n))
+      return find_metric_raw(encs[i].enclosure, strlen(encs[i].enclosure));
+  }
+  return NULL;
+}
+
+BOOL ApxSymbolMetrics(NSString *name, CGFloat pointSize, int symbolWeight, int symbolScale, CGFloat screenScale,
+                      CGSize *outSize, CGFloat *outBaseline, UIEdgeInsets *outInsets) {
+  const ApxSymbolMetric *m = lookup_metric(name);
+  if (!m || !m->width || !m->height || !(pointSize > 0)) return NO;
+  static const double kScale[4] = {1.0, 0.788, 1.0, 1.299};
+  static const double kWeight[10] = {0.0, -0.0551, -0.0428, -0.0232, 0.0, 0.0091, 0.0197, 0.0324, 0.052, 0.0672};
+  double factor = kScale[symbolScale >= 1 && symbolScale <= 3 ? symbolScale : 0];
+  double extra = kWeight[symbolWeight >= 1 && symbolWeight <= 9 ? symbolWeight : 0];
+  double wEm = m->width / 1e4 * factor + extra;
+  double hEm = m->height / 1e4 * factor + extra;
+  if (wEm <= 0.05 || hEm <= 0.05) return NO;
+  double cap = 0.7045, ascent = 0.9521484375, descent = 0.2412109375;
+  double offCenter = (m->baseline - m->height / 2.0) / 1e4 + cap / 2.0;
+  double w = wEm * pointSize;
+  double h = hEm * pointSize;
+  double base = (hEm / 2.0 - cap / 2.0 + offCenter * factor) * pointSize;
+  double left = w * m->inset_left / (double)m->width;
+  double right = w * m->inset_right / (double)m->width;
+  double top = h - base - ascent * pointSize;
+  double bottom = base - descent * pointSize;
+  double px = screenScale > 0 ? screenScale : 1.0;
+  if (outSize) *outSize = CGSizeMake(fmax(1.0 / px, round(w * px) / px), fmax(1.0 / px, round(h * px) / px));
+  if (outBaseline) *outBaseline = round(base * px) / px;
+  if (outInsets) {
+    *outInsets = UIEdgeInsetsMake(round(top * px) / px, round(left * px) / px,
+                                  round(bottom * px) / px, round(right * px) / px);
+  }
+  return YES;
 }
 
 int ApxSymbolParts(NSString *name) {
@@ -1550,9 +1643,11 @@ void ApxDrawSymbolAt(CGContextRef c, NSString *name, CGRect rect, int weight, do
   Parsed s;
   bool known = parse(name, &s);
   parts.now = known && s.badge;  // the badge comes last, and is in front
+  CGFloat symW = !known ? 24.0 : s.box ? (s.box[0] == 'r' ? 28.0 : s.box[0] == 'p' ? 21.0 : 24.0) : s.base ? s.base->width : 24.0;
+  CGFloat k = fmin(rect.size.width / symW, rect.size.height / 24.0);
   CGContextSaveGState(c);
-  CGContextTranslateCTM(c, rect.origin.x, rect.origin.y);
-  CGContextScaleCTM(c, rect.size.height / 24, rect.size.height / 24);
+  CGContextTranslateCTM(c, rect.origin.x + (rect.size.width - symW * k) / 2.0, rect.origin.y + (rect.size.height - 24.0 * k) / 2.0);
+  CGContextScaleCTM(c, k, k);
   CGContextSetRGBFillColor(c, 0, 0, 0, 1);
   CGContextSetRGBStrokeColor(c, 0, 0, 0, 1);
   CGContextSaveGState(c);
@@ -1566,20 +1661,23 @@ void ApxDrawSymbolAt(CGContextRef c, NSString *name, CGRect rect, int weight, do
     draw_text(c, label, 12, 7, 500);
   } else if (s.box) {
     behind();
-    draw(c,
-         (s.box[0] == 'c') ? (s.fill ? "O 12 12 10.2 f" : "O 12 12 9.3 s")
-                           : (s.fill ? "R 2 2 20 20 4 f" : "R 3 3 18 18 3.5 s"),
-         24, line, weight, false);
+    const char *frame =
+        (s.box[0] == 'c') ? (s.fill ? "O 12 12 10.2 f" : "O 12 12 9.3 s")
+        : (s.box[0] == 'r') ? (s.fill ? "R 2 3 24 18 3.5 f" : "R 3 4 22 16 3 s")
+        : (s.box[0] == 'p') ? (s.fill ? "R 2.5 2 16 20 3.5 f" : "R 3.5 3 14 18 3 s")
+        : (s.box[0] == 'a') ? (s.fill ? "R 2 2 20 20 5 f" : "R 3 3 18 18 4.5 s")
+                            : (s.fill ? "R 2 2 20 20 4 f" : "R 3 3 18 18 3.5 s");
+    draw(c, frame, symW, line, weight, false);
     parts.now = s.badge;
     bool gap = s.fill && !parts.alone;  // with colours of its own the sign lies on the shape
     if (gap) CGContextSetBlendMode(c, kCGBlendModeClear);
     if (s.base) {
-      CGFloat k = 0.52;
-      CGContextTranslateCTM(c, 12 - s.base->width * k / 2, 12 - 12 * k);
-      CGContextScaleCTM(c, k, k);
-      draw(c, s.base->line, s.base->width, line / k, weight, gap);
+      CGFloat innerK = 0.52;
+      CGContextTranslateCTM(c, symW / 2.0 - s.base->width * innerK / 2.0, 12 - 12 * innerK);
+      CGContextScaleCTM(c, innerK, innerK);
+      draw(c, s.base->line, s.base->width, line / innerK, weight, gap);
     } else {
-      draw_text(c, s.text, 12, 14, weight + 100 > 900 ? 900 : weight + 100);
+      draw_text(c, s.text, symW / 2.0, 14, weight + 100 > 900 ? 900 : weight + 100);
     }
   } else {
     if (s.slash) behind();

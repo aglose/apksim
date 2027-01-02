@@ -177,7 +177,11 @@ final class _ApxImageNode: _ApxLeaf<_ApxImageView> {
   private var sized: Sized?
   private var motion = _ApxSymbolMotion()
   override func measure(_ p: ProposedViewSize) -> CGSize {
-    let own = plain?.size ?? .zero
+    var own = plain?.size ?? .zero
+    if let image, image.isSymbol, !image.box.look.isResizable, let plain {
+      let ins = plain.alignmentRectInsets
+      own.width = max(0, own.width - ins.left - ins.right)
+    }
     return image?.box.look.isResizable == true ? CGSize(width: p.width ?? own.width, height: p.height ?? own.height) : own
   }
   /// A symbol stands on the line of a text beside it; what is made larger, or is no symbol, on its lower edge.
