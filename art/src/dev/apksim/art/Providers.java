@@ -152,7 +152,7 @@ final class Providers {
         if (state == null) throw new Vm.Thrown(new IllegalStateException("Cannot find context from the provider."));
         return state.context;
       }
-      case "getCallingPackage()" + S, "getCallingPackageUnchecked()" + S -> { return vm.framework.context.pkg; }
+      case "getCallingPackage()" + S, "getCallingPackageUnchecked()" + S -> { return Binders.fromShell() ? dev.apksim.ContentArgs.SHELL_PACKAGE : vm.framework.context.pkg; }
       case "getCallingAttributionTag()" + S -> { return null; }
       case "getReadPermission()" + S -> { return state == null || state.info == null ? null : Beans.value(state.info, "readPermission", S); }
       case "getWritePermission()" + S -> { return state == null || state.info == null ? null : Beans.value(state.info, "writePermission", S); }

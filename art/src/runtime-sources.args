@@ -7,6 +7,7 @@ runtime/src/main/java/dev/apksim/CameraFeed.java
 runtime/src/main/java/dev/apksim/ClassicDevices.java
 runtime/src/main/java/dev/apksim/CommandLog.java
 runtime/src/main/java/dev/apksim/CompatTable.java
+runtime/src/main/java/dev/apksim/ContentArgs.java
 runtime/src/main/java/dev/apksim/DataSeeds.java
 runtime/src/main/java/dev/apksim/DeviceProfile.java
 runtime/src/main/java/dev/apksim/EmulatorConsole.java

@@ -552,7 +552,7 @@ final class RemoteProviders {
   }
 
   /** ContentProvider.getCallingPackage() for the call: the caller's package, by reflection (best effort). */
-  private static Object callingAs(ContentProvider provider, String pkg) {
+  static Object callingAs(ContentProvider provider, String pkg) {
     if (pkg == null) return null;
     try {
       var source = new android.content.AttributionSource.Builder(Binder.getCallingUid()).setPackageName(pkg).build();
@@ -564,7 +564,7 @@ final class RemoteProviders {
     }
   }
 
-  private static void restoreCalling(ContentProvider provider, Object before) {
+  static void restoreCalling(ContentProvider provider, Object before) {
     if (before == null) return;
     try {
       var m = ContentProvider.class.getDeclaredMethod("setCallingAttributionSource", android.content.AttributionSource.class);

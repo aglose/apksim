@@ -82,6 +82,7 @@ if [[ -n "$files" ]]; then
   # A line of its own: two changes to one of the long lines above conflict.
   art_re+='|^runtime/src/main/java/dev/apksim/webview/PageTexts\.java$'
   art_re+='|^runtime/src/main/java/dev/apksim/TimedPattern\.java$'
+  art_re+='|^(runtime/src/main/java/dev/apksim/Content(Args|Command)\.java|scripts/content-check\.py)$'
   art_re+='|^runtime/src/main/java/dev/apksim/(PerApk|PlatformPackage)\.java$'
   # (licenses/*.txt too are compared with what ships, by the quick checks and the packages.)
   # Text resources in art/res are runtime inputs, and expected.txt files are assertions.
