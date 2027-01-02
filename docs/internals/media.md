@@ -118,7 +118,9 @@ than the queue. A WebM's `DiscardPadding` is left out of each Opus block, and Op
 runtime (`opusBlocks`). SoundPool reports such a file as a failed load, where the default runtime loads it as a silent sound. The mixer makes a 10 ms block at a time and makes up for late wakes, up to 90 ms on a speaker (its ring holds
 100 ms) and 1 s in silence. A voice has no sound in blocks that were due before it began, or began again after a seek.
 Listeners get the time a block was due. `lateMixer` in the same test holds the thread back. Only the mixer thread opens, writes and releases
-the CoreAudio output in `libsimaudio`. A test tap sees the mixed 48 kHz stereo PCM before output
+the CoreAudio output in `libsimaudio` or the Windows Java Sound `SourceDataLine`. The latter takes 48 kHz stereo
+signed 16-bit little-endian PCM. Write only whole frames that fit now, so a full queue cannot stall the mixer.
+`SpeakerTest` uses a substitute line to check the writes and cleanup without a sound device. A test tap sees the mixed 48 kHz stereo PCM before output
 even when headless. Missing speakers leave the guest clocks running. Playback rate uses nearest
 sample resampling, without pitch correction. Ogg support is Opus only. MP3 and ADTS frame offsets
 use the same sample table as MP4. For MediaRecorder, the kit drains simulated input periodically,

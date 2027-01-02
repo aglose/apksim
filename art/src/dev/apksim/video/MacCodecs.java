@@ -1,5 +1,9 @@
 package dev.apksim.video;
 
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.LineUnavailableException;
+import javax.sound.sampled.SourceDataLine;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
@@ -74,18 +78,49 @@ public abstract class MacCodecs implements AutoCloseable {
   /** Only the mixer thread touches this output, including disposal after the last write. */
   public static final class Speaker implements AutoCloseable {
     private long handle;
+    private SourceDataLine line;
+    private byte[] block;
     public Speaker(boolean audible) {
-      if (audible && AUDIO) {
+      if (!audible) return;
+      if (AUDIO) {
         handle = SimAudio.nativeOutCreate(48000, 2, 2, 0);
         if (handle != 0) SimAudio.nativeOutPlay(handle, true);
+      } else if (System.getProperty("os.name", "").startsWith("Windows")) {
+        try {
+          open(AudioSystem.getSourceDataLine(FORMAT));
+        } catch (LineUnavailableException | RuntimeException | LinkageError unavailable) {
+          close(); // No output device. Keep mixing for the app and the audio tap.
+        }
       }
     }
+
+    static final AudioFormat FORMAT = new AudioFormat(48000, 16, 2, true, false);
+
+    void open(SourceDataLine output) throws LineUnavailableException {
+      line = output;
+      line.open(FORMAT, 4800 * 4); // room for the mixer's ten catch-up blocks
+      line.start();
+      block = new byte[480 * 4];
+    }
+
     public void write(ByteBuffer pcm) {
       if (handle != 0 && pcm.isDirect()) SimAudio.nativeOutWrite(handle, pcm, 0, pcm.position(), false);
+      if (line != null) try {
+        // The guest clock must keep going even if the host falls behind or loses its device.
+        int bytes = Math.min(Math.min(pcm.position(), block.length), line.available()) & ~3;
+        if (bytes > 0) {
+          pcm.get(0, block, 0, bytes);
+          line.write(block, 0, bytes);
+        }
+      } catch (RuntimeException | LinkageError unavailable) { close(); }
     }
     @Override public void close() {
       if (handle != 0) SimAudio.nativeOutRelease(handle);
       handle = 0;
+      if (line != null) {
+        try { line.close(); } catch (RuntimeException | LinkageError ignored) {}
+        line = null;
+      }
     }
   }
 

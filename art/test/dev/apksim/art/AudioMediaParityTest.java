@@ -1217,6 +1217,7 @@ public final class AudioMediaParityTest {
   }
 
   public static void main(String[] args) throws Exception {
+    dev.apksim.video.SpeakerTest.check();
     Vm vm = new Vm(List.of(), "audio-media-parity");
     vm.networkAllowed = vm.network = false;
     opusBlocks(vm);

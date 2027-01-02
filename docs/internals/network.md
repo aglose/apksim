@@ -124,6 +124,16 @@ gives up after 30 s where a phone waits. `CookieHandler.getDefault` and `setDefa
 (`GuestNet.install`). The JDK's connection would ask a default of the JVM's itself, and then it takes the `HttpOnly`
 cookies out of every `Set-Cookie` that it shows the app.
 
+JDK 24 rewrites an explicit `Host` even with restricted headers allowed. For direct requests with that header,
+`JdkHttp` delegates the chain to `GuestHttp` with the same `GuestRequest`. Only the delegate follows redirects and
+delivers cookies. The direct path retains zero timeouts, streams fixed-length and chunked uploads to the
+connected socket, and keeps the final headers and status after disconnect. `GuestNetworkParityTest` waits for the
+first byte at the server before finishing each kind of upload. A loopback server kept quiet for 31.5 seconds
+and then returned 204 with a zero read timeout. Proxies and the JDK's authenticator path still use the JDK sender.
+Both that sender and the ordinary JDK path save TLS details before reading the status. An empty reply can release
+the connection immediately. `GuestNetworkParityTest` checks the header across a redirect and empty HTTPS replies
+with an app authenticator.
+
 Measured on Linux x86_64 with JDK 24 against a server in the same process, warmed up, per request: a small GET
 70-90 us before and 50-91 us after, a small POST 71-103 and 59-101, a GET with one redirect 500-620 and 91-168. The
 JDK closes a socket that answered with a redirect, and `JdkHttp` reads the answer and keeps it: 1000 redirects opened
@@ -135,8 +145,6 @@ what the cookie store kept. A recording made before issue 1748 was fixed lacks t
 headers, so a replay that matches on headers needs it made again.
 
 Not done, unlike a phone:
-- On JDK 24 with nothing listening, an app's own `Host` header is replaced by the address's, whatever the JDK's options
-  say (issue 1820). Run on 24.0.2. Each of 17 to 23 sends it, and so does 25.0.5.
 - Whether or not anything listens, a phone sends `Accept-Encoding: gzip` and unpacks the answer, sends no `Accept` and
   no cache headers of its own, gives a PUT a form's `Content-Type` too, takes `PATCH`, and sends a POST when
   `setDoOutput(true)` was called and the stream was never asked for.
@@ -153,7 +161,7 @@ hit needs no wire request. Closing a read early aborts the cache write. The JDK 
 internally, so the cookie handler does not see every intermediate challenge.
 
 `GuestHttp` opens its socket at connect or first output and reuses it when sending the request.
-It defers the connection for a possible mock, cache hit or JDK authentication. Streaming uploads
+It defers the connection for a possible mock, cache hit or JDK authentication. With recording or inspection on, streaming uploads
 are still buffered. A disconnect closes the active live socket. It cannot interrupt a separate
 inspector forward or a shared replay fetch. When an app cancels before the status line, the
 recording keeps the cancellation. The default engine also records a client close while waiting

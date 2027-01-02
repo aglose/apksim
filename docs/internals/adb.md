@@ -583,7 +583,10 @@ guest descriptors. Java LocalSocket file descriptor passing and polling are not 
 
 `AdbTests` supports a single same-signer test package of up to 128 MiB. Set `ANDROID_HOME` or
 `ANDROID_SDK_ROOT` to the trusted SDK with Build Tools. The verifier comes from its `lib/apksigner.jar`.
-Both APKs must verify and their signers must match. Merely reading certificates with `Signing` is insufficient.
+The test APK and every installed target APK must verify and their signers must match. `art-adb-install.py` also
+tries a target with a differently signed feature. Merely reading certificates with `Signing` is insufficient.
+The script checks that the launcher alias finishes and returns to LowLauncher before quitting. A non-root
+activity's `finishAndRemoveTask` leaves the root alive.
 The device advertises `cmd` for streamed `adb install -t TEST.apk`. `adb install --no-streaming -t TEST.apk`
 stages the APK in `/data/local/tmp` and uses the same verification. Alternatively push to shared storage and use
 `pm install -t /sdcard/tests.apk`. Use `-r` to replace a package. An unsuccessful replacement preserves the

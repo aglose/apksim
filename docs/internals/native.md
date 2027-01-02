@@ -154,8 +154,10 @@ in `missingImport` return null with ENOSYS. These fallbacks stay invisible to `d
 `ArmApkLibraries` uses `ApkIndex.mapEntry` on first read, with a 256 MiB limit per library and
 1 GiB total. Stored entries need no extraction on Unix. Unlike a device with
 `extractNativeLibs=false`, ART also lists uncompressed entries in this folder. This provides an
-openable path for an unwinder. The interpreter uses that path for `dladdr`, `dl_iterate_phdr` and
-`/proc/self/maps`. Child libraries keep their own loader paths. The files are read-only and outside
+openable path for an unwinder. For a library in a split, `GuestFiles` also records the APK entry path returned by
+`findLibrary`. The interpreter and host bridge report that path in `dladdr`, `dl_iterate_phdr` and `/proc/self/maps`.
+The exact entry path opens the same read-only library node as the extracted path. Offsets are relative to the
+library. `HostArm` registers the names before loading any module. `SplitPackageTest` loads a library found only in a split. Child libraries keep their own loader paths. The files are read-only and outside
 the data slot. In both ARM64 modes, maps and smaps give file-backed pages the guest path, inode
 and page offset. Whole zero-fill pages are anonymous. Checked by `GuestFilesTest` and the sample's
 unwinder copy, library path and proc tests. The unwinder fixture's signal loop is x86-64 only.

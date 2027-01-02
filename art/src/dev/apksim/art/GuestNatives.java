@@ -83,6 +83,8 @@ final class GuestNatives {
     };
   }
 
+  String splitLibrary(String file) { return vm.resources.installed().size() > 1 ? vm.storage.splitLibrary(file) : null; }
+
   boolean translates() { return translated != null; }
 
   /** What has run native code so far, or null. */
@@ -164,6 +166,14 @@ final class GuestNatives {
       return;
     }
     // Also by its place in nativeLibraryDir, which is where the system extracts a compressed library to.
+    if (translates() && path.contains("!") && soName.startsWith("lib") && soName.length() > 6) {
+      String split = splitLibrary(soName);
+      if (split != null) {
+        if (!split.equals(path)) throw failure("wrong split for " + soName);
+        load(soName.substring(3, soName.length() - 3));
+        return;
+      }
+    }
     String prefix = path.contains("!") ? vm.framework.context.sourceDir() + "!/lib/arm64-v8a/lib"
         : vm.framework.context.sourceDir().replaceFirst("/[^/]*$", "/lib/arm64/lib");
     if (!translates() || !path.startsWith(prefix) || !path.endsWith(".so") || path.length() <= prefix.length() + 3)

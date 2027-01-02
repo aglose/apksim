@@ -897,12 +897,19 @@ final class ArtRecorder {
     while (screens.size() > MAX_SCREEN_FRAMES || (!screens.isEmpty() && screens.peekFirst().wallMs < c)) screens.removeFirst();
   }
 
-  private static String sha256Hex(Path path) {
-    if (path == null || !Files.isRegularFile(path)) return "0".repeat(64);
+  static String sha256Hex(Path path) {
+    if (path == null || (!Files.isDirectory(path) && !Files.isRegularFile(path))) return "0".repeat(64);
     try {
       MessageDigest md = MessageDigest.getInstance("SHA-256");
-      try (InputStream in = Files.newInputStream(path)) {
-        byte[] buf = new byte[65536];
+      boolean folder = Files.isDirectory(path);
+      byte[] buf = new byte[65536];
+      // Keep the ordinary APK hash byte-for-byte. Frame each folder member by name and length.
+      for (Path part : folder ? dev.apksim.Splits.apksIn(path) : List.of(path)) try (InputStream in = Files.newInputStream(part)) {
+        if (folder) {
+          md.update(part.getFileName().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          md.update((byte) 0);
+          md.update(java.nio.ByteBuffer.allocate(8).putLong(Files.size(part)).array());
+        }
         for (int n; (n = in.read(buf)) > 0;) md.update(buf, 0, n);
       }
       byte[] digest = md.digest();

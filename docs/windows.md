@@ -35,6 +35,9 @@ For the sample tests, set `JAVA_HOME` and `APKSIM_JDK` to the same Temurin 25 di
 On Windows 10 x64 with Windows PowerShell 5.1 the keystore tests passed with Temurin 25.
 Oracle JDK 22.0.2 ran the interpreter but rejected the test app's unsigned cipher provider.
 
+With a window open, `--audio on` sends the mixed sound to the default Windows output through Java Sound.
+Headless runs and `--audio mute` stay silent. If no device accepts 48 kHz stereo PCM, the app keeps playing silently.
+
 For video playback and thumbnails, set `$env:APKSIM_ART_FFMPEG` to the full path of a trusted,
 current FFmpeg executable before launch. The H.264 checks need raw H.264 input and rawvideo output.
 Some builds omit these formats. Mono and stereo Opus require FFmpeg with the libopus decoder

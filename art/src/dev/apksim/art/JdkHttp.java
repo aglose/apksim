@@ -30,6 +30,9 @@ final class JdkHttp {
     volatile HttpURLConnection hop;
     private volatile boolean ready, stopped;
     private List<Header> got; // the app's answer, when there is one
+    private SSLSession session;
+    private long fixed = -1;
+    private int chunk = -1;
     private IOException failure; // no request is sent again, as on a phone
 
     Chain(Vm vm, URL url, Proxy proxy) throws IOException {
@@ -83,10 +86,37 @@ final class JdkHttp {
 
     private HttpURLConnection ready(HttpURLConnection c) throws IOException {
       if (!ready) {
-        prepare(hop, c, request.first(c, headers, null)).setDoOutput(c.getDoOutput());
+        // JDK 24 rewrites even an explicitly set Host in writeRequests. Give the entire
+        // direct exchange (including cookies and redirects) to the same sender as a recording.
+        if (Runtime.version().feature() == 24 && header("Host") != null && direct() && GuestHttpCallbacks.authenticator(vm) == null) {
+          HttpURLConnection other = GuestHttp.open(vm, request.url, request);
+          if (fixed >= 0) other.setFixedLengthStreamingMode(fixed);
+          if (chunk >= 0) other.setChunkedStreamingMode(chunk);
+          other.setRequestMethod(c.getRequestMethod());
+          other.setConnectTimeout(c.getConnectTimeout());
+          other.setReadTimeout(c.getReadTimeout());
+          other.setUseCaches(c.getUseCaches());
+          other.setDoOutput(c.getDoOutput());
+          other.setDoInput(c.getDoInput());
+          other.setIfModifiedSince(c.getIfModifiedSince());
+          other.setInstanceFollowRedirects(c.getInstanceFollowRedirects());
+          for (Header h : headers) other.addRequestProperty(h.name(), h.value());
+          if (c instanceof HttpsURLConnection from && other instanceof HttpsURLConnection to) {
+            to.setSSLSocketFactory(from.getSSLSocketFactory());
+            to.setHostnameVerifier(from.getHostnameVerifier());
+          }
+          hop = other;
+        } else prepare(hop, c, request.first(c, headers, null)).setDoOutput(c.getDoOutput());
         ready = true;
       }
       return hop;
+    }
+
+    private boolean direct() {
+      if (proxy != null) return proxy == Proxy.NO_PROXY;
+      ProxySelector selector = ProxySelector.getDefault();
+      URI uri = GuestRequest.uri(request.url);
+      return selector == null || (uri != null && selector.select(uri).equals(List.of(Proxy.NO_PROXY)));
     }
 
     /** The app's connect() or, when OUT, its getOutputStream(). */
@@ -123,8 +153,18 @@ final class JdkHttp {
     /** Reads an answer: the app's, or a redirect, whose request is then the next. */
     private void follow(HttpURLConnection c) throws IOException {
       stop();
+      // Streaming mode also frames an empty upload, and refuses a missing fixed-length body.
+      if (hop instanceof GuestHttp.Observed && (fixed >= 0 || chunk >= 0)) hop.getOutputStream();
       hop.connect();
       stop();
+      if (hop instanceof GuestHttp.Observed) {
+        hop.getResponseCode();
+        stop();
+        got = List.of(); // the delegate has already followed redirects and delivered cookies
+        return;
+      }
+      // Keep the handshake even when reading the status releases the last reference to the socket.
+      if (hop instanceof HttpsURLConnection ssl) session = ssl.getSSLSession().orElse(null);
       int status = hop.getResponseCode();
       stop();
       request.method = hop.getRequestMethod(); // writing a body makes a GET a POST
@@ -141,6 +181,7 @@ final class JdkHttp {
         return;
       }
       hop.getInputStream().close(); // so the JDK can use the socket again
+      session = null;
       hop = prepare(open(), c, sent);
     }
 
@@ -151,6 +192,7 @@ final class JdkHttp {
 
     Map<String, List<String>> all(HttpURLConnection c) {
       HttpURLConnection from = fields(c);
+      if (from instanceof GuestHttp.Observed) return from.getHeaderFields();
       return from == null ? Collections.emptyMap() : GuestRequest.multimap(got, from.getHeaderField(0));
     }
 
@@ -177,9 +219,9 @@ final class JdkHttp {
       x.header(name, value, false);
     }
     @Override public String getRequestProperty(String name) { return x.header(name); }
-    @Override public void setFixedLengthStreamingMode(int length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); }
-    @Override public void setFixedLengthStreamingMode(long length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); }
-    @Override public void setChunkedStreamingMode(int length) { super.setChunkedStreamingMode(length); x.hop.setChunkedStreamingMode(length); }
+    @Override public void setFixedLengthStreamingMode(int length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); x.fixed = length; }
+    @Override public void setFixedLengthStreamingMode(long length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); x.fixed = length; }
+    @Override public void setChunkedStreamingMode(int length) { super.setChunkedStreamingMode(length); x.hop.setChunkedStreamingMode(length); x.chunk = chunkLength; }
     @Override public void connect() throws IOException { connected = true; x.connect(this, false); }
     @Override public void disconnect() { x.disconnect(); }
     @Override public boolean usingProxy() { return x.hop.usingProxy(); }
@@ -216,9 +258,9 @@ final class JdkHttp {
       x.header(name, value, false);
     }
     @Override public String getRequestProperty(String name) { return x.header(name); }
-    @Override public void setFixedLengthStreamingMode(int length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); }
-    @Override public void setFixedLengthStreamingMode(long length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); }
-    @Override public void setChunkedStreamingMode(int length) { super.setChunkedStreamingMode(length); x.hop.setChunkedStreamingMode(length); }
+    @Override public void setFixedLengthStreamingMode(int length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); x.fixed = length; }
+    @Override public void setFixedLengthStreamingMode(long length) { super.setFixedLengthStreamingMode(length); x.hop.setFixedLengthStreamingMode(length); x.fixed = length; }
+    @Override public void setChunkedStreamingMode(int length) { super.setChunkedStreamingMode(length); x.hop.setChunkedStreamingMode(length); x.chunk = chunkLength; }
     @Override public void connect() throws IOException { connected = true; x.connect(this, false); }
     @Override public void disconnect() { x.disconnect(); }
     @Override public boolean usingProxy() { return x.hop.usingProxy(); }
@@ -237,9 +279,9 @@ final class JdkHttp {
     @Override public String getHeaderField(int i) { HttpURLConnection c = fields(); return c == null ? null : c.getHeaderField(i); }
     @Override public Map<String, List<String>> getHeaderFields() { connected = true; return x.all(this); }
     private HttpsURLConnection hop() { return (HttpsURLConnection) x.hop; }
-    @Override public String getCipherSuite() { return hop().getCipherSuite(); }
-    @Override public Certificate[] getLocalCertificates() { return hop().getLocalCertificates(); }
-    @Override public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException { return hop().getServerCertificates(); }
-    @Override public Optional<SSLSession> getSSLSession() { return hop().getSSLSession(); }
+    @Override public String getCipherSuite() { return x.session != null ? x.session.getCipherSuite() : hop().getCipherSuite(); }
+    @Override public Certificate[] getLocalCertificates() { return x.session != null ? x.session.getLocalCertificates() : hop().getLocalCertificates(); }
+    @Override public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException { return x.session != null ? x.session.getPeerCertificates() : hop().getServerCertificates(); }
+    @Override public Optional<SSLSession> getSSLSession() { return x.session != null ? Optional.of(x.session) : hop().getSSLSession(); }
   }
 }

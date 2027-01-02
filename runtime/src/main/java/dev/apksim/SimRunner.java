@@ -798,6 +798,7 @@ public class SimRunner extends RobolectricTestRunner {
   }
 
   private static final String[][] BASE_SHADOWS = {
+      {"android.content.res.ApkAssets", "dev.apksim.ShadowSimApkAssets", "0"},
       {"android.graphics.drawable.RippleDrawable", "dev.apksim.ShadowFastRipple", "0"},
       {"android.view.DisplayEventReceiver", "dev.apksim.ShadowSimDisplayEventReceiver", "0"},
       {"android.widget.Magnifier", "dev.apksim.ShadowSimMagnifier", "0"},

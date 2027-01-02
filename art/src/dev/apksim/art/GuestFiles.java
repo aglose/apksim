@@ -535,6 +535,12 @@ final class GuestFiles {
   }
 
   private String libraryDir;
+  private final Map<String, String> splitLibraries = new HashMap<>();
+
+  synchronized String splitLibrary(String file) {
+    install("/data/app");
+    return splitLibraries.get(file);
+  }
 
   /** Give /proc/self/maps the same path and inode as stat and open. */
   synchronized Entry library(String file) {
@@ -542,7 +548,7 @@ final class GuestFiles {
     if (libraryDir == null) return null;
     String path = libraryDir + "/" + file;
     Node n = tree.get(path);
-    return n == null || n.library == null ? null : new Entry(n.id, path, n.size, n.modified, n.allocated());
+    return n == null || n.library == null ? null : new Entry(n.id, splitLibraries.getOrDefault(file, path), n.size, n.modified, n.allocated());
   }
 
   /** The installed app's own folder, including read-only views of its ABI's APK entries. */
@@ -572,6 +578,7 @@ final class GuestFiles {
           if (e == null || e.size() > LIMIT - total) continue;
           total += e.size();
           Node node = new Node(false);
+          if (!source.path().equals(apk)) splitLibraries.put(name, source.path() + "!/" + prefix + name);
           node.library = new ArmApkLibraries.Library(index, e, total);
           node.id = ++nextId;
           node.mode = 0555;
@@ -931,6 +938,13 @@ final class GuestFiles {
     if (raw == null || raw.isEmpty()) return new Resolved("", null, 2);
     if (raw.length() > MAX_DIRECTORY_KEY || raw.indexOf('\0') >= 0) return new Resolved(raw, null, 36);
     String full = normalizeAliases(raw);
+    // A split entry named in maps has offsets relative to the library. Open its existing
+    // read-only view, and only for the exact entry selected by the loader.
+    if (full.startsWith("/data/app/") && full.contains("!/")) {
+      install(full);
+      String file = full.substring(full.lastIndexOf('/') + 1);
+      if (full.equals(splitLibraries.get(file))) full = libraryDir + "/" + file;
+    }
     Deque<String> remaining = new ArrayDeque<>();
     for (String part : full.split("/")) if (!part.isEmpty()) remaining.addLast(part);
     String cur = "/";

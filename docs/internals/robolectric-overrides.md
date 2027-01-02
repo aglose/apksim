@@ -444,6 +444,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `scripts/check-mapped-resources.sh [APK...]` (CI, `MappedResourcesCheck`) decodes every string of the framework's
   table and the APKs' both ways and compares them, with a deflated copy of the first APK's table, then
   (`--system-locales`) the framework table's re-parse for a second language (below).
+- When the default engine lists installed packages it parses the framework's manifest too (issue 1818). The parser
+  asks whether any resource table is on the heap (`ShadowArscAssetManager14.nativeContainsAllocatedTable`, including
+  the fallback when a cache cannot be written) and whether the base APK declares overlayables
+  (`ShadowSimApkAssets.nativeDefinesOverlayable`). `CppApkAssets` keeps the buffer used by `LoadedArsc`; the second
+  query walks its package chunk headers on demand. A compressed table mapped from the cache counts as mapped here.
+  This does not implement overlay actor lookup. `MappedResourcesCheck` checks both backings and the chunk bounds.
+  The strict gap check after `adb-check.py` caught both missing natives through `pm set-app-links --package all`.
 - The framework table parsed for one language (`CppApkAssets.addResType`/`ensureSystemLocale`, PR 830; launch.md
   "Lazy framework start"): the first `CppAssetManager2.SetConfiguration` with another language re-parses the whole
   table from the mapped buffer. Two things the re-parse must keep (fixed after 0.92.0, whose release image's split

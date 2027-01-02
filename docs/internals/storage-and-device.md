@@ -451,7 +451,9 @@ live changes. DataSlotTest covers both restarts, repeated opens, corrupt images 
   reference to the other APK and none of its strings.
 - **Nine-patches** of a lower density keep their pixels and are enlarged when drawn, from target 28 as on Android, so that the
   fixed edge's colour does not run into the stretched middle.
-- **The platform's strings** that an app can name are in `framework.zip` in every language (55 KB), its other texts in English only.
+- **The platform's strings** that an app can name, widget texts and permission and group labels and descriptions
+  are in `framework.zip` with their translations. The permission translations take the uncompressed resource table
+  from about 966 KB to 4.4 MB. Other private strings keep their default text.
   The languages are written as sparse types, which list the few entries they have.
 - Checked by `ResourcesUpgradeTest`, `ThemesUpgradeTest` and the engine's `ResourcesTest`, and by 16 apps' first screens against the build before.
 - Not done: overlays, `ResourcesLoader`, the layout as a value's source (`getSourceResourceId` answers the default for an attribute of the tag).
@@ -649,7 +651,8 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
     default engine reads the manifest for them when the app first asks. They and the instant app cookie are in memory only: gone at the next launch, where a device keeps them.
     On ART all guests of a test run share the parsed manifest, so the types go into the guest's own copies of its filters. `MimeGroupsTest` has two tests that each leave a type behind for the other.
   - `requestChecksums` (`ApkDigests`, on both engines): the 1 MB chunk digest that the APK's v2 or v3 signature states, and those that are asked for, fs-verity's too. No installer gives any
-    here. ART has no split packages.
+    here. On ART `PackageCalls` pairs each installed split name with its own file when `includeSplits` is true.
+    The base checksum has a null split name either way.
   - Nothing here has an installer that can bring an app back, an update owner or a Private Compute Core uid, so those calls say no or refuse. A test that makes the app its own installer
     (`setInstallerPackageName`) may set its category on the default engine.
 
@@ -700,9 +703,13 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
 
   Checked by `PackageManagerCallsTest`, with the APKs of `scripts/make-split-fixtures.sh`. Its `everyCallKnowsTheSystem` finds the next call that refuses "android" by throwing what it throws for a package that is not there. It does not see one that answers false, null or "denied" for it.
   `scripts/art-os-check.py` checks a peer's flags, and a peer's signature on both engines, with one signed alike, one that is not and a hidden one. `scripts/crossapp-check.py` (CI) has a provider and a callback compare the caller's signature with their own app's, and its uid with its `ApplicationInfo`'s. `VerifiedApkTest` holds `PerApk`.
-  Not done: the components, requested permissions and meta-data of "android" on ART; `getActivityInfo` and the like for its components; "android" in `getInstalledPackages`; `checkPermission` for "android", denied on both engines, where a phone goes by what its uid 1000 holds
-  for every package that shares it (`PermissionService.checkPermission`), which is not known here; and the platform's texts in other languages than English on ART. The default engine has those
-  texts, in a `resources.arsc` of 19 MB. Only the permissions' translations would make ART's 4.4 MB and not 0.9 MB, which every launch reads.
+  Not done: the components, requested permissions and meta-data of "android" on ART; `getActivityInfo` and the like for its components; `checkPermission` for "android", denied on both engines, where a phone goes by what its uid 1000 holds
+  for every package that shares it (`PermissionService.checkPermission`), which is not known here.
+  Both engines include the system in installed package and application lists. The default engine preserves a package
+  a test installed under that name. Listing packages or applications on the default engine pays the same framework
+  manifest parse as a direct lookup (about 10 ms) to give each caller fresh mutable objects and the flags it asked for.
+  ART keeps translated permission and group strings. Group metadata follows
+  `GET_META_DATA`, checked by `SplitPackageTest`. A running alias takes the configuration mask from its target.
   The installed app on the default engine still lacks `FLAG_KILL_AFTER_RESTORE` and `FLAG_CAN_DISPLAY_ON_REMOTE_DEVICES`: Robolectric parses it with an older parser. A peer of `apksim os` has `FLAG_INSTALLED` alone there: `SystemLink` makes it by hand while the app launches, and the framework's parser would take time then.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".

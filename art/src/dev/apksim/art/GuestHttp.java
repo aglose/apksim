@@ -28,7 +28,11 @@ final class GuestHttp {
   private GuestHttp() {}
 
   static HttpURLConnection open(Vm vm, URL url) {
-    Exchange x = new Exchange(vm, url);
+    return open(vm, url, null);
+  }
+
+  static HttpURLConnection open(Vm vm, URL url, GuestRequest request) {
+    Exchange x = new Exchange(vm, url, request);
     return "https".equalsIgnoreCase(url.getProtocol()) ? new Secure(x) : new Plain(x);
   }
 
@@ -88,6 +92,12 @@ final class GuestHttp {
 
   private record Transport(Socket wire, Certificate[] certs, String cipherSuite, long t0) {}
 
+  // An ordinary URLConnection defaults to waiting indefinitely. Keep the existing limit
+  // on exchanges made for recording, inspection and replay.
+  private static int timeout(int value, Exchange owner) {
+    return value > 0 || (owner != null && owner.delegated) ? value : DEFAULT_TIMEOUT;
+  }
+
   private static Transport dial(Vm vm, URL u, SSLSocketFactory customFactory, HostnameVerifier customVerifier,
                                 int connectTimeout, int readTimeout, Exchange owner) throws IOException {
     long t0 = System.nanoTime();
@@ -103,9 +113,10 @@ final class GuestHttp {
     Socket raw = new Socket(Proxy.NO_PROXY);
     boolean handedOff = false;
     try {
+      if (owner != null && owner.delegated) raw.setTcpNoDelay(true);
       if (owner != null) owner.track(raw);
       if (!Connectivity.track(vm, raw)) throw new UnknownHostException("Unable to resolve host \"" + host + "\"");
-      int cTimeout = connectTimeout > 0 ? connectTimeout : DEFAULT_TIMEOUT;
+      int cTimeout = timeout(connectTimeout, owner);
       long c0 = System.nanoTime();
       try {
         raw.connect(new InetSocketAddress(connectHost, connectPort), cTimeout);
@@ -114,7 +125,7 @@ final class GuestHttp {
           vm.net.recordConnectFailure(host, port, e, System.currentTimeMillis(), (System.nanoTime() - c0) / 1_000_000L);
         throw e;
       }
-      int rTimeout = readTimeout > 0 ? readTimeout : DEFAULT_TIMEOUT;
+      int rTimeout = timeout(readTimeout, owner);
       raw.setSoTimeout(rTimeout);
       Socket wire = raw;
       Certificate[] certs = null;
@@ -131,6 +142,7 @@ final class GuestHttp {
           throw new SSLPeerUnverifiedException("Hostname " + host + " not verified");
         }
         SSLSession session = ssl.getSession();
+        if (owner != null) owner.session = session;
         cipherSuite = session.getCipherSuite();
         try { certs = session.getPeerCertificates(); } catch (SSLPeerUnverifiedException ignored) {}
         wire = ssl;
@@ -142,44 +154,108 @@ final class GuestHttp {
     }
   }
 
+  private static void writeHead(Vm vm, URL u, String method, List<Header> reqHeaders, OutputStream out,
+                                long length, boolean chunked) throws IOException {
+    String host = u.getHost();
+    int port = u.getPort() > 0 ? u.getPort() : u.getDefaultPort();
+    String path = u.getFile();
+    if (path == null || path.isEmpty()) path = "/";
+    StringBuilder head = new StringBuilder(method).append(' ').append(path).append(" HTTP/1.1\r\nHost: ");
+    String named = headerValue(reqHeaders, "Host"); // the app's own
+    head.append(named != null ? named : port != u.getDefaultPort() ? host + ":" + port : host);
+    head.append("\r\nConnection: close\r\n");
+    boolean hasUa = false, hasBody = length >= 0;
+    for (Header h : reqHeaders) {
+      String k = h.name().toLowerCase(Locale.ROOT);
+      if (k.equals("host") || k.equals("connection")) continue;
+      if (k.equals("user-agent")) hasUa = true;
+      if (k.equals("content-length") || k.equals("transfer-encoding")) { hasBody = true; continue; } // its length is below
+      head.append(h.name()).append(": ").append(h.value()).append("\r\n");
+    }
+    if (!hasUa) {
+      String ua = vm.system.property("http.agent");
+      if (ua != null && !ua.isEmpty()) head.append("User-Agent: ").append(ua).append("\r\n");
+    }
+    if (chunked) head.append("Transfer-Encoding: chunked\r\n");
+    else if (hasBody) {
+      head.append("Content-Length: ").append(Math.max(length, 0)).append("\r\n");
+    }
+    out.write(head.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1));
+  }
+
+  /** A direct upload on the JDK 24 Host path. Closing the body leaves the socket open for the reply. */
+  private static final class Upload extends OutputStream {
+    final OutputStream wire;
+    final List<Header> headers;
+    final byte[] frame;
+    long left;
+    boolean closed;
+
+    Upload(OutputStream wire, List<Header> headers, long length, int chunk) {
+      this.wire = wire;
+      this.headers = headers;
+      frame = chunk < 0 ? null : new byte[chunk + 12];
+      left = length;
+    }
+
+    @Override public void write(int b) throws IOException { write(new byte[]{(byte) b}, 0, 1); }
+    @Override public void write(byte[] b, int off, int len) throws IOException {
+      Objects.checkFromIndexSize(off, len, b.length);
+      if (closed) throw new IOException("Stream is closed");
+      if (len == 0) return;
+      if (frame == null) {
+        if (len > left) throw abort("too many bytes written");
+        wire.write(b, off, len);
+        left -= len;
+        return;
+      }
+      // One bounded write per chunk, even when a large write bypasses BufferedOutputStream.
+      while (len > 0) {
+        int n = Math.min(len, frame.length - 12);
+        byte[] prefix = (Integer.toHexString(n) + "\r\n").getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(prefix, 0, frame, 0, prefix.length);
+        System.arraycopy(b, off, frame, prefix.length, n);
+        frame[prefix.length + n] = 13;
+        frame[prefix.length + n + 1] = 10;
+        wire.write(frame, 0, prefix.length + n + 2);
+        off += n;
+        len -= n;
+      }
+    }
+    private IOException abort(String message) {
+      closed = true;
+      try { wire.close(); } catch (IOException ignored) {}
+      return new IOException(message);
+    }
+    @Override public void flush() throws IOException { wire.flush(); }
+    @Override public void close() throws IOException {
+      if (closed) return;
+      if (left > 0) throw abort("insufficient data written");
+      closed = true;
+      if (frame != null) wire.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+      flush();
+    }
+  }
+
   private static Opened openLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
                                  SSLSocketFactory customFactory, HostnameVerifier customVerifier,
                                  int connectTimeout, int readTimeout, Exchange owner) throws IOException {
     URL u = new URL(urlString);
-    String host = u.getHost();
-    int port = u.getPort() > 0 ? u.getPort() : u.getDefaultPort();
     Transport transport = owner == null ? null : owner.pending;
     if (owner != null) owner.pending = null;
     if (transport == null) transport = dial(vm, u, customFactory, customVerifier, connectTimeout, readTimeout, owner);
     Socket wire = transport.wire;
     boolean handedOff = false;
     try {
-      wire.setSoTimeout(readTimeout > 0 ? readTimeout : DEFAULT_TIMEOUT);
+      wire.setSoTimeout(timeout(readTimeout, owner));
       OutputStream out = wire.getOutputStream();
-      String path = u.getFile();
-      if (path == null || path.isEmpty()) path = "/";
-      StringBuilder head = new StringBuilder(method).append(' ').append(path).append(" HTTP/1.1\r\nHost: ");
-      String named = headerValue(reqHeaders, "Host"); // the app's own
-      head.append(named != null ? named : port != u.getDefaultPort() ? host + ":" + port : host);
-      head.append("\r\nConnection: close\r\n");
-      boolean hasUa = false, hasBody = reqBody != null && reqBody.length > 0;
-      for (Header h : reqHeaders) {
-        String k = h.name().toLowerCase(Locale.ROOT);
-        if (k.equals("host") || k.equals("connection")) continue;
-        if (k.equals("user-agent")) hasUa = true;
-        if (k.equals("content-length") || k.equals("transfer-encoding")) { hasBody = true; continue; } // its length is below
-        head.append(h.name()).append(": ").append(h.value()).append("\r\n");
+      if (owner == null || owner.upload == null) {
+        writeHead(vm, u, method, reqHeaders, out, reqBody == null || reqBody.length == 0 ? -1 : reqBody.length, false);
+        if (reqBody != null && reqBody.length > 0) out.write(reqBody);
+        out.flush();
+      } else {
+        owner.upload = null; // the first request is already on the wire, redirects have no body
       }
-      if (!hasUa) {
-        String ua = vm.system.property("http.agent");
-        if (ua != null && !ua.isEmpty()) head.append("User-Agent: ").append(ua).append("\r\n");
-      }
-      if (hasBody) {
-        head.append("Content-Length: ").append(reqBody == null ? 0 : reqBody.length).append("\r\n");
-      }
-      out.write(head.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1));
-      if (reqBody != null && reqBody.length > 0) out.write(reqBody);
-      out.flush();
 
       BufferedInputStream bin = new BufferedInputStream(wire.getInputStream());
       int status;
@@ -638,10 +714,13 @@ final class GuestHttp {
     final Vm vm;
     final URL url;
     final GuestRequest request;
+    final boolean delegated;
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     boolean output; // the app asked for OUT
+    Upload upload;
+    OutputStream stream;
     private volatile Socket active;
-    private Transport pending; // connected, no request bytes sent yet
+    private Transport pending; // connected, awaiting the first response
     private volatile HttpURLConnection authenticating;
     private final ResponseCache cache;
     int status = -1;
@@ -650,11 +729,18 @@ final class GuestHttp {
     InputStream in;
     volatile TeeStream tee;
     Certificate[] certs;
+    SSLSession session;
     String cipherSuite;
     private volatile IOException failure; // no request is sent again, as on a phone
     volatile boolean closed;
 
-    Exchange(Vm vm, URL url) { this.vm = vm; this.url = url; request = new GuestRequest(vm, url); cache = GuestHttpCallbacks.cache(vm); }
+    Exchange(Vm vm, URL url, GuestRequest request) {
+      this.vm = vm;
+      this.url = url;
+      delegated = request != null;
+      this.request = delegated ? request : new GuestRequest(vm, url);
+      cache = GuestHttpCallbacks.cache(vm);
+    }
 
     void check() throws IOException {
       if (closed) throw new IOException("disconnected");
@@ -691,13 +777,33 @@ final class GuestHttp {
       pending = null;
     }
 
+    synchronized OutputStream output(HttpURLConnection c, long length, int chunk) throws IOException {
+      output = true;
+      if (!delegated || pending == null || (length < 0 && chunk < 0)) return out;
+      if (stream != null) return stream;
+      try {
+        List<Header> headers = request.streaming(c, length, chunk >= 0);
+        OutputStream wire = pending.wire.getOutputStream();
+        writeHead(vm, request.url, request.method, headers, wire, length, chunk >= 0);
+        int size = Math.min(chunk, 65536);
+        upload = new Upload(wire, headers, length, size);
+        stream = chunk >= 0 ? new BufferedOutputStream(upload, size) : upload;
+        return stream;
+      } catch (IOException e) {
+        discardPending();
+        throw failure = e;
+      }
+    }
+
     synchronized void answer(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) throws IOException {
+      if (delegated && status >= 0 && failure == null) return; // keep an answer after disconnect
       check();
       if (status >= 0) return;
       try {
         c.connect();
-        byte[] body = output ? out.toByteArray() : null;
-        List<Header> sent = request.first(c, body);
+        if (stream != null) stream.close();
+        byte[] body = output && upload == null ? out.toByteArray() : null;
+        List<Header> sent = upload == null ? request.first(c, body) : upload.headers;
         while (true) {
           check();
           long start = System.currentTimeMillis();
@@ -721,6 +827,7 @@ final class GuestHttp {
           in = null;
           certs = null;
           cipherSuite = null;
+          session = null;
           authenticating = null;
           status = -1;
           body = null;
@@ -731,7 +838,7 @@ final class GuestHttp {
       } finally {
         discardPending();
       }
-      request.tooMany();
+      if (!delegated) request.tooMany(); // otherwise JdkHttp throws it once, after saving the last response
     }
 
     private void exchange(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv,
@@ -804,8 +911,8 @@ final class GuestHttp {
         hop.setUseCaches(c.getUseCaches() && ResponseCache.getDefault() == null);
         hop.setInstanceFollowRedirects(false);
         hop.setRequestMethod(request.method);
-        hop.setConnectTimeout(c.getConnectTimeout() > 0 ? c.getConnectTimeout() : DEFAULT_TIMEOUT);
-        hop.setReadTimeout(c.getReadTimeout() > 0 ? c.getReadTimeout() : DEFAULT_TIMEOUT);
+        hop.setConnectTimeout(timeout(c.getConnectTimeout(), this));
+        hop.setReadTimeout(timeout(c.getReadTimeout(), this));
         if (hop instanceof HttpsURLConnection ssl) {
           ssl.setSSLSocketFactory(sf != null ? sf : vm.net.defaultSslSocketFactory());
           if (hv != null) ssl.setHostnameVerifier(hv);
@@ -820,6 +927,12 @@ final class GuestHttp {
           connectFailed(e, start, t0);
           throw e;
         }
+        // A zero-length answer can release the JDK's connection as soon as it reads the status.
+        if (hop instanceof HttpsURLConnection ssl) {
+          session = ssl.getSSLSession().orElse(null);
+          certs = ssl.getServerCertificates();
+          cipherSuite = ssl.getCipherSuite();
+        }
         if (body != null) {
           try (OutputStream out = hop.getOutputStream()) { out.write(body); }
         }
@@ -831,10 +944,6 @@ final class GuestHttp {
           if (key != null) fields.add(new Header(key, hop.getHeaderField(i)));
         }
         respHeaders = List.copyOf(fields);
-        if (hop instanceof HttpsURLConnection ssl) {
-          certs = ssl.getServerCertificates();
-          cipherSuite = ssl.getCipherSuite();
-        }
         if (status >= 500) vm.net.noteFailure(request.method + " " + target + ": " + status);
         InputStream stream = status >= 400 ? hop.getErrorStream() : hop.getInputStream();
         boolean gzip = "gzip".equalsIgnoreCase(headerValue(fields, "Content-Encoding"));
@@ -957,8 +1066,7 @@ final class GuestHttp {
       if (!getDoOutput() || x.status >= 0) throw new ProtocolException("request does not accept output");
       if (method.equals("GET")) method = "POST";
       connect();
-      x.output = true;
-      return x.out;
+      return x.output(this, fixedContentLengthLong, chunkLength);
     }
     @Override public int getResponseCode() throws IOException { x.answer(this, null, null); return x.status; }
     @Override public String getResponseMessage() throws IOException { x.answer(this, null, null); return x.reason; }
@@ -997,8 +1105,7 @@ final class GuestHttp {
       if (!getDoOutput() || x.status >= 0) throw new ProtocolException("request does not accept output");
       if (method.equals("GET")) method = "POST";
       connect();
-      x.output = true;
-      return x.out;
+      return x.output(this, fixedContentLengthLong, chunkLength);
     }
     @Override public int getResponseCode() throws IOException { x.answer(this, customFactory, customVerifier); return x.status; }
     @Override public String getResponseMessage() throws IOException { x.answer(this, customFactory, customVerifier); return x.reason; }
@@ -1012,7 +1119,8 @@ final class GuestHttp {
     @Override public String getHeaderField(int i) { return x.indexed(this, customFactory, customVerifier, i, false); }
     @Override public Map<String, List<String>> getHeaderFields() { return x.headers(this, customFactory, customVerifier); }
     @Override public String getCipherSuite() { return x.cipherSuite; }
-    @Override public Certificate[] getLocalCertificates() { return null; }
+    @Override public Optional<SSLSession> getSSLSession() { return Optional.ofNullable(x.session); }
+    @Override public Certificate[] getLocalCertificates() { return x.session == null ? null : x.session.getLocalCertificates(); }
     @Override public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException {
       if (x.certs == null || x.certs.length == 0) throw new SSLPeerUnverifiedException("no server certificates");
       return x.certs.clone();

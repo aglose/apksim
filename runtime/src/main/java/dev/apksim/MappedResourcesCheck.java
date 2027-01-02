@@ -24,6 +24,7 @@ public final class MappedResourcesCheck {
       return;
     }
     decoding();
+    overlayable();
     for (String arg : args) {
       boolean system = arg.startsWith("system:");
       String path = system ? arg.substring(7) : arg;
@@ -31,6 +32,7 @@ public final class MappedResourcesCheck {
       CppApkAssets assets = CppApkAssets.Load(path, system);
       if (assets == null) throw new AssertionError("did not load: " + path);
       boolean mapped = MappedResources.mapped() > before;
+      if (assets.hasAllocatedTable() == mapped) throw new AssertionError("wrong resource table backing: " + path);
       ResStringPool pool = assets.GetLoadedArsc().GetStringPool();
       MessageDigest sha = MessageDigest.getInstance("SHA-256");
       int n = pool == null ? 0 : pool.size();
@@ -49,6 +51,21 @@ public final class MappedResourcesCheck {
       System.out.println(path.substring(path.lastIndexOf('/') + 1) + " mapped=" + mapped + " strings=" + n
           + " nonAscii=" + nonAscii + " sha256=" + HexFormat.of().formatHex(sha.digest()));
     }
+  }
+
+  /** A table, a package and its overlayable chunk. Neither sibling bytes nor a broken size may count. */
+  private static void overlayable() {
+    ByteBuffer b = ByteBuffer.allocate(12 + 288 + 1032).order(ByteOrder.LITTLE_ENDIAN);
+    b.putShort((short) 2).putShort((short) 12).putInt(b.capacity()).putInt(1);
+    b.putShort((short) 0x0200).putShort((short) 288).putInt(b.capacity() - 12);
+    b.position(300).putShort((short) 0x0204).putShort((short) 1032).putInt(1032);
+    if (!MappedResources.definesOverlayable(b) || b.position() != 308) throw new AssertionError("overlayable");
+    b.putInt(16, 288);
+    if (MappedResources.definesOverlayable(b)) throw new AssertionError("outside the package");
+    b.putInt(16, b.capacity() - 12).putInt(304, Integer.MAX_VALUE);
+    if (MappedResources.definesOverlayable(b)) throw new AssertionError("past the table");
+    b.putInt(304, 0);
+    if (MappedResources.definesOverlayable(b)) throw new AssertionError("zero size");
   }
 
   /**

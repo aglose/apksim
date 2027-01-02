@@ -93,6 +93,8 @@ final class HostArm implements ArmHost.Calls {
       Files.copy(library, copy);
       HostArm made = new HostArm(copy, folder, moveSharedData);
       for (Path file : files) {
+        String split = natives.splitLibrary(file.getFileName().toString());
+        if (split != null) made.bridge.splitLibrary(split);
         String why = made.bridge.refuses(file.toString());
         if (why != null) return interpret(PREFIX + file.getFileName() + " " + why);
       }
