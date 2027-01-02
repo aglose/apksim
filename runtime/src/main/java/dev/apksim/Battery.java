@@ -68,11 +68,11 @@ final class Battery {
   }
 
   /** A replay's start: {@link #state} again, which the app hears of as of the command. */
-  static void restore(Application app, Map<?, ?> state) {
+  static String[] restored(Map<?, ?> state) {
     SystemBroadcasts.batteryLow = Boolean.TRUE.equals(state.get("low"));
     SystemBroadcasts.batteryLowSent = Boolean.TRUE.equals(state.get("lowSent"));
-    command(app, new String[] {"battery", String.valueOf(((Number) state.get("level")).intValue()), String.valueOf(state.get("plugged")),
-        "saver", Boolean.TRUE.equals(state.get("saver")) ? "on" : "off"});
+    return new String[] {"battery", String.valueOf(((Number) state.get("level")).intValue()), String.valueOf(state.get("plugged")),
+        "saver", Boolean.TRUE.equals(state.get("saver")) ? "on" : "off"};
   }
 
   /** The broadcasts are BatteryService's, in its order: low when it gets there unplugged, okay once after that. */
