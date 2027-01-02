@@ -8,6 +8,7 @@ import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -64,7 +65,7 @@ final class ContentCommand {
     Shadows.shadowOf(app.getPackageManager()).setPackagesForUid(android.os.Process.SHELL_UID, ContentArgs.SHELL_PACKAGE);  // getCallingPackage checks it
     Object caller = RemoteProviders.callingAs(provider, ContentArgs.SHELL_PACKAGE);
     try {
-      answer();
+      answer(provider);
     } finally {
       RemoteProviders.restoreCalling(provider, caller);
       ShadowBinder.setCallingIdentityForCurrentThread(before);
@@ -88,26 +89,27 @@ final class ContentCommand {
     return provider;
   }
 
-  private void answer() throws IOException {
-    ContentResolver resolver = app.getContentResolver();
+  /** Asks the provider itself: some of the resolver's calls go through its Transport, which puts the app in the shell's place. */
+  private void answer(ContentProvider provider) throws IOException {
     switch (args.op) {
-      case "insert" -> resolver.insert(uri, values(), extras());
-      case "update" -> resolver.update(uri, values(), extras());
-      case "delete" -> resolver.delete(uri, extras());
+      case "insert" -> provider.insert(uri, values(), extras());
+      case "update" -> provider.update(uri, values(), extras());
+      case "delete" -> provider.delete(uri, extras());
       case "query" -> {
-        try (Cursor c = resolver.query(uri, args.projection, extras(), null)) {
+        try (Cursor c = provider.query(uri, args.projection, extras(), null)) {
           rows(c);
         }
       }
-      case "gettype" -> print("Result: " + resolver.getType(uri) + "\n");
+      case "gettype" -> print("Result: " + provider.getType(uri) + "\n");
       case "read" -> {
-        try (InputStream in = resolver.openInputStream(uri)) {
-          if (in == null) throw new FileNotFoundException("the provider opened nothing for " + uri);
+        ParcelFileDescriptor file = provider.openFile(uri, "r", null);
+        if (file == null) throw new FileNotFoundException("the provider opened nothing for " + uri);
+        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(file)) {
           in.transferTo(out);
         }
       }
       default -> {
-        Bundle result = resolver.call(uri, args.method, args.arg, extras());
+        Bundle result = provider.call(uri.getAuthority(), args.method, args.arg, extras());
         if (result != null) result.size();  // unparcels it, so that it prints its entries
         print("Result: " + result + "\n");
       }

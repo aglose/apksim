@@ -92,6 +92,8 @@ def main():
         status, out = shell(f"content call --uri {NOTES} --method types --extra a:i:1 --extra b:f:1.5 --extra c:s:")
         want = "types={b=Boolean, d=Double, extra a=Integer, extra b=Float, extra c=String, f=Float, i=Integer, l=Long, n=null, s=String, text=String}"
         check("shell: the types of the values and the extras", want in out, out)
+        want = "callers={" + ", ".join(f"{verb}=com.android.shell" for verb in ("delete", "insert", "query", "read", "update")) + "}"
+        check("shell: each verb has the shell as its caller", want in out, out)
         out, status = over(f"content call --uri {NOTES} --method types")
         check("adb shell: the provider is not on the main thread", status == 0 and "main=false" in out, out)
         prints(f"content query --uri {NOTES}", "Row: 0 _id=4, text=a: b\\, weight=2.0\n")
