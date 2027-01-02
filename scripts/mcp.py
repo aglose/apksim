@@ -34,13 +34,19 @@ LAUNCH_OPTIONS = {"--activity", "--build", "--setting", "--prop", "--feature", "
                   "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--sdcard-file", "--data-file", "--appearance", "--locale", "--font-scale",
                   "--permissions", "--ui-inspect"}
 LAUNCH_FLAGS = {"--soft-keyboard", "--no-relaunch-on-exit"}
+# Standalone iOS launcher options (ipasim/ipasim). Kept separate from Android's LAUNCH_OPTIONS so
+# scripts/check-launch-options.py validates the Android launcher and table independently.
+IOS_LAUNCH_OPTIONS = {"--ios-backend", "--ios-profile", "--ios-keep", "--ios-device", "--ios-udid",
+                      "--appearance", "--locale", "--timezone", "--location", "--max-fps",
+                      "--permissions", "--biometrics"}
 # Device controls: setting -> allowed first words/values. Values are checked against SAFE (no spaces, no paths).
 DEVICE = {"appearance": r"dark|light|toggle", "locale": r"[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*",
           "fontscale": r"[0-9.]+|\+|-", "rotate": r"left|right|portrait|landscape",
           "location": r"none|run|bike|drive|-?[0-9]+(?:[.][0-9]+)?[ ,]-?[0-9]+(?:[.][0-9]+)?",
           "network": r"online|offline|3g|lossy|wifi (on|off|toggle|signal -[0-9]{1,3}|signal level [0-4])|cellular (on|off|toggle)", "permission": r"(allow|deny|reset)|(grant|revoke) [A-Za-z0-9_.]+",
           "timezone": r"[A-Za-z0-9_/+:-]+", "animscale": r"[0-9.]+|toggle", "bluetooth": r"on|off|toggle",
-          "device": r"phone|foldable|tablet|desktop|tv|xr|glasses|watch|watch-small|watch-large|pixel-10-pro-fold|galaxy-s25|galaxy-s25-plus|galaxy-s25-ultra|galaxy-a56|galaxy-z-fold7|galaxy-z-flip7|galaxy-z-trifold|[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?", "lock": r"", "unlock": r"",
+          "biometrics": r"enroll|unenroll|match|nomatch|cancel",
+          "device": r"phone|foldable|tablet|desktop|tv|xr|glasses|watch|watch-small|watch-large|pixel-10-pro-fold|galaxy-s25|galaxy-s25-plus|galaxy-s25-ultra|galaxy-a56|galaxy-z-fold7|galaxy-z-flip7|galaxy-z-trifold|iphone|iphone-16|iphone-16-pro|iphone-se|ipad|ipad-air|ipad-pro|[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?", "lock": r"", "unlock": r"",
           "home": r"", "resume": r"", "recreate": r"", "process-death": r""}
 KEYS = re.compile(r"^[A-Za-z0-9_]{1,24}$")
 MAX_CHECKPOINTS = 8
@@ -93,10 +99,14 @@ def parse_nodes(raw):
         if "offscreen" in flags:  # in the tree but not on screen: not something to tap
             continue
         attrs = {k: unquote(v) for k, v in ATTR.findall(m.group(6).strip())}
+        acts = [a for a in attrs.get("actions", "").split(",") if a]
+        if not acts and "clickable" in flags:
+            acts = ["click"]
         out.append({"b": tuple(map(int, m.group(1, 2, 3, 4))), "field": "field" in flags or "password-field" in flags,
                     "click": "clickable" in flags, "text": attrs.get("text", ""), "hint": attrs.get("hint", ""),
                     "desc": attrs.get("desc", ""), "pw": "password-field" in flags,
-                    "id": attrs.get("id", ""), "role": attrs.get("role", "")})
+                    "disabled": "disabled" in flags,
+                    "id": attrs.get("id", ""), "role": attrs.get("role", ""), "actions": acts})
     labelled = [n for n in out if n["text"] or n["desc"] or n["hint"]]
     drop = set()
     for i, n in enumerate(out):
@@ -109,7 +119,78 @@ def parse_nodes(raw):
                 inside[0]["pw"] = inside[0]["pw"] or n["pw"]
                 inside[0]["box_id"] = n["id"]
                 drop.add(i)
+        elif n["click"]:  # a UIButton and the label it draws: one thing to tap
+            l, t, r, b = n["b"]
+            drop.update(j for j, c in enumerate(out) if j != i and not (c["click"] or c["field"]) and label(c) == label(n) and (
+                c["b"][0] >= l and c["b"][1] >= t and c["b"][2] <= r and c["b"][3] <= b))
     return [n for i, n in enumerate(out) if i not in drop]
+
+
+def match_flat_selector(nodes, sel):
+    """Filter flat `nodes` entries (iOS / fallback) with the same KEY=VALUE selector syntax as Android's `ui find`."""
+    preds = []
+    valid_keys = ("resId", "text", "textContains", "desc", "role", "clickable", "field", "enabled")
+    for word in sel.split():
+        k, sep, v = word.partition("=")
+        if not sep:
+            if not preds:
+                raise Fail("selector: expected KEY=VALUE words, such as resId=fab or text=Submit")
+            pk, pv = preds[-1]
+            preds[-1] = (pk, pv + " " + word)
+            continue
+        k = "resId" if k == "testTag" else k
+        if k not in valid_keys or not v:
+            raise Fail("selector: unknown or empty key %r (expected %s)" % (k, ", ".join(valid_keys)))
+        if k in ("clickable", "field", "enabled") and v not in ("true", "false"):
+            raise Fail("selector: %s takes true or false" % k)
+        preds.append((k, v))
+    if not preds:
+        raise Fail("selector: expected KEY=VALUE words")
+    out = []
+    for n in nodes:
+        ok = True
+        for k, v in preds:
+            if k == "resId":
+                nid = n.get("id") or n.get("box_id") or ""
+                ok = nid == v or nid.endswith(":id/" + v)
+            elif k == "text":
+                ok = n.get("text") == v or label(n) == v
+            elif k == "textContains":
+                ok = v.lower() in (n.get("text") or "").lower() or v.lower() in label(n).lower()
+            elif k == "desc":
+                ok = n.get("desc") == v
+            elif k == "role":
+                ok = (n.get("role") or "").lower() == v.lower()
+            elif k == "clickable":
+                ok = bool(n.get("click")) == (v == "true")
+            elif k == "field":
+                ok = bool(n.get("field")) == (v == "true")
+            elif k == "enabled":
+                ok = (not n.get("disabled")) == (v == "true")
+            else:
+                ok = False
+            if not ok:
+                break
+        if ok:
+            out.append(n)
+    return out
+
+
+def is_ios_target(path):
+    return path.rstrip(os.sep).lower().endswith((".ipa", ".app", ".app.zip"))
+
+
+def find_ios_launcher(root):
+    override = os.environ.get("APKSIM_IOS_LAUNCHER")
+    if override:
+        return override
+    for candidate in (
+        os.path.join(root, "ipasim", "ipasim"),
+        os.path.join(os.path.dirname(root), "ipasim", "ipasim"),
+    ):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
 
 
 def parse_tree(records, size, matches=None):
@@ -243,9 +324,9 @@ def inspect_line(n, depth, counts):
 def found_line(n):
     """One `ui find` match: its ref (or box when `nodes` folds it away), label, tag, role and actions."""
     lab = n.get("text") or n.get("desc") or n.get("hint")
-    tag = n.get("testTag") or n.get("resId", "").rsplit("/", 1)[-1]
+    tag = (n.get("testTag") or n.get("resId") or n.get("id") or n.get("box_id") or "").rsplit("/", 1)[-1]
     return " ".join(x for x in (n["ref"] or "@%d,%d,%d,%d" % n["b"], json.dumps(lab, ensure_ascii=False) if lab else "",
-                                "#" + tag if tag else "", n["role"], ",".join(n["actions"])) if x)
+                                "#" + tag if tag else "", n.get("role", ""), ",".join(n.get("actions", ()))) if x)
 
 
 def center(n):
@@ -424,8 +505,10 @@ def png_scale(data, maxdim):
 class Instance:
     def __init__(self, iid, proc, apk, engine="apksim"):
         self.engine = engine
-        self.id, self.proc, self.apk = iid, proc, os.path.basename(apk)
+        self.id, self.proc, self.apk = iid, proc, os.path.basename(apk.rstrip(os.sep))
         self.apk_path = apk
+        self.ios = is_ios_target(apk)
+        self.flat_nodes = self.ios or engine == "art"
         self.port = None
         self.sock = self.rf = None
         self.stderr = collections.deque(maxlen=4000)
@@ -478,7 +561,7 @@ class Instance:
                     raise Fail("instance %s: cannot reach its control port: %s" % (self.id, e))
                 time.sleep(0.2)
         self.rf = self.sock.makefile("r")
-        if self.engine == "art":  # no write leases, cursor or event history
+        if self.engine == "art" or self.ios:  # no write leases, cursor or event history
             return
         lost = self.lease and self.cmd("claim use " + self.lease) != "ok"
         if lost:
@@ -687,6 +770,7 @@ class Server:
         self.shotdir = None  # where the flight recorder saves by default, opened when first needed
         self.max, self.window = args.max, args.window
         self.apksim = args.apksim or os.path.join(ROOT, "apksim")
+        self.ipasim = getattr(args, "ipasim", None) or (args.apksim if getattr(args, "apksim", None) else find_ios_launcher(ROOT))
         self.inst = {}
         self.checkpoints = {}
         self.next_checkpoint = 1
@@ -706,16 +790,32 @@ class Server:
         return self.inst[iid]
 
     def nodes(self, i, selector=None):
-        if i.engine == "art":
+        if i.flat_nodes:
             i.last_activity = self.activity(i)
-            return parse_nodes(self.act(i, "nodes"))
+            parsed = parse_nodes(self.act(i, "nodes"))
+            return match_flat_selector(parsed, selector) if selector else parsed
         # Always take a fresh tree: a cached settle can predate a change of focus or an overlay.
-        raw = self.act(i, "ui-tree mcp" + (" visible=true " + selector if selector else ""))
+        raw = i.cmd("ui-tree mcp" + (" visible=true " + selector if selector else ""))
+        if raw.startswith("unknown command:") or not raw.startswith("["):
+            i.flat_nodes = True
+            self._read_size(i)
+            i.last_activity = self.activity(i)
+            parsed = parse_nodes(self.act(i, "nodes"))
+            return match_flat_selector(parsed, selector) if selector else parsed
+        if raw.startswith("error"):
+            raise Fail("ui-tree: " + raw)
         act, w, h, records = json.loads(raw)
         i.last_activity, i.size = act.rsplit(".", 1)[-1], (w, h)
         matches = [] if selector else None
         nodes = parse_tree(records, i.size, matches)
         return matches if selector else nodes
+
+    def _read_size(self, i):
+        m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
+        if not m:
+            m = re.search(r"(\d+)x(\d+)", i.cmd("display"))
+        if m:
+            i.size = (int(m.group(1)), int(m.group(2)))
 
     def settle(self, i):
         r = i.cmd("settle 2500 150")
@@ -730,8 +830,10 @@ class Server:
         return i.cmd("settle %d 32 50 tree 100" % (500 if rem is None else max(0, min(500, int(rem * 1000) - 100))))
 
     def activity(self, i):
-        a = i.cmd("activity").rsplit(".", 1)[-1]
-        return a
+        a = i.cmd("activity")
+        if a.startswith("unknown command:"):
+            return i.apk
+        return a.rsplit(".", 1)[-1]
 
     def finish_action(self, i, head, before_act, a):
         """The action has already run. Never retry it if its wait or read fails."""
@@ -742,7 +844,7 @@ class Server:
                 ms = a.get("timeout_ms", 5000)
                 if remaining is not None:
                     ms = min(ms, max(0, int(remaining * 1000) - min(1000, int(remaining * 200))))
-                mode = "" if i.engine == "art" else "--mcp "
+                mode = "" if i.flat_nodes else "--mcp "
                 self.act(i, "wait until %svisible=true %s timeout=%d" % (mode, a["until"], ms))
                 note = ""
             else:
@@ -783,13 +885,54 @@ class Server:
     # --- tools
     def allowed_apk(self, path):
         apk = os.path.realpath(os.path.expanduser(path))
-        if not any(apk == d or apk.startswith(d + os.sep) for d in self.apps) or not os.path.isfile(apk):
-            raise Fail("apk must be a file under the allowed folders: " + ", ".join(self.apps))
+        is_bundle = apk.lower().endswith(".app") and os.path.isdir(apk)
+        if not any(apk == d or apk.startswith(d + os.sep) for d in self.apps) or not (os.path.isfile(apk) or is_bundle):
+            raise Fail("apk must be a file (or .app bundle) under the allowed folders: " + ", ".join(self.apps))
         return apk
 
     def check_capacity(self):
         if sum(1 for v in self.inst.values() if v.alive()) >= self.max:
             raise Fail("at most %d instances: quit one" % self.max)
+
+    def _launch_ios(self, apk, opts, a):
+        if self.engine == "art":
+            raise Fail("ART only runs Android APKs")
+        if a.get("record"):
+            raise Fail("iOS does not support flight recording")
+        if not self.ipasim or not (os.path.isfile(self.ipasim) and os.access(self.ipasim, os.X_OK)):
+            raise Fail("iOS launcher not found (expected ipasim/ipasim)")
+        cmd = [self.ipasim, "--control", "auto"]
+        if a.get("window") and self.window:
+            cmd += ["--window", "front"]
+        else:
+            cmd.append("--headless")
+        # Never wipe existing app data on an external --ios-udid simulator unless `fresh: true` was explicitly asked for.
+        default_fresh = "--ios-udid" not in opts
+        if a.get("fresh", default_fresh):
+            cmd.append("--fresh")
+        k = 0
+        while k < len(opts):
+            o = opts[k]
+            if o not in IOS_LAUNCH_OPTIONS:
+                raise Fail("iOS launch option %s is not allowed (allowed: %s)" % (
+                    o, " ".join(sorted(IOS_LAUNCH_OPTIONS))))
+            if k + 1 >= len(opts):
+                raise Fail("%s needs a value" % o)
+            v = opts[k + 1]
+            if v.startswith("--") or any(ord(c) < 32 for c in v):
+                raise Fail("bad value for " + o)
+            if o == "--ios-backend" and v not in ("auto", "coresim", "uikitmac"):
+                raise Fail("--ios-backend: auto, coresim, or uikitmac")
+            if o == "--ios-profile" and v not in ("diet", "full"):
+                raise Fail("--ios-profile: diet or full")
+            if o == "--ios-keep" and not re.fullmatch(r"[a-z]+(,[a-z]+)*", v):
+                raise Fail("--ios-keep: names of services, such as photos,contacts")
+            if o == "--ios-udid" and not re.fullmatch(r"[0-9A-Fa-f-]+", v):
+                raise Fail("--ios-udid: simulator UDID (hex and hyphens)")
+            cmd += [o, v]
+            k += 2
+        cmd.append(apk)
+        return self.start(cmd, apk, None, (), window=a.get("window") and self.window)
 
     def t_launch(self, a):
         apk = self.allowed_apk(a.get("apk", ""))
@@ -797,6 +940,8 @@ class Server:
         opts = a.get("options", [])
         if not isinstance(opts, list) or not all(isinstance(o, str) for o in opts):
             raise Fail("options is a list of strings")
+        if is_ios_target(apk):
+            return self._launch_ios(apk, opts, a)
         cmd = [self.apksim, "--control", "auto", "--no-autofill", "--data-slots", "mcp"]
         if self.engine == "art":
             if a.get("record"):
@@ -866,10 +1011,8 @@ class Server:
                         raise Fail("restore failed: " + status)
                     time.sleep(0.05)
             r = i.cmd("settle 20000 300")
-            if i.engine == "art":
-                m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
-                if m:
-                    i.size = (int(m.group(1)), int(m.group(2)))
+            if i.engine == "art" or i.ios:
+                self._read_size(i)
             i.tree.update(self.nodes(i))
             shown = [line(n) for n in i.tree.nodes if label(n) or n["click"]]
             act = i.last_activity
@@ -897,6 +1040,8 @@ class Server:
         r = i.cmd(text)
         if r.startswith("error"):
             raise Fail("%s: %s" % (text.split()[0], r))
+        if r.startswith("unknown command:"):  # the iOS runners implement part of Android's commands
+            raise Fail("%s is not supported by instance %s (%s)" % (text.split()[0], i.id, i.apk))
         return r
 
     def resolve(self, i, ref):
@@ -952,7 +1097,16 @@ class Server:
         """The on-screen nodes a selector names (the instance's `ui find`), each with its ref where the last answer has one."""
         if not isinstance(sel, str) or not sel.strip() or any(ord(c) < 32 for c in sel):
             raise Fail("selector: KEY=VALUE words, such as resId=fab or desc=Rename role=Button")
-        if i.engine == "art":
+        if i.ios:
+            found = self.nodes(i, sel)
+            known = {n["b"]: n["ref"] for n in i.tree.nodes}
+            for n in i.tree.nodes:
+                if "box" in n:
+                    known.setdefault(n["box"], n["ref"])
+            for n in found[:50]:
+                n["ref"] = known.get(n["b"])
+            return found[:50], len(found)
+        if i.flat_nodes:
             r = json.loads(self.act(i, "ui find visible=true %s limit=50" % sel))
             found = [n for n in r["nodes"] if not n.get("offscreen")]
             known = {n["b"]: n["ref"] for n in i.tree.nodes}
@@ -1111,6 +1265,8 @@ class Server:
         clear = a.get("clear", False)
         if type(clear) is not bool or ("clear" in a and i.engine == "art"):
             raise Fail("clear: expected a boolean on the default runtime")
+        if clear and (i.ios or i.flat_nodes):
+            raise Fail("clear requires a runtime with editor replacement support")
         if clear:
             targets = [a[k] for k in ("ref", "tap_text", "selector") if k in a]
             if len(targets) > 1 or any(not isinstance(v, str) or not v.strip() for v in targets):
@@ -1125,12 +1281,16 @@ class Server:
         editor = None
         if a.get("ref") or a.get("tap_text") or a.get("selector"):
             editor = self.find(i, {"ref": a.get("ref"), "text": a.get("tap_text"), "selector": a.get("selector")})
+            if clear and (i.ios or i.flat_nodes):
+                raise Fail("clear requires a runtime with editor replacement support")
             if clear and not editor["field"]:
                 raise Fail("clear: target must be an editable field")
             if not (editor.get("field") and editor.get("focused")):
                 self.act(i, "tap %d %d" % center(editor))
                 self.settle(i)
         if clear:
+            if i.ios or i.flat_nodes:
+                raise Fail("clear is not supported by instance %s (%s)" % (i.id, i.apk))
             target = " " + editor["uid"] if editor else ""
             if not data:
                 self.act(i, "clear-text" + target)
@@ -1143,12 +1303,32 @@ class Server:
                 if reply != "ok":
                     raise Fail("type: instance rejected replacement")
         else:
-            # type64 keeps spaces and Unicode together. Never echo its payload, even in a failed reply.
-            for index, part in enumerate(data.split(b"\n")):
-                if index:
-                    self.act(i, "key ENTER")
-                if part and i.cmd("type64 " + base64.b64encode(part).decode()) != "ok":
-                    raise Fail("type: instance rejected line %d" % (index + 1))
+            def type_plain(text_str):
+                # Classic `type` + `key SPACE` + `key ENTER` path for iOS runners and older runtimes without `type64`.
+                for li, line_part in enumerate(text_str.split("\n")):
+                    if li:
+                        self.act(i, "key ENTER")
+                    for wi, word in enumerate(line_part.split(" ")):
+                        if wi:
+                            self.act(i, "key SPACE")
+                        if word:
+                            self.act(i, "type " + word)
+
+            if i.ios:
+                type_plain(t)
+            else:
+                # type64 keeps spaces and Unicode together. Never echo its payload, even in a failed reply.
+                for index, part in enumerate(data.split(b"\n")):
+                    if index:
+                        self.act(i, "key ENTER")
+                    if not part:
+                        continue
+                    reply = i.cmd("type64 " + base64.b64encode(part).decode())
+                    if reply.startswith("unknown command:") and index == 0:
+                        type_plain(t)
+                        break
+                    if reply != "ok":
+                        raise Fail("type: instance rejected line %d" % (index + 1))
         return self.finish_action(i, "typed %d chars ok" % len(t), before, a)
 
     def t_key(self, a):
@@ -1164,9 +1344,7 @@ class Server:
     def t_swipe(self, a):
         i = self.get(a)
         before = i.last_activity
-        m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
-        if m:
-            i.size = (int(m.group(1)), int(m.group(2)))
+        self._read_size(i)
         w, h = i.size
         d = a.get("direction")
         if d:
@@ -1257,8 +1435,15 @@ class Server:
             raise Fail(wait)
 
         def revision():
+            if i.ios:
+                return None
+            raw_rev = i.cmd("ui rev")
+            if raw_rev.startswith("unknown command:") or raw_rev.startswith("error: unknown ui"):
+                return None
+            if raw_rev.startswith("error"):
+                raise Fail("ui: " + raw_rev)
             try:
-                rev = json.loads(self.act(i, "ui rev"))["rev"]
+                rev = json.loads(raw_rev)["rev"]
                 if type(rev) is int:
                     return rev
             except (ValueError, KeyError, TypeError):
@@ -1269,14 +1454,19 @@ class Server:
         nodes = self.nodes(i)  # with the activity, in one command
         png = self.capture_png(i) if a.get("screenshot") else None
         after = revision()
-        status = "UI rev %d" % before
-        if after != before:
-            status += " -> %d (changed during capture, recheck before acting)" % after
+        if before is None:
+            status = "iOS" if i.ios else "no UI rev"
+        else:
+            status = "UI rev %d" % before
+            if after != before:
+                status += " -> %d (changed during capture, recheck before acting)" % after
 
         events = ""
         if "since" in a:
             raw = i.cmd("events %d" % since)
-            if raw.startswith("error: event feed off"):
+            if raw.startswith("unknown command:"):
+                events = "event feed unavailable"
+            elif raw.startswith("error: event feed off"):
                 events = "event feed off"
             elif raw.startswith("error:"):
                 raise Fail(raw)
@@ -1318,17 +1508,17 @@ class Server:
             v = a.get("value", "on")
             if v not in (("on", "off") if act == "names" else ("on", "off", "reset")):
                 raise Fail("value: on, off" + ("" if act == "names" else ", reset"))
-            r = json.loads(i.cmd("ui %s %s" % (act, v)))
+            r = json.loads(self.act(i, "ui %s %s" % (act, v)))
             if v == "on" and r.get(act) == "on":
                 # Names reach only what is composed after the switch: compose the screen again.
-                i.cmd("recreate")
+                self.act(i, "recreate")
                 self.settle(i)
                 i.tree.update(self.nodes(i))
             return "%s %s%s" % (act, r.get(act), ": " + r["note"] if r.get(act) == "unavailable" and r.get("note") else "")
         if act == "at":
             if a.get("x") is None or a.get("y") is None:
                 raise Fail("at needs x and y (screen pixels)")
-            r = json.loads(i.cmd("ui at %d %d" % (int(a["x"]), int(a["y"]))))
+            r = json.loads(self.act(i, "ui at %d %d" % (int(a["x"]), int(a["y"]))))
             if not r.get("id"):
                 return "nothing at %d,%d" % (int(a["x"]), int(a["y"]))
             return "%s\npath: %s%s" % (inspect_line(r["node"], 0, None), " > ".join(r["path"]),
@@ -1336,16 +1526,12 @@ class Server:
         if act == "node":
             if not re.fullmatch(r"[vcw][0-9]+(?::-?[0-9]+)?", str(a.get("id", ""))):
                 raise Fail("node needs id (v12 or c345, from the tree)")
-            r = i.cmd("ui node " + a["id"])
-            if r.startswith("error"):
-                raise Fail(r)
+            r = self.act(i, "ui node " + a["id"])
             return json.dumps(json.loads(r), indent=1, ensure_ascii=False)[:16000]
         if act != "tree":
             raise Fail("action: tree, node, at, names, recompositions")
         self.settle(i)
-        r = i.cmd("ui tree")
-        if r.startswith("error"):
-            raise Fail(r)
+        r = self.act(i, "ui tree")
         t = json.loads(r)
         under, depth, q = a.get("under"), a.get("depth"), (a.get("text") or "").lower()
         limit = max(1, min(int(a.get("max_lines", 150)), 600))
@@ -1464,12 +1650,15 @@ class Server:
 
     def t_activity(self, a):
         i = self.get(a)
-        return i.cmd("activity")
+        r = i.cmd("activity")
+        return i.apk if r.startswith("unknown command:") else r
 
     def t_checkpoint(self, a):
         if set(a) - {"instance"}:
             raise Fail("pass only instance")
         i = self.get(a)
+        if i.ios:
+            raise Fail("checkpoint is not supported on iOS")
         if len(self.checkpoints) >= MAX_CHECKPOINTS:
             raise Fail("at most %d checkpoints: use drop_checkpoint first" % MAX_CHECKPOINTS)
         self.drawn(i)
@@ -1545,16 +1734,16 @@ class Server:
         i = self.get(a)
         act = a.get("action", "status")
         if act == "start":
-            return i.cmd("rec on input logcat screen") + "; checkpoint " + i.cmd("rec checkpoint now")
+            return self.act(i, "rec on input logcat screen") + "; checkpoint " + self.act(i, "rec checkpoint now")
         if act == "stop":
-            return i.cmd("rec off")
+            return self.act(i, "rec off")
         if act == "status":
-            return i.cmd("rec")
+            return self.act(i, "rec")
         if act == "save":
             name = a.get("name")
             if name is not None and not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name):
                 raise Fail("name: letters, digits, . _ -")
-            r = i.cmd("rec save")
+            r = self.act(i, "rec save")
             m = re.search(r"saving (.+?\.apkrec)(?: \(|$)", r)
             if not m:
                 raise Fail(r)
@@ -1600,11 +1789,11 @@ TAP_TARGET = {"ref": STR, "text": STR, "x": INT, "y": INT}
 SEL = {"type": "string", "description": "KEY=VALUE words, all must hold: text, textContains, desc, resId (testTag), role, "
                                         "clickable, enabled, field (true|false). E.g. resId=fab, desc=Rename role=Button"}
 TOOLS = [
-    ("launch", "Start an APK (headless by default). Answers with the screen's nodes.", {
+    ("launch", "Start an Android (.apk) or iOS (.ipa/.app/.app.zip on macOS) app (headless by default). Answers with the screen's nodes.", {
         "type": "object", "required": ["apk"], "additionalProperties": False, "properties": {
-            "apk": STR, "options": {"type": "array", "items": STR, "description": "launch options, e.g. [\"--device\",\"tablet\"]"},
+            "apk": STR, "options": {"type": "array", "items": STR, "description": "launch options, e.g. [\"--device\",\"tablet\"] or [\"--ios-backend\",\"coresim\"]"},
             "window": {"type": "boolean", "description": "With server --window, enable the Mac window (menu bar canvas by default)"},
-            "fresh": {"type": "boolean", "description": "empty app data first (default true)"},
+            "fresh": {"type": "boolean", "description": "empty app data first (default true; false when --ios-udid is set)"},
             "record": {"type": "boolean", "description": "flight recorder on from the start"}}}),
     ("instances", "List instances.", S()),
     ("state", "Read activity, settle result and up to 30 visible node refs. Flags UI changes during capture. "
@@ -1635,7 +1824,7 @@ TOOLS = [
     ("open_url", "Open a deep link in the app.", S({"url": STR}, ["url"])),
     ("device", "Change the device: appearance dark|light, locale fr-FR, fontscale 1.3, rotate left|right|portrait|landscape, "
               "network online|offline|3g|lossy, permission allow|deny|grant NAME|revoke NAME|reset, timezone, animscale, "
-              "bluetooth, device phone|tablet|..., lock, unlock, home, resume, recreate, process-death (background, replace JVM and restore saved task).", S(
+              "bluetooth, biometrics enroll|unenroll|match|nomatch|cancel, device phone|tablet|iphone-16|..., lock, unlock, home, resume, recreate, process-death (background, replace JVM and restore saved task).", S(
         {"setting": {"type": "string", "enum": sorted(DEVICE)}, "value": STR}, ["setting"])),
     ("nodes", "The screen as compact lines: ref \"label\" click|field. text filters by substring; selector lists its "
               "matches with #tag, role and actions.", S({"text": STR, "selector": SEL, "bounds": {"type": "boolean"}})),
@@ -1727,6 +1916,7 @@ def main():
     ap.add_argument("--launch-timeout", type=int, default=150, help="the same for launch")
     ap.add_argument("--window", action="store_true", help="let launch enable a Mac window on request (menu bar canvas by default)")
     ap.add_argument("--apksim", help=argparse.SUPPRESS)
+    ap.add_argument("--ipasim", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if not args.apps:
         sys.exit("apksim mcp: give at least one --apps FOLDER (APKs are launched only from there)")
@@ -1813,9 +2003,9 @@ def main():
             err(rid, -32603, "internal error")
 
 
-INSTRUCTIONS = ("Drives Android apps on this Mac. launch an APK, then tap/type/key/swipe: each action answers with the "
+INSTRUCTIONS = ("Drives Android (.apk) and iOS (.ipa/.app/.app.zip on macOS) apps. launch an app, then tap/type/key/swipe: each action answers with the "
                 "nodes that changed (+ added, - removed, ~ changed; e3 refs stay the same while a node is on screen), so "
-                "call state (nodes and screenshot on ART) only when you need the whole screen, nodes for the full list. record save keeps a .apkrec for replay. "
+                "call state (nodes and screenshot on ART/iOS) only when you need the whole screen, nodes for the full list. record save keeps a .apkrec for replay. "
                 "Use until to wait for a selector, read for matching nodes, and steps for a sequence of inputs. "
                 "Sign-ins are the owner's: never ask for or type passwords.")
 

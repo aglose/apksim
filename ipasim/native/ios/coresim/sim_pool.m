@@ -423,7 +423,12 @@ void sim_pool_set_state(ApksimSimPool *pool, unsigned flag, bool on) {
   pool->state = next;
   char buf[16];
   int n = snprintf(buf, sizeof(buf), "%u\n", next);
-  if (ftruncate(pool->lock_fd, 0) != 0 || pwrite(pool->lock_fd, buf, (size_t)n, 0) != n) {
+  // All checkouts consult the per-user lock first. Mirror changes locally too
+  // for older runners and when macOS cleans its temporary directory.
+  int files[] = {pool->shared_fd, pool->lock_fd};
+  for (int i = 0; i < 2; ++i) {
+    int fd = files[i];
+    if (fd < 0 || (ftruncate(fd, 0) == 0 && pwrite(fd, buf, (size_t)n, 0) == n)) continue;
     fprintf(stderr, "[apksim] coresim: cannot record simulator state: %s\n", strerror(errno));
     fflush(stderr);
   }
@@ -458,7 +463,14 @@ static bool lock_device(ApksimSimPool *pool, const char *udid, bool *busy, char 
     }
   }
   char buf[16] = {0};
-  pool->state = (pread(fd, buf, sizeof(buf) - 1, 0) > 0) ? (unsigned)strtoul(buf, NULL, 10) : 0;
+  // A pre-existing checkout may only have the local state. Seed the shared
+  // file even when this launch makes no changes (including an all-zero state).
+  bool seed = pool->shared_fd >= 0 && pread(pool->shared_fd, buf, sizeof(buf) - 1, 0) == 0;
+  if (pool->shared_fd < 0 || seed) (void)pread(fd, buf, sizeof(buf) - 1, 0);
+  pool->state = (unsigned)strtoul(buf, NULL, 10);
+  if (seed && buf[0] && pwrite(pool->shared_fd, buf, strlen(buf), 0) != (ssize_t)strlen(buf)) {
+    fprintf(stderr, "[apksim] coresim: cannot share simulator state: %s\n", strerror(errno));
+  }
   pool->lock_fd = fd;
   snprintf(pool->udid, sizeof(pool->udid), "%s", udid);
   return true;
@@ -807,7 +819,11 @@ static bool acquire_existing_device(ApksimSimPool *pool,
     // Preserve the simulator's existing daemon overrides (e.g. a simslim-tuned simulator):
     // boot it as configured without writing disabled.plist or stopping daemons.
     if (!booted) {
-      sim_pool_set_state(pool, APKSIM_SIM_READY, false);
+      sim_pool_set_state(pool, APKSIM_SIM_READY | APKSIM_SIM_DIET_DONE, false);
+      if (sim_pool_state(pool, APKSIM_SIM_FULL_BOOT)) {
+        fprintf(stderr, "[apksim] coresim: preserving service overrides after an earlier slim boot failed; "
+                        "use --ios-profile full if the simulator cannot boot\n");
+      }
       if (!start_boot(pool, false, false, 0, err_buf, err_cap)) return false;
     }
     if (!booted || !sim_pool_state(pool, APKSIM_SIM_READY)) {

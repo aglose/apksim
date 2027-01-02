@@ -38,13 +38,13 @@ first request. Only tools are offered.
 
 | Tool | What it does |
 |---|---|
-| `launch` | Option values cannot start with `--`. Start an APK (`apk`, `options`, `window`, `fresh` (default), `record`). Answers with the first screen. |
+| `launch` | Option values cannot start with `--`. Start an Android APK or iOS bundle (`.ipa`, `.app`, `.app.zip` on macOS) (`apk`, `options`, `window`, `fresh` (default `true`, or `false` with `--ios-udid`), `record`). Answers with the first screen. |
 | `instances`, `quit` | List, stop. `instance` is optional while only one runs. |
 | `state` | Read the activity, settle result, UI revision and up to 30 visible nodes in one call. Optional `bounds`, `screenshot` and recent events with `since`. Not with `--engine art`. |
 | `tap` | By `ref` (`e3`), `text` (exact, else substring), a unique `selector`, or `x`,`y`. Multiple text matches return their refs. Use `count` or `sequence` for several taps with one screen diff. |
 | `type`, `key`, `swipe`, `back`, `open_url` | `type` may tap a `ref`/`tap_text`/`selector` first. `swipe` by `direction` or coordinates (sent as `drag`: it scrolls the distance, no fling). |
 | `steps` | Run up to 50 actions on one instance in order. Return the trace through the first failure. |
-| `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`, `process-death`. Values are matched against a pattern per setting. |
+| `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `biometrics`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`, `process-death`. Values are matched against a pattern per setting. |
 | `nodes` | The screen, filtered by `text`; `bounds` adds coordinates. With `selector`: its matches, a line each: ref (or `@l,t,r,b` for a node `nodes` folds away), label, `#tag`, role, actions. |
 | `inspect` | The UI hierarchy for layout questions, views and Compose layout nodes together (docs/ui-inspection.md). `action` `tree` (default): an outline, a line a node (`id`, composable or class, `#resource-id` or test tag, text, bounds, state, `(File.kt:line)` or the layout XML, recompositions), at most `max_lines` (150), narrowed by `under` (an id), `depth`, `text`; `node`: everything about one `id` as JSON; `at`: the node at `x`,`y` and its path; `names` `on`/`off`: composables' names and call sites (on composes the screen again); `recompositions` `on`/`off`/`reset`. |
 | `screenshot` | An image, long side 640 px unless `max_size` says otherwise (0: full size). Only when called. |
@@ -300,7 +300,7 @@ or the editor refused the accessibility set-text action. If another window has k
 editor underneath stays unchanged. Replacement waits for earlier queued input, even
 when an earlier `until` was already true. If clearing or typing moves focus, the tool stops before sending
 another character or Enter and reports an error. The clear and any text already typed remain in effect.
-Check the field before retrying. The optional ART engine omits `clear`.
+Check the field before retrying. The optional ART engine and iOS runners omit `clear` (on iOS, `clear: true` is refused before tapping).
 
 ### Waiting for a change
 
@@ -441,6 +441,17 @@ include more of the screen, so the launch reply grew from 593 to 839 bytes.
 Each full read took two control commands instead of three. A coordinate tap went from five
 to three, a text tap from six to four, and focusing and typing the note from eight to six.
 An already focused editor also saves a tap and a settle.
+
+## Driving iOS apps
+
+On macOS, `launch` also accepts `.ipa`, `.app` directory bundles, and `.app.zip` archives inside `--apps` and runs
+them through `ipasim/ipasim`. Supported launch options for iOS targets are `--ios-backend` (`auto`, `coresim`,
+`uikitmac`), `--ios-profile` (`diet`, `full`), `--ios-keep`, `--ios-device`, `--ios-udid`, `--appearance`,
+`--locale`, `--timezone`, `--location`, `--max-fps`, `--permissions`, and `--biometrics`. When `--ios-udid` is set,
+`fresh` defaults to `false` so existing simulator app data is preserved unless `fresh: true` is requested explicitly.
+iOS instances use flat `nodes` output with selector filtering (`resId`/`testTag`, `text`, `textContains`, `desc`,
+`role`, `clickable`, `field`, `enabled`), `biometrics` and iOS presets on `device`, and plain `type` input. Android-only
+tools (`inspect`, `record`, `checkpoint`, and `type` with `clear: true`) return a tool error on iOS.
 
 ## Using the optional interpreter
 
