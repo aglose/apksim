@@ -318,6 +318,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   of the flick must end where it did.
 - `scripts/check-adb-push.sh` (CI quick check) runs `AdbPushCheck.java` on in-memory sync streams. It checks an
   unrelated sibling, interrupted and malformed packets, failed rename, retry and overlapping pushes (adb.md).
+- `scripts/check-adb-grep.sh` (CI quick check) runs `AdbGrepCheck.java` on the default engine's `grep` and `logcat -e`: what ends
+  one whose pattern does not end in time, with one long line and with a million short ones, and that a slow reader does
+  not end a `logcat -e` (adb.md "Patterns from outside").
 - `scripts/check-handoff-restore.sh` (CI quick check, `HandoffRestoreCheck`) runs serve's WebSocket admission in memory
   with a synthetic local APK and cached URL. It checks failed unpack, busy starts, retry, one-use restore and cleanup.
   `node scripts/handoff-retry-check.cjs` (CI quick check) runs the page's fallback handlers with simulated sockets

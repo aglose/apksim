@@ -35,6 +35,7 @@ CHECKS = [
     ("device inspector check", ["scripts/check-device-proxy.sh", f"{DEBUG_APK}=yes"]),
     ("device inspector check, overlapping runs", ["scripts/check-proxy-watchdogs.sh"]),
     ("adb sync SEND", ["scripts/check-adb-push.sh"]),
+    ("adb shell grep", ["scripts/check-adb-grep.sh"]),
     ("apksim avd", ["scripts/check-avd.sh"]),
     ("Subsystem audit", [sys.executable, "scripts/subsystem-audit-check.py"]),
     ("Crash reports and the questions after a crash", [sys.executable, "scripts/crash-offer-check.py"]),

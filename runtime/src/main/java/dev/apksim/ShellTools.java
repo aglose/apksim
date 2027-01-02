@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -18,15 +19,18 @@ final class ShellTools {
 
   private final String cwd;
   private final boolean appStopped;
+  private final BooleanSupplier gone;
   private final ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-  private ShellTools(String cwd, boolean appStopped) {
+  private ShellTools(String cwd, boolean appStopped, BooleanSupplier gone) {
     this.cwd = cwd;
     this.appStopped = appStopped;
+    this.gone = gone;
   }
 
-  static Result run(String cmd, List<String> args, String cwd, boolean appStopped) throws IOException {
-    ShellTools t = new ShellTools(cwd, appStopped);
+  /** GONE: nobody waits for the answer any more. */
+  static Result run(String cmd, List<String> args, String cwd, boolean appStopped, BooleanSupplier gone) throws IOException {
+    ShellTools t = new ShellTools(cwd, appStopped, gone);
     int status = switch (cmd) {
       case "stat" -> t.stat(args);
       case "mv" -> t.mv(args);
@@ -199,9 +203,9 @@ final class ShellTools {
     while (!a.isEmpty() && a.get(0).matches("-[cqivFE]+")) flags += a.remove(0).substring(1);
     if (a.size() != 2) return say(2, "apksim shell: grep [-cqivFE] PATTERN FILE; or pipe on the Mac (adb shell CMD | grep ...)");
     String pattern = flags.contains("F") || flags.contains("E") ? a.get(0) : extended(a.get(0));
-    Pattern p;
+    TimedPattern p;
     try {
-      p = Pattern.compile(pattern, (flags.contains("F") ? Pattern.LITERAL : 0) | (flags.contains("i") ? Pattern.CASE_INSENSITIVE : 0));
+      p = new TimedPattern(pattern, (flags.contains("F") ? Pattern.LITERAL : 0) | (flags.contains("i") ? Pattern.CASE_INSENSITIVE : 0), gone);
     } catch (PatternSyntaxException e) {
       return say(2, "grep: bad pattern '" + a.get(0) + "'");
     }
@@ -211,11 +215,13 @@ final class ShellTools {
       // A reader that replaces what is not UTF-8, as a file may be anything.
       var lines = new java.io.BufferedReader(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
       for (String line; (line = lines.readLine()) != null;) {
-        if (p.matcher(line).find() == flags.contains("v")) continue;
+        if (p.find(line) == flags.contains("v")) continue;
         found++;
         if (flags.contains("q")) break;
         if (!flags.contains("c")) say(0, line);
       }
+    } catch (TimedPattern.Failed e) {
+      return say(2, "grep: " + e.getMessage());
     }
     if (flags.contains("c") && !flags.contains("q")) say(0, String.valueOf(found));
     return found > 0 ? 0 : 1;

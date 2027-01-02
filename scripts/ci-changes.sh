@@ -79,6 +79,7 @@ if [[ -n "$files" ]]; then
   has() { grep -qE "$1" <<<"$files"; }
   # A line of its own: two changes to one of the long lines above conflict.
   art_re+='|^runtime/src/main/java/dev/apksim/webview/PageTexts\.java$'
+  art_re+='|^runtime/src/main/java/dev/apksim/TimedPattern\.java$'
   # (licenses/*.txt too are compared with what ships, by the quick checks and the packages.)
   # Text resources in art/res are runtime inputs, and expected.txt files are assertions.
   grep -qvE "$docs" <<<"$files" || has '^licenses/|^art/res/|^testapks/(view|platform|manifest)-fixture/expected\.txt$' || code=false

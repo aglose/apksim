@@ -4,6 +4,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import static java.nio.ByteOrder.LITTLE_ENDIAN;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -480,6 +481,21 @@ public final class AdbTest {
     throw new AssertionError(line + " succeeded");
   }
 
+  /** A grep that only the deadline or LEAVE ends. */
+  private static void endless(AdbShell shell, String line, Runnable leave, String why) throws Exception {
+    var ends = CompletableFuture.supplyAsync(() -> {
+      try { return new String(shell.run(line), UTF_8); }
+      catch (IOException e) { return e instanceof AdbTools.Exit x ? x.status + " " + x.getMessage() : e.toString(); }
+    }, work -> {
+      Thread t = new Thread(work);
+      t.setDaemon(true);
+      t.start();
+    });
+    Thread.sleep(200);
+    leave.run();
+    expect(ends.get(15, TimeUnit.SECONDS).equals("2 grep: " + why));
+  }
+
   private static void tools() throws Exception {
     Apk apk = Apk.read(java.nio.file.Path.of("testapks/platform-fixture/platform-fixture.apk"));
     String pkg = apk.manifest().packageName(), pid = Long.toString(ProcessHandle.current().pid());
@@ -506,6 +522,16 @@ public final class AdbTest {
     shell.run("mv /sdcard/tools/a /sdcard/tools/folder");
     try (OutputStream out = vm.storage.create("/sdcard/tools/deep")) { out.write("ab".repeat(100_000).getBytes(UTF_8)); }
     exits(shell, "grep -E '(a|b)*c' /sdcard/tools/deep", 2, null);
+    // The time is for all lines together: no line of `short` takes long by itself.
+    try (OutputStream out = vm.storage.create("/sdcard/tools/long")) { out.write(("a".repeat(40) + "x\n").getBytes(UTF_8)); }
+    try (OutputStream out = vm.storage.create("/sdcard/tools/short")) { out.write(("a".repeat(20) + "\n").repeat(1_000_000).getBytes(UTF_8)); }
+    for (String slow : List.of("grep -E '(.*a){20}$' /sdcard/tools/long", "grep -E '.*.*.*b' /sdcard/tools/short")) {
+      System.setProperty("apksim.patternMs", "300");
+      endless(shell, slow, () -> {}, "the search takes too long");
+      System.clearProperty("apksim.patternMs");
+      AdbShell left = new AdbShell(vm, null, storage); // and long before the 20 s, when adb has gone
+      endless(left, slow, left::cancel, "stopped");
+    }
     shell.run("mv -f -- /sdcard/tools/folder/a /data/local/tmp/b");
     expect(vm.storage.info("/sdcard/tools/folder/a") == null && say(shell, "stat -c %s /data/local/tmp/b").equals("18\n"));
     expect(say(shell, "ls /data/local/tmp").equals("b\n"));

@@ -911,6 +911,13 @@ def exit_statuses(serial):
         code, out = run(command)
         if code != status or says not in out:
             fail(f"adb shell '{command}' exited {code}, not {status}: {out[:300]!r}")
+    # Java's matcher recurses for each letter of this one (TimedPattern): an error and a status, not a closed stream.
+    deep = "ab" * 20000
+    for status, command in ((2, f"printf %s {deep} > {tmp}; grep -E '(a|b)*c' {tmp}"), (1, f"log -t Deep {deep}; logcat -d -s -e '(a|b)*c' Deep")):
+        code, out = run(command)
+        if code != status or "the pattern is too deep for a line" not in out:
+            fail(f"adb shell '{command[-40:]}' exited {code}, not {status}: {out[-300:]!r}")
+    run(f"rm -f {tmp}")
     code, out = run(stdin=b"nosuchcommand\nsleep x\necho on\n")
     if code != 0 or not out.endswith("on\n"):
         fail(f"a failing line ended adb shell < FILE: {code} {out[:300]!r}")
