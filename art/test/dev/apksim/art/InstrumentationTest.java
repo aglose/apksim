@@ -37,7 +37,7 @@ public final class InstrumentationTest {
     int code;
     try (PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
       System.setOut(out);
-      var profile = replay == null ? Connectivity.Profile.BLOCKED : Connectivity.Profile.ONLINE;
+      var profile = replay == null && !args.containsKey("ownTests") ? Connectivity.Profile.BLOCKED : Connectivity.Profile.ONLINE;
       code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", profile, GuestNatives.Mode.OFF, List.of(),
           new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true, List.of(), List.of(), replay, null, null, 1, List.of(), 120, DeviceIdentity.DEFAULT, List.of(), false, false), options);
     } finally {
@@ -125,6 +125,14 @@ public final class InstrumentationTest {
     results(run(0, app, tests, Map.of("class", pkg + "RunnerInstanceTest," + pkg + "RunnerParametersTest")), 0, 5);
     results(run(1, app, tests, Map.of("class", pkg + "RunnerApplicationTest", "failRunner", "onStart")), -2, 1);
     run(1, app, tests, Map.of("class", pkg + "RunnerApplicationTest", "failRunner", "finish"), InstrumentationRun.Options.NONE, 0);
+    // The app starts while the tests are listed and gives their names (issue 1886). Each test starts it again on the same port,
+    // which the app before never let go of. The classes around it share a guest, as ever.
+    String port;
+    try (var free = new java.net.ServerSocket(0)) { port = String.valueOf(free.getLocalPort()); }
+    List<String> own = List.of("theAppRunsIt[first]", "theAppRunsIt[second]", "theAppRunsIt[third]");
+    String asked = pkg + "OwnTestsActivityTest", around = pkg + "HomeScreenTest#searchNarrowsTheList," + asked + "," + pkg + "RunnerApplicationTest";
+    if (!results(run(0, app, tests, Map.of("class", asked, "ownTests", port, "log", "true")), 0, 3).equals(own)) throw new AssertionError("list");
+    if (!results(run(0, app, tests, Map.of("class", around, "ownTests", port)), 0, 5).containsAll(own)) throw new AssertionError("own tests");
     // Run through Espresso's managed queue and UiAutomator's accessible virtual nodes,
     // with the actual app and AndroidX runner shipped in the two APKs.
     String ui = run(0, app, tests, Map.of("class", pkg + "HomeScreenTest#searchNarrowsTheList," + pkg +

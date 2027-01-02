@@ -271,8 +271,29 @@ On ART `InstrumentationApi.make` constructs the runner in each guest and, new, i
 runner there too, in the same order (`Framework.create` and `startApplication`)
 (finish once per guest, as a guest is a process of its own). `RunnerInstanceTest` and `RunnerParametersTest` run on both
 engines; `exit-check.py` has the runners that throw.
-Not done: on both engines no app runs while a `@Parameters` method does (Patrol starts its app there and waits for it,
-[flutter.md](../recipes/flutter.md)), and a runner's `onException`, `callActivityOnNewIntent`, `callActivityOnPostCreate`
+A `@Parameters` method may also start the app and ask it for the names of the tests, as Patrol's does (issue 1886). On a
+device the app runs before any test class is looked at. On ART the guest that lists the tests has none until
+`getTargetContext()` is asked for it (`InstrumentationApi.target`, null before that). Then it starts there as for a test, in
+the same order (`AppStart` in `InstrumentationRun.runOnce`), with the runner's onStart, and its `finish` once the list is
+made. So the list runs on the instrumentation thread and the main looper beside it, as in a test. A list that does not ask
+for the app costs what it did (30 interleaved listings of the test app's 2,314 tests: 0.28 s, 0.29 s before). Another thread
+than the instrumentation's still gets null there. JUnit makes a class's runner, and so its list, again in front of each
+test. A device's orchestrator does the same, with a process for the list and one for each test. So each test of a class that
+started an activity for its list gets a guest of its own (`Suite.startsApp`); in a shared one the second list would
+find the first one's server on its port. What a guest opened on a port of the host (`GuestNet`'s `LISTENS`, and a
+`DatagramSocket` made with a port) closes with it (`GuestThreads.track`), as with a process: before, the
+listing's server kept its port, and its thread went on to answer for an app that was gone. `OwnTestsActivityTest` (`-e ownTests
+PORT`) is the fixture, run by `InstrumentationTest`; `GuestNetworkParityTest` has the ports. Patrol itself was not run. With
+`--no-network` ART refuses a server on localhost too, so such a suite needs a network, and two processes at once (`--isolate
+-j 2`) want the same port of the host: the second's app ends with a `BindException`.
+On the default engine no app runs while the tests are listed. `SuiteRunner.noAppYet` says that, and names `--engine art`,
+where a start of an activity came to nothing and the class waited for ever, and where `ActivityScenario.launch` failed with
+Robolectric's words about its looper. Those come from `waitForIdleSync`, which it calls first and which fails there by itself
+too. A class that starts an activity for its list and waits for nothing passed before and fails now: whether it will wait
+cannot be told at the start. To run the app here would take a test thread beside the main thread, and one app for the list
+and its test: the test body is on the main thread, and every test makes an Application of its own. `exit-check.py` has the
+message.
+Not done: a runner's `onException`, `callActivityOnNewIntent`, `callActivityOnPostCreate`
 (ART does call this one) and `callActivityOnPictureInPictureRequested` are not called. On ART its `execStartActivity` and
 `execStartActivities` are not either, as starts do not go through the instrumentation there. On the default engine a runner's
 `newApplication` ends at its super call, so it cannot keep the Application it gets. There its onStart is on the app's main

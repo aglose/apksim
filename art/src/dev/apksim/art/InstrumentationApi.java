@@ -92,8 +92,28 @@ final class InstrumentationApi {
     Started() { super(null, null, false, false); }
   }
 
+  /**
+   * Starts the app in the guest that lists the tests, which has none until a @Parameters method asks for it. Null in a
+   * test's guest, and from then on.
+   */
+  Runnable app;
+
+  /** How often the app or a test has started an activity. Of a class that does it to list its tests, each has a guest of its own. */
+  volatile int starts;
+
+  /** The app's context. The list may need the app itself: on a device it runs before any test class is looked at. */
+  private Object target(Vm vm) {
+    Runnable start = app;
+    if (start != null && isTester(vm)) {
+      app = null;
+      main(vm, () -> { start.run(); return null; });
+      started(vm);
+    }
+    return vm.framework.app;
+  }
+
   /** The runner is the suite's own class: what an instrumentation does goes through it, as it may override it. */
-  private boolean own;
+  private boolean own, made;
 
   /** An instance of the manifest's runner, which the tests get from InstrumentationRegistry and may cast to its class. */
   void make(Vm vm, String runner) {
@@ -103,6 +123,7 @@ final class InstrumentationApi {
       instrumentation = vm.construct(type);
       own = true;
     } else instrumentation = new Obj(type);
+    made = true;
     publish(vm);
   }
 
@@ -157,7 +178,7 @@ final class InstrumentationApi {
       intentMonitor = vm.construct(monitor);
       vm.callStatic(INTENTS + "IntentMonitorRegistry;", "registerInstance", "(" + INTENTS + "IntentMonitor;)V", intentMonitor);
     }
-    make(vm, runner);
+    if (!made) make(vm, runner);
     if (!own) {
       vm.framework.application(application);
       return;
@@ -188,10 +209,12 @@ final class InstrumentationApi {
   /** The suite's runner's own onStart, on the instrumentation's thread, up to its super.onStart(). */
   void started(Vm vm) {
     if (!own) return;
-    test(vm, () -> {
+    Runnable onStart = () -> {
       try { vm.call(instrumentation, "onStart", "()V"); }
       catch (Started reached) {} // the tests run now
-    });
+    };
+    if (isTester(vm)) onStart.run();
+    else test(vm, onStart);
   }
 
   /** Its own finish, once the last test of this app is over. How many runners that broke. */
@@ -287,6 +310,7 @@ final class InstrumentationApi {
 
   /** Consult the guest runner and any ActivityMonitors before resolving a start, even for external intents. */
   boolean intercept(Vm vm, Screen from, Obj intent, int request) {
+    starts++;
     Obj result = null;
     if (intentMonitor != null) {
       vm.call(intentMonitor, "signalIntent", "(Landroid/content/Intent;)V", intent);
@@ -429,7 +453,7 @@ final class InstrumentationApi {
       }
       case "getInstrumentation()Landroid/app/Instrumentation;" -> { return instrumentation; }
       case "getArguments()Landroid/os/Bundle;" -> { return Extras.peer(Extras.of(arguments).copy()); }
-      case "getTargetContext()Landroid/content/Context;", "getApplicationContext()Landroid/content/Context;" -> { return app.app; }
+      case "getTargetContext()Landroid/content/Context;", "getApplicationContext()Landroid/content/Context;" -> { return target(vm); }
       case "getUiAutomation()Landroid/app/UiAutomation;", "getUiAutomation(I)Landroid/app/UiAutomation;" -> { return UiAutomation.of(vm); }
       case "getContext()Landroid/content/Context;" -> { return testContext(vm); }
       case "getComponentName()Landroid/content/ComponentName;" -> {

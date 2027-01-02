@@ -2331,6 +2331,7 @@ public final class TestActivities {
     @Override
     protected Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread, IBinder token,
         Activity target, Intent asked, int requestCode, Bundle options) {
+      SuiteRunner.noAppYet(asked);
       Intent intent = sent(asked);
       Activity from = target != null ? target : Main.HAS_PLUGINS ? ServicePlugins.SENDING.get() : null;
       if (Main.HAS_PLUGINS && !testRun()) {
@@ -2366,6 +2367,7 @@ public final class TestActivities {
     @Override
     protected Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread, IBinder token,
         String target, Intent asked, int requestCode, Bundle options) {
+      SuiteRunner.noAppYet(asked);
       Intent intent = sent(asked);
       if (Device.glassesConnected) Glasses.asked(intent, who);  // before Host can take the start
       Cameras.checkCapturePermission(who, intent);

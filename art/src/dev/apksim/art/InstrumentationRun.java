@@ -42,7 +42,7 @@ final class InstrumentationRun {
     final Set<String> annotations = new HashSet<>();
     final Map<String, List<Method>> hooks = new HashMap<>();
     String error, custom;
-    boolean rules, classRule, shareClass, nameOrder;
+    boolean rules, classRule, shareClass, nameOrder, startsApp;
     DexFile.FieldRef resource;
     Object activeResource;
 
@@ -262,7 +262,10 @@ final class InstrumentationRun {
       Suite suite = new Suite(type, name);
       suite.inspect(vm, file, i, new HashSet<>());
       suite.shareClass = Boolean.parseBoolean(args.get("apksimShareClass"));
+      int starts = vm.instrumentation.starts;
       suite.expand(vm);
+      // JUnit asks for the list again in front of each test: with one guest for all, the second would find the first's app.
+      suite.startsApp = vm.instrumentation.starts != starts;
       if (!suite.methods.isEmpty() && vm.declaringDex(type) != file)
         throw new IllegalArgumentException("test class shadowed by the app: " + name);
       suite.methods.removeIf(method -> {
@@ -554,6 +557,9 @@ final class InstrumentationRun {
     return broken + (listeners == null ? 0 : listeners.failures);
   }
 
+  /** Makes the device around a guest and starts the app there, up to its first idle moment. */
+  private interface AppStart { void startIn(Vm vm) throws IOException; }
+
   private static Outcome runOnce(Path apk, Path testApk, Apk archive, Apk tests, ArtManifest manifest, String runner,
       List<DexFile> files, Map<String, String> args, String locale, String device, String permissions,
       Connectivity.Profile profile, GuestNatives.Mode nativeMode, ServicePlugins manager, GuestPlugins guests,
@@ -562,20 +568,62 @@ final class InstrumentationRun {
     long start = System.nanoTime();
     TestDependencies deps = Boolean.getBoolean("apksim.deps") && !Boolean.parseBoolean(args.get("log"))
         ? new TestDependencies(manifest.packageName(), out) : null;
+    AppStart world = vm -> {
+      vm.nativeWebView = options.nativeWebView;
+      vm.resources.install(archive.installed(), locale);
+      Locale.setDefault(vm.resources.locale());
+      Framework app = vm.framework;
+      // A hub lives exactly as long as this guest, including any class fixtures. Give each child
+      // only the target APK, never the tests.
+      if (options.childFlags != null && manifest.hasSecondaryProcesses())
+        vm.processes = ArtProcesses.createHub(vm, apk, options.childFlags);
+      Resources resources = vm.resources;
+      manifest.resources = id -> {
+        var value = resources.resolve(id, 0);
+        return value == null ? 0 : value.data();
+      };
+      DisplayControls.device(app, device, environment.deviceKind());
+      ArtSkin.of(vm).launch(app, environment.skin(), environment.explicitDevice(), environment.deviceKind());
+      app.prompts.policy(permissions);
+      environment.apply(vm);
+      if (manager != null) manager.attach(vm);
+      if (guests != null) guests.attach(vm);
+      vm.natives.moveSharedData = options.moveSharedData;
+      if (nativeMode != GuestNatives.Mode.OFF) vm.natives.enable(archive.installed().libraries(), nativeMode);
+      vm.instrumentation.start(vm, runner, manifest.application());
+      vm.instrumentation.grants = app.context.permissions.keep();
+      for (String b : environment.broadcasts()) Broadcasts.sendShell(vm, b);
+      InstrumentationApi.idle(vm);
+    };
     Vm scanner = new Vm(files, manifest.packageName());
     scanner.dependencies = deps;
-    List<Suite> suites;
-    try (Database databases = scanner.framework.database; GuestThreads threads = scanner.threads) {
+    List<Suite> suites = new ArrayList<>();
+    int brokenListeners = 0;
+    try (Database databases = scanner.framework.database; GuestThreads threads = scanner.threads;
+         java.io.Closeable processes = () -> { if (scanner.processes != null) scanner.processes.finishGuest(); };
+         java.io.Closeable own = () -> { if (scanner.framework.guestPlugins != null) scanner.framework.guestPlugins.close(); }) {
+      scanner.instrumentation = new InstrumentationApi(scanner, testApk, locale, tests.manifest(), args, options.testOutputs);
       environment.initialize(scanner, profile);
       scanner.framework.manifest = manifest;
-      scanner.instrumentation = new InstrumentationApi(scanner, testApk, locale, tests.manifest(), args, options.testOutputs);
       // A @Parameters method may ask the runner for its tests. One that cannot be made fails each test below.
       try { scanner.instrumentation.make(scanner, runner); }
       catch (RuntimeException | AssertionError e) {
         System.err.println("[apksim] making " + runner + " failed: " + trace(scanner, e));
         scanner.instrumentation.publish(scanner);
       }
-      suites = discover(scanner, tests, args);
+      scanner.instrumentation.app = () -> {
+        try { world.startIn(scanner); }
+        catch (IOException e) { throw new UncheckedIOException(e); }
+      };
+      InstrumentationApi.test(scanner, () -> suites.addAll(discover(scanner, tests, args)));
+      if (scanner.instrumentation.app == null) {
+        brokenListeners += scanner.instrumentation.finished(scanner);
+        scanner.net.flush();
+      }
+    }
+    if (scanner.instrumentation.app == null) {
+      if (scanner.nativeWebView) dev.apksim.webview.Mac.reset();
+      if (manager != null) manager.reset();
     }
     if (deps != null) deps.finish("*", null);
     InstrumentationRun report = new InstrumentationRun(runner, suites, out);
@@ -590,7 +638,6 @@ final class InstrumentationRun {
       else { lastRun = m; trailing.clear(); }
     }
     Method end = lastRun;
-    int brokenListeners = 0;
     // As on a phone, the tests of a process share the app: starting it for each took most of a run. What an earlier test left
     // behind fails no test, and neither does time that was skipped while a worker needed it: one that fails after others or after
     // a skip runs once more, in an app of its own and in real time, and only that counts. Records of what one test alone did
@@ -601,13 +648,13 @@ final class InstrumentationRun {
     TestListeners keptListeners = null;
     for (Suite suite : suites) {
       // Class fixtures need static state that starts and ends with the class.
-      if (suite.shared() && kept != null) {
+      if ((suite.shared() || suite.startsApp) && kept != null) {
         brokenListeners += retire(kept, keptListeners);
         if (options.activeVm != null) options.activeVm[0] = null;
         kept = null;
         keptListeners = null;
       }
-      boolean lasting = keep && !suite.shared();
+      boolean lasting = keep && !suite.shared() && !suite.startsApp;
       // Not for a class with fixtures, whose tests belong together, nor for what records or replays a run.
       boolean rerun = !suite.shared() && deps == null && manager == null && guests == null && environment.replay() == null && options.childFlags == null;
       List<Method> runnable = suite.methods.stream().filter(m -> !suite.ignores(m)).toList();
@@ -670,34 +717,10 @@ final class InstrumentationRun {
         try {
           if (suite.error != null) throw new UnsupportedOperationException(suite.error);
           if (first) {
-            vm.nativeWebView = options.nativeWebView;
             vm.instrumentation = new InstrumentationApi(vm, testApk, locale, tests.manifest(), args, options.testOutputs);
             environment.initialize(vm, profile);
-            vm.resources.install(archive.installed(), locale);
-            Locale.setDefault(vm.resources.locale());
-            Framework app = vm.framework;
-            app.manifest = manifest;
-            // A hub lives exactly as long as this guest, including any class fixtures. Keep
-            // discovery process-free and give each child only the target APK, never the tests.
-            if (options.childFlags != null && manifest.hasSecondaryProcesses())
-              vm.processes = ArtProcesses.createHub(vm, apk, options.childFlags);
-            Resources resources = vm.resources;
-            manifest.resources = id -> {
-              var value = resources.resolve(id, 0);
-              return value == null ? 0 : value.data();
-            };
-            DisplayControls.device(app, device, environment.deviceKind());
-            ArtSkin.of(vm).launch(app, environment.skin(), environment.explicitDevice(), environment.deviceKind());
-            app.prompts.policy(permissions);
-            environment.apply(vm);
-            if (manager != null) manager.attach(vm);
-            if (guests != null) guests.attach(vm);
-            vm.natives.moveSharedData = options.moveSharedData;
-            if (nativeMode != GuestNatives.Mode.OFF) vm.natives.enable(archive.installed().libraries(), nativeMode);
-            vm.instrumentation.start(vm, runner, manifest.application());
-            vm.instrumentation.grants = app.context.permissions.keep();
-            for (String b : environment.broadcasts()) Broadcasts.sendShell(vm, b);
-            InstrumentationApi.idle(vm);
+            vm.framework.manifest = manifest;
+            world.startIn(vm);
             vm.instrumentation.started(vm);
             TestListeners[] made = new TestListeners[1];
             InstrumentationApi.test(guest, () -> made[0] = TestListeners.create(guest));

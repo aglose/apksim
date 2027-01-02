@@ -39,7 +39,7 @@ Pair this guide with your CI platform recipe:
    - Always start with a fast first-frame smoke test (`--headless --exit-after-first-frame --shot ... --timeout 120 --anr-timeout 10`).
    - Add `journey.py` (built into apksim, zero extra dependencies, JUnit XML) or `apksim maestro` for E2E UI flows.
    - Add `snapshot.py` for visual regression goldens (recorded and checked in the same Linux image).
-   - If the project has native Android plugin `androidTest` APKs, run them with `instrument.py`. Patrol tests do not run (Option D).
+   - If the project has native Android plugin `androidTest` APKs, run them with `instrument.py`. Patrol tests need `--engine art` (Option D).
 
 ## 1. Build the right Flutter APK for your runner
 
@@ -227,10 +227,23 @@ docker run --rm --init -v "$PWD/apks:/work" -e APKSIM_TIMINGS=/work/timings \
   app-x86_64.apk app-androidTest.apk --workers auto --xml results/junit.xml --bundles results/bundles
 ```
 
-**Patrol tests do not run on apksim.** Patrol's `@Parameters` method starts the app and waits until the Dart side answers
-with its list of tests. That method runs before apksim has started the app, and on the default engine the tests run on
-the app's main thread, so waiting there stops the app. Drive such flows with `journey.py` or Maestro (Options A and B), or
-keep the Patrol job on an emulator.
+**Patrol tests do not run on the default engine.** Patrol's `@Parameters` method starts the app and waits until the Dart
+side answers with its list of tests. The default engine lists the tests before any app runs, so each such class fails
+with a message that says so. The experimental [ART engine](../art.md) starts the app for the list, and again for each test:
+
+```bash
+apksim instrument --engine art --xml results.xml apks/app-arm64.apk apks/app-androidTest.apk -- --headless
+```
+
+- **Use the `arm64-v8a` APK on every machine.** ART loads only ARM64 libraries, so Flutter does not start from `app-x86_64.apk`.
+  On an x86_64 machine it interprets their code, which is slow.
+- **The Docker image does not have this engine.** The Apple Silicon package does. On Linux, build it in a source checkout
+  with `scripts/build-art.sh` (JDK 22 or newer, for SQLite) and run `./apksim` there.
+
+Leave `--no-network` out: it also refuses the app's own servers on localhost. Run one process at a time (no `--shards`, no
+`-j` or `--workers` above 1), as the apps of a machine share its ports and Patrol's are fixed. This was checked with a small app that lists
+its tests over a socket in the same way, not with Patrol itself. Where it does not work for you, drive such flows with
+`journey.py` or Maestro (Options A and B), or keep the Patrol job on an emulator.
 
 ## 5. Flutter caveats to check before migrating
 

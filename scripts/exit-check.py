@@ -79,6 +79,9 @@ def main():
              0, QUICK, None),
             ("a runner whose onCreate selects tests", [], PASSES + ["-e", "lateFilter", "a.Filter"], b"", {}, 0, QUICK,
              "HarnessRunner.onCreate set the argument filter, after the tests were selected: it selects nothing"),
+            # No app runs while this engine lists the tests. It says so, where the class would wait for the activity for ever.
+            ("a @Parameters method that starts an activity", [], ["-e", "class", PKG + "OwnTestsActivityTest", "-e", "ownTests", "0"],
+             b"", {}, 1, QUICK, ("The test class starts an activity (", "Run these tests with --engine art")),
             ("a worker after two units", ["--test-worker"], [], units, {}, 0, QUICK, "APKSIM_UNIT: exitcheck 2 "),
             ("a worker given no unit", ["--test-worker"], [], b"", {}, 0, QUICK, None),
             ("a pooled process given no test", ["--pooled"], [], b"", {}, 0, QUICK, None),
