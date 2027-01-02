@@ -33,10 +33,7 @@ final class SavedData {
       if (Files.exists(to, LinkOption.NOFOLLOW_LINKS)) {
         if (!replace) return "error: data: " + to + " exists (`data save DIR replace` writes over saved data)";
         if (!Files.isRegularFile(image) || !Files.isRegularFile(about)) return "error: data: " + to + " is not saved data, so it is not replaced";
-        try (var in = Files.list(to)) {
-          Path other = in.filter(p -> !p.getFileName().toString().matches("apksim-data[.](json|bin)([.]apksim-tmp)?|[.]DS_Store")).findFirst().orElse(null);
-          if (other != null) return "error: data: " + to + " has " + other.getFileName() + " too, which is not saved data, so it is not replaced";
-        }
+        // Only these two are written, by name: anything else in the folder stays. (The Mac's sandbox lets it list no folder there.)
       } else {
         Files.createDirectories(to.getParent());
         // Its owner's alone: sign-in tokens and AndroidKeyStore keys are in it.

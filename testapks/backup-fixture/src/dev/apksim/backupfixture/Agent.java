@@ -20,6 +20,14 @@ public final class Agent extends BackupAgentHelper {
     return file;
   }
 
+  static void make(File file, int n) {
+    SQLiteDatabase.deleteDatabase(file);
+    try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(file, null)) {
+      db.execSQL("CREATE TABLE t (n)");
+      db.execSQL("INSERT INTO t VALUES (" + n + ")");
+    }
+  }
+
   @Override
   public void onFullBackup(FullBackupDataOutput data) throws IOException {
     if (new File(getFilesDir(), "hang").exists()) SystemClock.sleep(20_000);
@@ -42,6 +50,9 @@ public final class Agent extends BackupAgentHelper {
       fresh.execSQL("CREATE TABLE t (n)");
       fresh.execSQL("INSERT INTO t VALUES (9)");
     }
+    // One that was there, made again for this backup.
+    File rebuilt = new File(getFilesDir(), "rebuilt.db");
+    make(rebuilt, 2);
     super.onFullBackup(data);
     fresh.execSQL("INSERT INTO t VALUES (10)");
   }

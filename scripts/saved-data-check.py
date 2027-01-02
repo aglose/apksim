@@ -158,6 +158,9 @@ def backups(tmp):
             with contextlib.closing(sqlite3.connect(backup / "data/files/export.db")) as db:
                 rows = [n for n, in db.execute("SELECT n FROM t")]
             check(f"data backup {backup.name}: a database that the agent has just made and keeps open", rows == ([9] if backup == cloud else [9, 10]), rows)
+            with contextlib.closing(sqlite3.connect(backup / "data/files/rebuilt.db")) as db:
+                rows = db.execute("SELECT n FROM t").fetchall()
+            check(f"data backup {backup.name}: a database that was there and that the agent makes again", rows == [(2,)], rows)
         check("data backup d2d: what the agent writes now, not at the last backup", "flags 2" in (transfer / "data/files/from-the-agent.txt").read_text())
         locks = subprocess.run([sys.executable, "-c", "import fcntl,sys; fcntl.lockf(open(sys.argv[1], 'r+'), fcntl.LOCK_EX | fcntl.LOCK_NB)", f"{slot}/.lock"],
                                capture_output=True, text=True)
@@ -218,21 +221,19 @@ def art():
         check("data save: what it says", about["package"] == PACKAGE and about["path"] == str(saved) and about["engine"] == "art"
               and about["permissions"] == [CAMERA], about)
         check("data save: its owner's alone", saved.stat().st_mode & 0o777 == 0o700, oct(saved.stat().st_mode))
-        mixed = tmp / "mixed"  # saved data with something else beside it
-        shutil.copytree(saved, mixed)
-        (mixed / "other.txt").write_text("mine")
-        for command, why in ((f"data save {typed}", "exists"), (f"data save {tmp} replace", "is not saved data"), (f"data save {mixed} replace", "other.txt too"), ("data", "usage"),
+        for command, why in ((f"data save {typed}", "exists"), (f"data save {tmp} replace", "is not saved data"),  ("data", "usage"),
                              (f"data save {typed} over", "usage"), (f"data backup {tmp}/x", "not supported")):
             right, answer = app.send(command)
             check(f"refused: {command.split()[-1]}", not right and why in answer, answer)
-        check("refused: and nothing in a folder with more in it goes", (mixed / "other.txt").read_text() == "mine")
-        shutil.rmtree(mixed)
         app.said(f"data save {tmp}/new/folder/save")
         check("data save: makes the folders above", (tmp / "new/folder/save/apksim-data.json").exists())
         shutil.rmtree(tmp / "new")
         app.said("home")  # also with the home screen over the app
+        (saved / "other.txt").write_text("mine")
         app.said(f"data save {typed} replace")
         app.said("resume")
+        check("data save replace: writes its two files and leaves another", (saved / "other.txt").read_text() == "mine")
+        (saved / "other.txt").unlink()
         check("nothing is left beside or in it", sorted(p.name for p in tmp.iterdir()) == ["first.log", "saved data"]
               and sorted(p.name for p in saved.iterdir()) == ["apksim-data.bin", "apksim-data.json"], [*tmp.iterdir(), *saved.iterdir()])
         check("the app goes on", *has(app, "own data now: pref=by-app file=by-app"))

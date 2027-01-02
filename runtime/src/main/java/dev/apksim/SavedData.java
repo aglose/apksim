@@ -161,18 +161,16 @@ final class SavedData {
           if (database) return 0;
         }
       }
-      boolean database = FlightRecorder.sqlite(copy);
-      if (!database && changed(real, copy)) {  // since then, for this backup
-        if (!FlightRecorder.sqlite(to)) {  // (one that is there already stays: the app may have gone on with its own)
-          Files.deleteIfExists(to);
-          FlightRecorder.cloneFile(real, to, notes);
-        }
+      // No live file is opened here, as closing one that is a database would drop the app's locks. What is as it was comes from the copy, a database
+      // with the log that it had then. What the agent wrote since, for this backup, is copied from its place, a database as of one commit again.
+      for (String log : List.of("-wal", "-journal")) Files.deleteIfExists(to.resolveSibling(to.getFileName() + log));
+      if (changed(real, copy)) {
+        Files.deleteIfExists(to);  // taken before, in this backup: the last one counts, as in a device's archive
+        FlightRecorder.cloneFile(real, to, notes);
         return Files.size(to);
       }
-      // From the copy, where a database is whole, and no live file is opened: closing one would drop the app's locks.
       Files.copy(copy, to, StandardCopyOption.REPLACE_EXISTING);
-      // With the log that belongs to that copy: an agent that closed the database has checkpointed and deleted the live one.
-      for (String log : database ? List.of("-wal", "-journal") : List.<String>of()) {
+      for (String log : FlightRecorder.sqlite(copy) ? List.of("-wal", "-journal") : List.<String>of()) {
         Path with = copy.resolveSibling(copy.getFileName() + log);
         if (Files.isRegularFile(with)) Files.copy(with, to.resolveSibling(with.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
       }
@@ -193,6 +191,7 @@ final class SavedData {
     return left;
   }
 
+  /** Whether the file is another than when it was copied. (The log of an open database may be: that one is whole in the copy.) */
   private static boolean changed(Path file, Path copy) throws IOException {
     return !Files.exists(copy) || Files.size(file) != Files.size(copy) || !Files.getLastModifiedTime(file).equals(Files.getLastModifiedTime(copy));
   }

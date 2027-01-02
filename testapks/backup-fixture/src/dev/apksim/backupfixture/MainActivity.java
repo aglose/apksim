@@ -16,6 +16,7 @@ public final class MainActivity extends Activity {
     SQLiteDatabase open = openOrCreateDatabase("open.db", MODE_PRIVATE, null);
     open.execSQL("CREATE TABLE IF NOT EXISTS t (n)");
     open.execSQL("INSERT INTO t VALUES (1)");
+    Agent.make(new java.io.File(getFilesDir(), "rebuilt.db"), 1);
     TextView text = new TextView(this);
     if (Build.VERSION.SDK_INT >= 33) text.setText("languages " + new LocaleConfig(this).getSupportedLocales());
     setContentView(text);
