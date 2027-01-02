@@ -105,7 +105,8 @@ def glass(app):
     page(app, "Glass")
     app.shot("glass")
     regular, clear, tinted, plain = (app.pixel(2 * (60 + 90 * i), 380) for i in range(4))
-    app.expect(regular[1] > 150 and regular[1] > clear[1] + 60, f"glass is {regular} and {clear}")
+    # Over solid red the fitted light curves give 0.43 and 0.10 in green and blue.
+    app.expect(near(regular, (255, 109, 109), 8) and near(clear, (255, 26, 26), 8), f"glass is {regular} and {clear}")
     app.expect(spread(app, 180, 312) > 150 and spread(app, 70, 350) < 60 and spread(app, 170, 350) < 60, f"nothing is blurred: {spread(app, 70, 350)} {spread(app, 170, 350)}")
     app.expect(tinted[2] > 180 and tinted[1] < 40, f"tinted glass is {tinted}")
     app.expect(near(plain, (0, 255, 0)), f"the colour effect is {plain}")
