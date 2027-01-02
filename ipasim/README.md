@@ -91,7 +91,8 @@ The first check builds the runners, exercises input, screenshots, streaming and 
 and cleans up its temporary Simulator pool. The second checks Xcode command construction.
 The third needs both the native runners and the `ipasim:test` image built above. It runs the same
 arm64 Simulator binary on CoreSimulator and Linux, then writes screenshots, difference maps,
-node geometry and interaction results to `work/parity`. For a development build, pass
+node geometry and interaction results to `work/parity`. Each run names its own Docker container
+and removes it even if the runner times out before opening its control port. For a development build, pass
 `--linux-image apksim-ios-dev --linux-build experimental/ios-linux-macho/build`.
 
 Use `--max-pixel-diff PERCENT` to limit the share of changed pixels at each checkpoint.

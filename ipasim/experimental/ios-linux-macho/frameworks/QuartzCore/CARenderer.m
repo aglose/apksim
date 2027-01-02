@@ -4,7 +4,15 @@
 #include <math.h>
 #include <string.h>
 
-typedef struct { cairo_t *cr; double now; BOOL presentation, inContext; } Pen;  // inContext: for renderInContext:
+// Keep the underlying surfaces available while an offscreen group is being drawn.
+// Only a backdrop filter needs to composite them. Painting into the group itself
+// would apply the group's mask and opacity to the background a second time.
+typedef struct Backdrop {
+  cairo_surface_t *surface;
+  const struct Backdrop *below;
+  const CATransform3D *toParent;
+} Backdrop;
+typedef struct { cairo_t *cr; double now; BOOL presentation, inContext; const Backdrop *below; } Pen;  // inContext: for renderInContext:
 static void drawLayer(Pen *pen, CALayer *layer, double alpha);
 static void drawBody(Pen *pen, CALayer *layer, CALayer *p, double alpha);
 
@@ -448,7 +456,7 @@ static void drawSublayers(Pen *pen, CALayer *layer, double alpha) {
 }
 
 // What the layer itself shows, in its own coordinates. `p` has the animated values, `layer` the tree.
-static void drawParts(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
+static BOOL drawBase(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
   cairo_t *cr = pen->cr;
   const ApxLayerValues *v = &p->_v;
   CGRect b = v->bounds;
@@ -456,7 +464,7 @@ static void drawParts(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
   cairo_surface_t *s = surfaceOf(p);
   BOOL own = [p _apxHasOwnContent];
   if (v->masksToBounds) {
-    if (!sized) return;
+    if (!sized) return NO;
     if (!rounded || s || own || layer->_sublayers.count) {
       addOutline(cr, b, v, 0);
       cairo_clip(cr);
@@ -478,6 +486,14 @@ static void drawParts(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
     [p _apxDrawContentInCairo:cr alpha:alpha];
     cairo_restore(cr);
   }
+  return YES;
+}
+static void drawParts(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
+  if (!drawBase(pen, layer, p, alpha)) return;
+  cairo_t *cr = pen->cr;
+  const ApxLayerValues *v = &p->_v;
+  CGRect b = v->bounds;
+  BOOL sized = b.size.width > 0 && b.size.height > 0;
   drawSublayers(pen, layer, alpha);
   if (sized && v->borderWidth > 0 && alphaOf(p->_borderColor) > 0) {
     double w = fmin(v->borderWidth, fmin(b.size.width, b.size.height) / 2);
@@ -496,6 +512,12 @@ static int overlapping(Pen *pen, CALayer *layer, CALayer *p) {
   for (CALayer *s in layer->_sublayers) n += opacityOfBody(pen, s, s) > 0;
   return n;
 }
+static void pushGroup(Pen *pen, Backdrop *under) {
+  *under = (Backdrop){cairo_get_group_target(pen->cr), pen->below, NULL};
+  pen->below = under;
+  cairo_push_group(pen->cr);
+}
+
 // The parts with one opacity for them all, so that nothing shines through what covers it.
 static void drawTogether(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
   if (alpha >= 1 || !p->_v.allowsGroupOpacity || overlapping(pen, layer, p) <= 1) {
@@ -508,9 +530,11 @@ static void drawTogether(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
     cairo_rectangle(cr, b.origin.x, b.origin.y, b.size.width, b.size.height);
     cairo_clip(cr);
   }
-  cairo_push_group(cr);
+  Backdrop under;
+  pushGroup(pen, &under);
   drawParts(pen, layer, p, 1);
   cairo_pop_group_to_source(cr);
+  pen->below = under.below;
   cairo_paint_with_alpha(cr, alpha);
 }
 
@@ -577,7 +601,8 @@ static void drawCurl(Pen *pen, CALayer *layer, CALayer *p, CATransition *t, doub
   drawShade(cr, b, c.spine, edge, MAX(0, edge - 24), 0.25, alpha);
   cairo_save(cr);
   clipTo(cr, strip(b, c.spine, edge, fold));
-  cairo_push_group(cr);
+  Backdrop under;
+  pushGroup(pen, &under);
   double moved = sign * (2 * fold - whole);
   if (c.middle || t->_apxBack) {
     cairo_translate(cr, across ? moved : 0, across ? 0 : moved);
@@ -594,6 +619,7 @@ static void drawCurl(Pen *pen, CALayer *layer, CALayer *p, CATransition *t, doub
     cairo_paint(cr);
   }
   cairo_pop_group_to_source(cr);
+  pen->below = under.below;
   cairo_paint(cr);
   drawShade(cr, b, c.spine, fold, MAX(edge, fold - 50), 0.3, alpha);
   cairo_restore(cr);
@@ -633,10 +659,12 @@ static void drawTransition(Pen *pen, CALayer *layer, CALayer *p, CATransition *t
     if (reveal) drawImage(cr, t->_apxFrom, old, alpha);
     return;
   }
-  cairo_push_group(cr);
+  Backdrop under;
+  pushGroup(pen, &under);
   cairo_push_group(cr);
   drawNew(pen, layer, p, 1);
   cairo_pop_group_to_source(cr);
+  pen->below = under.below;
   cairo_paint_with_alpha(cr, u);
   cairo_set_operator(cr, CAIRO_OPERATOR_ADD);
   drawImage(cr, t->_apxFrom, b, 1 - u);
@@ -864,9 +892,8 @@ static inline void sampleBilinear(const uint8_t *data, int w, int h, int stride,
 }
 
 // CPU Liquid Glass: bevel lens refraction + wide backdrop blur + Apple colour response + directional rim light.
-static void drawGlassBackdrop(Pen *pen, CALayer *p, NSArray<NSNumber *> *glass, double alpha) {
+static void drawGlassBackdrop(Pen *pen, CALayer *p, NSArray<NSNumber *> *glass, double alpha, cairo_surface_t *under) {
   cairo_t *cr = pen->cr;
-  cairo_surface_t *under = cairo_get_group_target(cr);
   if (cairo_surface_get_type(under) != CAIRO_SURFACE_TYPE_IMAGE) return;
   int format = cairo_image_surface_get_format(under);
   if (format != CAIRO_FORMAT_ARGB32 && format != CAIRO_FORMAT_RGB24) return;
@@ -1061,17 +1088,49 @@ static void drawGlassBackdrop(Pen *pen, CALayer *p, NSArray<NSNumber *> *glass, 
   cairo_restore(cr);
 }
 
+// Cairo groups share device coordinates (including the offsets of clipped
+// groups). A perspective layer starts a new coordinate system on a flat image.
+static cairo_surface_t *backdropImage(cairo_surface_t *target, const Backdrop *below) {
+  if (!below) return cairo_surface_reference(target);
+  cairo_surface_t *copy;
+  if (below->toParent || !below->below) {
+    cairo_surface_t *base = below->toParent ? target : below->surface;
+    copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(base), cairo_image_surface_get_height(base));
+    double x, y;
+    cairo_surface_get_device_offset(base, &x, &y);
+    cairo_surface_set_device_offset(copy, x, y);
+    if (below->toParent) {
+      cairo_surface_t *parent = backdropImage(below->surface, below->below);
+      cairo_surface_flush(parent);
+      if (cairo_surface_get_type(parent) == CAIRO_SURFACE_TYPE_IMAGE && cairo_image_surface_get_format(parent) == CAIRO_FORMAT_ARGB32)
+        ApxCAPaintThrough(parent, copy, CATransform3DInvert(*below->toParent), NULL, NO);
+      cairo_surface_destroy(parent);
+    } else {
+      cairo_t *c = cairo_create(copy);
+      cairo_set_source_surface(c, base, 0, 0);
+      cairo_paint(c);
+      cairo_destroy(c);
+    }
+  } else {
+    copy = backdropImage(below->surface, below->below);
+  }
+  cairo_t *c = cairo_create(copy);
+  cairo_set_source_surface(c, target, 0, 0);
+  cairo_paint(c);
+  cairo_destroy(c);
+  return copy;
+}
+
 // What is there already, blurred or remapped as a system material / Liquid Glass, within the outline of the layer.
-static void drawBackdrop(Pen *pen, CALayer *p, double alpha) {
+static void drawBackdrop(Pen *pen, CALayer *p, double alpha, cairo_surface_t *under) {
   for (id each in p->_backgroundFilters) {
     NSArray<NSNumber *> *e = effectOf(each);
     if (e && e[0].intValue == 5) {
-      drawGlassBackdrop(pen, p, e, alpha);
+      drawGlassBackdrop(pen, p, e, alpha, under);
       return;
     }
   }
   cairo_t *cr = pen->cr;
-  cairo_surface_t *under = cairo_get_group_target(cr);
   if (cairo_surface_get_type(under) != CAIRO_SURFACE_TYPE_IMAGE) return;
   cairo_matrix_t m;
   cairo_get_matrix(cr, &m);
@@ -1125,7 +1184,11 @@ static void drawBackdrop(Pen *pen, CALayer *p, double alpha) {
 }
 static void drawPlain(Pen *pen, CALayer *layer, CALayer *p, double alpha);
 static void drawBody(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
-  if (p->_backgroundFilters && hasEffects(p->_backgroundFilters)) drawBackdrop(pen, p, alpha);
+  if (p->_backgroundFilters && hasEffects(p->_backgroundFilters)) {
+    cairo_surface_t *under = backdropImage(cairo_get_group_target(pen->cr), pen->below);
+    drawBackdrop(pen, p, alpha, under);
+    cairo_surface_destroy(under);
+  }
   int op = compositingOperator(p->_compositingFilter);
   if (op < 0 && !(p->_filters && hasEffects(p->_filters))) {
     drawPlain(pen, layer, p, alpha);
@@ -1134,9 +1197,11 @@ static void drawBody(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
   cairo_t *cr = pen->cr;
   cairo_matrix_t m;
   cairo_get_matrix(cr, &m);
-  cairo_push_group(cr);
+  Backdrop under;
+  pushGroup(pen, &under);
   drawPlain(pen, layer, p, 1);
   cairo_pattern_t *drawn = cairo_pop_group(cr);
+  pen->below = under.below;
   cairo_surface_t *s;
   if (cairo_pattern_get_surface(drawn, &s) == CAIRO_STATUS_SUCCESS)
     applyEffects(s, p->_filters, sqrt(fabs(m.xx * m.yy - m.xy * m.yx)), &m, p->_v.bounds);
@@ -1160,10 +1225,12 @@ static void drawPlain(Pen *pen, CALayer *layer, CALayer *p, double alpha) {
       cairo_rectangle(cr, reach.origin.x, reach.origin.y, reach.size.width, reach.size.height);
       cairo_clip(cr);
     }
-    cairo_push_group(cr);
+    Backdrop under;
+    pushGroup(pen, &under);
     if (t) drawTransition(pen, layer, p, t, u, 1);
     else drawParts(pen, layer, p, 1);
     cairo_pattern_t *body = cairo_pop_group(cr);
+    pen->below = under.below;
     cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA);
     drawLayer(pen, mask, alpha);
     cairo_pattern_t *shape = cairo_pop_group(cr);
@@ -1295,13 +1362,16 @@ static void drawInPerspective(Pen *pen, CALayer *layer, CALayer *p, CATransform3
     cairo_translate(inner.cr, 1, 1);
     cairo_scale(inner.cr, scale, scale);
     cairo_translate(inner.cr, -r.origin.x, -r.origin.y);
-    drawBody(&inner, layer, p, 1);
-    cairo_destroy(inner.cr);
-    cairo_surface_flush(flat);
     CATransform3D t = CATransform3DMakeTranslation(-1, -1, 0);
     t = CATransform3DConcat(t, CATransform3DMakeScale(1 / scale, 1 / scale, 1));
     t = CATransform3DConcat(t, CATransform3DMakeTranslation(r.origin.x, r.origin.y, 0));
-    t = CATransform3DConcat(CATransform3DConcat(t, m), CATransform3DMakeTranslation(-box.origin.x, -box.origin.y, 0));
+    t = CATransform3DConcat(t, m);
+    Backdrop under = {cairo_get_group_target(cr), pen->below, &t};
+    inner.below = &under;
+    drawBody(&inner, layer, p, 1);
+    cairo_destroy(inner.cr);
+    cairo_surface_flush(flat);
+    t = CATransform3DConcat(t, CATransform3DMakeTranslation(-box.origin.x, -box.origin.y, 0));
     ApxCAPaintThrough(flat, seen, t, NULL, NO);
     cairo_set_source_surface(cr, seen, box.origin.x, box.origin.y);
     cairo_paint_with_alpha(cr, alpha);
@@ -1353,13 +1423,55 @@ void ApxCARenderRoots(cairo_t *cr, double scale) {
   for (CALayer *root in ApxCARoots ? ApxCARoots() : nil) drawLayer(&pen, root, 1);
   cairo_restore(cr);
 }
+static BOOL needsBackdrop(CALayer *layer) {
+  if (layer->_backgroundFilters.count) return YES;
+  for (CALayer *child in layer->_sublayers) if (needsBackdrop(child)) return YES;
+  return NO;
+}
+
+// An attached view's snapshot has no screen to sample. Replay just the ancestors'
+// content and earlier siblings into a separate surface, in snapshot coordinates.
+static void drawBehind(Pen *pen, CALayer *layer) {
+  CALayer *parent = layer->_superlayer;
+  if (!parent) return;
+  CALayer *p = pen->presentation ? ApxLayerForRender(layer, pen->now) : layer;
+  CGAffineTransform t = ApxLayerToParent(p);
+  cairo_matrix_t m;
+  cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
+  if (cairo_matrix_invert(&m) != CAIRO_STATUS_SUCCESS) return;
+  cairo_save(pen->cr);
+  cairo_transform(pen->cr, &m);
+  drawBehind(pen, parent);
+  CALayer *shown = pen->presentation ? ApxLayerForRender(parent, pen->now) : parent;
+  if (drawBase(pen, parent, shown, 1)) {
+    for (CALayer *s in ApxLayerSorted(parent)) {
+      if (s == layer) break;
+      drawLayer(pen, s, 1);
+    }
+  }
+  cairo_restore(pen->cr);
+}
+
 static void drawAt(CALayer *layer, cairo_t *cr, BOOL presentation, BOOL inContext, double now);
 void ApxCARenderLayer(CALayer *layer, cairo_t *cr, double scale, BOOL presentation) { drawAt(layer, cr, presentation, NO, apx_now()); }
 void ApxCARenderInContext(CALayer *layer, cairo_t *cr) { drawAt(layer, cr, NO, YES, apx_now()); }
 static void drawAt(CALayer *layer, cairo_t *cr, BOOL presentation, BOOL inContext, double now) {
   Pen pen = {cr, now, presentation, inContext};
   CALayer *model = layer->_model ?: layer;
+  Backdrop behind = {0};
+  cairo_surface_t *target = cairo_get_group_target(cr);
+  if (!inContext && model->_superlayer && needsBackdrop(model) && cairo_surface_get_type(target) == CAIRO_SURFACE_TYPE_IMAGE) {
+    behind.surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(target), cairo_image_surface_get_height(target));
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    Pen background = {cairo_create(behind.surface), now, presentation, NO};
+    cairo_set_matrix(background.cr, &m);
+    drawBehind(&background, model);
+    cairo_destroy(background.cr);
+    pen.below = &behind;
+  }
   drawBody(&pen, model, layer->_model ? layer : presentation ? ApxLayerForRender(model, pen.now) : model, 1);
+  if (behind.surface) cairo_surface_destroy(behind.surface);
 }
 void ApxCARenderFilmLayer(CALayer *layer, cairo_t *cr, double time) {
   ApxDrawingFilm = YES;
