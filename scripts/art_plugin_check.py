@@ -162,6 +162,27 @@ def adb_shell(port, command):
                 return said.decode().strip()
 
 
+def check_wear_manager(tmp, launchers):
+    """A watch app names a class that only a plugin has (shares=), gets it from Sdk.getWearManager, and the plugin behind it runs a command."""
+    folder = Path("testapks/guest-plugin")
+    log = tmp / "guest-watch.log"
+    for command in launchers:
+        with open(log, "w") as out:
+            p = subprocess.Popen([*command, "--headless", "--no-network", "--device", "watch", "--timeout", "40", "--plugin", folder / "guest-vendor.jar",
+                                  folder / "guest-watch.apk"], stdout=out, stderr=out)
+        try:
+            deadline = time.time() + 40
+            while "watch: " not in log.read_text() and p.poll() is None and time.time() < deadline:
+                time.sleep(0.1)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+            p.wait(20)
+        if not re.search(r"^watch: example\.watch, a face beside (no watch face|clock), then no face$", log.read_text(), re.M):
+            raise AssertionError((command, "a plugin's Wear SDK manager", log.read_text()[-2500:]))
+        print("a plugin's Wear SDK manager passed", command)
+
+
 def check_guest_plugins(tmp, launchers):
     """One JAR for both engines. On ART it runs in the guest (art=dex), where the app gets its classes from a context of its package too."""
     folder = Path("testapks/guest-plugin")
@@ -291,3 +312,4 @@ if __name__ == "__main__":
         launchers = [["./apksim", "--no-defaults"], ["./apksim", "--no-defaults", "--engine", "art"]]
         check_plugins(Path(tmp), launchers, os.pathsep.join([str(engine), tmp]))
         check_guest_plugins(Path(tmp), launchers)
+        check_wear_manager(Path(tmp), launchers)

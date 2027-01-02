@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.StrictMode;
 import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
@@ -42,6 +43,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.jar.JarFile;
@@ -54,7 +56,8 @@ import org.robolectric.util.ReflectionHelpers;
 /** Explicit local service JARs. No class path changes, scanning or plugin code on an ordinary launch. */
 final class ServicePlugins {
   private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
-  private record Spec(String id, String entry, URL jar, boolean lasting) {}
+  /** SHARES: the packages whose classes the app has too. */
+  private record Spec(String id, String entry, URL jar, boolean lasting, List<String> shares) {}
   private static final List<Spec> specs = new ArrayList<>();
   private static final List<AutoCloseable> active = new ArrayList<>();
   /** The loaders of the plugins with lasting=true, by id. Open until the process ends, as the app may call into them at any time. */
@@ -122,7 +125,7 @@ final class ServicePlugins {
         if (entry.isEmpty() || jar.getJarEntry(entry.replace('.', '/') + ".class") == null) {
           throw new IOException("missing plugin class: " + entry);
         }
-        specs.add(new Spec(id, entry, path.toUri().toURL(), lasts.equals("true")));
+        specs.add(new Spec(id, entry, path.toUri().toURL(), lasts.equals("true"), PluginShares.read(p)));
       } catch (IOException | IllegalArgumentException e) {
         throw new IOException("--plugin " + file + ": " + e.getMessage(), e);
       }
@@ -133,12 +136,15 @@ final class ServicePlugins {
   // Share Android and the API by identity. Resolve private dependencies inside this JAR, never from
   // the app's DEX or a sibling. This is dependency isolation, not a security boundary.
   private static final class Loader extends URLClassLoader {
-    Loader(URL jar) {
-      super(new URL[] {jar}, ClassLoader.getPlatformClassLoader());
+    private final List<String> shares;
+
+    Loader(Spec spec) {
+      super(new URL[] {spec.jar}, ClassLoader.getPlatformClassLoader());
+      shares = spec.shares;
     }
 
     @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-      if (name.startsWith("dev.apksim.plugin.") || platform(name)) {
+      if (name.startsWith("dev.apksim.plugin.") || platform(name) || PluginShares.has(shares, name)) {
         return ApksimPlugin.class.getClassLoader().loadClass(name);
       }
       return super.loadClass(name, resolve);
@@ -157,6 +163,24 @@ final class ServicePlugins {
     private static final Set<String> NAMED = Set.of("org.json.JSON", "org.json.JSONArray", "org.json.JSONException", "org.json.JSONObject",
         "org.json.JSONStringer", "org.json.JSONTokener", "org.xmlpull.v1.XmlPullParser", "org.xmlpull.v1.XmlPullParserException",
         "org.xmlpull.v1.XmlPullParserFactory", "org.xmlpull.v1.XmlSerializer", "org.xmlpull.v1.sax2.Driver");
+  }
+
+  /**
+   * The class NAME ("a/b/C") that a plugin shares with the app, or null. AppClasses asks for one that the app does not have, so it is the app's
+   * class as any other, and the plugin's loader gets it from there.
+   */
+  static byte[] shared(String name) throws IOException {
+    for (Spec spec : specs) {
+      if (!PluginShares.has(spec.shares, name.replace('/', '.'))) continue;
+      try (JarFile jar = new JarFile(Path.of(java.net.URI.create(spec.jar.toString())).toFile())) {
+        var entry = jar.getJarEntry(name + ".class");
+        if (entry == null) continue;
+        try (var in = jar.getInputStream(entry)) {
+          return in.readAllBytes();
+        }
+      }
+    }
+    return null;
   }
 
   /** The loaders of the plugins that added each package, by its name. */
@@ -212,9 +236,9 @@ final class ServicePlugins {
       try {
         Loader loader;
         if (spec.lasting) {
-          loader = lasting.computeIfAbsent(spec.id, id -> new Loader(spec.jar));
+          loader = lasting.computeIfAbsent(spec.id, id -> new Loader(spec));
         } else {
-          loader = new Loader(spec.jar);
+          loader = new Loader(spec);
           active.add(loader);
         }
         Class<?> type = loader.loadClass(spec.entry);
@@ -429,6 +453,7 @@ final class ServicePlugins {
     forwarding.clear();
     rebuilt.clear();
     commands.clear();
+    WearManagers.clear();
     packages.clear();
     joined.clear();
     systemServices.clear();
@@ -536,6 +561,34 @@ final class ServicePlugins {
     @Override public void addCommand(CommandHandler handler) {
       checkInstall();
       if (commands.putIfAbsent(id, Objects.requireNonNull(handler)) != null) throw new IllegalStateException("one command per plugin");
+    }
+
+    @Override public <T> void addWearManager(Class<T> type, Function<android.content.Context, T> manager) {
+      checkInstall();
+      if (type.getClassLoader() == loader) throw new IllegalArgumentException("the app has no " + type.getName() + ": name its package in shares");
+      if (!WearManagers.add(type, Objects.requireNonNull(manager))) {
+        throw new IllegalArgumentException("duplicate plugin Wear SDK manager " + type.getName());
+      }
+    }
+
+    @Override public String command(String... args) {
+      if (args.length == 0) throw new IllegalArgumentException("no command");
+      if (!Looper.getMainLooper().isCurrentThread()) throw new IllegalStateException("command: only on the main thread");
+      // It may run inside a call of the app's, whose StrictMode policy is not for what apksim reads and writes.
+      StrictMode.ThreadPolicy policy = StrictMode.getThreadPolicy();
+      StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX);
+      try {
+        String answer = TestActivities.testRun() ? AdbShell.testRunControl(args) : Host.runForPlugin(args);
+        if (answer == null) throw new IllegalStateException("error: " + args[0] + ": the app is still starting");
+        if (Answers.isFailed(answer)) throw new IllegalStateException(answer);
+        return answer;
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException("error: " + args[0] + ": " + e, e);
+      } finally {
+        StrictMode.setThreadPolicy(policy);
+      }
     }
 
     @Override public void addSystemService(String name, IBinder service) {

@@ -45,7 +45,11 @@ and runs both on a headless launch and in a four-test suite. Neither JAR include
    aside. The handler gets the
    intent, the activity that asked, to show a dialog over, and a `Result` to call once, now or
    later. [Screens.java](../../scripts/service-plugin/Screens.java) is a small one.
-6. Release listeners, threads and other resources in `close`. It can run after partial
+6. For a manager of the Wear SDK's that apksim lacks, call `addWearManager` with its class. The app names that class,
+   so put it in a package of its own and name the package in the descriptor: `shares=com.example.sdk.push`. Classes there can use each other and
+   Android, not the rest of your plugin. [PushManager.java](../../testapks/guest-plugin/vendor/example/vendor/wear/PushManager.java) is a small one.
+   `context.command("watchface", "show", path)` runs a control command from your plugin, on the main thread, once the app is up.
+7. Release listeners, threads and other resources in `close`. It can run after partial
    installation or off the main thread. Each instrumentation test gets a new instance and
    class loader, unless it is lasting (below). Process termination by force cannot guarantee cleanup.
 

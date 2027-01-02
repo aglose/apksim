@@ -6048,8 +6048,18 @@ public class Host {
     }
   }
 
+  /** PluginContext.command, which the flight recorder does not keep: what made the plugin ask is in it. Null before the app takes commands. */
+  static String runForPlugin(String[] a) throws Exception {
+    Host h = current;
+    return h == null || h.controls == null ? null : h.answer(a);
+  }
+
   private String runCommand(String[] a) throws Exception {
     FlightRecorder.commandRan(a);
+    return answer(a);
+  }
+
+  private String answer(String[] a) throws Exception {
     // Home icon or Recents. Decide and start on the activity thread in one turn: two taps must not both
     // queue a launcher, and returning to a task opened by another app must leave its top activity alone.
     if (a.length == 2 && a[0].equals("system") && a[1].equals("activate")) {

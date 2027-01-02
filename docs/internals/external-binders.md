@@ -125,6 +125,22 @@ answers for (most of Robolectric's) does not ask its service, `healthconnect` an
 On ART, `ServiceManager.getService` gives an app or a library the plugin's binder, as it does here, and the binder answers in `onTransact`, as for a bound service. The interpreter's own managers have no
 service behind them and don't ask it: Credential Manager there says that there are no credentials, plugin or not.
 
+**Managers of the Wear SDK (`PluginContext.addWearManager`).** Watch Face Push, say, is a manager that the app gets from `Sdk.getWearManager` by its
+class, and neither the app's APK nor apksim has that class. Two parts:
+- `shares=PACKAGE[,PACKAGE]` in the descriptor: the app has the classes of these packages by name, as it has a device's shared library (`PluginShares`).
+  `AppClasses` serves one that the APK lacks from the plugin's JAR, and the plugin's loader takes it from there, so both have the same class. On
+  ART `GuestPlugins.share` puts the plugin's DEX behind the app's, with other names for the rest of its classes. A shared class sees
+  Android and the other shared ones only, so the plugin gives it what does the work (`guest-plugin/vendor`: a `Function`). Without plugins it costs one
+  boolean read for a class that is not found.
+- `addWearManager(TYPE, MANAGER)`, asked last, on a watch only.
+
+**Commands from a plugin (`PluginContext.command`).** What shows a watch face, say, is a control command already, so a plugin runs that and needs
+no hook for each. On the main thread, and not before the app takes commands (an `IllegalStateException`, as for a failed one). A test run has those of the
+test's shell. The flight recorder doesn't keep them.
+
+`check_wear_manager` in `scripts/art_plugin_check.py` has a watch app call such a manager on both engines. Not done: shared resources or native
+libraries, a host plugin on ART (`art=dex` only), and the app's other processes.
+
 `scripts/build.sh` writes the API classes to `work/plugin-api.jar` for plugin authors. See the
 [example](../../examples/service-plugin/) for the format, build and `scripts/service-plugin-check.sh`.
 
