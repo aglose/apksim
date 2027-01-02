@@ -10,6 +10,7 @@ const UIScrollViewDecelerationRate UIScrollViewDecelerationRateNormal = 0.998, U
 #define SPRING 10.9     // of the return from there, radians per second
 #define PAGE_SPRING 13.0
 #define PAN_ANIMATION 0.3
+#define STOP_SPEED 10.0 // points per second at which friction ends, matching UIKit's targetContentOffset
 
 @interface UIRefreshControl (ApxCore)
 - (void)_apxScrollViewDidScroll:(UIScrollView *)scroll;
@@ -61,7 +62,7 @@ static double springAt(double d, double v, double w, double t, double *speed) {
   if (speed) *speed = (b - w * (d + b * t)) * e;
   return (d + b * t) * e;
 }
-static void axisStart(Axis *a, double x, double v, double low, double high, double rate, BOOL bounces) {
+static void axisStart(Axis *a, double x, double v, double low, double high, double rate, BOOL bounces, double scale) {
   *a = (Axis){
       .from = x, .velocity = v, .low = low, .high = high, .target = x, .rate = -1000 * log(rate), .hit = HUGE_VAL};
   if (x < low || x > high) {
@@ -70,16 +71,19 @@ static void axisStart(Axis *a, double x, double v, double low, double high, doub
     if (!bounces) a->velocity = 0;
     return;
   }
-  if (fabs(v) < 10) return;
+  if (fabs(v) < STOP_SPEED) return;
   a->mode = 1;
-  a->target = x + v / a->rate;
+  double stop = x + (v - copysign(STOP_SPEED, v)) / a->rate;
   double edge = v > 0 ? high : low;
-  if (v > 0 ? a->target > edge : a->target < edge) {
+  if (v > 0 ? stop > edge : stop < edge) {
     // x + v/k (1 - e^-kt) = edge
     a->hit = -log(fmax(1e-9, 1 - (edge - x) * a->rate / v)) / a->rate;
     a->hitSpeed = bounces ? v * exp(-a->rate * a->hit) : 0;
     a->edge = edge;
     a->target = edge;
+  } else {
+    double s = scale > 0 ? scale : 1;
+    a->target = fmin(high, fmax(low, round(stop * s) / s));
   }
 }
 static double axisAt(Axis *a, double t, double spring, BOOL *done, double *speedNow) {
@@ -88,16 +92,16 @@ static double axisAt(Axis *a, double t, double spring, BOOL *done, double *speed
   if (a->mode == 0) return a->from;
   if (a->mode == 1 && t < a->hit) {
     speed = *speedNow = a->velocity * exp(-a->rate * t);
-    if (fabs(speed) >= 12) {
+    if (fabs(speed) >= STOP_SPEED) {
       *done = NO;
       return a->from + (a->velocity - speed) / a->rate;
     }
-    return a->from + (a->velocity - speed) / a->rate;
+    return a->target;
   }
   double d = a->mode == 1 ? springAt(0, a->hitSpeed, spring, t - a->hit, &speed)
                           : springAt(a->from - a->target, a->velocity, spring, t, &speed);
   *speedNow = speed;
-  if (fabs(d) < 0.3 && fabs(speed) < 10) return a->target;
+  if (fabs(d) < 0.3 && fabs(speed) < STOP_SPEED) return a->target;
   *done = NO;
   return a->target + d;
 }
@@ -719,8 +723,9 @@ static double page(double from, double now, double v, double size, double low, d
   id<UIScrollViewDelegate> d = _scrollDelegate;
   CGPoint o = self.contentOffset;
   CGSize size = self.bounds.size;
-  axisStart(&_x, o.x, v.x, CGRectGetMinX(r), CGRectGetMaxX(r), _rate, _bounces);
-  axisStart(&_y, o.y, v.y, CGRectGetMinY(r), CGRectGetMaxY(r), _rate, _bounces);
+  double scale = self->_layer->_v.contentsScale > 0 ? self->_layer->_v.contentsScale : 1;
+  axisStart(&_x, o.x, v.x, CGRectGetMinX(r), CGRectGetMaxX(r), _rate, _bounces, scale);
+  axisStart(&_y, o.y, v.y, CGRectGetMinY(r), CGRectGetMaxY(r), _rate, _bounces, scale);
   _springRate = SPRING;
   CGPoint target = CGPointMake(_x.target, _y.target);
   if (_paging) {
@@ -812,12 +817,12 @@ static double page(double from, double now, double v, double size, double low, d
   [self _apxStop];
   if ([d respondsToSelector:@selector(scrollViewDidEndDecelerating:)]) [d scrollViewDidEndDecelerating:self];
 }
-static void axisFollow(Axis *a, double t, double spring, double x, double by, double low, double high, BOOL bounces) {
+static void axisFollow(Axis *a, double t, double spring, double x, double by, double low, double high, BOOL bounces, double scale) {
   BOOL done;
   double speed;
   axisAt(a, t, spring, &done, &speed);
   if (a->mode == 1) {
-    axisStart(a, x, speed, low, high, exp(-a->rate / 1000), bounces);
+    axisStart(a, x, speed, low, high, exp(-a->rate / 1000), bounces, scale);
   } else {
     a->from = x;
     a->velocity = speed;
@@ -839,8 +844,9 @@ static void axisFollow(Axis *a, double t, double spring, double x, double by, do
   if (!_deceleratingNow) return;
   CGRect r = [self _apxRange];
   CGPoint o = self.contentOffset;
-  axisFollow(&_x, t, _springRate, o.x, by.x, CGRectGetMinX(r), CGRectGetMaxX(r), _bounces);
-  axisFollow(&_y, t, _springRate, o.y, by.y, CGRectGetMinY(r), CGRectGetMaxY(r), _bounces);
+  double scale = self->_layer->_v.contentsScale > 0 ? self->_layer->_v.contentsScale : 1;
+  axisFollow(&_x, t, _springRate, o.x, by.x, CGRectGetMinX(r), CGRectGetMaxX(r), _bounces, scale);
+  axisFollow(&_y, t, _springRate, o.y, by.y, CGRectGetMinY(r), CGRectGetMaxY(r), _bounces, scale);
   _startTime = apx_now();
 }
 - (void)didMoveToWindow {

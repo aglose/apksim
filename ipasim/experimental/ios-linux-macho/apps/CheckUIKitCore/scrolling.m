@@ -276,6 +276,51 @@ static void turning(void) {
   [s removeFromSuperview];
 }
 
+@interface UIScrollView (ApxScrollTest)
+- (void)_apxLetGo:(CGPoint)v range:(CGRect)r;
+@end
+@interface DecelTarget : NSObject <UIScrollViewDelegate>
+@property(nonatomic) CGPoint target;
+@property(nonatomic) BOOL gotTarget, ended;
+@end
+@implementation DecelTarget
+- (void)scrollViewWillEndDragging:(UIScrollView *)s withVelocity:(CGPoint)v targetContentOffset:(inout CGPoint *)to {
+  _target = *to;
+  _gotTarget = YES;
+}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)s { _ended = YES; }
+@end
+static void decelerationTargets(void) {
+  UIScrollView *s = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
+  s.contentSize = CGSizeMake(393, 10000);
+  s.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+  DecelTarget *d = [DecelTarget new];
+  s.delegate = d;
+  [stage addSubview:s];
+  double scale = s.layer.contentsScale ?: 2.0;
+  // Normal deceleration (0.998) and fast deceleration (0.99): targetContentOffset accounts for 10 pt/s stop speed and pixel rounding.
+  const struct { const char *name; double rate, from, vel; } cases[] = {
+      {"normal", UIScrollViewDecelerationRateNormal, 350.0, 310.0},
+      {"fast", UIScrollViewDecelerationRateFast, 300.0, 741.67},
+      {"bottom-edge", UIScrollViewDecelerationRateNormal, 8900.0, 734.1},
+  };
+  double hi = s.contentSize.height - s.bounds.size.height;
+  for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+    s.decelerationRate = cases[i].rate;
+    s.contentOffset = CGPointMake(0, cases[i].from);
+    d.gotTarget = d.ended = NO;
+    [s _apxLetGo:CGPointMake(0, cases[i].vel) range:CGRectMake(0, 0, 0, hi)];
+    double k = -1000.0 * log(cases[i].rate);
+    double stop = cases[i].from + (cases[i].vel - 10.0) / k;
+    double want = stop > hi ? hi : round(stop * scale) / scale;
+    CHECK(d.gotTarget, cases[i].name, "willEndDragging not called");
+    NEAR(d.target.y, want, 1e-6, cases[i].name);
+    CHECK(spinUntil(^{ return d.ended; }), cases[i].name, "did not finish decelerating");
+    NEAR(s.contentOffset.y, want, 1e-6, cases[i].name);
+  }
+  [s removeFromSuperview];
+}
+
 void scrolling(void) {
   UIScrollView *s = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 100, 300, 400)];
   CHECK(s.clipsToBounds && s.scrollEnabled && s.bounces && !s.pagingEnabled && !s.alwaysBounceVertical &&
@@ -354,6 +399,7 @@ void scrolling(void) {
   refreshing();
   observing();
   turning();
+  decelerationTargets();
 
   UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 400)];
   s.contentInset = UIEdgeInsetsZero;
