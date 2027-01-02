@@ -109,6 +109,11 @@ class NetworkDetailsTest {
     assertNull(cm.activeNetwork)
     shell("apksim network bandwidth 500")
     assertEquals(500, down())
+    // Both at once, in either order; a wrong one changes nothing.
+    assertTrue(shell("apksim network latency 10 bandwidth 300").contains("rtt 10 ms, 300/300 kbps"))
+    assertEquals(300, down())
+    shell("apksim network latency 10 bandwidth")
+    assertEquals(300, down())
   }
 
   /** Mobile data: its names, an estimate of its own, and no DHCP server. */

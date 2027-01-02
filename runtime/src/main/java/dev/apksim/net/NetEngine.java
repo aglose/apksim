@@ -914,7 +914,7 @@ final class NetEngine {
           addedMs = rule.latencyMs;
           Conditions.sleep(rule.latencyMs);
           if (rule.patching) patchRule = rule;
-          keep = rule.forward != null ? answerForward(req, rule) : rule.status > 0 ? answerRule(req, rule) : Net.mode == Net.Mode.REPLAY ? replay(req) : record(req);
+          keep = rule.fail != null ? failRequest(req, rule) : rule.forward != null ? answerForward(req, rule) : rule.status > 0 ? answerRule(req, rule) : Net.mode == Net.Mode.REPLAY ? replay(req) : record(req);
         } else {
           keep = Net.mode == Net.Mode.REPLAY ? replay(req) : record(req);
         }
@@ -1392,6 +1392,41 @@ final class NetEngine {
       } finally {
         if (inFlight.decrementAndGet() == 0) synchronized (inFlight) { inFlight.notifyAll(); }
       }
+    }
+
+    /** A fail rule: the request is read whole, as a server would have, and the connection ends as the rule says. */
+    boolean failRequest(Request req, Inspector.Rule rule) throws IOException {
+      long t0 = System.nanoTime();
+      long startWall = System.currentTimeMillis();
+      if ("100-continue".equalsIgnoreCase(req.header("Expect"))) {
+        cout.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+        cout.flush();
+      }
+      streamRequestBody(req, OutputStream.nullOutputStream());
+      if (rule.fail.equals("timeout")) {
+        try {
+          while (cin.read() >= 0) { }  // until the app closes it
+        } catch (IOException e) {
+          // The app closed it.
+        }
+      }
+      Recording.Entry e = new Recording.Entry();
+      e.wallMs = startWall;
+      e.started = java.time.Instant.ofEpochMilli(startWall).toString();
+      e.method = req.method;
+      e.url = req.url;
+      e.httpVersion = req.version;
+      e.reqHeaders = redacted(req.headers);
+      e.reqBody = !req.hasBody ? null : req.bodyTruncated ? new byte[0] : req.body;
+      e.reqSha = req.bodySha;
+      e.reqTruncated = req.bodyTruncated;
+      e.error = Inspector.FAILURES.get(rule.fail);
+      e.timeMs = (System.nanoTime() - t0) / 1_000_000;
+      Net.noteFailure(e);
+      add(e);
+      // Closed with a reset, not an end; a pipe (the beam sandbox) knows only the end.
+      if (rule.fail.equals("reset") && !client.isClosed() && !(client instanceof PipeSocket)) client.setSoLinger(true, 0);
+      return false;
     }
 
     private boolean sendRule(Request req, Inspector.Rule rule, String head, boolean none, long t0, long startWall) throws IOException {

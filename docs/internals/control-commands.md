@@ -122,9 +122,9 @@ has said so, unless it is a foreground service's: `getActiveNotifications()` no 
 an OnBackAnimationCallback on top of the window's dispatcher, else an androidx OnBackPressedDispatcher with an enabled
 callback through its dispatchOnBack* methods (by reflection: an R8 app's renamed ones get a plain Back); commit is the
 Back; the shell's predictive back, docs/multi-app.md), `location LAT LNG|run|bike|drive|gpx FILE|none`,
-`network [online|offline|airplane-off|3g|lossy|latency MS|bandwidth KBPS|unmatched [clear]|failures [clear]|save|reconnect]` (see "Network";
+`network [online|offline|airplane-off|3g|lossy|latency MS|bandwidth KBPS|latency MS bandwidth KBPS|unmatched [clear]|failures [clear]|save|reconnect]` (see "Network";
 `airplane-off` ends airplane mode (`offline`) and nothing else: the conditions it replaced come back, and with airplane mode not on it changes nothing (`cmd connectivity airplane-mode disable`);
-`failures`: the app's failed requests since launch, counted with or without a `--network` option, `NetFailures`),
+`exchanges [AFTER_ID]`, `detail ID` and `rule ...`: the inspector's, answered off Host's loop, `Inspector`; `failures`: the app's failed requests since launch, counted with or without a `--network` option, `NetFailures`),
 `network wifi [on|off|toggle|signal DBM|signal level N]` and `network cellular [on|off|toggle]` (`Radios`: Wi-Fi and
 mobile data as a phone's two switches, and Wi-Fi's signal; `--wifi on|off`, `--cellular on|off`, `--wifi-signal
 DBM|level:N` at launch; Wi-Fi off with mobile data on makes a metered TYPE_MOBILE/TRANSPORT_CELLULAR network the default,

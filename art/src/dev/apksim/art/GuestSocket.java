@@ -94,14 +94,14 @@ final class GuestSocket extends Socket {
           shape(timeout);
           logicalHost = host;
           logicalPort = port;
-          wire = new ReplayWire(vm, at, false);
+          wire = new ReplayWire(vm, at, false, this::getSoTimeout);
           return;
         }
         if (vm.network && vm.net.inspector.concerns(host) && Connectivity.track(vm, this)) {
           shape(timeout);
           logicalHost = host;
           logicalPort = port;
-          wire = new ReplayWire(vm, at, true);
+          wire = new ReplayWire(vm, at, true, this::getSoTimeout);
           return;
         }
         if (!vm.network || !Connectivity.track(vm, this)) {

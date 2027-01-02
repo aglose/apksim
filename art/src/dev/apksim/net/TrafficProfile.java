@@ -13,8 +13,8 @@ public final class TrafficProfile {
 
   public static TrafficProfile parse(String spec) {
     String s = spec.strip().toLowerCase(Locale.ROOT).replaceAll("\\s+", ":");
-    if (!s.matches("online|offline|3g|lossy|(?:latency|bandwidth):[0-9]+"))
-      throw new IllegalArgumentException("expected online, offline, 3g, lossy, latency:MS or bandwidth:KBPS");
+    if (!s.matches("online|offline|3g|lossy|(?:latency|bandwidth):[0-9]+(?:[:,](?:latency|bandwidth):[0-9]+)?"))
+      throw new IllegalArgumentException("expected online, offline, 3g, lossy, latency:MS, bandwidth:KBPS or both");
     Conditions c = Conditions.parse(s);
     if (c.offline()) return OFFLINE;
     return c.shaped() ? new TrafficProfile(s, c) : ONLINE;

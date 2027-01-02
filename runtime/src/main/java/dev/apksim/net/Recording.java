@@ -1303,6 +1303,15 @@ final class Recording {
     }
   }
 
+  /**
+   * Whether another tool's HAR holds a body decoded although its headers name an encoding, as a browser's does (a binary
+   * body too, in base64). Some keep gzip as it came, which its first bytes tell.
+   */
+  static boolean decoded(String encoding, byte[] body) {
+    if (encoding == null || encoding.isBlank() || encoding.trim().equalsIgnoreCase("identity") || body.length == 0) return false;
+    return !encoding.trim().equalsIgnoreCase("gzip") || body.length < 2 || body[0] != 0x1f || body[1] != (byte) 0x8b;
+  }
+
   // ------------------------------------------------------------------ loading
 
   @SuppressWarnings("unchecked")
@@ -1310,6 +1319,8 @@ final class Recording {
     Recording r = new Recording(path, match);
     Map<String, Object> root = (Map<String, Object>) Json.parse(Files.readString(path));
     Map<String, Object> log = (Map<String, Object>) root.get("log");
+    // Ours says which bodies it decoded (_apksimGzip) and keeps the rest as they came.
+    boolean ours = log.get("creator") instanceof Map<?, ?> by && "apksim".equals(by.get("name"));
     Object certs = log.get("_apksimCertificates");
     if (certs instanceof Map<?, ?> cm) {
       for (Map.Entry<?, ?> c : cm.entrySet()) r.certificates.put(c.getKey().toString().toLowerCase(Locale.ROOT), (List<String>) c.getValue());
@@ -1349,7 +1360,7 @@ final class Recording {
       if (content != null && content.get("text") != null) {
         String t = (String) content.get("text");
         e.respBody = "base64".equals(content.get("encoding")) ? Base64.getDecoder().decode(t) : t.getBytes(StandardCharsets.UTF_8);
-        e.gzip = Boolean.TRUE.equals(content.get("_apksimGzip"));
+        e.gzip = Boolean.TRUE.equals(content.get("_apksimGzip")) || !ours && decoded(e.header(e.respHeaders, "Content-Encoding"), e.respBody);
       }
       // A body that was too big to store: replaying it fails the request (NetEngine), never an empty success.
       if (content != null) e.truncated = Boolean.TRUE.equals(content.get("_apksimTruncated"));

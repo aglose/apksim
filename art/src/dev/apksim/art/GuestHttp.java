@@ -322,6 +322,41 @@ final class GuestHttp {
     }
   }
 
+  /** A fail rule's request: {@link #end} waits where the rule says so, keeps the row and gives what the app's read throws. */
+  static final class RuleFailure extends IOException {
+    private final Vm vm;
+    private final GuestInspector.Rule rule;
+    private final HarFile.Entry entry;
+    private final long addedMs, t0 = System.nanoTime();
+
+    RuleFailure(Vm vm, GuestInspector.Rule rule, HarFile.Entry entry, long addedMs) {
+      super(GuestInspector.FAILURES.get(rule.fail));
+      this.vm = vm;
+      this.rule = rule;
+      this.entry = entry;
+      this.addedMs = addedMs;
+    }
+
+    /** {@code readTimeout}: the app's, 0 for none. {@code gone}: whether the app gave the connection up meanwhile. */
+    IOException end(int readTimeout, java.util.function.BooleanSupplier gone) {
+      boolean waits = rule.fail.equals("timeout");
+      try {
+        while (waits && !gone.getAsBoolean() && (readTimeout == 0 || System.nanoTime() - t0 < readTimeout * 1_000_000L)) Thread.sleep(10);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      entry.timeMs = (System.nanoTime() - t0) / 1_000_000;
+      entry.error = getMessage();
+      vm.net.record(entry, null, rule.id, addedMs, false, null);
+      if (waits) return gone.getAsBoolean() ? new SocketException("Socket closed")
+          : Thread.currentThread().isInterrupted() ? new InterruptedIOException("interrupted") : new SocketTimeoutException("timeout");
+      return rule.fail.equals("reset") ? new SocketException("Connection reset")
+          : new IOException("unexpected end of stream on " + entry.url, new EOFException("\\n not found: limit=0 content="));
+    }
+
+    boolean eof() { return rule.fail.equals("eof"); }
+  }
+
   /** Apply inspector rules and/or execute live, returning a Reply and recording in GuestNetwork. */
   static Reply dispatchLive(Vm vm, String method, String url, List<Header> reqHeaders, byte[] reqBody,
                             SSLSocketFactory customFactory, HostnameVerifier customVerifier,
@@ -343,6 +378,8 @@ final class GuestHttp {
       vm.net.record(e, null, rule.id, addedMs, false, null);
       return new Reply(rule.status, statusText(rule.status), List.copyOf(hs), "HEAD".equalsIgnoreCase(method) ? new byte[0] : rule.body);
     }
+    if (rule != null && rule.fail != null) throw new RuleFailure(vm, rule,
+        makeEntry(wallStart, 0, method, url, reqHeaders, reqBody, 0, "", List.of(), new byte[0], false), addedMs);
     if (rule != null && rule.forward != null) return forward(vm, rule, method, url, reqHeaders, reqBody, wallStart, addedMs);
     LiveResult res = executeLive(vm, method, url, reqHeaders, reqBody, customFactory, customVerifier,
         connectTimeout, readTimeout, -1L, owner);
@@ -920,8 +957,12 @@ final class GuestHttp {
       if (rule != null && (rule.answers() || rule.patching)) {
         certs = null;
         cipherSuite = null;
-        Reply reply = dispatchLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
-            c.getConnectTimeout(), c.getReadTimeout(), this);
+        Reply reply;
+        try {
+          reply = dispatchLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv, c.getConnectTimeout(), c.getReadTimeout(), this);
+        } catch (RuleFailure e) {
+          throw e.end(c.getReadTimeout(), () -> closed);
+        }
         status = reply.status();
         reason = reply.reason();
         respHeaders = reply.headers();

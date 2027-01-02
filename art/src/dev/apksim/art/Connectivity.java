@@ -212,6 +212,7 @@ final class Connectivity {
     TrafficProfile before = state.selected, profile = before;
     String[] words = trimmed.split("\\s+");
     if (words[0].equals("rule")) return vm.net.inspector.ruleCommand(vm, words);
+    if (words[0].equals("exchanges")) return vm.net.inspector.exchangesCommand(words);
     if (words[0].equals("detail")) return vm.net.inspector.detailCommand(words);
     boolean wifi = old.wifi, mobile = old.mobile, airplane = old.airplane;
     int signal = old.signal;
