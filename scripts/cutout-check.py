@@ -7,6 +7,7 @@ is on a 411 x 891 dp phone of density 2, what the app's window is told of it, an
 from pathlib import Path
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -41,8 +42,10 @@ def run(engine, out):
     port = None
 
     def ask(command):
-        done = subprocess.run([sys.executable, str(Path(__file__).with_name("ctl.py")), "@" + port[1], command], capture_output=True, text=True)
-        return (done.stdout or done.stderr).strip()
+        # Not through ctl.py, which finds an instance by its process: one in a container has none here.
+        with socket.create_connection(("127.0.0.1", int(port[1])), timeout=60) as s:
+            s.sendall(command.encode() + b"\n")
+            return s.makefile("r", encoding="utf-8").readline().strip()
 
     def insets():
         ask("settle 5000")
