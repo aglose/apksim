@@ -51,11 +51,11 @@ public final class Service implements ApksimPlugin {
           Bundle request = data.readTypedObject(Bundle.CREATOR);
           request.setClassLoader(Service.class.getClassLoader());
           hear("request", request);
-          Bundle first = (Bundle) request.getParcelableArray("bundles")[0];
-          first.setClassLoader(Service.class.getClassLoader());
+          Bundle first = (Bundle) request.getParcelableArray("bundles")[0], second = (Bundle) request.getParcelableArray("bundles")[0];
           first.putString("changed", "yes");
+          System.err.println("guest service: a change " + second.getString("changed"));
+          first.setClassLoader(Service.class.getClassLoader());
           hear("array", first);
-          System.err.println("guest service: a change " + ((Bundle) request.getParcelableArray("bundles")[0]).getString("changed"));
           reply.writeNoException();
           reply.writeTypedObject(notes("r"), 0);
           new Handler(Looper.getMainLooper()).post(() -> send(context.application(), request));
