@@ -197,6 +197,23 @@ final class Database implements AutoCloseable {
     }
   }
 
+  /** Copies a database that is in use, as of one commit: a read transaction keeps it and its log as they are. */
+  static void copy(GuestFiles files, Path host, Path to) throws IOException {
+    Path wal = Path.of(host + "-wal"), log = Path.of(to + "-wal");
+    try (Connection db = connect(host.toString(), 2)) {
+      db.execute("PRAGMA busy_timeout=2000");
+      db.execute("BEGIN");
+      try {
+        db.one("SELECT count(*) FROM sqlite_master", new Object[0], false);
+        files.copyDatabase(host, to);
+        if (Files.exists(wal)) Files.copy(wal, log);
+      } finally { db.execute("COMMIT"); }
+    } catch (Error e) {
+      throw new IOException("cannot copy a SQLite database: " + e.getMessage(), e);
+    }
+    recoverForSave(to);
+  }
+
   private static final class Transaction {
     final Obj listener;
     boolean marked, childFailed;

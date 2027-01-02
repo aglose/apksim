@@ -93,6 +93,8 @@ if [[ -n "$files" ]]; then
   if [[ -n "$pr" ]]; then
     # Classic Bluetooth, on lines of its own: two changes to one of the long lines above conflict.
     art_re+='|^runtime/src/main/java/dev/apksim/(ClassicDevices|RfcommSockets)\.java$'
+    # `data save` and --data-from, which the same job checks.
+    art_re+='|^(runtime/src/main/java/dev/apksim/(Backups|SavedData)\.java|scripts/saved-data-check\.py|testapks/backup-fixture/.*)$'
     art_tests_re+='|^testapks/composeapp/app/src/androidTest/kotlin/.*/ClassicBluetoothTest\.kt$'
     art_guest_re+='|^testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/ClassicBluetoothTest\.kt$'
     # Each lifecycle callback once and in order.

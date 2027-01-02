@@ -323,6 +323,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --rec-window S, --rec-checkpoint S   seconds it keeps (120), between checkpoints (30; 0: when asked)
   rec view [FILE]               open a .apkrec or zipped failure bundle in the trace viewer (docs/trace-viewer.md)
   --no-network, --no-sandbox, --fresh, --debug PORT, --jvm OPTION
+  --data-from DIR               start on a copy of the data that the command `data save DIR` saved (docs/internals/storage-and-device.md)
   --timeout SEC                 end the run with status 124 after SEC seconds; --anr-timeout N (default 5, 0 off): status 11
                                 with every thread's stack when the main thread does not answer for N s (docs/exit-statuses.md)
   --prop NAME=VALUE             an Android system property (debug.myapp.api=http://...), set before the app starts (repeatable)
@@ -1188,6 +1189,11 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --float-on-top) FLOAT_ON_TOP=1; shift ;;
     # Erase the app's data first, so it starts as just installed (reproducible runs).
     --fresh) EXTRA+=("-Dapksim.fresh=true"); shift ;;
+    # Start on a copy of what `data save DIR` wrote (SavedData.java), in place of what the app had.
+    --data-from)
+      [[ -f "$2/apksim-data.json" || -n "${APKSIM_RESTART:-}" ]] || { echo "--data-from $2: not a folder that \`data save\` wrote" >&2; exit 2; }
+      # (an app that restarts itself goes on in its slot, whatever became of the folder)
+      DATA_FROM="$2"; [[ ! -d "$2" ]] || EXTRA+=("-Dapksim.dataFrom=$(cd "$2" && pwd -P)"); shift 2 ;;
     # Never fill a sign-in form from work/autofill (apksim serve's instances: other people use them).
     --no-autofill) EXTRA+=("-Dapksim.noAutofill=true"); shift ;;
     --no-relaunch-on-exit) NO_RELAUNCH=1; shift ;;
@@ -1535,6 +1541,9 @@ fi
 if [[ -n "${TRACE_FILE:-}" && -n "${TEST_RUN:-}" ]]; then
   echo "--trace traces a running app, not --instrument" >&2; exit 2
 fi
+if [[ -n "${DATA_FROM:-}" && -n "${TEST_RUN:-}" ]]; then
+  echo "--data-from starts a running app, not --instrument" >&2; exit 2
+fi
 # A profile that cannot be written stops the launch, not the journey's end. Both temporary files at once tell whether the
 # two names are one file, on a disk that ignores case too.
 if [[ -n "${PROFILE_FILE:-}" ]]; then
@@ -1718,7 +1727,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.sdcard.*|-Dapksim.dataFile.*|-Dapksim.broadcast.*|-Dapksim.prop.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds, broadcasts and properties over 48 KB"; } ;;
       -Dapksim.timeout=*|-Dapksim.anrTimeout=*|-Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.forwardLink=*) ;;
       # The flight recorder keeps everything in memory and saves into STATE, which every instance may write.
-      -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*) ;;
+      -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*|-Dapksim.dataFrom=*) ;;
       -Dapksim.trace=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;
       -Dapksim.trace.*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE

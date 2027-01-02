@@ -145,8 +145,8 @@ final class Permissions {
       // `permission` lists and `permission reset` takes back.
       granted.addAll(InstallState.granted(app, true));
       granted.removeAll(InstallState.granted(app, false));
-    } else if (Updates.justInstalled() || Restarts.stopped()) {
-      granted.addAll(InstallState.granted(app, true));  // those an updated or stopped app kept, or its `adb install -g` gave
+    } else if (Updates.justInstalled() || Restarts.stopped() || !SavedData.permissions().isEmpty()) {
+      granted.addAll(InstallState.granted(app, true));  // those an updated or stopped app kept, its `adb install -g` gave, or --data-from has
       granted.removeAll(InstallState.granted(app, false));
       granted.removeIf(p -> app.checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED);
     }

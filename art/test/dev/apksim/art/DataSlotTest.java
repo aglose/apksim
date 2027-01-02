@@ -51,6 +51,7 @@ public final class DataSlotTest {
         vm.call(database, "beginTransaction", "()V");
         vm.call(database, "execSQL", "(Ljava/lang/String;)V", "insert into sample values (99)");
         // Leave the transaction open. Only the committed row may reach the next VM.
+        live(vm, database);
       }
       try (var out = vm.storage.create(ROOT + "files/big")) {
         out.write(new byte[1 << 20]);
@@ -63,6 +64,27 @@ public final class DataSlotTest {
         DataSlot.seed(second, List.of("files/other=text:next slot"), List.of());
       }
     }
+  }
+
+  /** `data save` while the app has its database open, with a row of a transaction that goes on. */
+  private static void live(Vm vm, Object database) throws Exception {
+    var image = new java.io.ByteArrayOutputStream();
+    DataSlot.copy(vm, image);
+    Vm other = guest();
+    try (var db = other.framework.database; var threads = other.threads) {
+      DataSlot.read(other, new java.io.ByteArrayInputStream(image.toByteArray()));
+      expect(other.storage.read(ROOT + "files/blob"), new byte[]{0, 1, 2});
+      expect(sum(other, database(other)), 23L);
+    }
+    expect(sum(vm, database), 122L); // its own transaction is as it was
+  }
+
+  private static Object sum(Vm vm, Object database) {
+    Object statement = vm.call(database, "compileStatement", "(Ljava/lang/String;)Landroid/database/sqlite/SQLiteStatement;",
+        "select sum(value) from sample");
+    Object sum = vm.call(statement, "simpleQueryForLong", "()J");
+    vm.call(statement, "close", "()V");
+    return sum;
   }
 
   private static void read(boolean sql) throws Exception {
@@ -308,7 +330,7 @@ public final class DataSlotTest {
     vm.system.exit = status -> { throw new AssertionError("unexpected app exit"); };
     try (var restarts = new AppRestarts()) {
       try (var db = vm.framework.database; var other = writer.framework.database;
-           var data = restarts.enter(vm, name, false, true); var threads = vm.threads;
+           var data = restarts.enter(vm, name, false, null, true); var threads = vm.threads;
            AutoCloseable ending = () -> { if (!wal) throw new IOException("failed shutdown"); }) {
         DataSlot.seed(vm, List.of("files/change=text:must not persist"), List.of());
         if (wal) {
@@ -408,7 +430,7 @@ public final class DataSlotTest {
       }
       int[] last = {-1};
       vm.system.exit = code -> last[0] = code;
-      try (var db = vm.framework.database; var data = restarts.enter(vm, slots, true, true); var threads = vm.threads) {
+      try (var db = vm.framework.database; var data = restarts.enter(vm, slots, true, null, true); var threads = vm.threads) {
         String name = vm.framework.manifest.launcherName();
         var launcher = Intents.launcher(name, vm.framework.context.pkg);
         vm.framework.pending.add(new Framework.Start(launcher, vm.framework.manifest.component(false, name), -1, null));
@@ -453,7 +475,7 @@ public final class DataSlotTest {
         }
       }
       Vm next = guest();
-      try (var db = next.framework.database; var data = restarts.enter(next, slots, true, true); var threads = next.threads) {
+      try (var db = next.framework.database; var data = restarts.enter(next, slots, true, null, true); var threads = next.threads) {
         vm.system.exit.accept(7); // late callback from the previous generation
         expect(last[0], 3);
         expect(next.storage.present(ROOT + "files/marker"), true);

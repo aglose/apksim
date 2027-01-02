@@ -19,13 +19,16 @@ final class AppRestarts implements AutoCloseable {
   private FileChannel image;
   private java.util.Map<String, String> settings;
   private boolean restarted;
+  private java.util.Map<String, Object> saved;
 
   boolean restarted() { return restarted; }
 
-  AutoCloseable enter(Vm vm, String slots, boolean fresh, boolean enabled) throws IOException {
+  AutoCloseable enter(Vm vm, String slots, boolean fresh, java.nio.file.Path from, boolean enabled) throws IOException {
     restarted = slot != null || image != null;
+    boolean take = from != null && !restarted;
+    if (take) saved = SavedData.about(from, vm.framework.context.pkg, vm.framework.manifest.longVersionCode());
     if (slot != null) slot.resume(vm);
-    else if (slots != null) slot = DataSlot.open(vm, slots, fresh);
+    else if (slots != null) slot = DataSlot.open(vm, slots, fresh || take);
     else if (image != null) {
       try (var in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(image)))) {
         vm.storage.restore(in);
@@ -35,6 +38,8 @@ final class AppRestarts implements AutoCloseable {
       settings = null;
       vm.framework.context.preferenceFiles = true;
     }
+    if (take) SavedData.take(vm, from);
+    if (saved != null) SavedData.grant(vm, saved);
     Exit exit = enabled ? new Exit(vm) : null;
     if (enabled) vm.system.exit = exit;
     return () -> {

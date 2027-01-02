@@ -2640,6 +2640,12 @@ public class Host {
     Path wiped = avdWipeMarker(pkg, data);
     if (avdWipeDue(wiped)) fresh = true;
     String wipe = System.getProperty("apksim.avdWipe");
+    // --data-from DIR: on a copy of what `data save` wrote, in place of what the slot had.
+    Path from = SavedData.from();
+    if (from != null) {
+      SavedData.check(from, data, app);
+      fresh = true;
+    }
     if (AppProcesses.other()) fresh = false;  // the app's default process is running on it
     if (fresh) Storage.clearDataDir(data);
     // The slot's /sdcard and Settings values (SlotDevice), before onCreate reads them, as a device has them at app start.
@@ -2658,6 +2664,18 @@ public class Host {
     Path link = RuntimeEnvironment.getTempDirectory().getBasePath().resolve(pkg + "-dataDir");
     Storage.deleteTree(link);
     Files.createSymbolicLink(link, data);
+    // Two more folders that Robolectric makes for the process alone. A credential protected context's is the app's own
+    // data folder; the device protected one (createDeviceProtectedStorageContext) is another, which a device keeps too.
+    android.content.pm.ApplicationInfo info = app.getApplicationInfo();
+    link(info.credentialProtectedDataDir, data);
+    link(info.deviceProtectedDataDir, SlotDevice.dirFor(data).resolve(SavedData.DEVICE_PROTECTED));
+  }
+
+  private static void link(String folder, Path to) throws java.io.IOException {
+    if (folder == null) return;
+    Files.createDirectories(to);
+    Storage.deleteTree(Path.of(folder));
+    Files.createSymbolicLink(Path.of(folder), to);
   }
 
   /** The marker of a slot's --avd-wipe (the id of the last wipe it saw), or null without --avd-wipe. */

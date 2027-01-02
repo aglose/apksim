@@ -623,6 +623,7 @@ final class Commands {
         return "pasted " + text.length() + " characters";
       }
       case "permission" -> { return fw.prompts.command(arg); }
+      case "data" -> { return SavedData.command(vm, arg); }
       case "open" -> {
         String result = AdbShell.view(fw, arg);
         if (result.startsWith("error:")) return result;

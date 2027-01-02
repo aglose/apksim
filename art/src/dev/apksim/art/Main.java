@@ -14,6 +14,7 @@ public final class Main {
   private int bundlesMax = 50;
   private final java.util.List<java.util.regex.Pattern> bundlesRedact = new java.util.ArrayList<>();
   private java.util.List<String> reproArgs = java.util.List.of();
+  private Path dataFrom;
   private String slots, location, clockSpec, timezone;
   private Path recording, recordFile;
   private boolean networkInspect, networkLoose, networkReplayMark = true, networkReplayTiming;
@@ -193,6 +194,7 @@ public final class Main {
             launchFlags.put(value, Boolean.valueOf(args[i]));
           }
           case "--data-slots" -> slots = value;
+          case "--data-from" -> dataFrom = Standby.path(value);
           case "--data-file" -> dataFiles.add(value);
           case "--sdcard-file" -> sdcardFiles.add(value);
           case "--webview" -> {
@@ -519,6 +521,7 @@ public final class Main {
     if (noActivity) headless = true;
     if (testApk != null && slots != null)
       throw new IllegalArgumentException("ART test instances use isolated data, without persistent slots");
+    if (testApk != null && dataFrom != null) throw new IllegalArgumentException("--data-from starts a running app, not --instrument");
     if (testApk != null && child)
       throw new IllegalArgumentException("a child process cannot run --instrument");
     if (testApk != null && (!Files.isRegularFile(testApk) || port >= 0 || adbPort >= 0 || shot != null ||
@@ -921,7 +924,7 @@ public final class Main {
     java.util.List<Path> hostPlugins = new java.util.ArrayList<>(plugins);
     GuestPlugins guestPlugins = plugins.isEmpty() ? null : GuestPlugins.take(hostPlugins);
     try (Database databases = app.database;
-         AutoCloseable data = restarts.enter(vm, child ? null : slots, fresh,
+         AutoCloseable data = restarts.enter(vm, child ? null : slots, fresh, child ? null : dataFrom,
              !noRelaunch && !once && !allowNative && !translateArm && !nativeWebView && plugins.isEmpty()
                  && vm.processes == null && adbPort < 0 && recording == null);
          GuestThreads threads = vm.threads;

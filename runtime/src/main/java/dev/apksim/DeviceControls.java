@@ -1187,6 +1187,10 @@ final class DeviceControls {
         // battery [LEVEL] [ac|usb|wireless|unplugged] [saver on|off] (Battery).
         return Battery.command(app, a);
       }
+      case "data" -> {
+        // data save DIR [replace]: what the app keeps, in a folder --data-from starts from (SavedData).
+        return SavedData.command(app, a);
+      }
       case "thermal" -> {
         // thermal [none|light|moderate|severe|critical|emergency|shutdown]: PowerManager's thermal status (Thermal).
         // A listener's exception is the app's crash (Crashes), not a command error; bad arguments answer error: as usual.

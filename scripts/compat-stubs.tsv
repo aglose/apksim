@@ -4,7 +4,6 @@ android.app.admin.SecurityLog	readEventsOnWrapping(JLjava/util/Collection;)V
 android.app.admin.SecurityLog	readEventsSince(JLjava/util/Collection;)V
 android.app.admin.SecurityLog	readPreviousEvents(Ljava/util/Collection;)V
 android.app.admin.SecurityLog	writeEvent(I[Ljava/lang/Object;)I
-android.app.backup.FullBackup	backupToTar(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/app/backup/FullBackupDataOutput;)I
 android.filterfw.core.ShaderProgram	setSourceRegion(FFFFFFFF)Z
 android.graphics.Camera	dotWithNormal(FFF)F
 android.graphics.Camera	getLocationX()F

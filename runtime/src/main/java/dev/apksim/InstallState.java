@@ -38,6 +38,7 @@ public final class InstallState {
       AppProcesses.slotTaken();
       if (AppProcesses.other()) RemoteProviders.ownElsewhere(app, PickedFiles.info(app));  // picked in the default process
     }
+    if (!TestActivities.testRun()) SavedData.restored(app);  // the device is all there, the app not yet started
     installProviders(app);
     if (AppProcesses.on) AppProcesses.ready();
   }
@@ -378,6 +379,12 @@ public final class InstallState {
         else if (change.startsWith("-")) permissions.remove(change.substring(1));
       }
     }
+    java.util.List<String> saved = SavedData.permissions();  // --data-from: those the app had, of the ones it asks for
+    if (!saved.isEmpty()) {
+      saved.retainAll(runtime(app));
+      saved.removeAll(permissions);
+      permissions.addAll(saved);
+    }
     org.robolectric.Shadows.shadowOf(app).grantPermissions(permissions.toArray(new String[0]));
     // Robolectric resets the telephony flags to granted between tests. Re-apply once a shadow has loaded; a no-op
     // before that, so an app that never touches telephony does not initialize those classes.
@@ -391,6 +398,13 @@ public final class InstallState {
       if (eligible(app.getPackageManager(), app.getPackageName(), p, runtime)) grant.add(p);
     }
     return grant;
+  }
+
+  /** The permissions the app asks for that a person grants. */
+  static java.util.List<String> runtime(Application app) {
+    java.util.List<String> all = granted(app, true);
+    all.removeAll(granted(app, false));
+    return all;
   }
 
   static java.util.List<String> requested(android.content.Context context) {
@@ -539,7 +553,7 @@ public final class InstallState {
     String slot = Storage.heldSlot();
     try {
       byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(
-          ("apksim-android-id:" + (slot == null ? "default" : slot)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          ("apksim-android-id:" + (slot == null ? "default" : slot) + SavedData.newPhone()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
       return java.util.HexFormat.of().formatHex(h, 0, 8);
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);

@@ -80,6 +80,8 @@ final class SlotDevice {
     processInstallTimes = null;
     Path d = dirFor(slot);
     if (fresh && Files.isDirectory(d)) Storage.clearDataDir(d);
+    Path from = SavedData.from();
+    if (from != null) SavedData.copyInto(from, slot, d);
     Path sd = d.resolve("sdcard");
     Files.createDirectories(sd);
     // What the app is told: /storage/emulated/0, as on a device, while native/devicepaths.c sends file calls on it to sd
@@ -123,17 +125,23 @@ final class SlotDevice {
   static String launchAppLocale() {
     String pkg = System.getProperty("apksim.package");
     if (pkg == null || TestActivities.testRun()) return null;
-    if (Boolean.getBoolean("apksim.fresh") && !Restarts.restarted()) return null;
     try {
+      Path from = SavedData.from();  // --data-from: what the slot is about to be a copy of
+      if (from != null) return firstLocale(from.resolve("device"), pkg);
+      if (Boolean.getBoolean("apksim.fresh") && !Restarts.restarted() && !AppProcesses.other()) return null;
       Path slot = Storage.peekDataDir(Path.of(System.getProperty("apksim.cacheRoot")), pkg);
       if (slot == null) return null;
-      if (Host.avdWipeDue(Host.avdWipeMarker(pkg, slot))) return null;  // --avd-wipe clears the slot, as usePersistentDataDir does
-      String tags = appLocales(dirFor(slot)).get(pkg);
-      if (tags == null || tags.isEmpty()) return null;
-      return tags.split(",")[0];  // LocaleManager's first entry is the one that applies
+      if (!AppProcesses.other() && Host.avdWipeDue(Host.avdWipeMarker(pkg, slot))) return null;  // --avd-wipe clears the slot, as usePersistentDataDir does
+      return firstLocale(dirFor(slot), pkg);
     } catch (IOException | RuntimeException e) {
       return null;  // the slot is taken later and reports its own problem
     }
+  }
+
+  /** The app's first locale in a device folder: LocaleManager's first entry is the one that applies. Null without one. */
+  private static String firstLocale(Path d, String pkg) {
+    String tags = appLocales(d).get(pkg);
+    return tags == null || tags.isEmpty() ? null : tags.split(",")[0];
   }
 
   /**

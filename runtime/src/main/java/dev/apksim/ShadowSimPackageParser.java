@@ -6,8 +6,12 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ComponentInfo;
 import android.content.pm.PackageParser;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
 import android.os.Build;
+import android.os.storage.StorageManager;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import org.robolectric.annotation.Implementation;
@@ -15,6 +19,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
+import org.xmlpull.v1.XmlPullParserException;
 
 /**
  * An app launched as a set of splits (Splits): the package Robolectric parses from the base APK gets its splits, as
@@ -64,16 +69,40 @@ public class ShadowSimPackageParser {
   }
 
   /**
+   * A resource that the manifest's {@code <application>} names in an attribute that this parser predates too: dataExtractionRules, what a backup takes
+   * of an app that targets Android 12 (Backups), and localeConfig, which the app reads with LocaleConfig.
+   */
+  private static int resource(XmlResourceParser application, int attribute) {
+    for (int i = 0; i < application.getAttributeCount(); i++) {
+      if (application.getAttributeNameResource(i) == attribute) return application.getAttributeResourceValue(i, 0);
+    }
+    return 0;
+  }
+
+  @Implementation
+  protected boolean parseBaseApplication(PackageParser.Package owner, Resources res, XmlResourceParser parser, int flags, String[] outError)
+      throws XmlPullParserException, IOException {
+    int extractionRules = resource(parser, android.R.attr.dataExtractionRules), locales = resource(parser, android.R.attr.localeConfig);
+    boolean parsed = reflector(Parser.class, real).parseBaseApplication(owner, res, parser, flags, outError);
+    if (parsed) {
+      owner.applicationInfo.dataExtractionRulesRes = extractionRules;
+      owner.applicationInfo.setLocaleConfigRes(locales);
+    }
+    return parsed;
+  }
+
+  /**
    * What PackageManagerService fills in when it installs a parsed package, here before anything makes a copy of it:
    * the process names (the parser leaves the application's null without an {@code android:process}, and with it those of
-   * the components that name none) and FLAG_INSTALLED. Robolectric sets them on the ApplicationInfo it registers with
-   * the package manager, which is the app's own object unless the framework had a reason to copy it: with
-   * {@code <meta-data>} on the application, the app's getApplicationInfo() had neither (issue 896).
+   * the components that name none), FLAG_INSTALLED and the volume the app is on. Robolectric sets the first two on the
+   * ApplicationInfo it registers with the package manager, which is the app's own object unless the framework had a reason
+   * to copy it: with {@code <meta-data>} on the application, the app's getApplicationInfo() had neither (issue 896).
    */
   private static void addInstalled(PackageParser.Package pkg) {
     ApplicationInfo app = pkg.applicationInfo;
     if (app == null) return;
     app.flags |= ApplicationInfo.FLAG_INSTALLED;
+    if (app.storageUuid == null) app.storageUuid = StorageManager.UUID_DEFAULT;
     if (app.processName == null) app.processName = pkg.packageName;
     for (PackageParser.Activity a : pkg.activities) inProcess(a.info, app);
     for (PackageParser.Activity r : pkg.receivers) inProcess(r.info, app);
@@ -130,5 +159,9 @@ public class ShadowSimPackageParser {
   interface Parser {
     @Direct
     PackageParser.Package parsePackage(File packageFile, int flags) throws PackageParser.PackageParserException;
+
+    @Direct
+    boolean parseBaseApplication(PackageParser.Package owner, Resources res, XmlResourceParser parser, int flags, String[] outError)
+        throws XmlPullParserException, IOException;
   }
 }

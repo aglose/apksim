@@ -112,6 +112,10 @@ final class Permissions {
         && (!name.equals(PREFIX + "WRITE_EXTERNAL_STORAGE") || vm.framework.targetSdk() < 30);
   }
 
+  /** The runtime permissions that a person granted, which a later launch on the app's data has again. */
+  synchronized List<String> held() { return granted.stream().filter(this::runtime).toList(); }
+  synchronized void hold(List<String> names) { names.stream().filter(this::runtime).forEach(granted::add); }
+
   synchronized void installGrants() {
     LEVELS.keySet().stream().filter(this::runtime).sorted().forEach(granted::add);
   }

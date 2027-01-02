@@ -90,9 +90,13 @@ final class DataSlot implements AutoCloseable {
   }
 
   private void restore() throws IOException {
+    try (InputStream in = new BufferedInputStream(Files.newInputStream(path, READ, NOFOLLOW_LINKS))) { read(vm, in); }
+  }
+
+  /** The image that save() or copy() wrote. */
+  static void read(Vm vm, InputStream image) throws IOException {
     CRC32C checksum = new CRC32C();
-    try (DataInputStream in = new DataInputStream(new CheckedInputStream(
-        new BufferedInputStream(Files.newInputStream(path, READ, NOFOLLOW_LINKS)), checksum))) {
+    try (DataInputStream in = new DataInputStream(new CheckedInputStream(image, checksum))) {
       int format = in.readInt();
       if (format != MAGIC && format != WITH_SETTINGS) throw new IOException("unknown ART data slot format");
       vm.storage.restore(in);
@@ -122,30 +126,9 @@ final class DataSlot implements AutoCloseable {
     // The Mac sandbox grants the named slots only, including while an image is being written.
     Path tmp = Files.createTempFile(path.getParent(), path.getFileName() + "-", ".tmp");
     try {
-      CRC32C checksum = new CRC32C();
       try (FileChannel file = FileChannel.open(tmp, WRITE, NOFOLLOW_LINKS);
-           DataOutputStream out = new DataOutputStream(new CheckedOutputStream(
-               new BufferedOutputStream(Channels.newOutputStream(file)), checksum))) {
-        var settings = DeviceSettings.persistent(vm);
-        // Keep the original image format for slots without saved settings.
-        out.writeInt(settings.isEmpty() ? MAGIC : WITH_SETTINGS);
-        vm.storage.save(out);
-        if (!settings.isEmpty()) {
-          if (settings.size() > MAX_SETTINGS) throw new IOException("too many ART slot settings");
-          out.writeInt(settings.size());
-          int remaining = MAX_SETTING_BYTES;
-          for (var entry : settings.entrySet()) {
-            byte[] bytes = entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            remaining -= entry.getKey().length();
-            if (bytes.length > remaining) throw new IOException("ART slot settings too large");
-            remaining -= bytes.length;
-            out.writeUTF(entry.getKey());
-            out.writeInt(bytes.length);
-            out.write(bytes);
-          }
-        }
-        out.writeLong(checksum.getValue());
-        out.flush();
+           OutputStream out = new BufferedOutputStream(Channels.newOutputStream(file))) {
+        write(vm, out, null);
         file.force(true);
       }
       // An open channel can read an unlinked database even after shutdown removed
@@ -156,6 +139,49 @@ final class DataSlot implements AutoCloseable {
       }
     } finally {
       Files.deleteIfExists(tmp);
+    }
+  }
+
+  /** copies: see GuestFiles.save. */
+  private static void write(Vm vm, OutputStream image, java.util.Map<Path, Path> copies) throws IOException {
+    CRC32C checksum = new CRC32C();
+    DataOutputStream out = new DataOutputStream(new CheckedOutputStream(image, checksum));
+    var settings = DeviceSettings.persistent(vm);
+    // Keep the original image format for slots without saved settings.
+    out.writeInt(settings.isEmpty() ? MAGIC : WITH_SETTINGS);
+    vm.storage.save(out, copies);
+    if (!settings.isEmpty()) {
+      if (settings.size() > MAX_SETTINGS) throw new IOException("too many ART slot settings");
+      out.writeInt(settings.size());
+      int remaining = MAX_SETTING_BYTES;
+      for (var entry : settings.entrySet()) {
+        byte[] bytes = entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        remaining -= entry.getKey().length();
+        if (bytes.length > remaining) throw new IOException("ART slot settings too large");
+        remaining -= bytes.length;
+        out.writeUTF(entry.getKey());
+        out.writeInt(bytes.length);
+        out.write(bytes);
+      }
+    }
+    out.writeLong(checksum.getValue());
+    out.flush();
+  }
+
+  /** The image of an app that goes on: its databases are open, so each is copied first, as of one commit. */
+  static void copy(Vm vm, OutputStream out) throws IOException {
+    Path folder = Files.createTempDirectory("apksim-data-");
+    var copies = new java.util.HashMap<Path, Path>();
+    try {
+      for (Path host : vm.storage.databaseFiles()) {
+        Path to = folder.resolve(copies.size() + ".db");
+        Database.copy(vm.storage, host, to);
+        copies.put(host, to);
+      }
+      write(vm, out, copies);
+    } finally {
+      try (var files = Files.list(folder)) { for (Path file : files.toList()) Files.deleteIfExists(file); }
+      Files.deleteIfExists(folder);
     }
   }
 

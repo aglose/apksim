@@ -1069,6 +1069,8 @@ jobs:
           python3 scripts/ci-no-skips.py work/art-device-conditions.xml 7
           python3 scripts/picker-check.py art testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
           python3 scripts/engine-answers-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+          python3 scripts/saved-data-check.py
+          python3 scripts/saved-data-check.py --engine art
           WIDGET_ENGINE=art scripts/widget-check.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk work/art-widget-check
           python3 scripts/art-issues.py --engine apksim
           python3 scripts/art-issues.py --engine art
