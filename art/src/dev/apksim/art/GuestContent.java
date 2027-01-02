@@ -82,7 +82,7 @@ final class GuestContent {
         case "dispatchChange" + CHANGE -> dispatch(vm, self, (int) a[0], only(a[1]), 0);
         case "dispatchChange" + FLAGS -> dispatch(vm, self, (int) a[0], only(a[1]), (int) a[2]);
         case "dispatchChange" + ALL -> dispatch(vm, self, (int) a[0], a[1], (int) a[2]);
-        case "onChange" + ALL -> { for (Object uri : (Iterable<?>) vm.bridge.toHost(a[1], Iterable.class)) vm.call(self, "onChange", FLAGS, a[0], uri, a[2]); }
+        case "onChange" + ALL -> { for (Object uri : vm.bridge.items(a[1])) vm.call(self, "onChange", FLAGS, a[0], uri, a[2]); }
         case "onChange" + CHANGE -> vm.call(self, "onChange", "(Z)V", a[0]);
         case "onChange(Z" + Extras.URI_TYPE + "I)V" -> vm.call(self, "onChange", CHANGE, a[0], a[1]);
         case "onChange(Z)V" -> { return null; }

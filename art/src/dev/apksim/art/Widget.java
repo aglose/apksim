@@ -1750,7 +1750,7 @@ class Widget extends Traits implements Hosts.Peer {
   boolean hasPointerCapture() { return pointerCapture; }
   void setSystemGestureExclusionRects(Object rects) {
     exclusionRects = new ArrayList<>();
-    for (Object o : (List<?>) Interpreter.identity(rects)) exclusionRects.add((Obj) o);
+    for (Object o : vm.bridge.items(rects)) exclusionRects.add((Obj) o);
   }
   Object getSystemGestureExclusionRects() { return exclusionRects; }
   // ---------------------------------------------------------------- keys
