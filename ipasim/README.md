@@ -84,10 +84,13 @@ From this directory on a Mac, run the native tests against fresh, locally built 
 ```bash
 python3 scripts/ios-macos-e2e-check.py --strict-uikitmac
 python3 scripts/ios-xctest-check.py
+python3 scripts/ios-parity-check.py --build-fixture --out work/parity
 ```
 
 The first check builds the runners, exercises input, screenshots, streaming and data transfer,
 and cleans up its temporary Simulator pool. The second checks Xcode command construction.
+The third runs the same arm64 Simulator binary on Apple CoreSimulator and the Linux runner,
+comparing screenshots, UI node geometry, accessibility labels, and post-interaction state.
 Use `./ipasim xctest --help` for Xcode test plans. The Linux runner has its own test harness.
 
 For a bug report, include the host and CPU, Xcode and runtime versions where applicable,
