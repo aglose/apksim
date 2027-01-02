@@ -3021,7 +3021,7 @@ public class Host {
    * activity under CLEAR_TOP alone is finished with those above it, and the caller makes it again, as a device does.
    * The intent the task was started with (the launcher's) only brings the task to the front ({@link
    * AppTasks#bringsToFront}). Still stacked: a start for a result. NEW_TASK | CLEAR_TASK is a fresh instance over an emptied task
-   * (updateActivityStack). Approximate: there is one stack, so a singleInstance activity's return finishes what is
+   * (updateActivityStack). A start of navigateUpTo looks only at the parent's task, and goes by {@link AppTasks.Up}. Approximate: there is one stack, so a singleInstance activity's return finishes what is
    * above it, where a device keeps those in another task.
    */
   private boolean deliverToRunning(String name, Intent intent) throws Exception {
@@ -3039,8 +3039,9 @@ public class Host {
       String callerPkg) throws Exception {
     ActivityController<? extends Activity> target = null;
     boolean onTop = true, apart = AppTasks.apart(original, info);
+    AppTasks.Up up = AppTasks.up(original);
     for (ActivityController<? extends Activity> c : stack) {  // top first
-      if (c.get().isFinishing()) continue;
+      if (c.get().isFinishing() || up != null && !up.with(c.get())) continue;
       if ((slot == null || c.get().getPackageName().equals(info.packageName)) && AwayActivity.className(c.get()).equals(className)) {
         target = c;
         break;
@@ -3050,7 +3051,8 @@ public class Host {
     }
     boolean singleTop = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP
         || (original.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
-    if (!(singleTop && onTop && target != null)) {
+    if (up != null) singleTop = up.takes;
+    if (up == null && !(singleTop && onTop && target != null)) {
       if (slot != null) {
         if (!stack.isEmpty() && DesktopTasks.bringsToFront(slot, original, className, info)) {
           desktop.raise(slot);
@@ -3070,21 +3072,23 @@ public class Host {
     if (target == null) return false;
     boolean task = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK
         || info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE;
-    boolean clearTop = (original.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
-        && (singleTop || info.launchMode != android.content.pm.ActivityInfo.LAUNCH_MULTIPLE);
+    boolean clears = up != null ? up.clears : (original.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0;
+    boolean clearTop = clears && (singleTop || info.launchMode != android.content.pm.ActivityInfo.LAUNCH_MULTIPLE);
     if (clearsTask(original)) return false;
-    if ((original.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0 && !clearTop) {
+    Throwable clearing = new Throwable("a start of " + className);
+    if (clears && !clearTop) {
       ActivityController<? extends Activity> last = target;
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> c : stack) {  // top first, down to the target
-          if (!c.get().isFinishing()) withPkg(c.get().getPackageName(), () -> c.get().finish());
+          if (!c.get().isFinishing() && (up == null || up.with(c.get()))) withPkg(c.get().getPackageName(), () -> AppTasks.endOther(c.get(), clearing));
           if (c == last) break;
         }
         return null;
       });
       return false;
     }
-    if (!task && !clearTop && !(singleTop && onTop)) return false;
+    boolean stays = up != null && up.stays;
+    if (!task && !clearTop && !stays && !(singleTop && onTop)) return false;
     Intent delivered = opened.getComponent() == null
         ? new Intent(opened).setComponent(new ComponentName(info.packageName, info.name)) : opened;
     ActivityController<? extends Activity> running = target;
@@ -3092,17 +3096,28 @@ public class Host {
     controls.leaveHome();
     Crashes.app(() -> {
       // Those above it go (the finishing ones too: they would be destroyed at this turn's end anyway).
+      ArrayDeque<ActivityController<? extends Activity>> others = new ArrayDeque<>();  // that are behind it now
       while (stack.peek() != running) {
         ActivityController<? extends Activity> above = stack.pop();
+        if (up != null && !above.get().isFinishing() && (stays || !up.with(above.get()))) {
+          others.push(above);
+          continue;
+        }
         String abovePkg = above.get().getPackageName();
         withPkg(abovePkg, () -> {
-          if (!above.get().isFinishing()) above.get().finish();
+          if (!above.get().isFinishing()) AppTasks.endOther(above.get(), clearing);  // a result that it has set is not sent
           lastFinished = above.get();
           moveTo(above, 0);
           destroyActivity(above);
         });
         results.finishedAway(above);
       }
+      if (!others.isEmpty()) {
+        stack.pop();
+        others.forEach(stack::push);
+        stack.push(running);
+      }
+      if (up != null && up.answered) stack.stream().filter(c -> c.get() == up.parent()).findFirst().ifPresent(c -> results.answerCancelled(c, delivered, 0));
       // As ActivityThread: a resumed one is paused around onNewIntent; a stopped one gets it before onRestart.
       String runPkg = running.get().getPackageName();
       withPkg(runPkg, () -> {
@@ -3426,6 +3441,7 @@ public class Host {
       }
       if (Device.glassesConnected && token == 0 && Glasses.takes(next, start.options)) {
         ActivityController<? extends Activity> made = Glasses.start(c.getClassName(), next, forResult);
+        if (made != null) AppTasks.made(next);
         if (forResult) results.started(made, request);
         continue;
       }
@@ -3433,6 +3449,8 @@ public class Host {
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       Activity under = stack.isEmpty() ? null : stack.peek().get();  // not always the requester: see Asked
       List<ActivityController<? extends Activity>> cleared = clearsTask(next) ? new ArrayList<>(stack) : List.of();
+      AppTasks.Up up = AppTasks.up(next);
+      if (up != null && !cleared.isEmpty()) cleared.removeIf(old -> !up.with(old.get()));
       boolean full = start.options != null && Device.headset() && start.options.getBoolean(dev.apksim.xr.XrScene.START_FULL_SPACE);
       if (full) dev.apksim.xr.XrScene.startFull(AppInfo.activityClass(c.getClassName()));
       start(c.getClassName(), next);
@@ -3453,6 +3471,7 @@ public class Host {
       boolean covered = leaves && !(top instanceof AwayActivity stand && !stand.drawn()) && !seeThrough(top);
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> old : cleared) if (!old.get().isFinishing()) old.get().finish();
+        AppTasks.made(next);
         if (covered) for (Activity a : left) if (!a.isFinishing()) a.finish();
         return null;
       });
@@ -3687,6 +3706,7 @@ public class Host {
       for (var old : cleared) {
         if (!old.get().isFinishing()) withPkg(old.get().getPackageName(), () -> old.get().finish());
       }
+      AppTasks.made(next);
       if (previous != null && !child.get().isFinishing() && !seeThrough(child.get()) && noHistory(previous.get())
           && !previous.get().isFinishing()) {
         withPkg(previous.get().getPackageName(), () -> previous.get().finish());

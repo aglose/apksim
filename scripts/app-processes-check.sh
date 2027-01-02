@@ -503,6 +503,15 @@ python3 "$HERE/drive.py" "$PORT" "$(am HereDialog)" "wait 500" "$(am "AnswerActi
 answers "and it passes by another task" "stack" "stack -> dev.apksim.processes.AnswerActivity=resumed; dev.apksim.processes.AnswerActivity=stopped; dev.apksim.processes.WebActivity="
 python3 "$HERE/drive.py" "$PORT" "back" "wait 1000" "back" "wait 1500" > /dev/null
 answers "the one below both is in front again" "stack" "stack -> dev.apksim.processes.WebActivity=resumed"
+python3 "$HERE/drive.py" "$PORT" "tap-text Elsewhere" "wait 500" "$(am HereDialog)" "wait 500" "$(am WebActivity)" "wait 1500" "type upwards" "wait 1500" > /dev/null
+answers "navigateUpTo there ends those down to the parent in the default process" "stack" "stack -> dev.apksim.processes.AnswerActivity=resumed; dev.apksim.processes.WebActivity="
+python3 "$HERE/drive.py" "$PORT" "$(am WebActivity)" "wait 1500" "type nowhere" "wait 1500" > /dev/null
+answers "and without the parent only the caller" "stack" "stack -> dev.apksim.processes.AnswerActivity=resumed; dev.apksim.processes.WebActivity="
+web "one of the default process goes up to one there" "$(am WebActivity)" "WebActivity resumed"
+web "which gets the intent" "type climb" "WebActivity new intent from above"
+UPS="$(grep -oE "WEB up (true|false)" "$LOG" | tr '\n' ' ')"
+if [ "$UPS" = "WEB up true WEB up false WEB up true " ]; then echo "PASS and each knows whether there was a parent"; else FAILED=1; echo "FAIL navigateUpTo answered: $UPS"; fi
+python3 "$HERE/drive.py" "$PORT" "wait 800" "back" "wait 800" > /dev/null  # (that one has ended: it answers each intent so)
 python3 "$HERE/drive.py" "$PORT" "type remove" "wait 100" > /dev/null
 for _ in $(seq 1 40); do kill -0 "$PID" 2> /dev/null || break; sleep 0.25; done
 if kill -0 "$PID" 2> /dev/null; then FAILED=1; echo "FAIL the task was not removed: $(python3 "$HERE/drive.py" "$PORT" "stack")"

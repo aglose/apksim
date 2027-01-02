@@ -887,6 +887,17 @@ public final class TestActivities {
       AppTasks.finishAffinity(realActivity);
     }
 
+    /** As the framework's, whose call to the system answers nothing here. */
+    @Implementation
+    protected boolean navigateUpTo(Intent asked) {
+      if (realActivity.getParent() != null) return realActivity.getParent().navigateUpToFromChild(realActivity, asked);
+      Intent up = ShadowSimInstrumentation.copyOf(asked);
+      if (up.getComponent() == null) up.setComponent(up.resolveActivity(realActivity.getPackageManager()));
+      if (up.getComponent() == null) return false;
+      if (!testRun() && !sentResult) snapshotResult();
+      return AppTasks.navigateUpTo(realActivity, up);
+    }
+
     /** What this one started for the result REQUESTCODE ends. In a test run such a start is only recorded, and another process does not know what its own ones started. */
     @Implementation
     protected void finishActivity(int requestCode) {
@@ -2447,6 +2458,11 @@ public final class TestActivities {
         if (Boolean.getBoolean("apksim.startActivities")) launch(intent, info, running);
         return;
       }
+      renew(existing, intent);
+      // Activities that were above it in a singleTask's task are finished on a device (CLEAR_TOP): not done here.
+    }
+
+    private static void renew(Activity existing, Intent intent) {
       ActivityController<?> c = controller(existing);
       if (c == null) return;
       // As ActivityThread: a resumed activity is paused around onNewIntent; a stopped one restarts first. The start
@@ -2464,7 +2480,41 @@ public final class TestActivities {
         c.newIntent(intent);
         c.resume();
       }
-      // Activities that were above it in a singleTask's task are finished on a device (CLEAR_TOP): not done here.
+    }
+
+    /** The start of navigateUpTo in a test run ({@link AppTasks.Up}), and then {@code ended}, top first, go. */
+    static void up(AppTasks.Up start, Intent intent, ActivityInfo info, List<Activity> ended) {
+      List<Activity> gone = new ArrayList<>(ended), over = new ArrayList<>();
+      for (Activity a : ended) {
+        ActivityController<?> c = controller(a);
+        if (c != null && a.isResumed()) c.pause();
+      }
+      String name = info == null ? null : info.targetActivity != null ? info.targetActivity : info.name;
+      Activity target = null;
+      boolean all = Host.clearsTask(intent);  // nothing of the task stays
+      List<Activity> shown = withWindows();
+      for (int i = shown.size() - 1; i >= 0 && target == null; i--) {
+        Activity a = shown.get(i);
+        if (a.isFinishing() || !start.with(a)) continue;
+        if (!all && a.getClass().getName().equals(name)) target = a; else over.add(a);
+      }
+      boolean takes = start.takes && target != null && (start.clears || over.isEmpty());
+      if (all || start.clears && target != null) {
+        if (!takes && target != null) over.add(target);
+        for (Activity a : over) AppTasks.endOther(a, start.by);
+        gone.addAll(0, over);
+      }
+      if (takes) {
+        renew(target, intent);
+      } else if (info != null && Boolean.getBoolean("apksim.startActivities")) {  // else no activity is made, and the parent stays
+        launch(intent, info, withWindows());
+        Activity parent = start.parent();
+        if (parent != null && !parent.isFinishing()) {
+          AppTasks.endOther(parent, start.by);
+          gone.add(parent);
+        }
+      }
+      gone.forEach(TestActivities::finished);
     }
   }
 }

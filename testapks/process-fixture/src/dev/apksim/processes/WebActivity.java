@@ -123,6 +123,10 @@ public class WebActivity extends Activity {
         if (s.toString().endsWith("much")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "x".repeat(9 << 20)));
         if (s.toString().endsWith("remove")) getSystemService(ActivityManager.class).getAppTasks().get(0).finishAndRemoveTask();
         if (s.toString().endsWith("affinity")) finishAffinity();
+        if (s.toString().endsWith("nowhere")) android.util.Log.i("Processes", "WEB up " + navigateUpTo(new Intent(WebActivity.this, HereDialog.class)));
+        if (s.toString().endsWith("stairs")) startActivity(new Intent(WebActivity.this, AnswerActivity.class).putExtra("stay", true).putExtra("over", true));
+        if (s.toString().endsWith("climb")) startActivity(new Intent(WebActivity.this, AnswerActivity.class).putExtra("stay", true).putExtra("up", true));
+        if (s.toString().endsWith("upwards")) android.util.Log.i("Processes", "WEB up " + navigateUpTo(new Intent(WebActivity.this, AnswerActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)));
         if (s.toString().equals("front")) text.postDelayed(() -> getSystemService(ActivityManager.class).getAppTasks().get(0).moveToFront(), 1500);
         if (s.toString().equals("again")) startActivity(new Intent(getIntent()).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       }
@@ -264,6 +268,7 @@ public class WebActivity extends Activity {
 
   @Override
   protected void onActivityResult(int request, int code, Intent data) {
+    log("result " + request + " " + code);
     if (request == 20) {
       log("picked " + (data == null ? "nothing" : read(data.getData())));
       return;

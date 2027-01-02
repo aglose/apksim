@@ -462,6 +462,10 @@ public class Client extends Activity {
     private int at;
     private boolean between;
 
+    String[] cases() {
+      return CASES;
+    }
+
     @Override protected void onCreate(Bundle saved) {
       super.onCreate(saved);
       tasks = this;
@@ -471,12 +475,12 @@ public class Client extends Activity {
 
     private void next() {
       between = false;
-      if (at == CASES.length) {
+      if (at == cases().length) {
         note("tasks done");
         finish();
         return;
       }
-      String[] parts = CASES[at].split(":");
+      String[] parts = cases()[at].split(":");
       chain = parts[0].split(" ");
       call = parts[1];
       made.clear();
@@ -522,16 +526,18 @@ public class Client extends Activity {
     }
 
     private void settled() {
-      if (at == CASES.length || link(chain.length - 1) == null) return;
+      if (at == cases().length || link(chain.length - 1) == null) return;
       if (call != null) {
         Link link = link(call.charAt(0) - '0');
         char what = call.charAt(1);
+        String parent = call.substring(2);
         call = null;
-        link.call(what);
+        if (parent.isEmpty()) link.call(what);
+        else link.up(what, parent.split("/"));
         changed();
         return;
       }
-      StringBuilder left = new StringBuilder(CASES[at++] + " left");
+      StringBuilder left = new StringBuilder(cases()[at++] + " left");
       for (int i = 0; i <= chain.length; i++) {  // and the one that h starts
         Link link = link(i);
         if (link != null && !link.isFinishing() && !link.isDestroyed()) left.append(' ').append(i);
@@ -543,6 +549,32 @@ public class Client extends Activity {
     }
   }
 
+  /**
+   * The same with navigateUpTo: "Plain Other/r:1uPlain/t" goes up from number 1 to Plain. Each has a result of its own, 10 and
+   * its number, and the one that is made for the intent has the number after the last.
+   */
+  public static class Ways extends Tasks {
+    /** After the parent: t CLEAR_TOP, s SINGLE_TOP, n NEW_TASK, m MULTIPLE_TASK, c CLEAR_TASK, o REORDER_TO_FRONT. v for u: it has finished just before. */
+    static final String[] CASES = {
+        "Plain Other/r:1uPlain", "Plain Other/r:1uPlain/t", "Plain Other/r:1uPlain/s", "Plain Other/r:1uPlain/ts",
+        "Plain Other/r None/r:2uPlain", "Plain Other/r None/r:2uPlain/t", "Plain Other/r None/r:2uPlain/s", "Plain Other/r None/r:2uPlain/ts",
+        "Plain Other/r None/r:1uPlain", "Plain Other/r None/r:1uPlain/t", "Plain Other/r None/r:1uPlain/s", "Plain Other/r None/r:1uPlain/ts",
+        "Top Other/r:1uTop", "Top Other/r:1uTop/t", "Top Other/r None/r:1uTop", "Top Other/r None/r:1uTop/t",
+        "Alike Other/r:1uAlike", "Alike Other/r None/r:1uAlike", "Each Other/r:1uEach", "Each Other/r None/r:1uEach",
+        "Plain Other/r:1uTop", "Plain Other/r None/r:1uTop", "Plain Other/r:0uOther", "Plain Plain Other/r:2uPlain", "Plain Plain/r Plain/r:2uPlain/ts",
+        "Plain Other/n None/r:2uPlain", "Plain Solo Plain:2uPlain", "Plain Solo Plain:2uPlain/ts", "Plain Solo Plain:2uSolo", "Plain Plain Other/x:2uPlain",
+        "Other Plain/r None/r:2uPlain", "Other Plain/r None/r:2uPlain/ts", "Plain Other/r:1uPlain/n", "Plain Other/r:1uPlain/nt", "Plain Other/r:1uPlain/nm",
+        "Plain Other/r None/r:1uPlain/nc", "Plain Other/r None/r:1uPlain/o", "Paper Other/r:1uPaper", "Solo Other/r:1uSolo", "Plain Other/r:1vPlain", "Plain Other/r None/r:2vPlain/ts",
+        "Plain Other/r:1uPlain/ns", "Plain Other/r:1uPlain/nts", "Top Other/r:1uTop/n", "Alike Other/r:1uAlike/n", "Alike Other/r:1uAlike/s", "Alike Other/r:1uAlike/t", "Solo Other/r:1uSolo/n", "Each Other/r:1uEach/t",
+        "Plain Other/r None/r:1uPlain/n", "Plain Other/r None/r:1uPlain/nm", "Paper Other/r None/r:1uPaper", "Solo Other/r None/r:1uSolo",
+        "Plain Other/r Plain/r:1uPlain", "Plain Other/r Plain/r:1uPlain/t", "Plain Other/r Plain/r:1uPlain/s", "Plain Other/r Plain/r:1uPlain/ts",
+        "Top Other/r Top/r:1uTop"};
+
+    @Override String[] cases() {
+      return CASES;
+    }
+  }
+
   public static class Link extends Activity {
     /** Its place in the chain. */
     int number;
@@ -551,6 +583,7 @@ public class Client extends Activity {
     @Override protected void onCreate(Bundle saved) {
       super.onCreate(saved);
       number = Integer.parseInt(getIntent().getData().getSchemeSpecificPart());
+      if (Tasks.tasks instanceof Ways) setResult(10 + number);
       Tasks.made.add(this);
       Tasks.tasks.changed();
     }
@@ -573,6 +606,24 @@ public class Client extends Activity {
       if (what == 'h' || what == 'i') asksAtStop = true;
       if (what == 'k') asksAtEnd = true;
       if (asksAtStop || asksAtEnd) finish();
+    }
+
+    void up(char what, String[] parent) {
+      String flags = parent.length == 1 ? "" : parent[1];
+      Intent up = new Intent().setClassName(this, "dev.apksim.resultfixture.Client$" + parent[0]).setData(android.net.Uri.parse("case:" + Tasks.chain.length));
+      if (flags.contains("t")) up.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+      if (flags.contains("s")) up.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+      if (flags.contains("n")) up.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      if (flags.contains("m")) up.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+      if (flags.contains("c")) up.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+      if (flags.contains("o")) up.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+      if (what == 'v') finish();
+      Tasks.heard.append(", ").append(navigateUpTo(up));
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+      super.onNewIntent(intent);
+      if (Tasks.tasks instanceof Ways) Tasks.heard.append(", ").append(number).append(" new intent");
     }
 
     @Override protected void onPause() {
@@ -598,6 +649,8 @@ public class Client extends Activity {
   }
 
   public static class Plain extends Link {}
+  /** singleTop. */
+  public static class Top extends Link {}
   /** singleInstance. */
   public static class Solo extends Link {}
   /** singleTask, with an affinity of its own. */
@@ -613,6 +666,116 @@ public class Client extends Activity {
   /** Without an affinity, as {@link Bare}. */
   public static class None extends Link {}
   public static class Bare extends Link {}
+
+  /** navigateUpTo in each way: a {@link Parent}, a {@link Mid} (or none) and a {@link Leaf} that goes up, all for a result. */
+  public static class Ups extends Activity {
+    private static final int OVER = Intent.FLAG_ACTIVITY_CLEAR_TOP, SAME = OVER | Intent.FLAG_ACTIVITY_SINGLE_TOP;
+    /** The flags of the intent for the parent, and what else is special. */
+    private static final Object[][] CASES = {
+        {0, ""}, {SAME, ""}, {OVER, ""}, {0, "top"}, {0, "absent"}, {SAME, "direct"}, {0, "direct"}, {SAME, "covered"}, {SAME ^ OVER, ""}, {0, "task"}, {SAME, "alias"}, {SAME, "named"}, {SAME, "start"}, {OVER, "start"}};
+    private int step;
+
+    @Override protected void onResume() {
+      super.onResume();
+      if (step == CASES.length) {
+        note("done");
+        finish();
+        return;
+      }
+      Object[] it = CASES[step++];
+      note("-- " + Integer.toHexString((int) it[0]) + " " + it[1]);
+      String how = (String) it[1];
+      Intent first = new Intent(this, how.equals("top") ? TopParent.class : how.equals("task") ? TaskParent.class : Parent.class);
+      if (how.equals("alias") || how.equals("named")) first.setClassName(this, "dev.apksim.resultfixture.ParentAlias");
+      startActivityForResult(first.putExtra("flags", (int) it[0]).putExtra("how", how), step);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      note("result " + request + " " + result);
+    }
+  }
+
+  /** Says what it hears. */
+  public static class Step extends Activity {
+    void say(String what) {
+      note(getClass().getSimpleName() + " " + what);
+    }
+
+    String how() {
+      return getIntent().getStringExtra("how");
+    }
+
+    void next(Class<?> c, int request) {
+      startActivityForResult(new Intent(this, c).putExtras(getIntent()), request);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      say("result " + request + " " + result + (data == null ? "" : " " + data.getAction()));
+    }
+  }
+
+  public static class Parent extends Step {
+    private boolean left, leaving;
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      say(how() == null ? "made again" : "made");
+      setResult(RESULT_OK, new Intent("parent"));  // not sent when another is made in its place
+      if (how() != null) next(how().equals("direct") ? Leaf.class : Mid.class, 81);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+      say("new intent");
+    }
+
+    /** Once it is back, it ends. The first time it only comes up on the way to the next. */
+    @Override protected void onResume() {
+      super.onResume();
+      if (how() != null && !left) {
+        left = true;
+        return;
+      }
+      say("is back");
+      if (leaving) return;
+      leaving = true;
+      getWindow().getDecorView().postDelayed(() -> {
+        setResult(RESULT_OK);
+        finish();
+      }, 700);
+    }
+  }
+
+  public static class TopParent extends Parent {}
+
+  public static class TaskParent extends Parent {}
+
+  public static class Mid extends Step {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      setResult(RESULT_OK, new Intent("mid"));
+      next(Leaf.class, 82);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      finish();
+    }
+  }
+
+  public static class Leaf extends Step {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      setResult(RESULT_OK, new Intent("leaf"));
+      if (how().equals("covered")) startActivity(new Intent(this, Two.class).putExtra("number", 9));
+      new Handler(getMainLooper()).postDelayed(() -> {
+        Class<?> to = how().equals("absent") ? Again.class : how().equals("top") ? TopParent.class : how().equals("task") ? TaskParent.class : Parent.class;
+        Intent up = new Intent(this, to).addFlags(getIntent().getIntExtra("flags", 0));
+        if (how().equals("named")) up.setClassName(this, "dev.apksim.resultfixture.ParentAlias");
+        if (how().equals("start")) startActivity(up);  // the same way, by its flags
+        else say("up " + navigateUpTo(up));
+      }, how().equals("covered") ? 300 : 700);
+    }
+  }
 
   /** {@link Late} by itself, which says that it has its answer. */
   public static class Alone extends Late {

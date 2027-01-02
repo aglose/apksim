@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.IRemoteCallback;
 import android.os.Looper;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -25,6 +26,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -113,6 +115,58 @@ final class AppTasks {
 
   /** The records of activities that answer somebody. Guarded by AppTasks.class. */
   private static final Map<Object, Boolean> ANSWERS = new WeakHashMap<>();
+
+  /**
+   * The start that navigateUpTo makes for the parent, with the flags it was given. The parent takes the intent when its launchMode is
+   * not standard or a flag says so, and it is on top or what is over it goes. Else an activity is made, over what is left, and the
+   * parent ends. Measured on an API 37 emulator (the results fixture's Client$Ways).
+   */
+  static final class Up {
+    /** The parent's record. Weak, as {@link #UPS} has this for as long as the intent is there, which the new parent keeps. */
+    private final WeakReference<ActivityController<?>> record;
+    private final Border border;
+    final Throwable by;
+    /** Whether all over the one that the intent is for goes, or stays and is under it then (REORDER_TO_FRONT), and whether one that is there takes the intent. */
+    final boolean clears, stays, takes;
+    /** Whether the parent hears of a cancelled result for the request 0: for a device it is who asked for the start, with that number. */
+    final boolean answered;
+
+    Up(Activity parent, ActivityInfo info, int flags, Throwable by) {
+      record = new WeakReference<>(TestActivities.controller(parent));
+      border = border(parent);
+      this.by = by;
+      int mode = info == null ? ActivityInfo.LAUNCH_MULTIPLE : info.launchMode;
+      boolean newTask = (flags & Intent.FLAG_ACTIVITY_NEW_TASK) != 0, several = (flags & Intent.FLAG_ACTIVITY_MULTIPLE_TASK) != 0;
+      boolean document = info != null && apart(new Intent().setFlags(flags), info) && !several;  // the parent is the document that it looks for
+      boolean elsewhere = newTask && several && mode <= ActivityInfo.LAUNCH_SINGLE_TOP;
+      clears = !elsewhere && (document || mode > ActivityInfo.LAUNCH_SINGLE_TOP || (flags & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0);
+      stays = !elsewhere && !clears && (flags & Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0;
+      takes = stays || !elsewhere && (document || mode != ActivityInfo.LAUNCH_MULTIPLE || (flags & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0);
+      answered = !stays && (newTask || mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK || !clears);
+    }
+
+    /** The parent, also if it has been made again since; null once nobody has it. */
+    Activity parent() {
+      ActivityController<?> c = record.get();
+      return c == null ? null : (Activity) c.get();
+    }
+
+    /** Whether a device has {@code a} in the parent's task: what is in another one is passed by. */
+    boolean with(Activity a) {
+      return border(a) == border;
+    }
+  }
+
+  /** By the start's Intent, as {@link #REQUESTED}. Guarded by AppTasks.class. */
+  private static final Map<Intent, Up> UPS = new WeakHashMap<>();
+
+  /** Set while navigateUpTo asks for its start. Main thread. */
+  private static Up goingUp;
+
+  /** What navigateUpTo started {@code intent} for, or null. */
+  static synchronized Up up(Intent intent) {
+    return UPS.get(intent);
+  }
 
   /** The starts of a startActivities under way on this thread: the last one so far. */
   private static final ThreadLocal<Asker[]> SEVERAL = new ThreadLocal<>();
@@ -256,6 +310,7 @@ final class AppTasks {
     synchronized (AppTasks.class) {
       if (task == null) REQUESTED.remove(intent); else REQUESTED.put(intent, task);
       ASKERS.put(intent, by);
+      if (goingUp != null && Looper.getMainLooper().isCurrentThread()) UPS.put(intent, goingUp);
     }
   }
 
@@ -264,6 +319,7 @@ final class AppTasks {
     synchronized (AppTasks.class) {
       if (REQUESTED.containsKey(intent)) REQUESTED.put(copy, REQUESTED.get(intent));
       if (ASKERS.containsKey(intent)) ASKERS.put(copy, ASKERS.get(intent));
+      if (UPS.containsKey(intent)) UPS.put(copy, UPS.get(intent));
     }
   }
 
@@ -461,6 +517,7 @@ final class AppTasks {
     BORDERS.clear();
     REQUESTED.clear();
     ASKERS.clear();
+    UPS.clear();
     ANSWERS.clear();
     REMOVED.clear();
   }
@@ -552,6 +609,70 @@ final class AppTasks {
     end(a, ending, by);
   }
 
+  /**
+   * Activity.navigateUpTo: {@code a} and those below it end, down to the one that {@code up} names, as it was started (an
+   * alias by its own name). {@code up} is then started for that one ({@link Up}). False when it is not below: then only
+   * {@code a} ends. As the system's Task.navigateUpTo. Any thread: the answer comes at once, and the activities end on the main one.
+   */
+  static boolean navigateUpTo(Activity a, Intent up) {
+    Throwable by = new Throwable("Activity.navigateUpTo()");
+    if (!AppProcesses.on || !AppProcesses.other()) {
+      if (Looper.getMainLooper().isCurrentThread()) return navigateUpTo(a, up, by);
+      boolean found = parent(withTaskOf(a), a, up) != null;
+      onMain(() -> navigateUpTo(a, up, by));
+      return found;
+    }
+    boolean found = AppProcesses.navigateUp(a, up);
+    end(a, List.of(a), by);
+    return found;
+  }
+
+  private static boolean navigateUpTo(Activity a, Intent up, Throwable by) {
+    List<Activity> all = withTaskOf(a), ending = new ArrayList<>();
+    Activity parent = parent(all, a, up);
+    int at = all.indexOf(a), last = parent == null ? at : all.indexOf(parent) + 1;
+    for (int i = at; i >= last; i--) ending.add(all.get(i));
+    if (parent == null || !TestActivities.testRun()) end(a, ending, by);
+    if (parent == null) return false;
+    ActivityInfo info = up.resolveActivityInfo(a.getPackageManager(), 0);
+    Up start = new Up(parent, info, up.getFlags(), by);
+    if (TestActivities.testRun()) {
+      for (Activity x : ending) ((TestActivities.ShadowSimActivity) Shadow.extract(x)).ended(by, x == a);
+      onMain(() -> ActivityController.whenSettled(() -> TestActivities.ShadowSimInstrumentation.up(start, up, info, ending)));
+      return true;
+    }
+    goingUp = start;
+    try {
+      if (a instanceof AwayActivity away) away.starts(up, 0);
+      else ReflectionHelpers.<android.app.Instrumentation>getField(a, "mInstrumentation").execStartActivity(a, null, null, a, up, -1, null);
+    } finally {
+      goingUp = null;
+    }
+    return true;
+  }
+
+  /** The nearest below {@code a} in {@code all}, bottom first, that {@code up} names; null for none. */
+  private static Activity parent(List<Activity> all, Activity a, Intent up) {
+    for (int i = all.indexOf(a) - 1; i >= 0; i--) {
+      Activity x = all.get(i);
+      ComponentName started = x instanceof AwayActivity ? x.getIntent().getComponent() : x.getComponentName();
+      if (up.getComponent().equals(started)) return x;
+    }
+    return null;
+  }
+
+  /** Another process's activity, {@code a} its stand-in, goes up with this result. Whether {@code up} names one below it. Any thread. */
+  static boolean askedUp(AwayActivity a, Intent up, int code, Intent result) {
+    boolean found = parent(withTaskOf(a), a, up) != null;
+    onMain(() -> {
+      Throwable by = new Throwable("Activity.navigateUpTo()");
+      if (!found) return;  // its own process says that it finished
+      a.finished(code, result);
+      navigateUpTo(a, up, by);
+    });
+    return found;
+  }
+
   /** {@code ending}, top first, finish at once, so none of them comes up in between. {@code caller}, one of them, asked for it. */
   private static void end(Activity caller, List<Activity> ending, Throwable by) {
     if (caller instanceof AwayActivity && ending.size() == 1) return;  // its own process says that it finished, and with what result
@@ -560,6 +681,13 @@ final class AppTasks {
     if (desktop != null) desktop.changed = true;
     if (!TestActivities.testRun()) return;  // Host's loop takes finishing activities off its stack
     onMain(() -> ending.forEach(TestActivities::finished));
+  }
+
+  /** An activity was made for {@code intent}: with navigateUpTo, it takes the parent's place. */
+  static void made(Intent intent) {
+    Up up = up(intent);
+    Activity parent = up == null ? null : up.parent();
+    if (parent != null && !parent.isFinishing()) endOther(parent, up.by);
   }
 
   /** {@code a} finishes for another that asked for it. */

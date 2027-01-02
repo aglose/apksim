@@ -420,6 +420,11 @@ def suite(args, check):
                           "finishAndRemoveTaskOfAnotherEndsThatOne finishAndRemoveTaskSendsItsResult "
                           "finishAffinityLeavesAnotherTask finishAndRemoveTaskOfTheRootLeavesAnotherTask "
                           "finishAndRemoveTaskOfARootThatHasFinishedLeavesTheOthers",
+        "NavigateUpTest": "aStandardParentIsMadeAgain anotherThreadGetsTheAnswerToo theNearestOneIsTheParent theUpArrowOfAnEmbeddedOneIsItsParents theUpArrowGoesToTheParentInTheManifest "
+                          "whatIsOverTheCallerStays withClearTopWhatIsOverTheCallerGoes "
+                          "withSingleTopTheParentGetsTheIntent withoutAParentInTheManifestTheUpArrowDoesNothing "
+                          "withoutTheParentOnlyTheCallerEnds "
+                          "oneThatHasFinishedStillGoesUpInItsOnDestroy",
     }, flags=("-e", "startActivities", "true"))
     check("UI Automator app journeys", {
         "upgrade.AppUiAutomatorUpgradeTest": (

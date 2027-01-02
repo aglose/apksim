@@ -42,6 +42,23 @@ def calls(late=("cover focus true", "cover focus false", "cover focus true", "co
 
 ENDS = ["ending resumed lower", "ending resumed upper", "ends result 71 0", "ending resumed sub", "ends result 72 0",
         "ending resumed remove", "ends result 73 -1", "ending resumed over", "ends gone"]
+# navigateUpTo, by the flags of its intent (hexadecimal) and what else is special; see Client$Ups.
+UPS = [
+    "-- 0 ", "Parent made", "Leaf up true", "Parent made again", "Parent is back", "result 1 0",
+    "-- 24000000 ", "Parent made", "Leaf up true", "Parent result 81 0", "Parent new intent", "Parent is back", "result 2 -1",
+    "-- 4000000 ", "Parent made", "Leaf up true", "Parent made again", "Parent is back", "result 3 0",
+    "-- 0 top", "TopParent made", "Leaf up true", "TopParent result 81 0", "TopParent result 0 0", "TopParent new intent", "TopParent is back", "result 4 -1",
+    "-- 0 absent", "Parent made", "Leaf up false", "Mid result 82 -1 leaf", "Parent result 81 -1 mid", "Parent is back", "result 5 -1",
+    "-- 24000000 direct", "Parent made", "Leaf up true", "Parent result 81 -1 leaf", "Parent new intent", "Parent is back", "result 6 -1",
+    "-- 0 direct", "Parent made", "Leaf up true", "Parent made again", "Parent is back", "result 7 0",
+    "-- 24000000 covered", "Parent made", "Leaf up true", "Parent result 81 0", "Parent new intent", "Parent is back", "result 8 -1",
+    "-- 20000000 ", "Parent made", "Leaf up true", "Parent result 81 0", "Parent result 0 0", "Parent new intent", "Parent is back", "result 9 -1",
+    "-- 0 task", "TaskParent made", "Leaf up true", "TaskParent result 81 0", "TaskParent new intent", "TaskParent is back", "result 10 -1",
+    "-- 24000000 alias", "Parent made", "Leaf up false", "Mid result 82 -1 leaf", "Parent result 81 -1 mid", "Parent is back", "result 11 -1",
+    "-- 24000000 named", "Parent made", "Leaf up true", "Parent result 81 0", "Parent new intent", "Parent is back", "result 12 -1",
+    "-- 24000000 start", "Parent made", "Parent result 81 0", "Parent new intent", "Parent is back", "result 13 -1",
+    "-- 4000000 start", "Parent made", "Parent made again", "Parent is back", "result 14 0", "done",
+]
 
 # What is left of each chain of Client$Tasks, as an API 37 emulator has it.
 TASKS = ["Plain Plain:1a left", "Plain Solo:1a left 0", "Plain Solo:0r left 1", "Plain Solo Plain:2a left 1", "Plain Solo Plain:0r left 1",
@@ -61,6 +78,47 @@ TASKS = ["Plain Plain:1a left", "Plain Solo:1a left 0", "Plain Solo:0r left 1", 
          "Plain Paper Plain/ns Plain:3a left 1", "Plain Paper Plain/s Plain:3a left 0", "Plain Plain Other/ns Plain:3a left 0 1 2",
          "Plain Plain/r Solo/w:2a left", "Plain Plain/r Paper/w:2a left", "Plain Plain Paper/w:2a left 0 1", "Plain Plain:1k left",
          "Plain Plain Plain:1k left 2", "tasks done"]
+
+# navigateUpTo in each way (Client$Ways): what is left, what the call answered, and what was heard, each with its result. Of an API 37 emulator.
+WAYS = [
+    "Plain Other/r:1uPlain left 2, true", "Plain Other/r:1uPlain/t left 2, true",
+    "Plain Other/r:1uPlain/s left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Plain Other/r:1uPlain/ts left 0, true, 0 waiting heard 11, 0 new intent", "Plain Other/r None/r:2uPlain left 3, true",
+    "Plain Other/r None/r:2uPlain/t left 3, true", "Plain Other/r None/r:2uPlain/s left 0, true, 0 waiting heard 0, 0 waiting heard 0, 0 new intent",
+    "Plain Other/r None/r:2uPlain/ts left 0, true, 0 waiting heard 0, 0 new intent", "Plain Other/r None/r:1uPlain left 2 3, true",
+    "Plain Other/r None/r:1uPlain/t left 3, true", "Plain Other/r None/r:1uPlain/s left 2 3, true",
+    "Plain Other/r None/r:1uPlain/ts left 0, true, 0 waiting heard 11, 0 new intent",
+    "Top Other/r:1uTop left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Top Other/r:1uTop/t left 0, true, 0 waiting heard 11, 0 new intent", "Top Other/r None/r:1uTop left 2 3, true",
+    "Top Other/r None/r:1uTop/t left 0, true, 0 waiting heard 11, 0 new intent",
+    "Alike Other/r:1uAlike left 0, true, 0 waiting heard 11, 0 new intent",
+    "Alike Other/r None/r:1uAlike left 0, true, 0 waiting heard 11, 0 new intent",
+    "Each Other/r:1uEach left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Each Other/r None/r:1uEach left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Plain Other/r:1uTop left 0, false, 0 waiting heard 11", "Plain Other/r None/r:1uTop left 0 2, false", "Plain Other/r:0uOther left 1, false",
+    "Plain Plain Other/r:2uPlain left 0 3, true", "Plain Plain/r Plain/r:2uPlain/ts left 0 1, true, 1 waiting heard 12, 1 new intent",
+    "Plain Other/n None/r:2uPlain left 0 1, false, 1 waiting heard 12", "Plain Solo Plain:2uPlain left 1 3, true",
+    "Plain Solo Plain:2uPlain/ts left 0 1, true, 0 new intent", "Plain Solo Plain:2uSolo left 0 1, false",
+    "Plain Plain Other/x:2uPlain left 3, true", "Other Plain/r None/r:2uPlain left 0 3, true",
+    "Other Plain/r None/r:2uPlain/ts left 0 1, true, 1 waiting heard 12, 1 new intent", "Plain Other/r:1uPlain/n left 2, true",
+    "Plain Other/r:1uPlain/nt left 2, true", "Plain Other/r:1uPlain/nm left 2, true", "Plain Other/r None/r:1uPlain/nc left 3, true",
+    "Plain Other/r None/r:1uPlain/o left 0 2, true, 0 waiting heard 11, 0 new intent",
+    "Paper Other/r:1uPaper left 0, true, 0 waiting heard 11, 0 new intent", "Solo Other/r:1uSolo left 0, true, 0 waiting heard 11, 0 new intent",
+    "Plain Other/r:1vPlain left 2, true", "Plain Other/r None/r:2vPlain/ts left 0, true, 0 waiting heard 0, 0 new intent",
+    "Plain Other/r:1uPlain/ns left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Plain Other/r:1uPlain/nts left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Top Other/r:1uTop/n left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Alike Other/r:1uAlike/n left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Alike Other/r:1uAlike/s left 0, true, 0 waiting heard 11, 0 new intent",
+    "Alike Other/r:1uAlike/t left 0, true, 0 waiting heard 11, 0 new intent",
+    "Solo Other/r:1uSolo/n left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent",
+    "Each Other/r:1uEach/t left 0, true, 0 waiting heard 11, 0 waiting heard 0, 0 new intent", "Plain Other/r None/r:1uPlain/n left 2 3, true",
+    "Plain Other/r None/r:1uPlain/nm left 2 3, true", "Paper Other/r None/r:1uPaper left 0, true, 0 waiting heard 11, 0 new intent",
+    "Solo Other/r None/r:1uSolo left 0, true, 0 waiting heard 11, 0 new intent", "Plain Other/r Plain/r:1uPlain left 2 3, true",
+    "Plain Other/r Plain/r:1uPlain/t left 3, true", "Plain Other/r Plain/r:1uPlain/s left 0 2, true, 2 new intent",
+    "Plain Other/r Plain/r:1uPlain/ts left 0 2, true, 2 new intent", "Top Other/r Top/r:1uTop left 0 2, true, 2 new intent",
+    "tasks done",
+]
 
 
 def check(command, cwd, env, expected, limit=45):
@@ -134,10 +192,15 @@ def main():
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.EndsAlias", apk], cwd, env, ENDS)
     # The same calls where a device has the activities in several tasks: each keeps to its own.
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Tasks", apk], cwd, env, TASKS, limit=180)  # 24 s on a Mac
+    # navigateUpTo ends the caller, whose result is sent, and those between, whose is not. A standard parent is made again, unless the
+    # intent has SINGLE_TOP. One that is not below (or was started by another name, an alias's) is not found, and only the caller ends.
+    # A start with CLEAR_TOP sends no result of those it ends, either.
+    check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Ups", apk], cwd, env, UPS)
+    check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Ways", apk], cwd, env, WAYS, limit=180)  # 20 s on a Mac
     if not os.environ.get("APKSIM"):  # its control port is not to be reached in a container
         peered(launcher, apk, cwd, env)
     print("Activity results: finish-time data and callback order passed, including dialog focus, nested finish, two starts at once, "
-          "a start of a running activity, intents used again after a start, and the ways to end several activities, in one task and in several.")
+          "a start of a running activity, intents used again after a start, the ways to end several activities, in one task and in several, the way up, and what a start with CLEAR_TOP ends.")
 
 
 if __name__ == "__main__":

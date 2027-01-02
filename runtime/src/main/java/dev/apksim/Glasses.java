@@ -188,9 +188,16 @@ final class Glasses {
   /** The same, and as it was with A while that one leaves it. */
   static List<Activity> activities(Activity a) {
     if (leaves(a)) return new ArrayList<>(leavingFrom);
-    List<Activity> order = new ArrayList<>();
-    for (ActivityController<? extends Activity> c : stack) order.add(0, c.get());
-    return order;
+    for (int tries = 0; ; tries++) {
+      List<Activity> order = new ArrayList<>();
+      try {
+        for (ActivityController<? extends Activity> c : stack) order.add(0, c.get());
+        return order;
+      } catch (RuntimeException e) {  // it changed meanwhile, for one who asks on another thread
+        if (tries == 4 || android.os.Looper.getMainLooper().isCurrentThread()) throw e;
+        Thread.yield();
+      }
+    }
   }
 
   /** The glasses' windows, bottom first: each activity's together, in the stack's order. */
@@ -351,16 +358,23 @@ final class Glasses {
     boolean singleTop = mode == ActivityInfo.LAUNCH_SINGLE_TOP || (intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
     boolean single = mode > ActivityInfo.LAUNCH_SINGLE_TOP;
     boolean clearTop = (intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0;
+    AppTasks.Up up = AppTasks.up(intent);
+    if (up != null) {
+      singleTop = up.takes;
+      clearTop = up.clears;
+      single = singleTop && clearTop;
+    }
     if (!single && !(singleTop && (top || clearTop)) && !clearTop) return false;
     boolean taken = single || singleTop;
+    Throwable clearing = new Throwable("a start of " + name);
     ActivityController<? extends Activity> running = target;
     Crashes.app(() -> {
       for (ActivityController<? extends Activity> c : stack) {  // top first
         if (c == running) break;
-        if (!c.get().isFinishing()) c.get().finish();
+        if (!c.get().isFinishing()) AppTasks.endOther(c.get(), clearing);  // a result that it has set is not sent
       }
       if (!taken) {
-        running.get().finish();  // a standard one under CLEAR_TOP alone is made again
+        AppTasks.endOther(running.get(), clearing);  // a standard one under CLEAR_TOP alone is made again
         return;
       }
       if (running.get().isResumed()) running.pause();

@@ -566,7 +566,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   task whose root has its class, else its affinity, else a new one, passing over a task with a `singleInstance` one on top; with `MULTIPLE_TASK` always a new one, which later starts find; a document and a
   `singleInstance` one have their own, which none finds. One that answers somebody (started for a result, or with `FORWARD_RESULT` by one that was) is in its caller's. Of `startActivities`, each but the
   first is asked for by the one before it (`AppTasks.several`, hooked at `Activity.startActivities`, because androidx.test's Instrumentation starts each by itself). Two without an affinity
-  (`taskAffinity=""`) count as alike in one task, as on the emulator. Before this, all were in one task, so `finishAffinity` in a `singleInstance` screen closed the app. Only these two calls know of it: ids, `isTaskRoot`, `AppTask`'s
+  (`taskAffinity=""`) count as alike in one task, as on the emulator. Before this, all were in one task, so `finishAffinity` in a `singleInstance` screen closed the app. Only these two calls and `navigateUpTo` know of it: ids, `isTaskRoot`, `AppTask`'s
   calls, `CLEAR_TASK`, `CLEAR_TOP` and the search for a running `singleTask` activity still have one task, and a document that a start would find again is made anew. Before #1880 both ended only the caller on the
   default engine. All of them are finishing before the first is destroyed, so none comes up in between, and what one below had set as its result is not sent. The app's own `finish()` is not
   called, except that of one in another process, which its stand-in asks to finish. An activity in another process asks the default one, which has the task whole (`AppTasks.asked`). The
@@ -574,7 +574,19 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   still (`Host.leaves`, `Glasses.leaves`, `Framework.stackOf`; not in desktop mode). `process-death` makes each again in its task (`AppTasks.remade`). `finishActivity(int)` ends what was started for that result, and sends none that it had set
   (`Host.finishChild`); in a test run such a start is only recorded, and in another process the call does nothing. One that is finishing hears of no result any more (`ActivityResults.finished`).
   `FinishTaskTest` in a test run, and `Client$Ends` and `Client$Tasks` (a table of chains of starts, and what is left of each) of the results fixture in a running app, on both engines and an API 37 emulator. ART has the calls in `Activities`; there both calls of an
-  activity in another process still see only those of its own process. `navigateUpTo` is not done on the default engine.
+  activity in another process still see only those of its own process.
+  `Activity.navigateUpTo` (`NavUtils.navigateUpFromSameTask`, and `onNavigateUp` with an `android:parentActivityName`) finds the nearest activity below the caller, in the task that a device has them in, that the
+  intent names (one started through an alias by the alias's name only), and ends the caller and those between: the caller's result is sent, and theirs are not. Then it starts the intent as it is, for that parent
+  (`AppTasks.Up` and `navigateUpTo`; ART's `AppTask.Up`, `Launches.up` and `goUp`), and that start decides the rest. Without `CLEAR_TOP`, those over the caller stay. A standard parent ends and another is made, on top. With
+  `SINGLE_TOP`, or a `launchMode` that is not standard, the parent takes the intent in `onNewIntent` if nothing is over it, or if what is over it goes: with `CLEAR_TOP`, or if it is a `singleTask`,
+  `singleInstance` or document one. `REORDER_TO_FRONT` brings the parent over the others. Where a device takes the parent for the one that waits for the start, it hears a cancelled result for the request 0 too
+  (`Up.answered`). Without the parent the call answers false and only the caller ends. An activity in another process asks the default one, which has the task whole, and waits for its answer
+  (app-processes.md). Measured on an API 37 emulator with `NavigateUpTest` and, in a running app, `Client$Ups` and `Client$Ways` of the results fixture (58 ways, with what is left and what each hears).
+  What differs: `isFinishing()` is true right after the call, where a device says so from `onPause`; on the default engine, a test run and the glasses have no result for the request 0, nor has a parent in another
+  process, and `REORDER_TO_FRONT` does not bring the parent over others in a test run and on the glasses, where another is made, as an ordinary start with it does everywhere; a test run without `--start-activities` makes no other
+  parent, and a standard one stays; and `shouldUpRecreateTask` is always false on both engines. `onNavigateUpFromChild` only calls `onNavigateUp`, as in AOSP. Another thread gets the answer too, and the activities end on the main one (ART waits for it). Before #1907 the default engine answered false and did nothing.
+  On ART the new parent is the task's root in its `onCreate` already (`isTaskRoot`), as on a device. Any start with `CLEAR_TOP` ends activities as `RESULT_CANCELED`, whatever they had set; one with
+  `NEW_TASK` and `CLEAR_TASK` still sends what they had.
 - ART keeps a full battery on mains power. Broadcasts resolves the charging drawable when
   the battery sticky is first requested and checks protected actions before any sticky change.
   A rejected send or removal leaves the original intact. DeviceStateTest checks the resource,

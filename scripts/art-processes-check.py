@@ -258,6 +258,46 @@ def remote_activity(tmp):
     app.end()
 
 
+def going_up(tmp):
+    """navigateUpTo of an activity in :web finds its parent in the default process, and the other way round."""
+    app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".WebActivity", "--no-network")
+    if not app.says("first-frame"):
+        report("an activity in :web to go up from", False, app.log()[-1200:])
+        app.end()
+        return
+    port = re.search(r"control port (\d+)", app.log())[1]
+
+    def send(*commands):
+        return subprocess.run([sys.executable, ROOT / "scripts/drive.py", port, *commands], capture_output=True, text=True).stdout
+
+    def stack(*names):
+        return lambda: [n.split("=")[0].rsplit(".", 1)[-1] for n in send("stack").split("-> ", 1)[-1].strip().split("; ")] == list(names)
+
+    send("type stairs")
+    report("one of the default process, a dialog of it and another in :web over the one there",
+           until(stack("WebActivity", "HereDialog", "AnswerActivity", "WebActivity"), 20), send("stack"))
+    send("wait 1000", "type upwards")
+    report("navigateUpTo there ends those down to the parent in the default process", until(stack("AnswerActivity", "WebActivity"), 20)
+           and app.says("WEB up true", 10), send("stack") + app.log()[-1200:])
+    send("back")
+    until(stack("WebActivity"), 20)
+    send("wait 1000", "tap 400 1700", "type climb")
+    report("one of the default process goes up to one in :web, which gets the intent", app.says("WebActivity new intent from above", 20)
+           and app.log().count("WEB up true") == 2, app.log()[-1200:])
+    log = app.log()
+    report("and hears the cancelled result for the request 0 before the intent, as in one process",
+           0 < log.find("WebActivity result 0 0") < log.find("WebActivity new intent from above"), log[-1200:])
+    app.end()  # that one answers each intent, and ends
+
+    app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".WebActivity", "--no-network")
+    app.says("first-frame")
+    port = re.search(r"control port (\d+)", app.log())[1]
+    send("tap 300 900", "type nowhere")
+    report("without the parent navigateUpTo ends only the caller", app.says("WEB up false", 20)
+           and until(lambda: app.process.poll() is not None, 10) and app.process.returncode == 0, app.log()[-1200:])
+    app.end()
+
+
 def watchdog(tmp):
     """A healthy child can start more slowly than the hub's ANR timeout. A stuck child still times out."""
     from art_jdk import tool
@@ -514,6 +554,7 @@ if __name__ == "__main__":
         instrumentation(tmp)
         no_activity(tmp)
         remote_activity(tmp)
+        going_up(tmp)
         remote_launcher(tmp)
         remote_dialog(tmp)
         screens(tmp)

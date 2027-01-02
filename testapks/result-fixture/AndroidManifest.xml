@@ -21,9 +21,18 @@
     <activity android:name=".Client$Alone" />
     <activity android:name=".Client$Ends" android:taskAffinity=":ends" />
     <activity android:name=".Client$Ending" />
+    <activity android:name=".Client$Ups" android:exported="true" />
+    <activity android:name=".Client$Parent" />
+    <activity android:name=".Client$TopParent" android:launchMode="singleTop" />
+    <activity android:name=".Client$TaskParent" android:launchMode="singleTask" />
+    <activity-alias android:name=".ParentAlias" android:targetActivity=".Client$Parent" />
+    <activity android:name=".Client$Mid" />
+    <activity android:name=".Client$Leaf" />
     <activity-alias android:name=".EndsAlias" android:targetActivity=".Client$Ends" android:exported="true" />
     <activity android:name=".Client$Tasks" android:taskAffinity=":tasks" android:exported="true" />
+    <activity android:name=".Client$Ways" android:taskAffinity=":tasks" android:exported="true" />
     <activity android:name=".Client$Plain" />
+    <activity android:name=".Client$Top" android:launchMode="singleTop" />
     <activity android:name=".Client$Solo" android:launchMode="singleInstance" />
     <activity android:name=".Client$Single" android:launchMode="singleTask" android:taskAffinity=":single" />
     <activity android:name=".Client$Alike" android:launchMode="singleTask" />

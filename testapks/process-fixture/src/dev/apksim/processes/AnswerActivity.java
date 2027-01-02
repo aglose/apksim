@@ -6,7 +6,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.TextView;
 
-/** Answers with its process, and with whether the one that asked, in :web, has stopped; with "stay" it shows the first only. */
+/** Answers with its process, and with whether the one that asked, in :web, has stopped; with "stay" it shows the first only, with "over" starts two over it, the second in :web, and with "up" goes up to the one in :web. */
 public class AnswerActivity extends Activity {
   @Override
   protected void onCreate(Bundle b) {
@@ -18,6 +18,12 @@ public class AnswerActivity extends Activity {
       text.setText("In " + App.getProcessName());
       text.setGravity(Gravity.CENTER);
       setContentView(text);
+      if (getIntent().hasExtra("over") && b == null) {
+        startActivity(new Intent(this, HereDialog.class));
+        startActivity(new Intent(this, WebActivity.class));
+      }
+      if (getIntent().hasExtra("up")) text.postDelayed(() -> android.util.Log.i("Processes", "WEB up "
+          + navigateUpTo(new Intent(this, WebActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("text", "from above"))), 300);
       return;
     }
     new Thread(() -> {
