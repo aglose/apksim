@@ -26,16 +26,21 @@ final class PhoneDate extends SimpleDateFormat {
 
   static void hooks(HostHooks.Table t) {
     String type = "Ljava/text/SimpleDateFormat;", string = "Ljava/lang/String;";
-    t.on(type, "<init>(" + string + ")V", (vm, self, a) -> make(self, a[0], vm.system.locale()));
-    t.on(type, "<init>(" + string + "Ljava/util/Locale;)V", (vm, self, a) -> make(self, a[0], a[1]));
+    t.on(type, "<init>(" + string + ")V", (vm, self, a) -> make(vm, self, a[0], vm.system.locale()));
+    t.on(type, "<init>(" + string + "Ljava/util/Locale;)V", (vm, self, a) -> make(vm, self, a[0], a[1]));
     t.on(type, "<init>(" + string + "Ljava/text/DateFormatSymbols;)V", (vm, self, a) -> {
-      make(self, a[0], vm.system.locale());
-      ((PhoneDate) ((Vm.Obj) self).data).setDateFormatSymbols((DateFormatSymbols) vm.bridge.toHost(Objects.requireNonNull(a[1]), DateFormatSymbols.class));
+      make(vm, self, a[0], vm.system.locale());
+      ((SimpleDateFormat) ((Vm.Obj) self).data).setDateFormatSymbols((DateFormatSymbols) vm.bridge.toHost(Objects.requireNonNull(a[1]), DateFormatSymbols.class));
       return null;
     });
   }
-  private static Object make(Object self, Object pattern, Object locale) {
-    ((Vm.Obj) self).data = new PhoneDate((String) Objects.requireNonNull(pattern), (Locale) Objects.requireNonNull(locale));
+  private static Object make(Vm vm, Object self, Object pattern, Object locale) throws Throwable {
+    Vm.Obj made = (Vm.Obj) self;
+    Objects.requireNonNull(pattern);
+    Objects.requireNonNull(locale);
+    // The app's own subclass has the JDK's class under it, which its overrides are called from.
+    made.data = HostApi.boot(made.type) ? new PhoneDate((String) pattern, (Locale) locale)
+        : vm.bridge.construct(made, "(Ljava/lang/String;Ljava/util/Locale;)V", new Object[]{known((String) pattern), locale});
     return null;
   }
 

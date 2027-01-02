@@ -2,6 +2,7 @@ package dev.apksim;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ConfigurationInfo;
@@ -13,6 +14,7 @@ import android.os.Process;
 import android.util.Size;
 import java.util.ArrayList;
 import java.util.List;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -112,6 +114,8 @@ public class ShadowSimActivityManager extends ShadowActivityManager {
   @Override
   protected List<ActivityManager.RunningAppProcessInfo> getRunningAppProcesses() {
     List<ActivityManager.RunningAppProcessInfo> all = super.getRunningAppProcesses();
+    // Null for an ActivityManager that a library kept from an earlier test: the app would not be running.
+    if (all == null) all = own();
     if (all == null || TestActivities.testRun()) return all;
     List<ActivityManager.RunningAppProcessInfo> now = new ArrayList<>();
     for (ActivityManager.RunningAppProcessInfo p : all) {
@@ -120,6 +124,16 @@ public class ShadowSimActivityManager extends ShadowActivityManager {
       now.add(copy);
     }
     return now;
+  }
+
+  private static List<ActivityManager.RunningAppProcessInfo> own() {
+    Application app = RuntimeEnvironment.getApplication();
+    if (app == null) return null;
+    ActivityManager.RunningAppProcessInfo only = new ActivityManager.RunningAppProcessInfo(
+        app.getApplicationInfo().processName, Process.myPid(), new String[] {app.getPackageName()});
+    only.uid = Process.myUid();
+    only.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+    return List.of(only);
   }
 
   private static ActivityManager.RunningAppProcessInfo copyOf(ActivityManager.RunningAppProcessInfo p) {

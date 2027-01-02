@@ -611,7 +611,9 @@ for the host's `instrument.py`. `scripts/bundle-check.py` (CI) checks it with th
 classes, which fail only with `-e failOnPurpose true` (`watchdog` for the one that ends the process). `scripts/observer-gate.py` (CI) runs a suite plain and with every observer on (bundles of all tests, movies, `--rec net,db`, coverage) and fails when a test's outcome or the set of tests differs: an observer must never change what it observes. Two things this needed in `SimRunner`: one shared injector (so one sandbox: a second
 sandbox brought a second main thread to a main Looper already bound to the first), and `SimTestEnvironment`, whose
 reset between tests asks the JVM's loader which classes are loaded (Robolectric casts its own loader to
-`ClassTracker`, which `FlatLoader` bypasses). Every test runs on API 37 whatever the APK targets (`SimRunner.OneSdk`:
+`ClassTracker`, which `FlatLoader` bypasses). That reset puts `android.media.MediaRouter.sStatic` back after Robolectric's
+made it null: androidx's `MediaRouter`, a static of the app's, uses the routes in it from test to test and threw a
+NullPointerException in the second one (`MediaRoutesLastTest`). Every test runs on API 37 whatever the APK targets (`SimRunner.OneSdk`:
 Robolectric otherwise picks the manifest's targetSdk, and an app targeting 38 had no tests left to run). Test classes
 are found from their class bytes (ASM), not reflection: that runs before the sandbox exists, and parsing an annotation
 whose default is a framework enum initialized that class without it, breaking it for the run. A library's test APK
@@ -1143,7 +1145,10 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   the continuation matched with `eq`). `MockkTest.aSuspendFunctionOfTheAppIsStubbed`, `theAppsClassesKeepKotlinMetadata`.
 - In app code everywhere (the translator): `KeyStore.getDefaultType()` is "BKS", Android's, with Bouncy Castle added
   after the JDK's providers (`KeyStores`), and AES/GCM set up again with the same key and IV is allowed, as Android's
-  provider allows it (`Ciphers`: unsafe, but what the app gets on a device); `android.net.ssl.SSLSockets` supports
+  provider allows it (`Ciphers`: unsafe, but what the app gets on a device); PKCS #5 v1.5's password-based ciphers and
+  their key factories (`PBEWithMD5AndDES` and the like) are Bouncy Castle's, which takes a salt of any length where the JDK's
+  takes 8 bytes (`Ciphers`; a name in OID form is not looked for); `SimpleDateFormat` takes Android's pattern letter `c`
+  (`DatePatterns`; a pattern that framework code or reflection passes is not changed); `android.net.ssl.SSLSockets` supports
   the JDK's TLS sockets, so OkHttp's Android platform sets ALPN and offers HTTP/2 (`ShadowSimSSLSockets`);
   `android.net.http.X509TrustManagerExtensions` wraps the JDK's default trust manager, which the framework's refused
   (IllegalArgumentException: it wants Conscrypt's or a `checkServerTrusted(chain, authType, host)` overload; #815):

@@ -923,10 +923,10 @@ final class DeviceControls {
           default -> ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL;
         };
         Crashes.app(() -> {
-          app.onTrimMemory(trim);
+          for (ComponentCallbacks2 c : components(app)) c.onTrimMemory(trim);
           for (ActivityController<? extends Activity> c : stack) c.get().onTrimMemory(trim);
           if (trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-            app.onLowMemory();
+            for (ComponentCallbacks2 c : components(app)) c.onLowMemory();
             for (ActivityController<? extends Activity> c : stack) c.get().onLowMemory();
           }
         });
@@ -1519,7 +1519,7 @@ final class DeviceControls {
       if (desktop != null) desktop.arrange(true);
       else Host.arrange(new java.util.ArrayList<>(stack), true);  // every visible one stopped and hidden
       Host.dropGuideRequest();
-      if (goesHome) app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+      if (goesHome) for (ComponentCallbacks2 c : components(app)) c.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     });
     behind(why);
     if (own) {
@@ -2298,13 +2298,32 @@ final class DeviceControls {
   }
 
   /**
-   * Delivers the new configuration to every activity: recreated, or onConfigurationChanged if it handles it.
+   * What hears from the system before the activities, as in ActivityThread: the Application, and so the callbacks
+   * registered with it, the services that run (jobs and the push service too) and the providers. Main thread.
+   */
+  private static java.util.List<ComponentCallbacks2> components(Application app) {
+    java.util.List<ComponentCallbacks2> l = new java.util.ArrayList<>();
+    l.add(app);
+    l.addAll(BoundServices.of(app).running());
+    l.addAll(BackgroundWork.running(app));
+    l.addAll(InstallState.providers());
+    return l;
+  }
+
+  /** Tells them the new configuration. Each has its own copy: an app may write in it, and the activities get theirs after. */
+  static void configureApp(Application app, Configuration config) {
+    for (ComponentCallbacks2 c : components(app)) c.onConfigurationChanged(new Configuration(config));
+  }
+
+  /**
+   * Delivers the new configuration: to the app ({@link #configureApp}), then to every activity: recreated, or onConfigurationChanged if it handles it.
    * setQualifiers has already updated the shared resources, so Robolectric would see no difference: say what changed.
    */
   private String configurationChanged(Configuration before) {
     Configuration config = new Configuration(app.getResources().getConfiguration());
     int changed = before.diff(config);
     if (changed == 0) return "unchanged";
+    Crashes.app(() -> configureApp(app, config));
     int n = changeConfiguration(config, changed);
     return "ok, " + n + " activit" + (n == 1 ? "y" : "ies") + " updated";
   }

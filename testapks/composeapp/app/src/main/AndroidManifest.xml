@@ -608,6 +608,15 @@
                 <data android:scheme="apksim" android:host="started-service" />
             </intent-filter>
         </activity>
+        <!-- apksim://configuration: who hears of a new configuration, in order. -->
+        <activity android:name=".ConfigurationActivity" android:exported="true" android:configChanges="uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="configuration" />
+            </intent-filter>
+        </activity>
         <!-- apksim://camera[?mode=compatible]: a CameraX preview and analysis of the front camera's frames. -->
         <activity android:name=".CameraActivity" android:exported="true">
             <intent-filter>
@@ -795,6 +804,8 @@
             android:process=":other" android:exported="false" />
         <service android:name=".UploadService" android:exported="false" />
         <service android:name=".NullBindingService" android:exported="false" />
+        <service android:name=".ConfigurationService" android:exported="false" />
+        <provider android:name=".ConfigurationProvider" android:authorities="${applicationId}.configuration" android:exported="false" />
         <service android:name=".StartedService" android:exported="false" />
         <service android:name=".BinderService" android:exported="false" />
         <service android:name=".SingletonBinderService" android:exported="false" />

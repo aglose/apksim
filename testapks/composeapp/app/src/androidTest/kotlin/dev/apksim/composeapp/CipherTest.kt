@@ -2,7 +2,10 @@ package dev.apksim.composeapp
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.PBEParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
@@ -27,5 +30,19 @@ class CipherTest {
     assertArrayEquals(sealed[0], sealed[2])
     cipher.init(Cipher.DECRYPT_MODE, key, spec)
     assertArrayEquals("value".toByteArray(), cipher.doFinal(sealed[1]))
+  }
+
+  /** Bouncy Castle's on Android, by any of its names, with a salt of 16 characters: the JDK's takes 8 bytes only. */
+  @Test
+  fun passwordBasedEncryptionTakesASaltOfAnyLength() {
+    val salt = PBEParameterSpec("0123456789abcdef".toByteArray(), 20)
+    for (name in listOf("PBEWithMD5AndDES", "pbewithsha1anddes")) {
+      val key = SecretKeyFactory.getInstance(name).generateSecret(PBEKeySpec("secret".toCharArray()))
+      val cipher = Cipher.getInstance(name)
+      cipher.init(Cipher.ENCRYPT_MODE, key, salt)
+      val sealed = cipher.doFinal("value".toByteArray())
+      cipher.init(Cipher.DECRYPT_MODE, key, salt)
+      assertArrayEquals(name, "value".toByteArray(), cipher.doFinal(sealed))
+    }
   }
 }

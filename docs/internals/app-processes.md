@@ -146,9 +146,7 @@ with the first are counted in both.
   over 8 MB as a Parcel stays in its process, with a line in the log.
 - Changes to the device that do not go through the default process's commands: `mic`, `watch`, `ble`, `health`, network rules, `screenreader`, `memory`, a setting or radio the app itself
   changes (`Settings.System.putInt`, `BluetoothAdapter.disable()`).
-- `Application.onConfigurationChanged` and a service's: apksim calls neither in any process, only the activities'. The
-  resources have the new configuration. The launch's theme, locale and font scale come after `Application.onCreate`, also in
-  the default process.
+- The launch's theme, locale and font scale come after `Application.onCreate`, also in the default process.
 - `autofill` without an argument answers for the default process, and `autofill fill` hands a sign-in to that one alone. The owner's saved one is looked for in each
   process, unless `--no-autofill`; `autofill on|off` reaches them all.
 - Ordered broadcasts (they arrive as plain ones).

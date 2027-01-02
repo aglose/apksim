@@ -149,7 +149,8 @@ final class PendingIntents {
           yield all.token(name, (int) a[1], Arrays.copyOf(intents, intents.length, Obj[].class), (int) a[3], a.length > 4 ? a[4] : null);
         }
         case "writePendingIntentOrNullToParcel" -> vm.call(a[1], "writeStrongBinder", "(Landroid/os/IBinder;)V", a[0]);
-        case "readPendingIntentOrNullFromParcel" -> {
+        case "writeIntentSenderOrNullToParcel" -> vm.call(a[1], "writeStrongBinder", "(Landroid/os/IBinder;)V", a[0]);
+        case "readPendingIntentOrNullFromParcel", "readIntentSenderOrNullFromParcel" -> {
           if (a[0] instanceof Obj parcel && parcel.data instanceof Parcels p && p.consumeMissingPendingIntent()) yield null;
           yield vm.call(a[0], "readStrongBinder", "()Landroid/os/IBinder;");
         }
@@ -187,6 +188,7 @@ final class PendingIntents {
       }
       case "getCreatorPackage", "getTargetPackage" -> { return vm.framework.context.pkg; }
       case "getCreatorUid" -> { return 10000; }
+      case "getCreatorUserHandle" -> { return vm.callStatic("Landroid/os/UserHandle;", "getUserHandleForUid", "(I)Landroid/os/UserHandle;", 10000); }
       case "isImmutable" -> { return (token.key.flags & IMMUTABLE) != 0 ? 1 : 0; }
       case "isActivity" -> { return token.key.kind.startsWith("getActivit") ? 1 : 0; }
       case "isBroadcast" -> { return token.key.kind.equals("getBroadcast") ? 1 : 0; }

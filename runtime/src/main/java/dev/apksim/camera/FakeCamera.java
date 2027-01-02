@@ -67,9 +67,10 @@ public final class FakeCamera {
   /**
    * The output sizes the cameras list when the launch names none (`--camera-sizes`), largest first: 16:9 and, as most
    * device cameras, 4:3 (issue 414: with 16:9 alone a CameraX bind that requires 1440x1080 or any 4:3 size with
-   * FALLBACK_RULE_NONE threw "Failed to find supported resolutions" before any openCamera).
+   * FALLBACK_RULE_NONE threw "Failed to find supported resolutions" before any openCamera). 320x240 is for a display smaller than 640x480
+   * either way: CameraX found no preview size on one ("No available output size is found").
    */
-  private static final int[][] DEFAULT_SIZES = {{1920, 1080}, {1440, 1080}, {1280, 720}, {1024, 768}, {960, 720}, {640, 480}};
+  private static final int[][] DEFAULT_SIZES = {{1920, 1080}, {1440, 1080}, {1280, 720}, {1024, 768}, {960, 720}, {640, 480}, {320, 240}};
   private record SizeCache(String spec, int[][] sizes) {}
   private static volatile SizeCache sizeCache = new SizeCache("", DEFAULT_SIZES);
 

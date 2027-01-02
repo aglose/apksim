@@ -23,7 +23,7 @@ import org.robolectric.shadows.ShadowCameraManager;
  * declares android.hardware.camera (a camera facing away from the screen), camera.any and camera.front
  * (SystemFeatures), and CameraManager lists the two cameras those mean, as an emulator does: "0" facing back (sensor
  * orientation 90) and "1" facing front (270), each with the characteristics an app reads to choose a stream: 16:9 and
- * 4:3 sizes from 1920x1080 down to 640x480 (or exactly those `--camera-sizes` names: FakeCamera.sizes) in YUV_420_888,
+ * 4:3 sizes from 1920x1080 down to 320x240 (or exactly those `--camera-sizes` names: FakeCamera.sizes) in YUV_420_888,
  * JPEG and PRIVATE (and SurfaceTexture/SurfaceView outputs), AE, AF and AWB modes, frame
  * rate ranges, LIMITED hardware level. A front camera alone with android.hardware.camera declared made CameraX refuse
  * to start ("Expected camera missing from device"). Opening one needs the CAMERA permission

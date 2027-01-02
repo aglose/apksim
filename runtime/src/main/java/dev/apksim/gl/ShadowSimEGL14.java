@@ -6,6 +6,7 @@ import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
 import android.opengl.EGLObjectHandle;
 import android.opengl.EGLSurface;
+import dev.apksim.HostOs;
 import dev.apksim.video.EglWindow;
 import dev.apksim.video.InputSurface;
 import dev.apksim.video.SurfaceTarget;
@@ -152,6 +153,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
       MemorySegment n = a.allocate(ValueLayout.JAVA_INT);
       boolean r = ok(Gl.call("eglChooseConfig", "IPPPIP", ptr(dpy), attribs.seg(), out, CONFIGS, n));
       int count = r ? n.get(ValueLayout.JAVA_INT, 0) : 0;
+      if (!HostOs.MAC) count = singleSample(a, dpy, out, count);
       int all = leavesAlphaOpen(attribList, attribOffset) && allHaveAlpha(a, dpy, out, count) ? 2 * count : count;
       if (configs != null) {
         all = Math.max(0, Math.min(all, configSize));
@@ -168,6 +170,23 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
 
   /** Room for all of the library's configs (Mesa has the most), as in nativegl.c. */
   private static final int CONFIGS = 512;
+
+  /**
+   * Moves the configs of [out]'s [count] that have one sample to its front, and answers how many they are. Mesa has
+   * multisampled configs for a pbuffer and cannot draw into one: a black picture, and GL_INVALID_OPERATION from glReadPixels.
+   * An app that asks for four samples (libGDX does) hears that there is no such config, as on a device without them, and takes
+   * one sample. Native EGL does the same (single_sample, nativegl.c).
+   */
+  private static int singleSample(Arena a, EGLDisplay dpy, MemorySegment out, int count) {
+    MemorySegment samples = a.allocate(ValueLayout.JAVA_INT);
+    int kept = 0;
+    for (int i = 0; i < count; i++) {
+      MemorySegment config = out.getAtIndex(ValueLayout.ADDRESS, i);
+      if (!ok(Gl.call("eglGetConfigAttrib", "IPPIP", ptr(dpy), config, 0x3031 /* EGL_SAMPLES */, samples))) continue;
+      if (samples.get(ValueLayout.JAVA_INT, 0) <= 1) out.setAtIndex(ValueLayout.ADDRESS, kept++, config);
+    }
+    return kept;
+  }
 
   /**
    * Set in the handle of a config that is another one said to have no alpha. A device offers RGBX configs beside its RGBA

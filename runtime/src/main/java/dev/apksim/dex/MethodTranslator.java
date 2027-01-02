@@ -3766,6 +3766,23 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Ciphers", "init", "(Ljavax/crypto/Cipher;" + m.descriptor().substring(1), false);
       return;
     }
+    if (opcode == INVOKESTATIC && "getInstance".equals(m.name()) && m.descriptor().startsWith("(Ljava/lang/String;)")
+        && ("javax/crypto/Cipher".equals(ownerName) || "javax/crypto/SecretKeyFactory".equals(ownerName))) {
+      // Password-based encryption is Bouncy Castle's on Android, whose salt may have any length (Ciphers).
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Ciphers",
+          "javax/crypto/Cipher".equals(ownerName) ? "getInstance" : "secretKeyFactory", m.descriptor(), false);
+      return;
+    }
+    if (m.descriptor().startsWith("(Ljava/lang/String;")
+        && ("java/text/SimpleDateFormat".equals(ownerName) && opcode == INVOKESPECIAL && "<init>".equals(m.name())
+            || "applyPattern".equals(m.name()) && (opcode == INVOKEVIRTUAL || opcode == INVOKESPECIAL)
+                && "java/text/SimpleDateFormat".equals(platformOwner(opcode == INVOKEVIRTUAL, ownerName, m)))) {
+      // Android's pattern letters that the JDK refuses (DatePatterns). The pattern is on top, or below a Locale or symbols.
+      boolean second = m.params().length == 2;
+      if (second) mv.visitInsn(SWAP);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/DatePatterns", "pattern", "(Ljava/lang/String;)Ljava/lang/String;", false);
+      if (second) mv.visitInsn(SWAP);
+    }
     if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name())
         || "mapLibraryName".equals(m.name()))) {
       // mapLibraryName: Android's "libNAME.so", not the host's .dylib (SoLoader looks for the file it names).
