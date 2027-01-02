@@ -64,8 +64,9 @@ final class GuestRequest {
   }
 
   String property(String name) {
-    for (Header h : properties) if (h.name().equalsIgnoreCase(name)) return h.value();
-    return null;
+    String value = null; // the last one, as on a phone and before connecting
+    for (Header h : properties) if (h.name().equalsIgnoreCase(name)) value = h.value();
+    return value;
   }
 
   List<Header> first(HttpURLConnection c, byte[] body) throws IOException {

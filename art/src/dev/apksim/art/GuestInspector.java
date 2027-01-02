@@ -152,7 +152,8 @@ final class GuestInspector {
     return rule;
   }
 
-  private Rule find(String method, String url) {
+  /** The rule that a request would have. {@link #match} is for one that is made, and a hit of it. */
+  Rule find(String method, String url) {
     if (!on) return null;
     for (Rule r : rules) {
       if ((r.method.equals("*") || r.method.equalsIgnoreCase(method)) && r.test(url)) {

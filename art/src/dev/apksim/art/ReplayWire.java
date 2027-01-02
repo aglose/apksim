@@ -109,6 +109,7 @@ final class ReplayWire extends InputStream {
       body = in.readNBytes(length);
     }
     if (in.available() != 0) throw new ProtocolException("pipelined HTTP requests are unsupported");
+    if (!liveRules) vm.replay.follow(words[0], url, body, false); // a client may write the address in its own way
     Reply reply = liveRules
         ? GuestHttp.dispatchLive(vm, words[0], url, reqHeaders, body, sslFactory, null, 30_000, 30_000, null)
         : vm.replay.request(vm, words[0], url, reqHeaders, body, sslFactory);

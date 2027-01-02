@@ -109,7 +109,9 @@ a connection of its own (`Connection: close`), the answer is read whole (30 s pe
 IN's entries; like a recording it is written about 300 ms after each exchange and on the way out (`OUT.apksim-tmp`, then
 renamed), and `network save` writes it now. A repeat of a fetched request in the same launch (the same match key, so
 `--network-match` and the ignore options apply) is answered from what was fetched, and two connections asking at once
-wait for one fetch: the server sees each request once. Fetched requests are not unmatched; the status line counts them
+wait for one fetch: the server sees each request once. Redirects that lead in a circle (a page that redirects to itself
+until its cookie is there) are the exception: they are in OUT, but the next request for the address is fetched. Fetched requests
+are not unmatched; the status line counts them
 (`N replayed, M fetched, K unmatched`: M requests reached a server; a repeat answered from one counts as replayed). What still cannot be answered is unmatched as with `fail`: a connection that is not
 HTTP/1.1, a server that refuses, does not answer or times out, a body over 32 MB either way, a `101` upgrade. This is for
 walks (`crawl.py`) that need every launch to see the same answers while new screens keep asking for new things: merge OUT
@@ -542,7 +544,8 @@ while `rec off net` has the capture paused.
 - `scripts/check-net-fetch.sh` (`FetchCheck`; CI's quick checks): `--network-unmatched fetch:OUT` against servers on the
   same machine: a request IN has answered from IN (the server never asked); ones it lacks fetched over plain HTTP and TLS
   (a POST body, gzip, chunked, a 404, a host looked up by its real name) and kept in OUT with Authorization and Set-Cookie
-  redacted; a repeat on the same connection, a new one, or two at once reaching the server once; a server that is down
+  redacted; a repeat on the same connection, a new one, or two at once reaching the server once; pages that redirect in a
+  circle until their cookie is there fetched until they answer, and a redirect elsewhere once; a server that is down
   and a connection that is not HTTP giving the 599 and an unmatched entry; the status line's counts; OUT written within
   a second without a save, holding the fetched exchanges alone and loading as a recording; IN unchanged; and the policy
   without `--network replay` stopping the launch.
