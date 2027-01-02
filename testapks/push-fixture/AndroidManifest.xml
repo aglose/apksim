@@ -11,6 +11,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".OpenedActivity"/>
+    <activity android:name=".AsideActivity" android:taskAffinity="dev.apksim.pushfixture.aside"/>
     <receiver android:name=".PushReceiver" android:exported="true">
       <intent-filter>
         <action android:name="com.google.android.c2dm.intent.RECEIVE"/>

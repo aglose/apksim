@@ -1147,7 +1147,7 @@ final class ArtLauncher {
           List<Screen> above = new ArrayList<>();
           for (Screen s : fw.stack) {
             if (s == targetScreen) break;
-            s.finishing = true;
+            Launches.end(s);
             above.add(s);
           }
           for (Screen gone : above) fw.destroy(gone);

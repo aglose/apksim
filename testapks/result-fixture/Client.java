@@ -435,7 +435,8 @@ public class Client extends Activity {
   public static class Tasks extends Activity {
     /**
      * After a name: n NEW_TASK, m MULTIPLE_TASK, d NEW_DOCUMENT, w FORWARD_RESULT, r for a result, x the one that starts it
-     * has finished just before, s it and the next are started in one go (of which a device makes only the one on top).
+     * has finished just before, s it and the next are started in one go (of which a device makes only the one on top), b the
+     * same by the application, p by a PendingIntent, i it and the next by one, l by the one that starts it with its IntentSender.
      */
     static final String[] CASES = {
         "Plain Plain:1a", "Plain Solo:1a", "Plain Solo:0r", "Plain Solo Plain:2a", "Plain Solo Plain:0r", "Plain Solo/r:1a",
@@ -450,7 +451,14 @@ public class Client extends Activity {
         "Plain Each:1a", "Plain Each:0r", "Plain Each Plain:1r", "Plain Each Plain/n:2a",
         "Plain Plain/nm Plain/n:2a", "Plain Plain/nm Plain/n:0r", "Plain Solo/r Plain:2a", "Plain Solo/r Plain/n:2a",
         "Plain Plain Plain/x:2a", "Plain Plain/nm Plain/x:2a", "Plain Paper Plain/x:2a", "Plain Other Plain/x:2a", "Other Plain/x Plain/n:2a", "Plain Plain Plain/xr:2a",
-        "Plain Paper Plain/ns Plain:3a", "Plain Paper Plain/s Plain:3a", "Plain Plain Other/ns Plain:3a", "Plain Plain/r Solo/w:2a", "Plain Plain/r Paper/w:2a", "Plain Plain Paper/w:2a", "Plain Plain:1k", "Plain Plain Plain:1k"};
+        "Plain Paper Plain/ns Plain:3a", "Plain Paper Plain/s Plain:3a", "Plain Plain Other/ns Plain:3a", "Plain Plain/r Solo/w:2a", "Plain Plain/r Paper/w:2a", "Plain Plain Paper/w:2a", "Plain Plain:1k", "Plain Plain Plain:1k",
+        "Plain Plain/p:1a", "Plain Other/p:1a", "Plain Other/p:0r", "Plain Solo Plain/p:2a", "Plain Solo Plain/p:0r", "Plain Solo Other/p:2a", "Plain Paper Plain/p:2a",
+        "Plain None/p:1a", "Plain Solo None/p:2a", "Plain Alike/p:1a", "Plain Each/p:1a", "Plain Plain/nm Plain/p:2a", "Plain Other/n Plain/p:2a",
+        "Plain Plain/l:1a", "Plain Other/l:1a", "Plain Other/l:0r", "Plain Solo Plain/l:2a", "Plain Solo Plain/l:0r", "Plain Other/lr:1a", "Plain Solo Plain/lr:2a", "Plain None/l:1a",
+        "Plain Plain/i Plain:2a", "Plain Other/i Other:2a", "Plain Other/i Plain:2a", "Plain Plain/i Other:2a", "Plain Solo Plain/i Other:3a", "Plain Solo Plain/i Plain:3a",
+        "Plain None/i None:2a", "Plain Plain/i Solo:2a", "Plain Solo/i Plain:2a",
+        "Plain Plain/nb Plain:2a", "Plain Other/nb Other:2a", "Plain Other/nb Plain:2a", "Plain Plain/nb Other:2a", "Plain Solo Plain/nb Other:3a", "Plain Solo Plain/nb Plain:3a", "Plain None/nb None:2a", "Plain Solo/nb Plain:2a",
+        "Plain Plain:1t", "Plain Plain:0q", "Plain Plain:1q", "Plain Solo Plain:2t", "Plain Solo Plain:0q", "Plain Plain Plain:2t", "Plain Plain Plain:0q"};
     static final java.util.List<Link> made = new java.util.ArrayList<>();
     static final StringBuilder heard = new StringBuilder();
     static Tasks tasks;
@@ -490,9 +498,25 @@ public class Client extends Activity {
 
     static void start(Activity by, int i) {
       asked = i + 1;
-      if (chain[i].endsWith("s")) {
+      char how = chain[i].charAt(chain[i].length() - 1);
+      if (chain[i].contains("/") && (how == 's' || how == 'b' || how == 'i')) {
         asked++;
-        by.startActivities(new Intent[] {intent(by, i), intent(by, i + 1)});
+        Intent[] both = {intent(by, i), intent(by, i + 1)};
+        if (how == 's') by.startActivities(both);
+        else if (how == 'b') by.getApplicationContext().startActivities(both);
+        else send(android.app.PendingIntent.getActivities(by, i, both, SENT));
+        return;
+      }
+      if (chain[i].endsWith("/l") || chain[i].endsWith("/lr")) {
+        try {
+          by.startIntentSenderForResult(android.app.PendingIntent.getActivity(by, i, intent(by, i), SENT).getIntentSender(), chain[i].endsWith("r") ? i : -1, null, 0, 0, 0);
+        } catch (android.content.IntentSender.SendIntentException e) {
+          throw new IllegalStateException(e);
+        }
+        return;
+      }
+      if (chain[i].endsWith("/p")) {
+        send(android.app.PendingIntent.getActivity(by, i, intent(by, i), SENT));
         return;
       }
       Intent intent = intent(by, i);
@@ -500,6 +524,16 @@ public class Client extends Activity {
       if (parts.length > 1 && parts[1].contains("x")) by.finish();
       if (parts.length > 1 && parts[1].contains("r")) by.startActivityForResult(intent, i);
       else by.startActivity(intent);
+    }
+
+    private static final int SENT = android.app.PendingIntent.FLAG_CANCEL_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE;
+
+    private static void send(android.app.PendingIntent intent) {
+      try {
+        intent.send();
+      } catch (android.app.PendingIntent.CanceledException e) {
+        throw new IllegalStateException(e);
+      }
     }
 
     private static Intent intent(Activity by, int i) {
@@ -596,7 +630,8 @@ public class Client extends Activity {
 
     /**
      * a finishAffinity, r finishAndRemoveTask, f and g finish and then one of those (f the second, g the first), h a start of another
-     * and finish, and finishAffinity from onStop, i the same without the start, k finish, and finishAffinity from onDestroy.
+     * and finish, and finishAffinity from onStop, i the same without the start, k finish, and finishAffinity from onDestroy,
+     * t finishAffinity and q finishAndRemoveTask on another thread.
      */
     void call(char what) {
       if (what == 'f' || what == 'g') finish();
@@ -605,6 +640,8 @@ public class Client extends Activity {
       if (what == 'h') startActivity(new Intent(this, Plain.class).setData(android.net.Uri.parse("case:" + Tasks.chain.length)));
       if (what == 'h' || what == 'i') asksAtStop = true;
       if (what == 'k') asksAtEnd = true;
+      if (what == 't') new Thread(this::finishAffinity).start();
+      if (what == 'q') new Thread(this::finishAndRemoveTask).start();
       if (asksAtStop || asksAtEnd) finish();
     }
 
@@ -692,6 +729,85 @@ public class Client extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
       note("result " + request + " " + result);
+    }
+  }
+
+  /** What calls an activity may have kept it from before it was made again: a {@link Turn} for each call, for a result. */
+  public static class Turned extends Activity {
+    private static final String[] CALLS = {"finish", "task", "affinity", "up", "back", "start", "child", "end"};
+    private int step;
+
+    @Override protected void onResume() {
+      super.onResume();
+      if (step == CALLS.length) {
+        note("done");
+        finish();
+        return;
+      }
+      String how = CALLS[step++];
+      note("-- " + how);
+      startActivityForResult(new Intent(this, Turn.class).putExtra("how", how), step);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+      note("new intent");
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      note("result " + request + " " + result + (data == null ? "" : " " + data.getAction()));
+    }
+  }
+
+  /** It is made again, and then the old one is called. */
+  public static class Turn extends Step {
+    private static Turn old;
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      say(saved == null ? "made" : "made again");
+      if (saved == null) old = this;
+      getWindow().getDecorView().postDelayed(saved == null ? this::recreate : this::callsOld, 300);
+    }
+
+    private void callsOld() {
+      if (!how().equals("affinity")) {
+        setResult(7);
+        old.setResult(RESULT_OK, new Intent("old"));
+      }
+      switch (how()) {
+        case "finish": old.finish(); break;
+        case "task": old.finishAndRemoveTask(); break;
+        case "affinity": old.finishAffinity(); break;
+        case "up": say("up " + old.navigateUpTo(new Intent(this, Turned.class).addFlags(Ups.SAME))); break;
+        case "back": old.onBackPressed(); break;
+        case "start": old.startActivityForResult(new Intent(this, Quick.class), 91); break;
+        case "child":
+          startActivityForResult(new Intent(this, Still.class), 92);
+          new Handler().postDelayed(() -> old.finishActivity(92), 700);
+          break;
+        default:
+      }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      say(this == old ? "is the old one" : "is the new one");
+      finish();
+    }
+
+    @Override protected void onDestroy() {
+      super.onDestroy();
+      if (this == old && how().equals("end")) finish();
+    }
+  }
+
+  public static class Still extends Activity {}
+
+  public static class Quick extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      setResult(RESULT_OK);
+      finish();
     }
   }
 

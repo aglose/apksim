@@ -252,7 +252,7 @@ public class MainActivity extends Activity {
 
       startService(new Intent(this, RemoteService.class).putExtra("text", "start others"));
       becomes("a service here that :remote starts", "from " + pkg + ":remote", () -> LocalService.started);
-      becomes("an activity here that :remote starts", pkg, () -> OtherActivity.created);
+      becomes("two activities here that :remote starts in one go", pkg + " 2", () -> OtherActivity.created);
       becomes("a broadcast :remote sends", "from " + pkg + ":remote", () -> back);
       startService(new Intent(this, RemoteService.class).putExtra("text", "notify"));
       becomes("the notifications :remote posts", "[7 Playing on, 8 Downloaded, 9 Kept]", () -> RemoteService.notifications(this));

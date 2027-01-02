@@ -1435,7 +1435,8 @@ final class DeviceControls {
    * stays, and `resume` (or a click on the window) brings it back. False when {@code a} is not that activity: a
    * non-root one, one not started from the launcher intent, or while the app is already hidden.
    */
-  boolean backToHome(Activity a) {
+  boolean backToHome(Activity caller) {
+    Activity a = AppTasks.now(caller);
     var stack = focusedStack();
     if (desktop != null && desktop.isDynamic(stack)) return false;
     ActivityController<? extends Activity> top = stack.peek();

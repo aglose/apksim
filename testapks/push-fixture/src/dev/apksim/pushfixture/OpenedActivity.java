@@ -10,5 +10,7 @@ public class OpenedActivity extends Activity {
   protected void onCreate(Bundle state) {
     super.onCreate(state);
     Log.i("pushfixture", "opened " + getIntent().getStringExtra("kind") + " importance " + PushReceiver.importance(this));
+    if ("asked".equals(getIntent().getStringExtra("kind"))) setResult(RESULT_OK);
+    if ("stack".equals(getIntent().getStringExtra("kind"))) getWindow().getDecorView().postDelayed(this::finishAffinity, 300);
   }
 }

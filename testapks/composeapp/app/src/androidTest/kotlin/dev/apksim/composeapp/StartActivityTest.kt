@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.IntentSender
 import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -14,6 +15,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -228,6 +230,27 @@ class StartActivityTest {
       }
       InstrumentationRegistry.getInstrumentation().waitForIdleSync()
       assertEquals("the row", SecondActivity.createdWith)
+    }
+  }
+
+  /** A cancelled one is refused, a FLAG_ONE_SHOT one makes one start, and an immutable one takes nothing that is filled in. */
+  @Test
+  fun anIntentSenderKeepsToItsFlags() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
+    SecondActivity.createdWith = null
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      scenario.onActivity {
+        fun pending(code: Int, flags: Int) =
+          PendingIntent.getActivity(it, code, Intent(it, SecondActivity::class.java).putExtra("from", "the app"), PendingIntent.FLAG_IMMUTABLE or flags)
+        val cancelled = pending(8, 0).apply { cancel() }.intentSender
+        assertThrows(IntentSender.SendIntentException::class.java) { it.startIntentSender(cancelled, null, 0, 0, 0) }
+        assertThrows(IntentSender.SendIntentException::class.java) { it.startIntentSenderForResult(cancelled, 3, null, 0, 0, 0) }
+        val once = pending(9, PendingIntent.FLAG_ONE_SHOT).intentSender
+        it.startIntentSender(once, Intent().putExtra("from", "the row"), 0, 0, 0)
+        assertThrows(IntentSender.SendIntentException::class.java) { it.startIntentSender(once, null, 0, 0, 0) }
+      }
+      for (i in 1..100) if (SecondActivity.createdWith == null) Thread.sleep(50)
+      assertEquals("the app", SecondActivity.createdWith)
     }
   }
 }

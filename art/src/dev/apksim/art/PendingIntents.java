@@ -80,13 +80,20 @@ final class PendingIntents {
     return token(kind, code, intents, f, null);
   }
 
-  /** Run what the token stands for. Null fill leaves the intent as it was made. */
-  void send(Obj peer, int code, Obj fill, Object finished, Object handler, boolean exception) {
+  /** startIntentSenderForResult of the activity CALLER, which asks for the one of PEER, or for the first of its several and hears of no result then. */
+  void starts(Obj caller, Obj peer, Obj fill, int request) {
+    Obj[] intents = taken(peer, fill, true);
+    if (((Token) peer.data).key.kind.equals("getActivity")) Launches.start(vm, caller, intents[0], request);
+    else Launches.several(vm, caller, intents);
+  }
+
+  /** The intents to run as PEER is sent, null if it is canceled and that is no exception. */
+  private Obj[] taken(Obj peer, Obj fill, boolean exception) {
     Token token = (Token) peer.data;
     Obj[] intents;
     synchronized (this) {
       if (token.canceled) {
-        if (!exception) return;
+        if (!exception) return null;
         throw peer.type.equals(SENDER) ? Platform.error(vm, "Landroid/content/IntentSender$SendIntentException;", null)
             : Platform.error(vm, "Landroid/app/PendingIntent$CanceledException;", null);
       }
@@ -97,6 +104,14 @@ final class PendingIntents {
       }
     }
     if (fill != null && (token.key.flags & IMMUTABLE) == 0) vm.call(intents[intents.length - 1], "fillIn", "(" + INTENT + "I)I", fill, 0);
+    return intents;
+  }
+
+  /** Run what the token stands for. Null fill leaves the intent as it was made. */
+  void send(Obj peer, int code, Obj fill, Object finished, Object handler, boolean exception) {
+    Token token = (Token) peer.data;
+    Obj[] intents = taken(peer, fill, exception);
+    if (intents == null) return;
     Runnable deliver = () -> {
       if (token.screen != null) vm.framework.answer(token.screen, new Framework.Result(token.key.code, code, intents[0]));
       else switch (token.key.kind) {

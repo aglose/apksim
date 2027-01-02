@@ -142,7 +142,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   finish in onCreate, a nested return where the caller finishes in its callback, and a child that finishes while
   an `AlertDialog` still holds window focus, two activities started for a result in one go, and two that leave no history. `Client$Again` is started again with a result waiting for it, has a start refused
   right after another one, and calls `startActivities`. `Client$Same` uses an intent again right after each kind of start, and `Client$Peered` has an answer waiting as another app's comes. `Client$Ends`, started through an alias, ends several activities in each way there is, and `Client$Tasks` does so with
-  chains of starts that a device has in several tasks (its comment says how to run it on one). `Client$Ups` goes up to a parent with `navigateUpTo` and says all that is heard, in order; `Client$Ways` does so from a table of chains, as `Client$Tasks`. The fixture also changes the result and its extras after finish. Run `scripts/check-activity-results.py`
+  chains of starts that a device has in several tasks, also by a `PendingIntent`, an `IntentSender` and the application (its comment says how to run it on one). `Client$Ups` goes up to a parent with `navigateUpTo` and says all that is heard, in order; `Client$Ways` does so from a table of chains, as `Client$Tasks`. `Client$Turned` calls an activity from before it was made again. The fixture also changes the result and its extras after finish. Run `scripts/check-activity-results.py`
   with Android SDK 36 to check the data and the order of delivery, resume and child destruction.
   The child waits 1 s (except for the finish in onCreate) and launches are spaced 750 ms after resume.
   The original four cases logged the same 14 events here and on an Android 13 phone. The additional
@@ -215,8 +215,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   app requests permission and posts once. Its `check.py` compares the callback, enabled state, active notification
   and simulator listing on fresh allow and deny runs. Android API 32 and 33 comparisons are still open.
 - `testapks/push-fixture`: a receiver for `push` that logs how important its process is, asked on a worker thread as a push
-  library does, and posts a notification whose tap starts an activity, a broadcast or a service. Built by its `build.sh`,
-  the APK committed. `scripts/push-check.py` (control-commands.md, `notifications`).
+  library does, and posts a notification whose tap starts an activity, two of another task, a broadcast or a service. Built by its
+  `build.sh`, the APK committed. `scripts/push-check.py` (control-commands.md, `notifications`).
 - `testapks/kotlin-reflect-fixture`: a Kotlin enum read through kotlin-reflect in an app R8 has minified (all but the enum and
   the activity renamed), kept by the rules Expo's modules have. Built by its `build.sh` (kotlinc and its own libraries, R8,
   aapt2; unsigned), the APK committed. `scripts/kotlin-reflect-check.sh` (translator-and-caches.md "Kotlin's metadata").

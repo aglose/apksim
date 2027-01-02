@@ -2989,11 +2989,12 @@ public class Host {
   static Runnable onRestart;
 
   /** As Activity.finishActivity: what A started for the result REQUEST. A result that one has set is not sent. Any thread. */
-  static void finishChild(Activity a, int request) {
+  static void finishChild(Activity caller, int request) {
     if (Looper.myLooper() != Looper.getMainLooper()) {
-      new android.os.Handler(Looper.getMainLooper()).post(() -> finishChild(a, request));
+      new android.os.Handler(Looper.getMainLooper()).post(() -> finishChild(caller, request));
       return;
     }
+    Activity a = AppTasks.now(caller);
     Throwable by = new Throwable("Activity.finishActivity()");
     current.takeStarts();
     current.asked.removeIf(ask -> ask.start.requestCode == request && ask.by != null && ask.by.get() == a);  // not there yet

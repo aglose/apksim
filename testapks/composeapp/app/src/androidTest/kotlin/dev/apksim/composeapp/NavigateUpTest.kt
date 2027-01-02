@@ -3,8 +3,10 @@ package dev.apksim.composeapp
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -183,9 +185,39 @@ class NavigateUpTest {
     waitFor("the end of the root") { "destroyed 0" in events }
   }
 
+  /** What calls it may have kept the instance from before a rotation: its place in the task is the new one's. */
+  @Test fun oneThatWasMadeAgainStillGoesUp() {
+    task(SecondActivity::class.java, OtherAffinityActivity::class.java)
+    instrumentation.runOnMainSync { made[1].recreate() }
+    waitFor("the new one") { "resumed 2" in events && "destroyed 1" in events }
+    events.clear()
+    up(1, SecondActivity::class.java, Intent.FLAG_ACTIVITY_SINGLE_TOP, true, 2)
+    assertEquals(listOf("resumed 0"), events.filter { it.startsWith("resumed") })
+    assertEquals("From a widget 1", label(0))
+  }
+
   @Test fun withoutAParentInTheManifestTheUpArrowDoesNothing() {
     task(SecondActivity::class.java, SecondActivity::class.java)
     instrumentation.runOnMainSync { assertFalse(made[1].onNavigateUp()) }
     ended()
+  }
+}
+
+/** Without --start-activities a test run makes no activity, so nothing takes the place of a parent, which stays. */
+@RunWith(AndroidJUnit4::class)
+class NavigateUpUnstartedTest {
+  @Test fun theParentStays() {
+    assumeTrue(Build.FINGERPRINT == "robolectric" && InstrumentationRegistry.getArguments().getString("startActivities") != "true")
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    for (flags in listOf(0, Intent.FLAG_ACTIVITY_CLEAR_TOP, Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) {
+      ActivityScenario.launch(SecondActivity::class.java).use { parent ->
+        val up = Intent(instrumentation.targetContext, SecondActivity::class.java)
+        val child = instrumentation.startActivitySync(Intent(up).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        instrumentation.runOnMainSync { assertTrue(child.navigateUpTo(Intent(up).addFlags(flags))) }
+        instrumentation.waitForIdleSync()
+        assertTrue("the child with $flags", child.isDestroyed)
+        assertEquals("the parent with $flags", Lifecycle.State.RESUMED, parent.state)
+      }
+    }
   }
 }

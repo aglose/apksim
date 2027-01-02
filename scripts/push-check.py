@@ -3,9 +3,9 @@
 process is FOREGROUND only while the app is in front, which a push library asks before it shows a notification itself;
 a tap brings the app back from behind the home or lock screen when it starts an activity, and leaves it behind the home
 screen when it starts a broadcast, a service or another app's activity (the lock screen goes for any); a singleTask activity
-that runs gets the tap's intent and is not made again; a notification posted without POST_NOTIFICATIONS is dropped.
+that runs gets the tap's intent and is not made again; of several activities, the next is in the task of the one before; a notification posted without POST_NOTIFICATIONS is dropped.
 
-    scripts/push-check.py        on this checkout, two launches; exits 1 if any check fails"""
+    scripts/push-check.py        on this checkout, four launches, one of them on ART; exits 1 if any check fails"""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
@@ -34,7 +34,17 @@ RUNNING = [
     ("tap there", ["notifications open last"], ["opened tap importance 100"], "none"),
     ("tap there: broadcast", ["lock", "push kind=broadcast", "wait 500", "notifications open last"],
      ["push broadcast importance 325", "tap broadcast"], "none"),
+    # The second activity is in the first one's task, so finishAffinity() in it leaves the main one: it would log "main ended".
+    ("tap: two activities", ["home", "push kind=stack", "wait 500", "notifications open last"],
+     ["push stack importance 400", "opened stack importance 100"], "none"),
 ]
+# The icon of a singleTask activity ends the one over it, which the main one started for a result: it sends none of what it has set.
+ICON = [
+    ("one started for a result", [GRANT, "push kind=ask", "wait 500", "notifications open 1"],
+     ["push ask importance 100", "main again ask", "opened asked importance 100"], "none"),
+    ("the app's icon", ["home", "launcher open 1"], ["main hears 0", "main again null"], "none"),
+]
+OPEN = ("the app opens from there, where ART starts with --launcher", ["launcher open 1"], ["main importance 100"], "none")
 NO_ACTIVITY = [
     ("no activity yet", [GRANT, "push kind=activity"], ["push activity importance 400"], "none"),
     ("tap then", ["notifications open last"], ["opened tap importance 100"], "none"),
@@ -93,7 +103,9 @@ def run(name, options, steps, first):
 
 with ThreadPoolExecutor() as pool:
     runs = [pool.submit(run, "running", [], RUNNING, "first-frame"),
-            pool.submit(run, "no-activity", ["--no-activity"], NO_ACTIVITY, "control")]
+            pool.submit(run, "no-activity", ["--no-activity"], NO_ACTIVITY, "control"),
+            pool.submit(run, "icon", ["--launcher"], ICON, "first-frame"),
+            pool.submit(run, "icon-art", ["--launcher", "--engine", "art"], [OPEN, *ICON], "first-frame")]
     lines = [line for r in runs for line in r.result()]
 print("\n".join(line for line, _ in lines))
 failures = sum(not ok for _, ok in lines)

@@ -412,15 +412,17 @@ def suite(args, check):
                             "aTopThatHidItselfStillUncoversTheOneBelow aStoppedActivitysDialogIsHiddenWithIt "
                             "secondaryWindowFollowsActivityOnItsOwnLooper aFloatingActivityLeavesTheOneBelowVisible "
                             "aRotationKeepsTheStackOrder aStoppedActivityFollowsARotation",
-        "StartActivityTest": "aHandOffStaysInTheTask aFinishingActivityStartsTheNextInItsTask aHandOffFromTheApplicationStaysInTheTask "
+        "StartActivityTest": "anIntentSenderKeepsToItsFlags aHandOffStaysInTheTask aFinishingActivityStartsTheNextInItsTask aHandOffFromTheApplicationStaysInTheTask "
                              "aHandOffKeepsTheTasksIntent aNewTaskStartFromTheLastFinishingActivityIsANewTask "
                              "aStartAfterTheTaskWasRemovedIsANewTask aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce",
         "FinishTaskTest": "finishAffinityEndsThoseBelow finishAffinityLeavesThoseAbove finishAffinityStopsAtAnotherAffinity "
                           "finishAffinityWithAResultIsRefused finishAndRemoveTaskOfTheRootEndsTheTask "
                           "finishAndRemoveTaskOfAnotherEndsThatOne finishAndRemoveTaskSendsItsResult "
                           "finishAffinityLeavesAnotherTask finishAndRemoveTaskOfTheRootLeavesAnotherTask "
-                          "finishAndRemoveTaskOfARootThatHasFinishedLeavesTheOthers",
-        "NavigateUpTest": "aStandardParentIsMadeAgain anotherThreadGetsTheAnswerToo theNearestOneIsTheParent theUpArrowOfAnEmbeddedOneIsItsParents theUpArrowGoesToTheParentInTheManifest "
+                          "finishAndRemoveTaskOfARootThatHasFinishedLeavesTheOthers anIntentSendersActivityIsInTheTaskOfItsCaller "
+                          "anotherThreadMayCallFinishAffinity anotherThreadMayCallFinishAndRemoveTask "
+                          "oneThatWasMadeAgainStillEndsItsTask theResultIsTheOneThatTheCallerHasSet finishAsItIsMadeAgainEndsTheNewOne",
+        "NavigateUpTest": "aStandardParentIsMadeAgain oneThatWasMadeAgainStillGoesUp anotherThreadGetsTheAnswerToo theNearestOneIsTheParent theUpArrowOfAnEmbeddedOneIsItsParents theUpArrowGoesToTheParentInTheManifest "
                           "whatIsOverTheCallerStays withClearTopWhatIsOverTheCallerGoes "
                           "withSingleTopTheParentGetsTheIntent withoutAParentInTheManifestTheUpArrowDoesNothing "
                           "withoutTheParentOnlyTheCallerEnds "

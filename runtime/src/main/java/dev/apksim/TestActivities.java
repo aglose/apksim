@@ -576,6 +576,14 @@ public final class TestActivities {
     a.onRequestPermissionsResult(requestCode, permissions, results, deviceId);
   }
 
+  /**
+   * ActivityController has made {@code old} again. When that one finished meanwhile, in its onDestroy for one, the new one goes:
+   * on a turn of its own, as the one below would come up before it hears the result while the stack is being arranged.
+   */
+  public static void madeAgain(Activity old) {
+    if (old.isFinishing()) post(() -> ((ShadowSimActivity) Shadow.extract(old)).finish());
+  }
+
   private static void post(Runnable r) {
     new Handler(Looper.getMainLooper()).post(r);
   }
@@ -819,6 +827,11 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void finish() {
+      Activity now = ending(realActivity);
+      if (now != realActivity) {
+        ((ShadowSimActivity) Shadow.extract(now)).finish();  // not by an override of the app's finish()
+        return;
+      }
       if (!testRun() && !sentResult) snapshotResult();
       Exits.finishing(realActivity, "finish");  // who, for the exit line if it was the last activity
       Bundles.finishing(realActivity);  // a failure bundle's tree, while this activity's windows are still there
@@ -831,6 +844,16 @@ public final class TestActivities {
         Activity a = realActivity;
         post(() -> finished(a));
       }
+    }
+
+    /** {@code a}, or for a call that ends it the one in its place since it was made again, as on a device. The result is the one that {@code a} has set. */
+    static Activity ending(Activity a) {
+      Activity now = AppTasks.now(a);
+      if (now == a) return a;
+      ShadowSimActivity old = Shadow.extract(a);
+      if (!now.isFinishing()) now.setResult(old.getResultCode(), old.getResultIntent());
+      ReflectionHelpers.setField(Activity.class, a, "mFinished", true);
+      return now;
     }
 
     /**
@@ -966,13 +989,13 @@ public final class TestActivities {
     public void startIntentSenderForResult(android.content.IntentSender sender, int requestCode, Intent fillIn, int flagsMask, int flagsValues,
         int extraFlags, Bundle options) throws android.content.IntentSender.SendIntentException {
       if (!Main.HAS_PLUGINS) {
-        sendForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options);
+        AppTasks.sent(realActivity, () -> sendForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options));
         return;
       }
       Activity before = ServicePlugins.SENDING.get();
       ServicePlugins.SENDING.set(realActivity);
       try {
-        sendForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options);
+        AppTasks.sent(realActivity, () -> sendForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options));
       } finally {
         ServicePlugins.SENDING.set(before);
       }
@@ -980,11 +1003,11 @@ public final class TestActivities {
 
     private void sendForResult(android.content.IntentSender sender, int requestCode, Intent fillIn, int flagsMask, int flagsValues,
         int extraFlags, Bundle options) throws android.content.IntentSender.SendIntentException {
-      if (fillIn == null || !(sender instanceof org.robolectric.fakes.RoboIntentSender robo)) {
-        super.startIntentSenderForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options);
-        return;
-      }
       try {
+        if (fillIn == null || !(sender instanceof org.robolectric.fakes.RoboIntentSender robo)) {
+          super.startIntentSenderForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options);
+          return;
+        }
         ReflectionHelpers.callInstanceMethod(org.robolectric.shadows.ShadowPendingIntent.class, Shadow.extract(robo.getPendingIntent()), "send",
             ReflectionHelpers.ClassParameter.from(Context.class, realActivity), ReflectionHelpers.ClassParameter.from(int.class, 0),
             ReflectionHelpers.ClassParameter.from(Intent.class, fillIn), ReflectionHelpers.ClassParameter.from(android.app.PendingIntent.OnFinished.class, null),
@@ -1516,6 +1539,12 @@ public final class TestActivities {
 
     @org.robolectric.annotation.RealObject private Context self;
 
+    /** As an activity's ({@link ShadowSimActivity#startActivities}). */
+    @Implementation
+    protected void startActivities(Intent[] intents, Bundle options) {
+      AppTasks.several(() -> org.robolectric.util.reflector.Reflector.reflector(ContextImplReflector.class, self).startActivities(intents, options));
+    }
+
     /** The package's loader, as on a device: for the app's own, a PathClassLoader (AppLoader). */
     @Implementation
     @Override
@@ -1725,6 +1754,9 @@ public final class TestActivities {
 
       @org.robolectric.util.reflector.Direct
       int checkSelfPermission(String permission);
+
+      @org.robolectric.util.reflector.Direct
+      void startActivities(Intent[] intents, Bundle options);
     }
   }
 
@@ -2333,9 +2365,11 @@ public final class TestActivities {
         Activity target, Intent asked, int requestCode, Bundle options) {
       Intent intent = sent(asked);
       Activity from = target != null ? target : Main.HAS_PLUGINS ? ServicePlugins.SENDING.get() : null;
+      // Robolectric sends a PendingIntent with the request 0, which the activity that it was made with then hears of.
+      int request = !testRun() && AppTasks.sentByNone() ? -1 : requestCode;
       if (Main.HAS_PLUGINS && !testRun()) {
         Cameras.checkCapturePermission(who, intent);
-        if (ServicePlugins.startActivity(who, from, null, intent, requestCode)) return null;
+        if (ServicePlugins.startActivity(who, from, null, intent, request)) return null;
       }
       // Host shows a notice for general Settings. Wi-Fi and package-scoped requests have no stand-in, so
       // callers can catch ActivityNotFoundException (issue 504). Tests keep recorded starts.
@@ -2350,9 +2384,9 @@ public final class TestActivities {
       Instrumentation.ActivityResult r = Main.HAS_PLUGINS && testRun()
           ? ServicePlugins.afterMonitors(self, () -> super.execStartActivity(who, contextThread, token, target, intent, requestCode, options),
               () -> ServicePlugins.startActivity(who, from, null, intent, requestCode))
-          : super.execStartActivity(who, contextThread, token, target, intent, requestCode, options);
+          : super.execStartActivity(who, contextThread, token, target, intent, request, options);
       Restarts.started(intent);  // running instances: a start just before an exit is the app restarting (issue 658)
-      AppTasks.requested(intent, who, requestCode);
+      AppTasks.requested(intent, who, request);
       if (testRun() && requestCode < 0) {
         Intent copy = copyOf(intent);
         AppTasks.copied(intent, copy);
@@ -2499,14 +2533,16 @@ public final class TestActivities {
         if (!all && a.getClass().getName().equals(name)) target = a; else over.add(a);
       }
       boolean takes = start.takes && target != null && (start.clears || over.isEmpty());
+      boolean makes = !takes && info != null && Boolean.getBoolean("apksim.startActivities");  // else no activity is made, and the parent stays
       if (all || start.clears && target != null) {
-        if (!takes && target != null) over.add(target);
+        if (makes && target != null) over.add(target);
+        if (!makes) over.remove(start.parent());
         for (Activity a : over) AppTasks.endOther(a, start.by);
         gone.addAll(0, over);
       }
       if (takes) {
         renew(target, intent);
-      } else if (info != null && Boolean.getBoolean("apksim.startActivities")) {  // else no activity is made, and the parent stays
+      } else if (makes) {
         launch(intent, info, withWindows());
         Activity parent = start.parent();
         if (parent != null && !parent.isFinishing()) {

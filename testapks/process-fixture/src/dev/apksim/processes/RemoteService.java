@@ -44,7 +44,8 @@ public class RemoteService extends Service {
     started = i.getStringExtra("text");
     if ("start others".equals(started)) {
       startService(new Intent(this, LocalService.class).putExtra("text", "from " + App.getProcessName()));
-      startActivity(new Intent(this, OtherActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      Intent other = new Intent(this, OtherActivity.class);
+      getApplicationContext().startActivities(new Intent[] {new Intent(other).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), other});
       sendBroadcast(new Intent("dev.apksim.processes.BACK").setPackage(getPackageName())
           .putExtra("text", "from " + App.getProcessName()));
     }

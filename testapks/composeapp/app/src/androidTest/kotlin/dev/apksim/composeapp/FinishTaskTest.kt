@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import androidx.test.core.app.ActivityScenario
@@ -28,6 +29,8 @@ class FinishTaskTest {
   /** In the order they came: 0 is the task's root. */
   private val made = CopyOnWriteArrayList<Activity>()
   private val events = CopyOnWriteArrayList<String>()
+  /** What finishes as it is destroyed. */
+  private var atEnd: Activity? = null
   private val callbacks = object : Application.ActivityLifecycleCallbacks {
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) { made += activity }
     override fun onActivityStarted(activity: Activity) {}
@@ -35,7 +38,10 @@ class FinishTaskTest {
     override fun onActivityPaused(activity: Activity) {}
     override fun onActivityStopped(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-    override fun onActivityDestroyed(activity: Activity) { events += "destroyed ${made.indexOf(activity)}" }
+    override fun onActivityDestroyed(activity: Activity) {
+      events += "destroyed ${made.indexOf(activity)}"
+      if (activity == atEnd) activity.finish()
+    }
   }
 
   @Before fun watch() {
@@ -114,6 +120,79 @@ class FinishTaskTest {
     waitFor("the end of two") { destroyed().size == 2 }
     assertEquals(listOf("destroyed 1", "destroyed 2"), settled())
     assertTrue("$events", "resumed 0" in events)
+  }
+
+  /** The activity asks for what it starts with an IntentSender, and has it in its own task. */
+  @Test fun anIntentSendersActivityIsInTheTaskOfItsCaller() {
+    task(SecondActivity::class.java, OtherAffinityActivity::class.java, apart = 1)
+    on(1) {
+      val made = PendingIntent.getActivity(this, 0, Intent(this, SecondActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+      startIntentSender(made.intentSender, null, 0, 0, 0)
+    }
+    waitFor("activity 2") { "resumed 2" in events }
+    events.clear()
+    on(1) { finishAndRemoveTask() }
+    waitFor("the end of two") { destroyed().size == 2 }
+    assertEquals(listOf("destroyed 1", "destroyed 2"), settled())
+    assertEquals(false, made[0].isFinishing)
+  }
+
+  @Test fun anotherThreadMayCallFinishAffinity() {
+    task(SecondActivity::class.java, SecondActivity::class.java, SecondActivity::class.java)
+    made[1].finishAffinity()
+    waitFor("the end of two") { destroyed().size == 2 }
+    assertEquals(listOf("destroyed 0", "destroyed 1"), settled())
+    assertEquals(false, made[2].isFinishing)
+    made[2].setResult(Activity.RESULT_OK)
+    assertThrows(IllegalStateException::class.java) { made[2].finishAffinity() }
+  }
+
+  @Test fun anotherThreadMayCallFinishAndRemoveTask() {
+    task(SecondActivity::class.java, SecondActivity::class.java)
+    made[0].finishAndRemoveTask()
+    waitFor("the end of the task") { destroyed().size == 2 }
+    assertEquals(listOf("destroyed 0", "destroyed 1"), settled())
+  }
+
+  /** What calls these may have kept the instance from before a rotation: its place in the task is the new one's. */
+  @Test fun oneThatWasMadeAgainStillEndsItsTask() {
+    for (call in listOf<Activity.() -> Unit>({ finishAffinity() }, { finishAndRemoveTask() }, { finish() })) {
+      task(SecondActivity::class.java)
+      on(0) { recreate() }
+      waitFor("the new one") { "resumed 1" in events && "destroyed 0" in events }
+      events.clear()
+      on(0, call)
+      waitFor("its end") { destroyed().isNotEmpty() }
+      assertEquals(listOf("destroyed 1"), settled())
+      made.clear()
+      events.clear()
+    }
+  }
+
+  @Test fun theResultIsTheOneThatTheCallerHasSet() {
+    for (call in listOf<Activity.() -> Unit>({ finish() }, { finishAndRemoveTask() })) {
+      ActivityScenario.launchActivityForResult<Activity>(Intent(app, SecondActivity::class.java)).use { scenario ->
+        var old: Activity? = null
+        scenario.onActivity { old = it }
+        scenario.recreate()
+        scenario.onActivity { it.setResult(7) }
+        instrumentation.runOnMainSync {
+          old!!.setResult(Activity.RESULT_OK, Intent().putExtra("is", "sent"))
+          old!!.call()
+        }
+        assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
+        assertEquals("sent", scenario.result.resultData.getStringExtra("is"))
+      }
+    }
+  }
+
+  /** Its onDestroy is a part of being made again, and the call ends the new one. */
+  @Test fun finishAsItIsMadeAgainEndsTheNewOne() {
+    task(SecondActivity::class.java)
+    atEnd = made[0]
+    on(0) { recreate() }
+    waitFor("both ends") { destroyed().size == 2 }
+    assertEquals(listOf("destroyed 0", "destroyed 1"), settled())
   }
 
   /** It cannot give a result, and says so. */

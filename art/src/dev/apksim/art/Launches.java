@@ -23,9 +23,14 @@ final class Launches {
 
   /** Checks the intent now, as startActivity does, and starts it on the next turn of the main queue. */
   static void start(Vm vm, Obj caller, Obj peer, int request) {
+    start(vm, caller, peer, request, false);
+  }
+
+  /** FOLLOWS: it comes after another one of the same startActivities, which asks for it, and needs no NEW_TASK. */
+  private static void start(Vm vm, Obj caller, Obj peer, int request, boolean follows) {
     if (peer == null) throw new Vm.Thrown(new NullPointerException("intent"));
     Obj intent = Intents.copy(peer);
-    Screen from = screen(caller);
+    Screen asks = screen(caller), from = asks == null ? null : asks.now();
     if (caller != null && vm.instrumentation != null && vm.instrumentation.intercept(vm, from, intent, request)) return;
     // A chooser with one app to choose from goes to it.
     Obj inner = Intents.of(intent).component == null ? chosen(Intents.of(intent)) : null;
@@ -68,7 +73,7 @@ final class Launches {
     if (found.isEmpty()) throw Platform.error(vm, "Landroid/content/ActivityNotFoundException;", i.component != null
         ? "Unable to find explicit activity class " + i.component.shortString() + "; have you declared this activity in your AndroidManifest.xml, or does your intent not match its declared <intent-filter>?"
         : "No Activity found to handle " + i);
-    if (from == null && (i.flags & NEW_TASK) == 0 && caller != null && (vm.framework.manifest == null || vm.framework.manifest.targetSdk() >= 28))
+    if (from == null && (i.flags & NEW_TASK) == 0 && caller != null && !follows && (vm.framework.manifest == null || vm.framework.manifest.targetSdk() >= 28))
       throw Platform.error(vm, "Landroid/util/AndroidRuntimeException;", "Calling startActivity() from outside of an Activity context requires the "
           + "FLAG_ACTIVITY_NEW_TASK flag. Is this really what you want?");
     if (i.component == null) i.component = new Component(vm.framework.context.pkg, found.get(0).info().name());
@@ -95,13 +100,14 @@ final class Launches {
     catch (java.util.concurrent.CompletionException e) { throw e.getCause() instanceof RuntimeException r ? r : e; }
   }
 
-  private static boolean goesUp(Vm vm, Screen from, Obj intent) {
+  private static boolean goesUp(Vm vm, Screen caller, Obj intent) {
     Intents i = Intents.of(intent);
     var found = Packages.resolve(vm, intent, Kind.ACTIVITY, 0);
     if (i.component == null) {
       if (found.isEmpty()) return false;
       i.component = new Component(vm.framework.context.pkg, found.get(0).info().name());
     }
+    Screen from = caller.ending();
     // The default process knows the whole task.
     boolean other = vm.processes != null && vm.processes.isOther();
     boolean parent = !found.isEmpty() && (other ? vm.processes.upInHub(intent, from) : up(vm, from, intent, found.get(0).info()));
@@ -184,11 +190,15 @@ final class Launches {
     vm.wakeMain();
   }
 
+  /** Starts that no activity asks for. A device adds NEW_TASK to the first of them. */
   static void background(Vm vm, Obj[] intents) {
-    for (Obj intent : intents) {
-      Intents.of(intent).flags |= NEW_TASK;
-      start(vm, null, intent, -1);
-    }
+    Intents.of(intents[0]).flags |= NEW_TASK;
+    several(vm, null, intents);
+  }
+
+  /** INTENTS in one go: CALLER asks for the first, and each of the others is asked for by the one before it. */
+  static void several(Vm vm, Obj caller, Object[] intents) {
+    AppTask.several(() -> { for (int i = 0; i < intents.length; i++) start(vm, caller, (Obj) intents[i], -1, i > 0); });
   }
 
   static Screen screen(Obj context) {
@@ -301,7 +311,7 @@ final class Launches {
   }
 
   /** It goes for a start, and does not send a result that it has set. */
-  private static void end(Screen s) {
+  static void end(Screen s) {
     if (!s.finishing) {
       s.result = 0;
       s.resultData = null;
@@ -441,7 +451,7 @@ final class Launches {
     int open = method.indexOf('(');
     switch (method.substring(0, open)) {
       case "startActivity" -> start(vm, self, (Obj) a[0], -1);
-      case "startActivities" -> AppTask.several(() -> { for (Object intent : (Object[]) a[0]) start(vm, self, (Obj) intent, -1); });
+      case "startActivities" -> several(vm, self, (Object[]) a[0]);
       case "startIntentSender" -> PendingIntents.of(vm).send((Obj) a[0], 0, (Obj) a[1], null, null, true);
       default -> { return Platform.MISSING; }
     }

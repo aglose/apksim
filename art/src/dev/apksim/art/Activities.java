@@ -20,6 +20,39 @@ final class Activities {
     s.finish();
   }
 
+  /** What changes the stack. From another thread it is done on a turn of its own. */
+  private static void onMain(Vm vm, Runnable change) {
+    if (vm.threads.isMain()) change.run();
+    else vm.framework.loopers.postMain(change);
+  }
+
+  private static void finishAndRemoveTask(Framework fw, Screen screen) {
+    // The task goes with its root only. (One that has finished is no root any more.)
+    List<Screen> in = new ArrayList<>();
+    boolean whole = true;
+    for (Screen s : fw.stack) {
+      if (s.task != screen.task || s.finishing) continue;
+      if (s.border == screen.border) in.add(s);
+      else whole = false;
+    }
+    if (!in.isEmpty() && in.get(in.size() - 1) == screen) {
+      if (whole) screen.task.remove(fw);
+      else for (Screen s : in) if (s == screen) s.finish(); else cancel(s);
+    }
+    else screen.finish();  // not by an override of the app's finish()
+  }
+
+  /** Down to the first of another affinity, as the system's ActivityRecord.finishIfSameAffinity. They send no result they have set. */
+  private static void finishAffinity(Framework fw, Screen screen) {
+    String affinity = Packages.affinity(screen);
+    boolean below = false;
+    for (Screen s : fw.stackOf(screen)) {
+      if (!(below |= s == screen) || s.task != screen.task || s.border != screen.border) continue;
+      if (!java.util.Objects.equals(affinity, Packages.affinity(s))) break;
+      cancel(s);
+    }
+  }
+
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
     if (self == null || !(self.data instanceof Screen screen)) return Platform.MISSING;
     Framework fw = vm.framework;
@@ -27,15 +60,15 @@ final class Activities {
     switch (method) {
       case "startActivityForResult(" + INTENT + "I)V", "startActivityForResult(" + INTENT + "I" + B + ")V" -> Launches.start(vm, self, (Obj) a[0], (int) a[1]);
       case "startActivityIfNeeded(" + INTENT + "I)Z", "startActivityIfNeeded(" + INTENT + "I" + B + ")Z" -> { Launches.start(vm, self, (Obj) a[0], (int) a[1]); return 1; }
+      case "startIntentSender(" + PendingIntents.SENDER + INTENT + "III)V" ->
+          vm.call(self, "startIntentSenderForResult", "(" + PendingIntents.SENDER + "I" + INTENT + "III)V", a[0], -1, a[1], a[2], a[3], a[4]);
+      case "startIntentSender(" + PendingIntents.SENDER + INTENT + "III" + B + ")V" ->
+          vm.call(self, "startIntentSenderForResult", "(" + PendingIntents.SENDER + "I" + INTENT + "III" + B + ")V", a[0], -1, a[1], a[2], a[3], a[4], a[5]);
       case "startIntentSenderForResult(" + PendingIntents.SENDER + "I" + INTENT + "III)V",
            "startIntentSenderForResult(" + PendingIntents.SENDER + "I" + INTENT + "III" + B + ")V" -> {
         var token = PendingIntents.of(a[0]);
-        if (!token.key.kind().equals("getActivity")) PendingIntents.of(vm).send((Obj) a[0], 0, (Obj) a[2], null, null, true);
-        else {
-          Obj intent = Intents.copy(token.intents[0]);
-          if (a[2] != null) vm.call(intent, "fillIn", "(" + INTENT + "I)I", a[2], 0);
-          Launches.start(vm, self, intent, (int) a[1]);
-        }
+        if (token.key.kind().startsWith("getActivit")) PendingIntents.of(vm).starts(self, (Obj) a[0], (Obj) a[2], (int) a[1]);
+        else PendingIntents.of(vm).send((Obj) a[0], 0, (Obj) a[2], null, null, true);
       }
       case "startNextMatchingActivity(" + INTENT + ")Z", "startNextMatchingActivity(" + INTENT + B + ")Z" -> {
         boolean after = false;
@@ -51,36 +84,16 @@ final class Activities {
         return 0;
       }
       case "finishActivity(I)V" -> {
-        Runnable end = () -> { for (Screen s : List.copyOf(fw.stack)) if (s.caller == screen && s.request == (int) a[0]) cancel(s); };
-        if (vm.threads.isMain()) end.run();
-        else fw.loopers.postMain(end);
+        onMain(vm, () -> {
+          Screen caller = screen.now();
+          for (Screen s : List.copyOf(fw.stack)) if (s.caller == caller && s.request == (int) a[0]) cancel(s);
+        });
       }
-      case "finishAndRemoveTask()V" -> {
-        // The task goes with its root only. (One that has finished is no root any more.)
-        List<Screen> in = new ArrayList<>();
-        boolean whole = true;
-        for (Screen s : fw.stack) {
-          if (s.task != screen.task || s.finishing) continue;
-          if (s.border == screen.border) in.add(s);
-          else whole = false;
-        }
-        if (!in.isEmpty() && in.get(in.size() - 1) == screen) {
-          if (whole) screen.task.remove(fw);
-          else for (Screen s : in) if (s == screen) s.finish(); else cancel(s);
-        }
-        else screen.finish();  // not by an override of the app's finish()
-      }
+      case "finishAndRemoveTask()V" -> onMain(vm, () -> finishAndRemoveTask(fw, screen.ending()));
       case "finishAffinity()V" -> {
         if (screen.parent != null) throw new Vm.Thrown(new IllegalStateException("Can not be called from an embedded activity"));
         if (screen.result != 0 || screen.resultData != null) throw new Vm.Thrown(new IllegalStateException("Can not be called to deliver a result"));
-        // Down to the first of another affinity, as the system's ActivityRecord.finishIfSameAffinity. They send no result they have set.
-        String affinity = Packages.affinity(screen);
-        boolean below = false;
-        for (Screen s : fw.stackOf(screen)) {
-          if (!(below |= s == screen) || s.task != screen.task || s.border != screen.border) continue;
-          if (!java.util.Objects.equals(affinity, Packages.affinity(s))) break;
-          cancel(s);
-        }
+        onMain(vm, () -> finishAffinity(fw, screen.ending()));
       }
       case "finishAfterTransition()V" -> vm.call(self, "finish", "()V");
       case "createPendingResult(I" + INTENT + "I)Landroid/app/PendingIntent;" -> { return PendingIntents.of(vm).result(screen, (int) a[0], (Obj) a[1], (int) a[2]); }
