@@ -127,7 +127,9 @@ cookies out of every `Set-Cookie` that it shows the app.
 JDK 24 rewrites an explicit `Host` even with restricted headers allowed. For direct requests with that header,
 `JdkHttp` delegates the chain to `GuestHttp` with the same `GuestRequest`. Only the delegate follows redirects and
 delivers cookies. The direct path retains zero timeouts, streams fixed-length and chunked uploads to the
-connected socket, and keeps the final headers and status after disconnect. `GuestNetworkParityTest` waits for the
+connected socket, and keeps the final headers and status after disconnect. Small writes wait for a flush or for
+8 KB, as in the JDK's sender and a phone's (`Okio.buffer` in `HttpEngine`): the socket has Nagle off, and each was a
+packet. A byte more than the fixed length still fails at its write. `GuestNetworkParityTest` waits for the
 first byte at the server before finishing each kind of upload. A loopback server kept quiet for 31.5 seconds
 and then returned 204 with a zero read timeout. Proxies and the JDK's authenticator path still use the JDK sender.
 Both that sender and the ordinary JDK path save TLS details before reading the status. An empty reply can release
@@ -162,17 +164,45 @@ internally, so the cookie handler does not see every intermediate challenge.
 
 `GuestHttp` opens its socket at connect or first output and reuses it when sending the request.
 It defers the connection for a possible mock, cache hit or JDK authentication. With recording or inspection on, streaming uploads
-are still buffered. A disconnect closes the active live socket. It cannot interrupt a separate
+are still buffered. A server can close that socket before the request comes. So it is read for 1 ms first (`gone`), as
+the JDK reads one that it kept, and a request without a body goes out on a new one if it ended. A POST fails, as with
+nothing on, and so does an upload that the direct JDK 24 path has streamed already. On a phone all fail
+(`StreamAllocation.recover` in `external/okhttp`, android-17.0.0_r1).
+When a rule answers such an upload with a redirect, its connection is closed and the next address is asked on one of its own.
+A disconnect closes the active live socket. The status and the headers of an answer that was there stay, whatever listens
+and in a replay, and `connect()` does nothing then: `HttpURLConnectionImpl.disconnect` only cancels the engine, which has
+them (android-17.0.0_r1). A disconnect cannot interrupt a separate
 inspector forward or a shared replay fetch. When an app cancels before the status line, the
-recording keeps the cancellation. The default engine also records a client close while waiting
+recording keeps the cancellation. Any other request that was sent and has no whole answer has an entry with the exception
+in `_apksimError` too, and `network failures` counts it: the server hung up, a read timed out, or the body stopped
+halfway. Such a part was recorded as a whole 200 before. When the app reads the body as it comes, the entry has what
+came (`GuestHttp.TeeStream`). After a timeout the app can read on, so that entry is made once the app closes the stream
+or disconnects. A `disconnect()` before the end of the body gives "closed by the app", during a read and between two. An app
+that has all it wants need not read to the end: it takes the status only, or its parser leaves the last chunk. So between
+reads `disconnect()` first takes the rest for the entry, for 100 ms (`TeeStream.drain`), and a body that is whole then has
+no reason. With a JDK authenticator only what is here already is taken, and a body without a length that the app has not read
+to its end counts as cut there, as the JDK does not tell its end. JDK 17 takes an early end there for the end, so `GuestHttp` counts a body of known length. A body whose stream the app closes by itself is recorded as far as it was read, without a
+reason. `GuestNetworkParityTest.checkDisconnect` has them all. An upload that the direct JDK 24 path streams has one too when the
+server hangs up before the rest is sent (`checkEarlyWire`). Not done: a request over a socket that a rule changes has no
+such entry, nor has such an upload when the app gives it up after a failed write and never asks for the answer. The default engine also records a client close while waiting
 for the mapped server, including a partial response when available. Replay skips these entries.
 
-Each redirect gets its own inspector match and HAR entry. For a followed response the live
-socket has a short read budget and a capture limit. With a JDK authenticator only already available
-bytes are taken. When a fetched redirect points back to its own key, `HarReplay` drops that
-cached response on follow-up so the next request can receive the site's new answer.
+Each redirect gets its own inspector match and HAR entry. A request is one hit of its rule: `GuestInspector.match` counts,
+and `find` only looks. For a followed response the live socket has a short read budget, also where the app set no timeout,
+and a capture limit. With a JDK authenticator only already available
+bytes are taken. A page can redirect to itself, or to a sign-in that leads back, until the cookie it set is there. When
+the fetched redirects that are kept lead in such a circle, `HarReplay.follow` drops the one for the address that is
+asked next, so that request gets the site's new answer. It is asked before every request, as an app can follow redirects by
+itself, over a socket or with a new `HttpURLConnection` for each. Such a connection's first request counts as following only
+when it is for the very address in the kept `Location`: any other is a repeat, answered from what is kept (`HarReplayTest`).
+The default engine sees sockets only and keeps no circle at all (`Recording.addFetched`). OUT has every answer in its order
+for a later replay.
+Checked by `checkFetchedLoop` and `FetchCheck`.
+A server that could not be reached while recording, and has no answer in the recording, fails `connect()` and a redirect
+to it in the replay with the recorded failure, as it does for a socket (`checkConnectFailure`). Before, the app saw a
+server there, and its request was a miss.
 The final URL is visible through `getURL()`. After connection a single
-request property comes from the app's captured headers. `GuestNetworkParityTest.checkRedirectHops`
+request property comes from the app's captured headers, the last one of a name that was added twice. `GuestNetworkParityTest.checkRedirectHops`
 uses synthetic cookies with redaction off for those headers and checks that replay of both hops
 makes no live request. `checkDisconnect` stops a request waiting for headers.
 

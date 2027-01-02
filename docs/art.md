@@ -520,8 +520,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   responses and passes their headers to the app's cookie handler. Redacted cookie values stay
   redacted. A 302 after a streamed POST leads to a GET without the upload body.
   When a followed redirect body stalls or cannot be read in full, the recorder keeps the redirect
-  and marks its body as omitted. Replay serves the redirect with an empty body. Socket clients such
-  as OkHttp can still loop on a redirect to the same URL during fetch replay.
+  and marks its body as omitted. Replay serves the redirect with an empty body. A request that failed, or
+  that the app disconnected before the whole answer came, is recorded with the reason in `_apksimError`, and a
+  replay does not use it.
+  A server that could not be reached while recording cannot be reached in the replay.
   Replay supports `--network-match`, `--network-loose`, `--network-redact`, `--network-ignore-header`,
   `--network-ignore-query`, `--network-replay-mark`, `--network-replay-timing`, and
   `--network-unmatched fail|respond|fetch:OUT` (with `.secrets`), plus live inspector rules

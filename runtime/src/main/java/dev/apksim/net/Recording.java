@@ -562,6 +562,39 @@ final class Recording {
     }
   }
 
+  /** What was fetched last for a request (its key without headers), and the key of the request it redirects to, or null. */
+  private record Fetched(Entry entry, String to) {}
+  private final Map<String, Fetched> fetched = new HashMap<>();
+
+  /**
+   * Adds what `--network-unmatched fetch:FILE` got. Answers that redirect in a circle would never end when a repeat is
+   * answered from them. The site ends it: it answers the second request for an address otherwise, for example because of
+   * the cookie that came with the first. So they are written, but answer nothing in this launch: the next one is fetched.
+   */
+  synchronized void addFetched(Entry e) {
+    add(e);
+    String key = key(e.method, e.url, List.of(), e.reqSha);
+    Fetched last = new Fetched(e, redirectKey(e));
+    fetched.put(key, last);
+    while (last != null && !key.equals(last.to)) last = fetched.get(last.to);
+    for (String at = key; last != null && (last = fetched.remove(at)) != null; at = last.to) {
+      List<Entry> same = byKey.get(last.entry.key);
+      if (same != null) same.remove(last.entry);
+    }
+  }
+
+  /** The key, without headers, of the request that an answer redirects to, or null. */
+  private String redirectKey(Entry e) {
+    String location = e.header(e.respHeaders, "Location");
+    if (e.status / 100 != 3 || location == null) return null;
+    boolean same = e.status >= 307 || e.method.equalsIgnoreCase("GET") || e.method.equalsIgnoreCase("HEAD");
+    try {
+      return key(same ? e.method : "GET", new java.net.URL(new java.net.URL(e.url), location).toExternalForm(), List.of(), same ? e.reqSha : null);
+    } catch (java.net.MalformedURLException other) {
+      return null;  // an app's own scheme
+    }
+  }
+
   /** What an entry holds: bodies, and the URL, index key and headers, which can be large too. */
   private static long size(Entry e) {
     long n = 512 + (e.reqBody == null ? 0 : e.reqBody.length) + (e.respBody == null ? 0 : e.respBody.length);

@@ -28,7 +28,7 @@ final class HarReplay {
   private final UnmatchedPolicy policy;
   private final Path fetchOut;
   private final List<String> misses = new ArrayList<>();
-  private record Fetched(Reply first, Reply repeat) {}
+  private record Fetched(Reply repeat, String location, String to) {} // where a redirect leads, and the key of that request
   private final Map<String, Fetched> fetchedCache = new HashMap<>();
   private final Map<String, java.util.concurrent.CompletableFuture<Reply>> inFlightFetch = new HashMap<>();
   private final List<HarFile.Entry> fetchedEntries = new ArrayList<>();
@@ -247,7 +247,9 @@ final class HarReplay {
           repeatHeaders.removeIf(h -> h.name().equalsIgnoreCase("X-Apksim-Replay"));
           if (file.config().replayMark()) repeatHeaders.add(new Header("X-Apksim-Replay", "recorded"));
           Reply repeat = new Reply(res.status(), res.reason(), List.copyOf(repeatHeaders), answerBody);
-          kept = new Fetched(reply, repeat);
+          String location = redirect(url, reply);
+          boolean same = res.status() >= 307 || method.equalsIgnoreCase("GET") || method.equalsIgnoreCase("HEAD");
+          kept = new Fetched(repeat, location, location == null ? null : fetchKey(same ? method : "GET", location, same ? body : new byte[0]));
           fetchDirty = true;
         }
       }
@@ -267,12 +269,28 @@ final class HarReplay {
     }
   }
 
-  // A follow-up to the same key must get the next answer. A slower follower must never
-  // evict the newer answer another connection has already fetched.
-  private synchronized void follow(GuestRequest next, Reply redirect) {
-    String key = fetchKey(next.method, next.url.toExternalForm(), new byte[0]);
-    Fetched cached = fetchedCache.get(key);
-    if (cached != null && (cached.first() == redirect || cached.repeat() == redirect)) fetchedCache.remove(key);
+  /** Where an answer redirects to, or null. */
+  private static String redirect(String url, Reply reply) {
+    String location = null;
+    for (Header h : reply.headers()) if (h.name().equalsIgnoreCase("Location")) location = h.value();
+    if (reply.status() / 100 != 3 || location == null) return null;
+    try { return new URL(new URL(url), location).toExternalForm(); }
+    catch (MalformedURLException e) { return null; } // an app's own scheme
+  }
+
+  /**
+   * Before a request that follows a redirect, or can: one over a socket does not say. When the kept answers would lead it
+   * back here, it must get the site's next answer. Any other is kept, also a newer one that another connection fetched.
+   * With EXACT the request may be a repeat of the app's, and follows a redirect only if it is for the very address in it.
+   */
+  synchronized void follow(String method, String url, byte[] body, boolean exact) {
+    if (fetchedCache.isEmpty()) return;
+    String first = fetchKey(method, url, body), key = first;
+    Set<String> seen = new HashSet<>();
+    for (Fetched kept; seen.add(key) && (kept = fetchedCache.get(key)) != null && kept.to != null; ) {
+      key = kept.to;
+      if (key.equals(first) && (!exact || url.equals(kept.location))) fetchedCache.remove(first);
+    }
   }
 
   // Fetches of different keys may finish together. Serialize publication, not the requests.
@@ -370,27 +388,40 @@ final class HarReplay {
         traffic = Connectivity.traffic(vm, connection);
         if (traffic != null) traffic.connect(connection.getConnectTimeout());
         check();
+        reach(url);
       } catch (IOException e) {
         throw failure = e;
       }
     }
 
+    /** A server that the recording could not connect to, and has no answer from, cannot be reached now either, as by a socket. */
+    private void reach(URL to) throws IOException {
+      int port = to.getPort() > 0 ? to.getPort() : to.getDefaultPort();
+      IOException recorded = vm.replay.connectFailure(to.getHost(), port);
+      if (recorded == null) return;
+      vm.net.noteFailure(to.getHost() + ":" + port + " connect failed: " + recorded);
+      throw recorded;
+    }
+
     OutputStream upload() { output = true; return traffic == null ? out : traffic.output(out); }
 
     synchronized Reply answer(HttpURLConnection connection, SSLSocketFactory sf) throws IOException {
+      if (reply != null) return reply; // also after disconnect(), as on a phone
       check();
-      if (reply == null) try {
+      try {
         connection.connect();
         byte[] body = output ? out.toByteArray() : null;
         List<Header> sent = request.first(connection, body);
-        while (true) {
+        for (boolean first = true; ; first = false) {
           if (traffic != null) traffic.reply(connection.getReadTimeout());
           check();
-          Reply response = vm.replay.request(vm, request.method, request.url.toExternalForm(), sent,
-              body == null ? new byte[0] : body, sf);
+          String target = request.url.toExternalForm();
+          byte[] bytes = body == null ? new byte[0] : body;
+          vm.replay.follow(request.method, target, bytes, first); // an app can follow redirects by itself
+          Reply response = vm.replay.request(vm, request.method, target, sent, bytes, sf);
           check();
           sent = request.next(connection, response.status(), response.headers());
-          if (sent != null && vm.replay.policy == UnmatchedPolicy.FETCH) vm.replay.follow(request, response);
+          if (sent != null) reach(request.url);
           body = null;
           if (sent == null) {
             reply = response;
@@ -445,6 +476,7 @@ final class HarReplay {
       return connected ? x.request.property(key) : super.getRequestProperty(key);
     }
     @Override public void connect() throws IOException {
+      if (x.reply != null) return;
       if (connected) x.check();
       else { x.connect(this); connected = true; }
     }
@@ -482,6 +514,7 @@ final class HarReplay {
       return connected ? x.request.property(key) : super.getRequestProperty(key);
     }
     @Override public void connect() throws IOException {
+      if (x.reply != null) return;
       if (connected) x.check();
       else { x.connect(this); connected = true; }
     }

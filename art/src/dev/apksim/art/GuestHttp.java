@@ -8,6 +8,7 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.Certificate;
 import java.util.*;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.zip.GZIPInputStream;
 import javax.net.ssl.*;
 
@@ -20,6 +21,7 @@ import javax.net.ssl.*;
  */
 final class GuestHttp {
   private static final int DEFAULT_TIMEOUT = 30_000;
+  private static final String CLOSED_BY_APP = "closed by the app"; // as the default engine's Tap
   private static final int MAX_TEE_BYTES = 8 * 1024 * 1024;
 
   /** Marker for connections already recorded by GuestHttp / GuestNetwork. */
@@ -237,16 +239,32 @@ final class GuestHttp {
     }
   }
 
+  /** Whether the server has closed a connection that nothing was sent on, asked as the JDK asks of one that it kept. */
+  private static boolean gone(Socket wire) {
+    try {
+      wire.setSoTimeout(1);
+      wire.getInputStream().read(); // the end, or an answer to no request
+      return true;
+    } catch (SocketTimeoutException quiet) { return false; }
+    catch (IOException broken) { return true; }
+  }
+
   private static Opened openLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
                                  SSLSocketFactory customFactory, HostnameVerifier customVerifier,
                                  int connectTimeout, int readTimeout, Exchange owner) throws IOException {
     URL u = new URL(urlString);
     Transport transport = owner == null ? null : owner.pending;
+    // A POST fails then, as with nothing on. The head and body of an upload are on the wire already, and not here to send again.
+    if (transport != null && reqBody == null && owner.upload == null && gone(transport.wire)) {
+      owner.discardPending();
+      transport = null;
+    }
     if (owner != null) owner.pending = null;
     if (transport == null) transport = dial(vm, u, customFactory, customVerifier, connectTimeout, readTimeout, owner);
     Socket wire = transport.wire;
     boolean handedOff = false;
     try {
+      if (owner != null) owner.sent = true;
       wire.setSoTimeout(timeout(readTimeout, owner));
       OutputStream out = wire.getOutputStream();
       if (owner == null || owner.upload == null) {
@@ -295,8 +313,10 @@ final class GuestHttp {
       }
       boolean gzip = ce != null && ce.strip().matches("(?i)(x-)?gzip");
       handedOff = true;
-      return new Opened(wire, bin, status, reason, List.copyOf(respHeaders), noBody, chunked, contentLength, gzip,
+      Opened opened = new Opened(wire, bin, status, reason, List.copyOf(respHeaders), noBody, chunked, contentLength, gzip,
           transport.certs, transport.cipherSuite, transport.t0);
+      if (owner != null) owner.begun = opened;
+      return opened;
     } finally {
       if (!handedOff) try { wire.close(); } catch (IOException ignored) {}
     }
@@ -588,6 +608,8 @@ final class GuestHttp {
       remaining -= n;
       return n;
     }
+
+    @Override public int available() throws IOException { return remaining <= 0 ? 0 : (int) Math.min(remaining, in.available()); }
   }
 
   /** Tees a live HTTP response stream into GuestNetwork without blocking SSE or large responses. */
@@ -603,12 +625,19 @@ final class GuestHttp {
     private final List<Header> reqHeaders, respHeaders;
     private final byte[] reqBody;
     private final Certificate[] certs;
+    private final Exchange owner;
+    private final ReentrantLock io = new ReentrantLock(); // held during a read
+    private volatile boolean cut; // disconnected before the end
+    private volatile String error; // of the last read
+    private volatile boolean ended;
+    private long received;
+    private boolean drained; // bytes the app has not read were taken for the entry
     private boolean finished;
     private boolean truncated;
 
     TeeStream(InputStream delegate, Closeable wire, Vm vm, long wallStart, long t0, int ruleId, long addedMs,
               boolean forwarded, String method, String url, List<Header> reqHeaders, byte[] reqBody,
-              int status, String reason, List<Header> respHeaders, boolean gzip, Certificate[] certs) {
+              int status, String reason, List<Header> respHeaders, boolean gzip, Certificate[] certs, Exchange owner) {
       this.delegate = delegate;
       this.wire = wire;
       this.vm = vm;
@@ -626,24 +655,35 @@ final class GuestHttp {
       this.respHeaders = respHeaders;
       this.gzip = gzip;
       this.certs = certs;
+      this.owner = owner;
     }
 
     @Override public int read() throws IOException {
-      int b = delegate.read();
-      if (b >= 0) {
-        if (captured.size() < MAX_TEE_BYTES) captured.write(b);
-      } else {
-        finish();
-      }
-      return b;
+      byte[] one = new byte[1];
+      return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
     }
 
     @Override public int read(byte[] b, int off, int len) throws IOException {
+      io.lock();
+      try {
+        if (drained) throw new SocketException("Socket closed");
+        return take(b, off, len);
+      } catch (IOException e) {
+        error = owner.closed ? CLOSED_BY_APP : e.toString();
+        if (!(e instanceof SocketTimeoutException)) finish(); // after that one the app can read on
+        throw e;
+      } finally { io.unlock(); }
+    }
+
+    private int take(byte[] b, int off, int len) throws IOException {
       int n = delegate.read(b, off, len);
+      error = null;
       if (n > 0) {
+        received += n;
         int room = MAX_TEE_BYTES - captured.size();
         if (room > 0) captured.write(b, off, Math.min(n, room));
       } else if (n < 0) {
+        ended = true;
         finish();
       }
       return n;
@@ -657,36 +697,55 @@ final class GuestHttp {
 
     // A redirect must still work when its optional body stalls, ends early or never ends.
     void follow() {
-      if (vm.net.observing() && !(wire instanceof Socket)) {
-        // HttpURLConnection exposes no socket deadline. Keep only its already available bytes.
-        try {
-          byte[] buf = new byte[8192];
+      truncated = vm.net.observing() && !drain(250);
+      finish();
+    }
+
+    /** The app disconnects. One that has all it wants need not read to the end, so the rest is no failure if it is here. */
+    void disconnected() {
+      if (!io.tryLock()) { // another thread reads
+        cut = true;
+        return;
+      }
+      try {
+        if (ended || !vm.net.observing()) return;
+        int read = captured.size();
+        cut = !drain(100);
+        drained = cut || captured.size() > read;
+      } finally { io.unlock(); }
+    }
+
+    /** Takes the rest of the body, waiting MS for it. False when that was not all. */
+    private boolean drain(int ms) {
+      byte[] buffer = new byte[8192];
+      io.lock();
+      try {
+        if (!(wire instanceof Socket socket)) {
+          // HttpURLConnection exposes no socket deadline. Keep only its already available bytes.
           while (captured.size() < MAX_TEE_BYTES && delegate.available() > 0) {
-            if (read(buf, 0, Math.min(Math.min(buf.length, delegate.available()), MAX_TEE_BYTES - captured.size())) <= 0) break;
+            if (take(buffer, 0, Math.min(Math.min(buffer.length, delegate.available()), MAX_TEE_BYTES - captured.size())) <= 0) break;
           }
-        } catch (IOException ignored) {}
-        truncated = !Integer.toString(captured.size()).equals(headerValue(respHeaders, "Content-Length"));
-      } else if (vm.net.observing()) {
-        long deadline = System.nanoTime() + 250_000_000L;
-        byte[] buffer = new byte[8192];
-        try {
-          if (wire instanceof Socket socket) socket.setSoTimeout(Math.min(250, socket.getSoTimeout()));
+        } else {
+          long deadline = System.nanoTime() + ms * 1_000_000L;
+          int limit = socket.getSoTimeout(); // 0 is none
+          socket.setSoTimeout(limit == 0 ? ms : Math.min(ms, limit));
           if (delegate instanceof ChunkedInputStream chunks) chunks.limitFraming(deadline);
           while (System.nanoTime() - deadline < 0) {
             int room = MAX_TEE_BYTES - captured.size();
-            int n = read(buffer, 0, Math.min(buffer.length, room + 1));
-            if (n < 0) return; // read finished the complete entry
-            if (n > room) break;
+            int n = take(buffer, 0, Math.min(buffer.length, room + 1));
+            if (n < 0 || n > room) break;
           }
-        } catch (IOException ignored) {}
-        truncated = true;
-      }
-      finish();
+        }
+      } catch (IOException ignored) {
+      } finally { io.unlock(); }
+      return ended || !(wire instanceof Socket) && Long.toString(received).equals(headerValue(respHeaders, "Content-Length"));
     }
 
     synchronized void finish() {
       if (finished) return;
       finished = true;
+      // Or another thread closes the stream during a read. What an app leaves unread and closes itself is no failure.
+      if (error == null && !ended && (cut || io.isLocked() && !io.isHeldByCurrentThread())) error = CLOSED_BY_APP;
       try { wire.close(); } catch (IOException ignored) {}
       byte[] raw = captured.toByteArray();
       byte[] decoded = raw;
@@ -704,7 +763,8 @@ final class GuestHttp {
         e.redirectBodyTruncated = true;
         e.respBody = new byte[0];
       }
-      vm.net.record(e, certs, ruleId, addedMs, forwarded, null, status < 500);
+      e.error = error;
+      vm.net.record(e, certs, ruleId, addedMs, forwarded, null, status < 500 && !CLOSED_BY_APP.equals(error));
     }
   }
 
@@ -721,6 +781,8 @@ final class GuestHttp {
     OutputStream stream;
     private volatile Socket active;
     private Transport pending; // connected, awaiting the first response
+    private boolean sent; // this hop's request
+    private Opened begun; // its answer
     private volatile HttpURLConnection authenticating;
     private final ResponseCache cache;
     int status = -1;
@@ -741,6 +803,9 @@ final class GuestHttp {
       this.request = delegated ? request : new GuestRequest(vm, url);
       cache = GuestHttpCallbacks.cache(vm);
     }
+
+    /** An answer stays the app's after disconnect() too, as on a phone: HttpURLConnectionImpl only cancels the engine, which has it. */
+    boolean answered() { return status >= 0 && failure == null; }
 
     void check() throws IOException {
       if (closed) throw new IOException("disconnected");
@@ -786,7 +851,8 @@ final class GuestHttp {
         OutputStream wire = pending.wire.getOutputStream();
         writeHead(vm, request.url, request.method, headers, wire, length, chunk >= 0);
         int size = Math.min(chunk, 65536);
-        upload = new Upload(wire, headers, length, size);
+        // Small writes are no packets of their own. A fixed length is checked before the buffer, at the write that is too long.
+        upload = new Upload(chunk >= 0 ? wire : new BufferedOutputStream(wire, 8192), headers, length, size);
         stream = chunk >= 0 ? new BufferedOutputStream(upload, size) : upload;
         return stream;
       } catch (IOException e) {
@@ -796,31 +862,34 @@ final class GuestHttp {
     }
 
     synchronized void answer(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) throws IOException {
-      if (delegated && status >= 0 && failure == null) return; // keep an answer after disconnect
+      if (answered()) return;
       check();
-      if (status >= 0) return;
       try {
         c.connect();
-        if (stream != null) stream.close();
         byte[] body = output && upload == null ? out.toByteArray() : null;
-        List<Header> sent = upload == null ? request.first(c, body) : upload.headers;
+        List<Header> headers = upload == null ? request.first(c, body) : upload.headers;
         while (true) {
           check();
+          sent = upload != null; // its head, by output()
+          begun = null;
           long start = System.currentTimeMillis();
           try {
-            exchange(c, sf, hv, sent, body);
+            if (sent) stream.close();
+            exchange(c, sf, hv, headers, body);
           } catch (IOException e) {
-            if (closed) {
-              HarFile.Entry cancelled = makeEntry(start, System.currentTimeMillis() - start, request.method,
-                  request.url.toExternalForm(), sent, body, 0, "", List.of(), new byte[0], false);
-              cancelled.error = "closed by the app";
-              vm.net.record(cancelled, certs, 0, 0, false, null, false);
+            // One that could not connect has an entry of its own.
+            if ((closed || sent) && tee == null) {
+              HarFile.Entry failed = makeEntry(start, System.currentTimeMillis() - start, request.method,
+                  request.url.toExternalForm(), headers, body, begun == null ? 0 : begun.status, begun == null ? "" : begun.reason,
+                  begun == null ? List.of() : begun.headers, new byte[0], false);
+              failed.error = closed ? CLOSED_BY_APP : e.toString();
+              vm.net.record(failed, certs, 0, 0, false, null, !closed);
             }
             throw e;
           }
           check();
-          sent = request.next(c, status, respHeaders);
-          if (sent == null) break;
+          headers = request.next(c, status, respHeaders);
+          if (headers == null) break;
           if (tee != null) tee.follow();
           finish();
           tee = null;
@@ -831,6 +900,8 @@ final class GuestHttp {
           authenticating = null;
           status = -1;
           body = null;
+          discardPending(); // a rule answered, so nothing was asked on it
+          upload = null;
         }
       } catch (IOException e) {
         finish();
@@ -844,7 +915,7 @@ final class GuestHttp {
     private void exchange(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv,
                           List<Header> reqHeaders, byte[] reqBody) throws IOException {
       String method = request.method, urlStr = request.url.toExternalForm();
-      GuestInspector.Rule rule = vm.net.inspector.match(method, urlStr);
+      GuestInspector.Rule rule = vm.net.inspector.find(method, urlStr);
       // Buffer only when an inspector rule answers or patches the body; stream everything else live.
       if (rule != null && (rule.answers() || rule.patching)) {
         certs = null;
@@ -857,6 +928,7 @@ final class GuestHttp {
         in = new ByteArrayInputStream(reply.body());
         return;
       }
+      if (rule != null) rule.hits.incrementAndGet(); // dispatchLive counts its own
       long wallStart = System.currentTimeMillis();
       long addedMs = 0;
       if (rule != null && rule.latencyMs > 0) {
@@ -933,6 +1005,7 @@ final class GuestHttp {
           certs = ssl.getServerCertificates();
           cipherSuite = ssl.getCipherSuite();
         }
+        sent = true;
         if (body != null) {
           try (OutputStream out = hop.getOutputStream()) { out.write(body); }
         }
@@ -946,10 +1019,12 @@ final class GuestHttp {
         respHeaders = List.copyOf(fields);
         if (status >= 500) vm.net.noteFailure(request.method + " " + target + ": " + status);
         InputStream stream = status >= 400 ? hop.getErrorStream() : hop.getInputStream();
+        long length = headerValue(fields, "Transfer-Encoding") == null ? hop.getContentLengthLong() : -1;
+        if (stream != null && length >= 0) stream = new LimitedInputStream(stream, length); // JDK 17 takes an early end for the end
         boolean gzip = "gzip".equalsIgnoreCase(headerValue(fields, "Content-Encoding"));
         tee = new TeeStream(stream == null ? InputStream.nullInputStream() : stream, hop::disconnect,
             vm, start, t0, rule == null ? 0 : rule.id, addedMs, false, request.method, target, headers, body,
-            status, reason, respHeaders, gzip, certs);
+            status, reason, respHeaders, gzip, certs, this);
         in = tee;
         if (stream == null || request.method.equals("HEAD") || status == 204 || status == 304) {
           tee.finish();
@@ -995,13 +1070,15 @@ final class GuestHttp {
             : opened.bin;
         tee = new TeeStream(bodyStream, opened.wire, vm, wallStart, opened.t0,
             rule != null ? rule.id : 0, addedMs, false, method, urlStr, reqHeaders, reqBody,
-            status, reason, respHeaders, opened.gzip, certs);
+            status, reason, respHeaders, opened.gzip, certs, this);
         in = tee;
       }
     }
 
     void close() {
       closed = true;
+      TeeStream t = tee;
+      if (t != null) t.disconnected();
       Socket socket = active;
       if (socket != null) try { socket.close(); } catch (IOException ignored) {}
       HttpURLConnection hop = authenticating;
@@ -1057,6 +1134,7 @@ final class GuestHttp {
       return connected ? x.request.property(key) : super.getRequestProperty(key);
     }
     @Override public void connect() throws IOException {
+      if (x.answered()) return;
       x.check();
       if (!connected) { x.connect(this, null, null); connected = true; }
     }
@@ -1096,6 +1174,7 @@ final class GuestHttp {
       return connected ? x.request.property(key) : super.getRequestProperty(key);
     }
     @Override public void connect() throws IOException {
+      if (x.answered()) return;
       x.check();
       if (!connected) { x.connect(this, customFactory, customVerifier); connected = true; }
     }

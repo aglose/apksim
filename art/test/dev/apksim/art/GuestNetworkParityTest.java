@@ -13,6 +13,7 @@ import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.*;
@@ -523,6 +524,18 @@ public final class GuestNetworkParityTest {
       Connectivity.command(vm, "failures clear");
       expect("ok", Connectivity.command(vm, "rule clear"));
       expect("[]", Connectivity.command(vm, "rule list"));
+      // One request is one hit of its rule, whatever the rule does and however the app began it.
+      for (String rule : List.of("0 1 - -", "200 0 - -", "patch 0 - " + patchB64, "forward 0 - " + fwdB64)) {
+        Connectivity.command(vm, "rule add * */data " + rule + " -");
+        HttpURLConnection hit = (HttpURLConnection) GuestNet.url(vm, null, "http://insp.example.test/data").openConnection();
+        hit.setDoOutput(true);
+        hit.connect();
+        hit.getOutputStream().write(1);
+        expect(200, hit.getResponseCode());
+        String listed = Connectivity.command(vm, "rule list");
+        check(listed.contains("\"hits\":1}"), rule + ": " + listed);
+        Connectivity.command(vm, "rule clear");
+      }
 
       // 4) Failures tracking (`network failures [clear]`).
       HttpURLConnection fail = (HttpURLConnection) GuestNet.url(vm, null, "http://insp.example.test/fail").openConnection();
@@ -589,6 +602,11 @@ public final class GuestNetworkParityTest {
       ex.getResponseBody().write(body);
       ex.close();
     });
+    srv.setExecutor(java.util.concurrent.Executors.newCachedThreadPool(r -> {
+      Thread t = new Thread(r, "apksim-test-http-server");
+      t.setDaemon(true);
+      return t;
+    }));
     srv.start();
     try {
       String site = "http://127.0.0.1:" + port;
@@ -683,8 +701,11 @@ public final class GuestNetworkParityTest {
       check(replayed.getHeaderFields().containsKey("set-COOKIE"), "no cookie in " + replayed.getHeaderFields());
 
       checkRedirectHops(dir, site, asked);
-      checkDisconnect(srv, site);
+      checkConnectFailure(dir, srv, site);
+      checkDisconnect(dir, srv, site);
+      checkFetchedLoop(dir, srv, site);
       checkCustomHostStreaming(srv, site);
+      checkEarlyWire(dir, site, asked);
 
       // A form that a replay fetches has its type and length too.
       Vm fetch = new Vm(List.of(), "dev.apksim.test");
@@ -793,6 +814,7 @@ public final class GuestNetworkParityTest {
         for (;;) try (Socket s = srv.accept()) {
           BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
           String first = in.readLine();
+          if (first == null) continue; // no request came on it
           asked.add(first);
           while (!in.readLine().isEmpty()) { /* the headers */ }
           s.getOutputStream().write(((first.contains(" /end ") ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 302 Found\r\n") + "no colon here\r\nLocation: /end\r\n"
@@ -873,6 +895,7 @@ public final class GuestNetworkParityTest {
         many.addRequestProperty("X-App", "second");
         same.accept(200, code(many));
         same.accept(List.of("GET /x |Host=app.test" + agent + "|X-App=first,second"), List.copyOf(asked));
+        same.accept("second", many.getRequestProperty("x-app")); // the last one, as HttpURLConnectionImpl has it
 
         if (watch.equals("nothing")) {
           asked.clear();
@@ -990,6 +1013,21 @@ public final class GuestNetworkParityTest {
         same.accept(List.of("GET /odd HTTP/1.1", "GET /end HTTP/1.1"), lines);
         same.accept(List.of("get /odd null", "put /odd [odd=1]", "get /end null", "put /end [odd=1]"), app.told);
 
+        // A server can close the connection of the app's connect() before the request comes: a GET goes out on another, a POST fails.
+        for (boolean out : new boolean[] {false, true}) {
+          int idle;
+          try (ServerSocket s = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))) {
+            idle = s.getLocalPort();
+            c = connection(vm, out ? "POST" : "GET", "http://127.0.0.1:" + idle + "/end");
+            c.setDoOutput(out);
+            same.accept(null, start(c, out));
+            s.accept().close();
+          }
+          lines.clear();
+          try (ServerSocket odd = oddServer(idle, lines)) { same.accept(out, code(c) instanceof String); }
+          same.accept(out ? List.of() : List.of("GET /end HTTP/1.1"), lines);
+        }
+
         // Disconnected between a redirect and the next request: that one is never sent.
         if (watch.equals("nothing")) {
           asked.clear();
@@ -1042,21 +1080,48 @@ public final class GuestNetworkParityTest {
             same.accept(List.of(), lines);
           }
 
-          // Once there is an answer, connect() does nothing, whether the server is still there or not.
-          try (ServerSocket odd = oddServer(0, lines)) {
-            c = connection(vm, "GET", "http://127.0.0.1:" + odd.getLocalPort() + "/end");
-            same.accept(200, code(c));
-          }
-          c.disconnect();
-          same.accept(null, start(c, false));
+        }
+
+        // Once there is an answer, connect() does nothing, whether the server is still there or not. disconnect() leaves it.
+        try (ServerSocket odd = oddServer(0, lines)) {
+          c = connection(vm, "GET", "http://127.0.0.1:" + odd.getLocalPort() + "/end");
           same.accept(200, code(c));
         }
+        kept(c, same);
         if (watch.equals("record")) Connectivity.command(vm, "save");
+      }
+      // So it is with a mapped host, a trusted certificate and in a replay.
+      for (String watch : List.of("map", "trust", "replay")) {
+        Vm vm = new Vm(List.of(), "dev.apksim.test");
+        Connectivity.Profile.ONLINE.initialize(vm);
+        switch (watch) {
+          case "map" -> vm.net.map("mapped.test=" + host);
+          case "trust" -> vm.net.trust(dir.resolve("server.pem").toString());
+          default -> HarReplay.install(vm, HarReplay.load(dir.resolve("phone.har")));
+        }
+        HttpURLConnection c = connection(vm, "GET", watch.equals("map") ? "http://mapped.test/x" : site + "/x");
+        expect(200, c.getResponseCode());
+        kept(c, (want, got) -> {
+          if (!Objects.equals(want, got)) wrong.add(watch + ": expected " + want + ", got " + got);
+        });
       }
       check(wrong.isEmpty(), wrong.size() + " unlike a phone's:\n" + String.join("\n", wrong));
     } finally {
       srv.stop(0);
     }
+  }
+
+  /** An answer of 200 that C has is there after disconnect() too, as HttpURLConnectionImpl.disconnect only cancels the engine. */
+  private static void kept(HttpURLConnection c, java.util.function.BiConsumer<Object, Object> same) {
+    String field = c.getHeaderField(1);
+    Map<String, List<String>> fields = c.getHeaderFields();
+    c.disconnect();
+    same.accept(null, start(c, false));
+    same.accept(200, code(c));
+    same.accept("HTTP/1.1 200", String.valueOf(c.getHeaderField(0)).replaceFirst("(200).*", "$1"));
+    same.accept(field, c.getHeaderField(1));
+    same.accept(fields, c.getHeaderFields());
+    same.accept(true, field != null && fields.size() > 1);
   }
 
   /** A recorded sign-in must replay the redirect's cookie, not just its final page. */
@@ -1161,6 +1226,7 @@ public final class GuestNetworkParityTest {
       c.setRequestProperty("Host", "app.test");
       try (var out = c.getOutputStream()) {
         out.write(1);
+        check(!first.await(200, TimeUnit.MILLISECONDS), "a small write is a packet of its own for " + path);
         out.flush();
         check(first.await(3, TimeUnit.SECONDS), "missing streamed byte for " + path);
         out.write(2);
@@ -1180,34 +1246,361 @@ public final class GuestNetworkParityTest {
     } catch (IOException expected) {
       check(expected.getMessage().contains("insufficient data"), expected.toString());
     } finally { missing.disconnect(); }
+    HttpURLConnection longer = JdkHttp.open(vm, new URL(site + "/stream-fixed"), Proxy.NO_PROXY);
+    longer.setRequestProperty("Host", "app.test");
+    longer.setDoOutput(true);
+    longer.setFixedLengthStreamingMode(2);
+    OutputStream out = longer.getOutputStream();
+    out.write(new byte[2]);
+    try {
+      out.write(3);
+      throw new AssertionError("accepted a byte more than the fixed length");
+    } catch (IOException expected) {
+      check(expected.getMessage().contains("too many bytes"), expected.toString());
+    } finally { longer.disconnect(); }
+
+    // JDK 24's sender has no read timeout when the app sets none. A recorder that came meanwhile does not wait for a stalled redirect.
+    CountDownLatch over = new CountDownLatch(1);
+    srv.createContext("/stream-stalled", ex -> {
+      boolean end = ex.getRequestURI().getQuery() != null;
+      if (!end) ex.getResponseHeaders().add("Location", "/stream-stalled?end");
+      ex.sendResponseHeaders(end ? 200 : 302, end ? -1 : 10);
+      if (!end) {
+        ex.getResponseBody().write(1);
+        ex.getResponseBody().flush();
+        try { over.await(20, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+      }
+      ex.close();
+    });
+    URL stalled = new URL(site + "/stream-stalled");
+    HttpURLConnection moved = GuestHttp.open(vm, stalled, new GuestRequest(vm, stalled));
+    vm.net.inspector.configure(true, 16);
+    try { expect(200, soon(moved)); } finally { over.countDown(); }
   }
 
-  /** Disconnect while the application thread is waiting for the first response byte. */
-  private static void checkDisconnect(HttpServer srv, String site) throws Exception {
-    CountDownLatch sent = new CountDownLatch(1), answer = new CountDownLatch(1);
-    srv.createContext("/wait", ex -> {
-      sent.countDown();
-      try {
-        if (answer.await(20, TimeUnit.SECONDS)) ex.sendResponseHeaders(200, -1);
-      } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+  /** C's status, or why there is none, within 5 s: it has no read timeout. */
+  private static Object soon(HttpURLConnection c) throws Exception {
+    FutureTask<Object> task = new FutureTask<>(() -> code(c));
+    Thread waiting = new Thread(task, "apksim-test-http-soon");
+    waiting.setDaemon(true);
+    waiting.start();
+    return task.get(5, TimeUnit.SECONDS);
+  }
+
+  /** An upload that is on the wire already, in whole or in part, when the app asks for the answer. */
+  private static void checkEarlyWire(Path dir, String site, List<String> asked) throws Exception {
+    Semaphore done = new Semaphore(0);
+    try (ServerSocket srv = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))) {
+      // It answers a head at once, before the body, or resets the connection then.
+      Thread t = new Thread(() -> {
+        try {
+          for (;;) try (Socket s = srv.accept()) {
+            InputStream in = s.getInputStream();
+            StringBuilder head = new StringBuilder();
+            for (int b; head.indexOf("\r\n\r\n") < 0 && (b = in.read()) >= 0; ) head.append((char) b);
+            if (head.isEmpty()) continue; // no request came on it
+            boolean reset = head.indexOf(" /reset ") > 0;
+            if (!reset) s.getOutputStream().write("HTTP/1.1 200 OK\r\nX-Reply: early\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+            else {
+              s.setSoLinger(true, 0);
+              s.close();
+            }
+            done.release();
+            if (!reset) in.readAllBytes();
+          }
+        } catch (IOException over) { /* the test is over */ }
+      }, "early-server");
+      t.setDaemon(true);
+      t.start();
+      String early = "http://127.0.0.1:" + srv.getLocalPort();
+
+      // The answer that is there already is the upload's.
+      Vm vm = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(vm);
+      HttpURLConnection c = uploading(vm, early + "/up");
+      c.getOutputStream().close();
+      check(done.tryAcquire(5, TimeUnit.SECONDS), "no upload");
+      expect(200, soon(c));
+      expect("early", c.getHeaderField("X-Reply"));
+      c.disconnect();
+
+      // A rule that came meanwhile, which closes the connections, redirects to another server. That one is asked.
+      c = uploading(vm, early + "/moved");
+      c.getOutputStream().close();
+      check(done.tryAcquire(5, TimeUnit.SECONDS), "no upload");
+      vm.net.inspector.configure(true, 16);
+      Connectivity.command(vm, "rule add POST */moved 302 0 - - "
+          + Base64.getEncoder().encodeToString(("Location: " + site + "/home\n").getBytes(StandardCharsets.US_ASCII)));
+      asked.clear();
+      expect(200, soon(c));
+      expect("/home", new String(c.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+      expect(1, asked.size());
+      Connectivity.command(vm, "rule clear");
+      vm.net.inspector.configure(false, 16);
+
+      // The rest of an upload cannot be sent. A recorder that came meanwhile has the request with the reason.
+      c = uploading(vm, early + "/reset");
+      check(done.tryAcquire(5, TimeUnit.SECONDS), "no upload");
+      vm.net.inspector.configure(true, 16);
+      vm.net.startRecord(dir.resolve("early.har"), MatchConfig.DEFAULT);
+      Object why = soon(c);
+      check(why.toString().startsWith("java.net.SocketException"), why.toString());
+      expect(List.of("POST /reset 0 |" + why), exchanges(vm));
+      check(Connectivity.command(vm, "failures").startsWith("1 failed"), Connectivity.command(vm, "failures"));
+      Connectivity.command(vm, "save");
+    }
+  }
+
+  /** An upload of two bytes as JDK 24's sender streams it: the head is sent, and the body waits for a flush. */
+  private static HttpURLConnection uploading(Vm vm, String url) throws IOException {
+    URL u = new URL(url);
+    HttpURLConnection c = GuestHttp.open(vm, u, new GuestRequest(vm, u));
+    c.setDoOutput(true);
+    c.setFixedLengthStreamingMode(2L);
+    c.getOutputStream().write(new byte[2]);
+    return c;
+  }
+
+  /** A server that could not be reached while recording cannot be reached in the replay, for the app's request or a redirect's. */
+  private static void checkConnectFailure(Path dir, HttpServer srv, String site) throws Exception {
+    int closed;
+    try (ServerSocket s = new ServerSocket(0)) { closed = s.getLocalPort(); }
+    srv.createContext("/down", ex -> {
+      ex.getResponseHeaders().add("Location", "http://localhost:" + closed + "/end");
+      ex.sendResponseHeaders(302, -1);
+      ex.close();
+    });
+    Path har = dir.resolve("unreachable.har");
+    List<Object> want = null;
+    for (String mode : List.of("record", "replay")) {
+      Vm vm = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(vm);
+      if (mode.equals("record")) vm.net.startRecord(har, MatchConfig.DEFAULT);
+      else HarReplay.install(vm, HarReplay.load(har));
+      List<Object> got = new ArrayList<>();
+      for (boolean out : new boolean[] {false, true}) {
+        HttpURLConnection c = connection(vm, "POST", "http://127.0.0.1:" + closed + "/x");
+        c.setDoOutput(out);
+        got.add(start(c, out));
+        got.add(code(c));
+      }
+      for (String url : List.of("http://127.0.0.1:" + closed + "/x", site + "/down")) got.add(code(connection(vm, "GET", url)));
+      for (Object why : got) check(why != null && why.toString().startsWith("java.net.ConnectException"), mode + ": " + got);
+      if (want == null) want = got;
+      expect(want, got);
+      if (mode.equals("record")) Connectivity.command(vm, "save");
+      else expect("replay, 1 replayed, 0 unmatched", vm.replay.status());
+    }
+  }
+
+  /** What VM has recorded: the requests, the status, the body and why there is no whole answer. */
+  @SuppressWarnings("unchecked")
+  private static List<String> exchanges(Vm vm) throws Exception {
+    var recorded = GuestNetwork.class.getDeclaredField("recorded");
+    recorded.setAccessible(true);
+    return List.copyOf((List<HarFile.Entry>) recorded.get(vm.net)).stream()
+        .map(e -> e.method + " " + e.url.replaceAll("^http://[^/]*", "") + " " + e.status + " " + new String(e.respBody, StandardCharsets.UTF_8) + "|" + e.error).toList();
+  }
+
+  private static String failure(InputStream in) {
+    try { return "read " + in.read(); } catch (IOException e) { return e.toString(); }
+  }
+
+  /** Runs READ on a thread of its own, disconnects C once SENT, and expects that READ fails. */
+  private static void disconnect(HttpURLConnection c, java.util.concurrent.Callable<?> read, Semaphore sent) throws Exception {
+    FutureTask<Object> task = new FutureTask<>(read::call);
+    new Thread(task, "apksim-test-http-disconnect").start();
+    check(sent.tryAcquire(5, TimeUnit.SECONDS), "server never received request");
+    Thread.sleep(100); // the answer so far has come, and the thread reads on
+    c.disconnect();
+    try { throw new AssertionError("disconnected request got " + task.get(5, TimeUnit.SECONDS)); }
+    catch (ExecutionException e) { if (!(e.getCause() instanceof IOException)) throw e; }
+  }
+
+  /**
+   * A request that has no whole answer: the app disconnects, the server hangs up or is late, before its status or halfway.
+   * The recording says why, and a replay does not take the part for the whole.
+   */
+  private static void checkDisconnect(Path dir, HttpServer srv, String site) throws Exception {
+    Semaphore sent = new Semaphore(0), over = new Semaphore(0);
+    for (String path : List.of("/whole", "/chunks")) srv.createContext(path, ex -> {
+      ex.sendResponseHeaders(200, path.equals("/whole") ? 10 : 0);
+      ex.getResponseBody().write("whole body".getBytes(StandardCharsets.UTF_8));
+      ex.getResponseBody().flush();
+      ex.close(); // sends the last chunk
+    });
+    for (String path : List.of("/wait", "/half", "/gone", "/cut")) srv.createContext(path, ex -> {
+      if (!path.equals("/wait") && !path.equals("/gone")) {
+        ex.sendResponseHeaders(200, 10);
+        ex.getResponseBody().write("half".getBytes(StandardCharsets.UTF_8));
+        ex.getResponseBody().flush();
+      }
+      sent.release();
+      try { if (!path.equals("/gone") && !path.equals("/cut")) over.tryAcquire(20, TimeUnit.SECONDS); }
+      catch (InterruptedException e) { Thread.currentThread().interrupt(); }
       finally { ex.close(); }
     });
-    Vm vm = new Vm(List.of(), "dev.apksim.test");
-    Connectivity.Profile.ONLINE.initialize(vm);
-    vm.net.inspector.configure(true, 16);
-    HttpURLConnection c = (HttpURLConnection) GuestNet.url(vm, null, site + "/wait").openConnection();
-    FutureTask<Integer> read = new FutureTask<>(c::getResponseCode);
-    new Thread(read, "apksim-test-http-disconnect").start();
-    try {
-      check(sent.await(5, TimeUnit.SECONDS), "server never received request");
-      c.disconnect();
-      throw new AssertionError("disconnected request got " + read.get(5, TimeUnit.SECONDS));
-    } catch (ExecutionException e) {
-      if (!(e.getCause() instanceof IOException)) throw e;
+    // A rule that changes the body reads it whole before the app has an answer. Without one the app reads it as it comes.
+    // With an Authenticator it reads it from the JDK's connection.
+    for (String by : List.of("app", "authenticator", "rule")) try {
+      boolean rule = by.equals("rule"), auth = by.equals("authenticator");
+      Path har = dir.resolve("disconnect" + by + ".har");
+      Vm vm = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(vm);
+      vm.net.startRecord(har, MatchConfig.DEFAULT);
+      vm.net.inspector.configure(true, 16);
+      if (auth) vm.callStatic("Ljava/net/Authenticator;", "setDefault", "(Ljava/net/Authenticator;)V", new Authenticator() {});
+      if (rule) Connectivity.command(vm, "rule add * * patch 0 - " + Base64.getEncoder().encodeToString("{}".getBytes(StandardCharsets.UTF_8)) + " -");
+      List<String> want = new ArrayList<>();
+      HttpURLConnection c = connection(vm, "GET", site + "/wait");
+      disconnect(c, c::getResponseCode, sent);
+      want.add("GET /wait 0 |closed by the app");
+      HttpURLConnection half = connection(vm, "GET", site + "/half");
+      disconnect(half, () -> rule ? half.getResponseCode() : half.getInputStream().readAllBytes(), sent);
+      want.add("GET /half 200 " + (rule ? "" : "half") + "|closed by the app");
+      sent.drainPermits();
+      // Between two reads. An app that parses a body need not read its end, and one that wants the status reads nothing.
+      if (!rule) for (String path : List.of("/half", "/whole", "/chunks")) {
+        for (int read : path.equals("/half") ? new int[] {4} : new int[] {0, 4, 10}) {
+          HttpURLConnection part = connection(vm, "GET", site + path);
+          expect(200, part.getResponseCode());
+          InputStream in = part.getInputStream();
+          expect((path.equals("/half") ? "half" : "whole body").substring(0, read), new String(in.readNBytes(read), StandardCharsets.UTF_8));
+          Thread.sleep(100); // the rest of it has come
+          if (read == 10 && path.equals("/whole")) expect(0, in.available());
+          part.disconnect();
+          if (read == 4) check(!failure(in).startsWith("read"), path + " goes on after disconnect()");
+          // The JDK's connection does not tell whether the last chunk is here.
+          want.add("GET " + path + " 200 " + (path.equals("/half") ? "half|closed by the app" : "whole body|" + (auth && path.equals("/chunks") ? "closed by the app" : null)));
+        }
+      }
+      // Read to its end, which closes the connection of an observed request.
+      try (InputStream in = connection(vm, "GET", site + "/whole").getInputStream()) {
+        expect("whole body", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        expect(0, in.available());
+      }
+      want.add("GET /whole 200 " + "whole body|null");
+      sent.drainPermits();
+      expect(want, exchanges(vm));
+      expect("0 failed", Connectivity.command(vm, "failures")); // the app's own doing
+
+      for (String path : List.of("/gone", "/wait")) {
+        c = connection(vm, "GET", site + path);
+        c.setReadTimeout(200);
+        Object why = code(c);
+        check(why.toString().startsWith("java.") && why.toString().contains("SocketTimeoutException") == path.equals("/wait"), path + ": " + why);
+        want.add("GET " + path + " 0 |" + why);
+      }
+      for (String path : List.of("/cut", "/half")) {
+        c = connection(vm, "GET", site + path);
+        c.setReadTimeout(200);
+        Object why;
+        if (rule) why = code(c);
+        else try (InputStream in = c.getInputStream()) {
+          expect("half", new String(in.readNBytes(4), StandardCharsets.UTF_8));
+          why = failure(in);
+        }
+        check(why.toString().startsWith("java.") && why.toString().contains("SocketTimeoutException") == path.equals("/half"), path + ": " + why);
+        want.add("GET " + path + " 200 " + (rule ? "" : "half") + "|" + why);
+      }
+      expect(want, exchanges(vm));
+      check(Connectivity.command(vm, "failures").startsWith("4 failed"), Connectivity.command(vm, "failures"));
+      Connectivity.command(vm, "save");
+      Vm replay = new Vm(List.of(), "dev.apksim.test");
+      Connectivity.Profile.ONLINE.initialize(replay);
+      HarReplay.install(replay, HarReplay.load(har));
+      for (String path : List.of("/wait", "/cut", "/half")) expect(599, connection(replay, "GET", site + path).getResponseCode());
+      if (!rule) for (String path : auth ? List.of("/whole") : List.of("/whole", "/chunks")) expect("200 whole body", send(replay, "GET", site + path, null));
     } finally {
-      answer.countDown();
-      c.disconnect();
+      over.release(10);
+      Thread.sleep(50);
+      over.drainPermits();
+      sent.drainPermits();
     }
+  }
+
+  /** A GET over a socket, as OkHttp sends it: the status line's code, and the Location or null. */
+  private static String[] socketGet(Vm vm, int port, String path, boolean cookie) throws IOException {
+    try (GuestSocket s = new GuestSocket(vm)) {
+      s.connect(new InetSocketAddress("127.0.0.1", port), 5000);
+      s.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\n" + (cookie ? "Cookie: in=1\r\n" : "") + "Connection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+      String location = null, status = null;
+      for (String line : new String(s.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1).split("\r\n")) {
+        if (status == null) status = line.split(" ")[1];
+        if (line.toLowerCase(Locale.ROOT).startsWith("location: ")) location = line.substring(10);
+      }
+      return new String[] {status, location};
+    }
+  }
+
+  /** The same with redirects followed by the app, 20 at most, over sockets or with an HttpURLConnection for each. */
+  private static Object followed(Vm vm, int port, String path, boolean socket) throws Exception {
+    for (int i = 0; i <= 20; i++) {
+      String[] got;
+      if (socket) got = socketGet(vm, port, path, i > 0);
+      else {
+        HttpURLConnection c = connection(vm, "GET", "http://127.0.0.1:" + port + path);
+        c.setInstanceFollowRedirects(false);
+        got = new String[] {String.valueOf(c.getResponseCode()), c.getHeaderField("Location")};
+      }
+      if (got[1] == null) return Integer.valueOf(got[0]);
+      path = got[1];
+    }
+    return "java.net.ProtocolException: Too many follow-up requests: 21";
+  }
+
+  /** A page that redirects to itself, or to one that leads back, until its cookie is there: a replay that fetches it asks again. */
+  private static void checkFetchedLoop(Path dir, HttpServer srv, String site) throws Exception {
+    List<String> asked = Collections.synchronizedList(new ArrayList<>());
+    for (String path : List.of("/page", "/signin", "/old", "/loop")) srv.createContext(path, ex -> {
+      String uri = ex.getRequestURI().toString(), cookie = ex.getRequestHeaders().getFirst("Cookie");
+      asked.add(uri);
+      boolean in = cookie != null && cookie.contains("in=1");
+      String to = switch (path) {
+        case "/page" -> in ? null : uri.equals("/page") ? "/page" : "/signin?to=" + ex.getRequestURI().getQuery();
+        case "/signin" -> "/page?" + ex.getRequestURI().getQuery().substring(3);
+        case "/old" -> "/home";
+        default -> "/loop";
+      };
+      if (to != null) ex.getResponseHeaders().add("Location", to);
+      if (uri.equals("/page") || path.equals("/signin")) ex.getResponseHeaders().add("Set-Cookie", "in=1; Path=/");
+      byte[] body = "page".getBytes(StandardCharsets.UTF_8);
+      ex.sendResponseHeaders(to == null ? 200 : 302, body.length);
+      ex.getResponseBody().write(body);
+      ex.close();
+    });
+    Path empty = dir.resolve("loop-in.har");
+    Files.writeString(empty, "{\"log\":{\"entries\":[]}}");
+    List<String> wrong = new ArrayList<>();
+    for (String client : List.of("url", "url by hand", "socket")) for (String watch : List.of("nothing", "fetch", "replay")) {
+      for (String path : List.of("/page", "/page?a", "/old", "/loop")) {
+        Path out = dir.resolve("loop-out-" + (client + path).replaceAll("\\W", "") + ".har");
+        Vm vm = new Vm(List.of(), "dev.apksim.test");
+        Connectivity.Profile.ONLINE.initialize(vm);
+        if (watch.equals("fetch")) HarReplay.install(vm, HarReplay.load(empty, MatchConfig.DEFAULT, HarReplay.UnmatchedPolicy.FETCH, out));
+        if (watch.equals("replay")) HarReplay.install(vm, HarReplay.load(out));
+        cookies(vm, new CookieManager());
+        java.util.concurrent.Callable<Object> ask = client.equals("url") ? () -> code(connection(vm, "GET", site + path))
+            : () -> followed(vm, srv.getAddress().getPort(), path, client.equals("socket"));
+        java.util.function.BiConsumer<Object, Object> same = (want, got) -> {
+          if (!Objects.equals(want, got)) wrong.add(client + " " + watch + " " + path + ": expected " + want + ", got " + got);
+        };
+        asked.clear();
+        if (path.equals("/loop")) {
+          if (watch.equals("replay")) continue;
+          same.accept("java.net.ProtocolException: Too many follow-up requests: 21", ask.call());
+          same.accept(21, asked.size());
+          continue;
+        }
+        List<String> chain = path.equals("/page") ? List.of("/page", "/page") : path.equals("/old") ? List.of("/old") : List.of("/page?a", "/signin?to=a", "/page?a");
+        same.accept(200, ask.call());
+        same.accept(watch.equals("replay") ? List.of() : chain, List.copyOf(asked));
+        // The app asks once more: what was fetched is not asked for again.
+        same.accept(200, ask.call());
+        if (watch.equals("fetch")) same.accept(chain, List.copyOf(asked));
+      }
+    }
+    check(wrong.isEmpty(), String.join("\n", wrong));
   }
 
   /** A shaped connection costs one profile's delays, whoever else listens to it. */

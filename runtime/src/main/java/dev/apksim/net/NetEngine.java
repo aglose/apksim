@@ -1515,7 +1515,8 @@ final class NetEngine {
      * A request the replayed recording lacks, with `--network-unmatched fetch:FILE` (docs/network.md): sent to the real
      * server at its own URL (or where --network-host maps its host), the answer read whole, written to the app and kept in
      * FILE as a recording keeps it. A repeat of it in this launch is answered from what was fetched (the first answer wins:
-     * the server sees it once, even when two connections ask at the same time). What cannot be fetched (a server not
+     * the server sees it once, even when two connections ask at the same time), but not from a redirect that leads back to
+     * it ({@link Recording#addFetched}). What cannot be fetched (a server not
      * there, no answer in time, an answer over 32 MB) is unmatched, as without the policy.
      */
     boolean fetch(Request req, long startWall) throws IOException {
@@ -1567,7 +1568,7 @@ final class NetEngine {
           for (String[] x : live.respHeaders) if (Net.redact.contains(x[0].toLowerCase(Locale.ROOT))) secret.add(x);
           live.respHeaders = redacted(live.respHeaders);
           if (!secret.isEmpty()) live.secretResp = secret;
-          out.add(live);
+          out.addFetched(live);
           if (Boolean.getBoolean("apksim.networkTrace")) Net.log("network fetch: " + live.status + " " + live.method + " " + live.url);
           inspectReplay(req, startWall, live.status, live.respHeaders, live.respBody);
           Net.changed();

@@ -33,7 +33,8 @@ import javax.net.ssl.X509TrustManager;
  * translated app code meets it: sockets connected and layered with TLS through Net's hooks, against servers on this machine.
  * A request IN has is answered from IN and never reaches the server; one IN lacks is fetched from the server (plain and
  * TLS, a POST body, a gzip answer), answered and appended to OUT with recordings' redaction; a repeat, on the same
- * connection, a new one or two at once, reaches the server once; a server that is down and a connection that is not HTTP
+ * connection, a new one or two at once, reaches the server once, but redirects in a circle are fetched until the page
+ * answers; a server that is down and a connection that is not HTTP
  * give the 599 and are listed as unmatched; IN is not changed; OUT holds the fetched exchanges alone and is written ~300 ms
  * after an exchange. `no-replay` checks that the policy without --network replay stops the launch; `session 1|2|3 DIR`
  * a server that signs in with a cookie, over three launches (see {@link #session}).
@@ -110,6 +111,13 @@ public final class FetchCheck {
                   body = "welcome".getBytes(StandardCharsets.UTF_8);
                   extra = "Set-Cookie: " + SESSION + "; Path=/; HttpOnly\r\n";
                 }
+                case "/page", "/page?a", "/signin?to=a", "/old" -> {
+                  // /page redirects to itself, and /page?a to a sign-in that leads back, until the cookie is there.
+                  body = path.getBytes(StandardCharsets.UTF_8);
+                  String to = path.equals("/old") ? "/by-name" : path.equals("/signin?to=a") ? "/page?a" : cookie.equals("in=1") ? null
+                      : path.equals("/page") ? "/page" : "/signin?to=a";
+                  if (to != null) extra = "Location: " + to + "\r\n" + (path.equals("/old") ? "" : "Set-Cookie: in=1; Path=/\r\n");
+                }
                 default -> body = ("path " + path).getBytes(StandardCharsets.UTF_8);
               }
               int status = path.equals("/missing") ? 404 : 200;
@@ -117,6 +125,7 @@ public final class FetchCheck {
               if (path.startsWith("/private") && !cookie.equals(SESSION) || path.equals("/expired")) status = 401;
               if (path.equals("/forbidden")) status = 403;
               if (status == 401 || status == 403) body = "{\"detail\":\"Unauthorized\"}".getBytes(StandardCharsets.UTF_8);
+              if (extra.startsWith("Location")) status = 302;
               OutputStream o = c.getOutputStream();
               o.write(("HTTP/1.1 " + status + (status == 200 ? " OK" : status == 404 ? " Not Found" : " Refused") + "\r\nContent-Type: text/plain\r\n" + extra
                   + "Content-Length: " + body.length + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
@@ -298,6 +307,21 @@ public final class FetchCheck {
     try (Socket s = connect(host, port, tls)) {
       return ask(s, "GET", host + (port == (tls ? 443 : 80) ? "" : ":" + port), path, "", null);
     }
+  }
+
+  /** GETs a path as an app's client does, its redirects followed with the cookie they set: each answer's status, 21 at most. */
+  private static List<Integer> follow(String path) throws IOException {
+    List<Integer> statuses = new ArrayList<>();
+    String jar = "";
+    while (path != null && statuses.size() <= 20) {
+      try (Socket s = connect("api.fetch.test", 80, false)) {
+        Answer a = ask(s, "GET", "api.fetch.test", path, jar, null);
+        statuses.add(a.status);
+        if (a.header("Set-Cookie") != null) jar = "Cookie: in=1\r\n";
+        path = a.header("Location");
+      }
+    }
+    return statuses;
   }
 
   @SuppressWarnings("unchecked")
@@ -513,6 +537,18 @@ public final class FetchCheck {
     check(certs != null && certs.containsKey("secure.fetch.test"), "the TLS server's certificates are kept");
     check(java.util.Arrays.equals(inBefore, Files.readAllBytes(in)), "IN is not changed");
     check(!Files.exists(out.resolveSibling(out.getFileName() + ".apksim-tmp")), "the temporary file was renamed over OUT");
+
+    // A page that redirects in a circle until its cookie is there: a kept redirect would be answered for ever.
+    for (int i = 0; i < 2; i++) {
+      String who = i == 0 ? "" : ", asked again";
+      List<Integer> self = follow("/page"), round = follow("/page?a"), old = follow("/old");
+      check(self.equals(i == 0 ? List.of(302, 200) : List.of(200)) && hits("/page") == 2, "a page that redirects to itself is fetched until it answers" + who + ": " + self + ", " + hits("/page") + " hits");
+      check(round.equals(i == 0 ? List.of(302, 302, 200) : List.of(200)) && hits("/page?a") == 2 && hits("/signin?to=a") == 1, "so is one that leads back through another" + who + ": " + round + ", " + hits("/page?a") + " hits");
+      check(old.equals(List.of(302, 200)) && hits("/old") == 1, "a redirect that leads elsewhere is fetched once" + who + ": " + old + ", " + hits("/old") + " hits");
+    }
+    Net.flush();
+    es = entries(out);
+    check(with(es, "/page").size() == 2 && with(es, "/page?a").size() == 2 && with(es, "/signin?to=a").size() == 1, "OUT has every answer of the circles, for a later launch");
 
     // OUT replays: what a later launch would be answered from.
     Recording again = Recording.load(out, new Recording.Match(java.util.Set.of("method", "url", "body"), java.util.Set.of(), java.util.Set.of(), Net.redact));
