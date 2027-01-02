@@ -72,6 +72,7 @@ final class AdbShell {
       if (line.equals("timezone") || line.startsWith("timezone ")) return Commands.timezone(app.vm, line.substring(8).trim());
       if (line.equals("thermal") || line.startsWith("thermal ")) return Commands.device(app.vm, "thermal", line.substring(7).trim());
       if (line.equals("battery") || line.startsWith("battery ")) return Commands.device(app.vm, "battery", line.substring(7).trim());
+      if (line.startsWith("debug ")) return Commands.device(app.vm, "debug", line.substring(6).trim());
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
       if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
       if (line.equals("fold") || line.startsWith("fold ")) return ArtFold.of(app.vm).command(app.vm, line.substring(4).trim());

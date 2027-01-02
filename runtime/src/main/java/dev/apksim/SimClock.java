@@ -11,7 +11,7 @@ import java.util.TimeZone;
  * The wall clock the app sees. Real time unless set (`clock ISO|epoch-ms|real`, `--clock ISO` at launch): then it
  * starts at that instant and runs on from it at real speed, or with `frozen` stays there, so screenshots of a screen
  * showing the date or the time of day come out the same on every run. The translator routes app and library calls here (System.currentTimeMillis,
- * java.time's no-argument now(), Clock.systemUTC/systemDefaultZone/system, new Date(), Calendar.getInstance), and the
+ * java.time's now(), Clock.systemUTC/systemDefaultZone/system, new Date(), new GregorianCalendar(), Calendar.getInstance), and the
  * framework reads it through SimRunner.WallClock. JDK code that reads the clock itself (a SimpleDateFormat's default
  * date, a file's time) still sees real time. The uptime clock (SystemClock, loopers) is not touched.
  */
@@ -159,8 +159,13 @@ public final class SimClock {
   }
 
   private static Calendar at(Calendar c) {
-    if (offsetMs != 0 || frozenAt != RUNS) c.setTimeInMillis(currentTimeMillis());
+    set(c);
     return c;
+  }
+
+  /** After `new GregorianCalendar()`, with or without a zone and a locale: the clock that one reads is the JDK's. */
+  public static void set(Calendar made) {
+    if (offsetMs != 0 || frozenAt != RUNS) made.setTimeInMillis(currentTimeMillis());
   }
 
   public static Calendar calendar() {

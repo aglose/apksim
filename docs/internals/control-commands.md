@@ -76,7 +76,7 @@ For screenshot tests (docs/snapshots.md): `settle [MAX_MS] [QUIET_MS] [HORIZON_M
 dirty or wanting a frame (a vsync requested for HORIZON_MS with no frame drawn, as an open Compose Popup's position polling does, is ignored and the answer says so: issue 612, `Host.busy`) and no main-thread message is due within HORIZON_MS (not counting a caret blink or AndroidX ProfileInstaller's delayed startup write), for QUIET_MS of real time with no frame
 drawn; else `error: not settled ...: REASON` ("a frame is wanted" says what wants it when it can: `: a spinning ProgressBar #id at X,Y`, or `: animators running: ...`); while the app is in the background (`home`, `lock`, Back on the root launcher activity) nothing draws and either answer ends `(app in background: ...)`: match the `settled`/`error:` prefix, as mcp.py does), `restart [URL]` (every activity destroyed, the start activity (launcher or
 `--activity`) or the URL's started fresh: no saved state, ViewModels cleared), `diff GOLDEN ACTUAL [MAP] [DELTA]` (pixels differing by more
-than DELTA, and a difference map), `clock [ISO|epoch-ms [frozen]|real]` (the app's wall clock starts there and runs on, or stays there: `--clock ISO,frozen` at launch; the uptime clock, animations and handler delays run on either way, but what the app measures with the wall clock stands still when frozen: a click debounce on `System.currentTimeMillis()` drops every tap after the first).
+than DELTA, and a difference map), `clock [ISO|epoch-ms [frozen]|real]` (the app's wall clock starts there and runs on, or stays there: `--clock ISO,frozen` at launch; the uptime clock, animations and handler delays run on either way, but what the app measures with the wall clock stands still when frozen: an RTC alarm ahead of it does not fire on either engine until `clock` moves past it, and a click debounce on `System.currentTimeMillis()` drops every tap after the first).
 `back` is input, dispatched a loop turn after its answer: a command read in that same turn (`open` straight after it, on a busy
 machine) runs first, and Back then closes what it opened; put a `wait` between them. `back` on the last activity finishes
 it and the process exits a second later (`[apksim] exit 0: the last activity,
@@ -154,7 +154,7 @@ Restarts passes the 32 lowercase hex digits in `restore=` through Standby.relaun
 consumes the file once and runs Replay.restoreStack in place of the launcher activity. The socket closes
 on success. MCP reconnects and requires the same ID from `kill-restore status` before reporting success.
 A failed save or relaunch returns a previously visible task to the foreground. An exec can keep the PID. A failed launch before Host starts can leave the file until the slot is cleared.
-Other controls include `debug rtl on|off|toggle` (Force RTL: the `debug.force_rtl` property, so any language, a later `locale` too, lays out right to left; `restart` keeps it, a new launch does not; both engines, `scripts/device-conditions-check.py`) and `debug layout on|off|toggle` (Show layout bounds, Views and Compose; minified
+Other controls include `debug rtl on|off|toggle` (Force RTL: the `debug.force_rtl` property, so any language, a later `locale` too, lays out right to left; `restart` keeps it, a new launch does not, and in a test run it lasts until the next test on the default engine; both engines, `scripts/device-conditions-check.py`) and `debug layout on|off|toggle` (Show layout bounds, Views and Compose; minified
 Compose apps need a `recreate`), `debug taps [on|off|toggle]` (Show taps, `TapSpots`: writes Settings.System
 `show_touches` as the option does, and the instance follows that setting whoever writes it, checked in DeviceControls'
 300 ms tick; a LIVE key, never kept in a slot; spots per finger (pointer ids up to 9) on a layer of the Mac window, above the cursor, which
@@ -472,7 +472,7 @@ around it. Test runs (`adb shell apksim`) do not
 route it yet.
 `battery [LEVEL] [ac|usb|wireless|unplugged] [saver on|off]` (`Battery`): sets what is given and answers with the whole,
 `battery: 9%, unplugged, saver off`. The sticky ACTION_BATTERY_CHANGED, BatteryManager and `isPowerSaveMode` follow, and
-the broadcasts a device sends with it: POWER_CONNECTED/DISCONNECTED and CHARGING/DISCHARGING with the charger, BATTERY_LOW at 15% unplugged, BATTERY_OKAY
+a checkpoint keeps it for a replay (`Battery.state`), and the app gets the broadcasts a device sends with it: POWER_CONNECTED/DISCONNECTED and CHARGING/DISCHARGING with the charger, BATTERY_LOW at 15% unplugged, BATTERY_OKAY
 at 20% again (AOSP's levels), POWER_SAVE_MODE_CHANGED. A charger turns battery saver off, and it does not go on while on one, as on a device.
 Full and unplugged at launch and at each test's setup; `restart` keeps it. ART (`ArtBattery`) starts full on mains, tells only
 registered receivers of the broadcasts, and keeps the state from test to test. Not done: the drawn status bar's icon stays full, jobs with a charging or

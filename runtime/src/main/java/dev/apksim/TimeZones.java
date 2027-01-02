@@ -192,6 +192,7 @@ final class TimeZones {
     static boolean wallClockAlarmWithin(long ms) {
       long next = nextWallClockAt;
       if (next == Long.MAX_VALUE) return false;
+      if (SimClock.frozen() != null) ms = 0;  // it reaches none that is still ahead
       long now = SimClock.currentTimeMillis();
       long horizon = ms > 0 && now > Long.MAX_VALUE - ms ? Long.MAX_VALUE : now + ms;
       if (next > horizon) return false;

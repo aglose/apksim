@@ -466,6 +466,7 @@ final class Commands {
           String[] words = arg.trim().split("\\s+");
           if (words.length > 2 || words.length == 2 && !words[1].equals("frozen")) throw new IllegalArgumentException();
           vm.clock(words.length == 2 ? words[0] + Vm.FROZEN : words[0]);
+          GuestAlarms.of(vm).clockChanged();
           if (fw.launcher.isShown()) fw.dirty = true;
         } catch (java.time.DateTimeException | IllegalArgumentException e) {
           return "error: usage: clock [ISO|epoch-ms [frozen]|real]";

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks `battery`, `clock ... frozen` and `debug rtl` on the test app, on both engines: what they answer, that a frozen
-clock stays where it is, and that the app's bottom bar turns round for right to left, in English too.
+clock stays where it is and fires no alarm that is ahead of it, and that the app's bottom bar turns round for right to left, in English too.
 
     scripts/device-conditions-check.py [LAUNCHER APP.apk]     exits 1 if any check fails"""
 from pathlib import Path
@@ -58,6 +58,15 @@ def run(engine, out):
         check(say("and it stays"), ask("clock"), re.escape(NOON) + ".*")
         ask("clock 1714600000000 frozen")
         check(say("clock epoch-ms frozen"), ask("clock"), r"2024-05-01T21:46:40Z.*")
+        ask("open apksim://alarms")  # one a second ahead on each clock, one each ten minutes, two whose time has passed
+        ask("settle 5000")
+        time.sleep(1.5)
+        fired = lambda: re.search(r"elapsed: .*?order:[ 0-9]*", ask("nodes") + "order:")[0].strip()
+        check(say("a frozen clock reaches no alarm ahead"), fired(), "elapsed: 1 soon: 0 repeat: 1 epoch: 1 cancelled: 0 order:")
+        ask("clock 2024-05-01T22:01:40Z frozen")
+        ask("settle 5000")
+        check(say("and the next one the two that passed"), fired(), r"elapsed: 1 soon: 1 repeat: [12] epoch: [12] cancelled: 0 order: 10")
+        ask("back")
         ask("clock 2024-05-02T00:00:00Z")
         time.sleep(0.2)
         check(say("clock runs again"), ask("clock"), r"2024-05-02T00:00:0\d\.\d+Z.*")
@@ -67,6 +76,10 @@ def run(engine, out):
         check(say("battery saver"), ask("battery unplugged saver on"), r"battery: 42%, unplugged, saver on")
         check(say("a charger ends it"), ask("battery ac"), r"battery: 42%, ac, saver off")
         check(say("battery alone"), ask("battery"), r"battery: 42%, ac, saver off")
+        ask("home")
+        check(say("battery behind the home screen"), ask("battery 43"), r"battery: 43%, ac, saver off")
+        check(say("debug rtl there"), ask("debug rtl off"), r"ok.*|unchanged")
+        ask("resume")
         left = home()
         check(say("debug rtl on"), ask("debug rtl on"), r"ok.*")
         ask("settle 5000")

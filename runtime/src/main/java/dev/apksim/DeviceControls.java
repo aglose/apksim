@@ -1251,12 +1251,7 @@ final class DeviceControls {
       }
       case "debug" -> {
         if (a.length == 3 && a[1].equals("rtl") && a[2].matches("on|off|toggle")) {
-          // debug rtl on|off: Developer options' "Force RTL layout direction", in any language. TextUtils reads the
-          // property whenever a configuration's direction is worked out from its locale.
-          boolean on = a[2].equals("toggle") ? !forcedRtl() : a[2].equals("on");
-          org.robolectric.shadows.ShadowSystemProperties.override(FORCE_RTL, String.valueOf(on));
-          Locale locale = app.getResources().getConfiguration().getLocales().get(0);
-          ShadowSimDisplayManagerGlobal.overlay(android.text.TextUtils.getLayoutDirectionFromLocale(locale) == android.view.View.LAYOUT_DIRECTION_RTL ? "+ldrtl" : "+ldltr");
+          forceRtl(app, a[2]);
           return configurationChanged(before);
         }
         if (a.length >= 2 && a[1].equals("taps")) return showTaps(a.length > 2 ? a[2] : null);
@@ -2213,7 +2208,17 @@ final class DeviceControls {
 
   private static final String FORCE_RTL = "debug.force_rtl";
 
-  /** `debug rtl on`: every language is laid out right to left. */
+  /**
+   * debug rtl on|off|toggle: Developer options' "Force RTL layout direction", in any language. TextUtils reads the
+   * property whenever a configuration's direction is worked out from its locale.
+   */
+  static void forceRtl(android.app.Application app, String how) {
+    boolean on = how.equals("toggle") ? !forcedRtl() : how.equals("on");
+    org.robolectric.shadows.ShadowSystemProperties.override(FORCE_RTL, String.valueOf(on));
+    Locale locale = app.getResources().getConfiguration().getLocales().get(0);
+    ShadowSimDisplayManagerGlobal.overlay(android.text.TextUtils.getLayoutDirectionFromLocale(locale) == android.view.View.LAYOUT_DIRECTION_RTL ? "+ldrtl" : "+ldltr");
+  }
+
   static boolean forcedRtl() {
     return android.os.SystemProperties.getBoolean(FORCE_RTL, false);
   }
