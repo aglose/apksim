@@ -1031,7 +1031,8 @@ static void drawGlassBackdrop(Pen *pen, CALayer *p, NSArray<NSNumber *> *glass, 
 
       // Optional tint blend.
       if (tint[3] > 0.001f) {
-        float ta = tint[3] * (style == 1 ? 0.35f : 0.45f);
+        // Keep the tint strengths used by UIGlassEffect when transparency is reduced.
+        float ta = tint[3] * (style == 1 ? 0.40f : 0.82f);
         for (int c = 0; c < 3; c++) res[c] = res[c] * (1.0f - ta) + tint[c] * ta;
       }
 
