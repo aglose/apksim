@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ComponentInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
@@ -15,6 +16,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -227,6 +229,17 @@ public final class ExternalBinders {
     if (app == null) throw new IllegalArgumentException("app is required");
     ShadowPackageManager spm = shadowOf(app.getPackageManager());
     if (info != null && info.packageName != null) {
+      for (ComponentInfo[] own : new ComponentInfo[][] {info.activities, info.services, info.receivers, info.providers}) {
+        if (own != null) for (ComponentInfo one : own) belongs(one, info);
+      }
+      for (List<ResolveInfo> own : Arrays.asList(activities, services)) {
+        if (own == null) continue;
+        for (ResolveInfo ri : own) {
+          if (ri == null) continue;
+          belongs(ri.activityInfo, info);
+          belongs(ri.serviceInfo, info);
+        }
+      }
       PackageInfo existing = syntheticPackagesForWrite().putIfAbsent(info.packageName, info);
       if (existing == null) {
         spm.installPackage(info);
@@ -245,10 +258,7 @@ public final class ExternalBinders {
         if (info.providers != null) for (ProviderInfo provider : info.providers) spm.addOrUpdateProvider(provider);
         if (info.requestedPermissions != null) grant(existing, info);
         if (info.activities != null) {
-          for (ActivityInfo a : info.activities) {
-            if (a.packageName == null) a.packageName = info.packageName;
-            spm.addOrUpdateActivity(a);
-          }
+          for (ActivityInfo a : info.activities) spm.addOrUpdateActivity(a);
         }
       }
     }
@@ -280,6 +290,11 @@ public final class ExternalBinders {
     }
   }
 
+  /** A component that names no package is of the one it came with. */
+  private static void belongs(ComponentInfo component, PackageInfo info) {
+    if (component != null && component.packageName == null) component.packageName = info.packageName;
+  }
+
   /** Adds to {@code to} the permissions that {@code from} asks for, granted where either says so. */
   private static void grant(PackageInfo to, PackageInfo from) {
     List<String> names = new ArrayList<>(to.requestedPermissions == null ? List.of() : List.of(to.requestedPermissions));
@@ -288,7 +303,7 @@ public final class ExternalBinders {
     for (String name : from.requestedPermissions) if (!names.contains(name)) names.add(name);
     int[] flags = new int[names.size()];
     if (had != null) System.arraycopy(had, 0, flags, 0, Math.min(had.length, flags.length));
-    for (int i = 0; given != null && i < given.length; i++) flags[names.indexOf(from.requestedPermissions[i])] |= given[i];
+    for (int i = 0; given != null && i < Math.min(given.length, from.requestedPermissions.length); i++) flags[names.indexOf(from.requestedPermissions[i])] |= given[i];
     to.requestedPermissions = names.toArray(new String[0]);
     to.requestedPermissionsFlags = flags;
   }

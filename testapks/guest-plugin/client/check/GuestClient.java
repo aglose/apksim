@@ -159,14 +159,12 @@ public final class GuestClient implements ApksimPlugin {
     info.setLongVersionCode(2);
     ResolveInfo declared = new ResolveInfo();
     declared.serviceInfo = new ServiceInfo();
-    declared.serviceInfo.packageName = info.packageName;
     declared.serviceInfo.name = "example.shared.Declared";
     declared.serviceInfo.enabled = declared.serviceInfo.exported = true;
     info.requestedPermissions = new String[] {"example.TWO", "example.BOTH"};
-    info.requestedPermissionsFlags = new int[] {0, PackageInfo.REQUESTED_PERMISSION_GRANTED};
+    info.requestedPermissionsFlags = new int[] {0, PackageInfo.REQUESTED_PERMISSION_GRANTED, 0};  // one too many
     ResolveInfo picker = new ResolveInfo();
     picker.activityInfo = new ActivityInfo();
-    picker.activityInfo.packageName = info.packageName;
     picker.activityInfo.name = "example.shared.Picker";
     picker.activityInfo.enabled = picker.activityInfo.exported = true;
     picker.filter = new IntentFilter("example.shared.PICK");
@@ -174,14 +172,22 @@ public final class GuestClient implements ApksimPlugin {
     ResolveInfo plain = new ResolveInfo();
     plain.activityInfo = picker.activityInfo;
     plain.filter = new IntentFilter("example.shared.PLAIN");
+    ResolveInfo second = new ResolveInfo();
+    second.activityInfo = picker.activityInfo;
+    second.filter = new IntentFilter(picker.filter);
+    second.filter.addAction("example.shared.SECOND");
+    ResolveInfo listed = new ResolveInfo();  // not in PackageInfo.activities
+    listed.activityInfo = new ActivityInfo();
+    listed.activityInfo.name = "example.shared.Listed";
+    listed.activityInfo.enabled = listed.activityInfo.exported = true;
+    listed.filter = new IntentFilter("example.shared.LISTED");
     ProviderInfo provider = new ProviderInfo();
-    provider.packageName = info.packageName;
     provider.name = "example.shared.Provider";
     provider.authority = "example.shared.data";
     provider.enabled = provider.exported = true;
     info.activities = new ActivityInfo[] {picker.activityInfo};
     info.providers = new ProviderInfo[] {provider};
-    context.addPackage(info, List.of(declared, picker, plain));
+    context.addPackage(info, List.of(declared, picker, plain, second, listed));
     PackageInfo merged = pm.getPackageInfo(info.packageName, PackageManager.GET_SIGNATURES | PackageManager.GET_PERMISSIONS);
     System.err.println("guest client: permissions " + String.join(" ", merged.requestedPermissions) + " " + Arrays.toString(merged.requestedPermissionsFlags));
     check(merged.getLongVersionCode() == 2 && merged.signatures.length == 1, "a package of two plugins");
@@ -191,6 +197,11 @@ public final class GuestClient implements ApksimPlugin {
       ResolveInfo found = pm.resolveActivity(new Intent("example.shared.PICK").setPackage(owner), PackageManager.MATCH_DEFAULT_ONLY);
       check(found != null && picker.activityInfo.name.equals(found.activityInfo.name), "the activity that answers an action, asked of " + owner);
     }
+    check(pm.queryIntentActivities(new Intent("example.shared.PICK"), 0).size() == 1, "an activity once when two of its filters match");
+    check(pm.resolveActivity(new Intent("example.shared.SECOND"), 0) != null, "an activity by its second filter");
+    Intent component = new Intent().setClassName(info.packageName, listed.activityInfo.name);
+    check(pm.resolveActivity(component, 0) != null && pm.getActivityInfo(component.getComponent(), 0) != null, "an activity of the list by its name");
+    check(pm.getPackageInfo(info.packageName, PackageManager.GET_ACTIVITIES).activities.length == 2, "and among the package's activities");
     check(pm.resolveActivity(new Intent("example.shared.PICK").setPackage("example.guest"), 0) == null, "no activity of another package");
     Intent unlisted = new Intent("example.shared.PLAIN");
     check(pm.resolveActivity(unlisted, 0) != null, "an activity without the default category");

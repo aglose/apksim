@@ -182,7 +182,9 @@ public final class Plugins {
       for (ResolveInfo r : answering) {
         if ((flags & PackageManager.MATCH_DEFAULT_ONLY) != 0 && !r.filter.hasCategory(Intent.CATEGORY_DEFAULT)) continue;
         boolean asked = intent.getPackage() == null || intent.getPackage().equals(r.activityInfo.packageName);
-        if (asked && r.activityInfo.enabled && r.filter.match(null, intent, false, "apksim") >= 0) found.add(resolved(r.activityInfo));
+        // Once, whichever of its filters take it.
+        boolean has = found.stream().anyMatch(f -> f.activityInfo.packageName.equals(r.activityInfo.packageName) && f.activityInfo.name.equals(r.activityInfo.name));
+        if (asked && !has && r.activityInfo.enabled && r.filter.match(null, intent, false, "apksim") >= 0) found.add(resolved(r.activityInfo));
       }
     }
     return found.toArray(new ResolveInfo[0]);
@@ -355,13 +357,21 @@ public final class Plugins {
         if (info.activities != null) old.activities = joined(old.activities, info.activities);
         if (info.providers != null) old.providers = joined(old.providers, info.providers);
       }
-      if (info.services != null) for (ServiceInfo s : info.services) add(s);
+      if (info.services != null) for (ServiceInfo s : info.services) {
+        belongs(s, info);
+        add(s);
+      }
       if (list == null) return;
       for (ResolveInfo r : list) {
         if (r == null) continue;
-        if (r.serviceInfo != null) add(r.serviceInfo);
+        if (r.serviceInfo != null) {
+          belongs(r.serviceInfo, info);
+          add(r.serviceInfo);
+        }
         if (r.activityInfo == null) continue;
         belongs(r.activityInfo, info);
+        PackageInfo all = packages.get(name);
+        if (activity(new ComponentName(r.activityInfo.packageName, r.activityInfo.name)) == null) all.activities = joined(all.activities, new ActivityInfo[] {r.activityInfo});
         if (r.filter != null) answering.add(r);
       }
     }

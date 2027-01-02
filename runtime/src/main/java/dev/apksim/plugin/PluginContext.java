@@ -28,7 +28,7 @@ public interface PluginContext {
   /**
    * Make a simulated package and its components visible to PackageManager. {@code components} are its services, and those of its activities
    * that are to be found by what they answer: each such {@link ResolveInfo} has an activityInfo and, as its filter, an IntentFilter.
-   * Activities in {@link PackageInfo#activities} alone are found by their names.
+   * Activities in {@link PackageInfo#activities} alone are found by their names. A component without a packageName is of INFO's package.
    */
   void addPackage(PackageInfo info, List<ResolveInfo> components);
 
