@@ -47,10 +47,11 @@ CHECKS = [
     ("Android journey comparison", [sys.executable, "scripts/device-parity-check.py"]),
     ("Offline layout inspector", [sys.executable, "scripts/layout-check.py"]),
     ("MCP screen state", [sys.executable, "scripts/mcp-state-check.py"]),
+    ("iOS visual parity harness checks", [sys.executable, os.path.join(
+        "ipasim" if os.path.isdir(os.path.join(ROOT, "ipasim")) else "../ipasim", "scripts/ios-parity-unit-check.py")]),
     ("Paired Android and iOS launcher", [sys.executable, "scripts/launch-both-check.py"]),
     ("iOS launcher option checks", [sys.executable, "ipasim/scripts/ios-launcher-check.py"]),
     ("iOS Xcode test command checks", [sys.executable, "ipasim/scripts/ios-xctest-check.py"]),
-    ("iOS visual parity harness checks", [sys.executable, "ipasim/scripts/ios-parity-unit-check.py"]),
     ("Corpus selftest", ["bash", "-c", f"{sys.executable} scripts/corpus.py --selftest && {sys.executable} scripts/corpus-run.py --selftest"]),
     ("page proxy check", ["scripts/check-page-proxy.sh"]),
     ("tab relay check", ["scripts/check-tab-relay.sh"]),

@@ -170,18 +170,23 @@ final class _ApxImageNode: _ApxLeaf<_ApxImageView> {
     // An effect that makes the symbol larger does not take more room.
     if v.isSymbol, motion.larger != 1, !look.isResizable, !e.isCovered { ui.image = v.picture(e, larger: motion.larger); ui.contentMode = .center }
     // One that is stretched gets its outline with its place.
-    let now = Sized(size: plain?.size ?? .zero, line: plain?.baselineOffsetFromBottom, isResizable: look.isResizable)
+    let insets = v.isSymbol && !look.isResizable ? plain?.alignmentRectInsets : nil
+    let now = Sized(size: plain?.size ?? .zero, line: plain?.baselineOffsetFromBottom, isResizable: look.isResizable,
+                    left: insets?.left ?? 0, right: insets?.right ?? 0)
     if now != sized || v.isSymbol && look.isResizable { sized = now; sizeChanged() }
   }
-  private struct Sized: Equatable { var size: CGSize, line: CGFloat?, isResizable: Bool }
+  private struct Sized: Equatable {
+    var size: CGSize, line: CGFloat?, isResizable: Bool, left: CGFloat, right: CGFloat
+    // Layout uses the alignment rect. Paint the full image, including asymmetric overhangs.
+    var aligned: CGSize { CGSize(width: max(0, size.width - left - right), height: size.height) }
+    func frame(_ r: CGRect) -> CGRect {
+      CGRect(x: r.minX - left, y: r.minY, width: r.width + left + right, height: r.height)
+    }
+  }
   private var sized: Sized?
   private var motion = _ApxSymbolMotion()
   override func measure(_ p: ProposedViewSize) -> CGSize {
-    var own = plain?.size ?? .zero
-    if let image, image.isSymbol, !image.box.look.isResizable, let plain {
-      let ins = plain.alignmentRectInsets
-      own.width = max(0, own.width - ins.left - ins.right)
-    }
+    let own = sized?.aligned ?? .zero
     return image?.box.look.isResizable == true ? CGSize(width: p.width ?? own.width, height: p.height ?? own.height) : own
   }
   /// A symbol stands on the line of a text beside it; what is made larger, or is no symbol, on its lower edge.
@@ -191,7 +196,7 @@ final class _ApxImageNode: _ApxLeaf<_ApxImageView> {
     return d.height - plain.baselineOffsetFromBottom
   }
   override func arrange(_ r: CGRect) {
-    super.arrange(r)
+    super.arrange(sized?.frame(r) ?? r)
     // A symbol is an outline: drawn as large as it is shown.
     if let image, image.isSymbol, image.box.look.isResizable, let plain, plain.size.height > 0, r.width > 0, r.height > 0, !ui.covered {
       let k = max(r.width / plain.size.width, r.height / plain.size.height)

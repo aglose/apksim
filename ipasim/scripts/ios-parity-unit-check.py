@@ -2,8 +2,11 @@
 """Unit checks for scripts/ios-parity-check.py (PNG codec, pixel diff, node matching/drift)."""
 import importlib.util
 import pathlib
+import struct
 import sys
 import tempfile
+import zlib
+from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("ios_parity_check", HERE / "ios-parity-check.py")
@@ -15,9 +18,42 @@ def make_rgba(w: int, h: int, fill: tuple[int, int, int, int]) -> bytearray:
     return bytearray(list(fill) * (w * h))
 
 
+def check_png_filters(path):
+    # Each row uses a different filter. Encode byte by byte, independently of
+    # the decoder's packed arithmetic, with wraparound and a non-power-of-two width.
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    for channels, color in ((3, 2), (4, 6)):
+        width = 7
+        prev = bytes(width * channels)
+        encoded, want = bytearray(), bytearray()
+        for f in range(5):
+            row = bytes((i * 73 + f * 101 + i * f * 13) % 256 for i in range(len(prev)))
+            encoded.append(f)
+            for i, value in enumerate(row):
+                left = row[i - channels] if i >= channels else 0
+                up = prev[i]
+                corner = prev[i - channels] if i >= channels else 0
+                prediction = left + up - corner
+                paeth = min((left, up, corner), key=lambda x: abs(x - prediction))
+                encoded.append((value - (0, left, up, (left + up) // 2, paeth)[f]) % 256)
+                want.append(value)
+                if channels == 3 and i % 3 == 2:
+                    want.append(255)
+            prev = row
+        header = struct.pack(">IIBBBBB", width, 5, 8, color, 0, 0, 0)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                         + chunk(b"IDAT", zlib.compress(encoded)) + chunk(b"IEND", b""))
+        with patch.object(mod, "PILImage", None):
+            assert mod.decode_png_rgba(path) == (width, 5, want)
+        assert mod.decode_png_rgba(path) == (width, 5, want)
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="ipasim-parity-unit-") as tmp:
         d = pathlib.Path(tmp)
+        check_png_filters(d / "filters.png")
         a = d / "a.png"
         b = d / "b.png"
         diff = d / "diff.png"

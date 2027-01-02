@@ -296,6 +296,8 @@ def decode_png_rgba(path: Path):
                 p = a + b - c
                 pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
                 row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        elif f != 0:
+            raise ValueError(f"unsupported PNG filter {f} in {path}")
         dst = y * w * 4
         if ch == 4:
             rgba[dst:dst + w * 4] = row
@@ -597,6 +599,7 @@ class ControlSession:
             self.proc.wait(timeout=15)
         except Exception:
             self.proc.kill()
+            self.proc.wait()
 
 
 def start_process(name: str, cmd: list[str], *, env=None, timeout: float = 180.0, port_override: int | None = None) -> ControlSession:
@@ -615,24 +618,23 @@ def start_process(name: str, cmd: list[str], *, env=None, timeout: float = 180.0
                 ready.set()
         ready.set()
 
-    threading.Thread(target=reader, daemon=True).start()
-    if not ready.wait(timeout) or not port_box:
+    try:
+        threading.Thread(target=reader, daemon=True).start()
+        if not ready.wait(timeout) or not port_box:
+            raise RuntimeError(f"{name} failed to emit control port within {timeout}s:\n" + "\n".join(logs))
+        # Brief retry for Docker port-forward readiness
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                return ControlSession(name, proc, port_box[0], logs)
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.15)
+    except BaseException:
         proc.kill()
-        raise RuntimeError(f"{name} failed to emit control port within {timeout}s:\n" + "\n".join(logs))
-    # Brief retry for Docker port-forward readiness
-    deadline = time.time() + 15
-    while True:
-        try:
-            return ControlSession(name, proc, port_box[0], logs)
-        except OSError:
-            if time.time() > deadline:
-                proc.kill()
-                raise
-            time.sleep(0.15)
-        except Exception:
-            proc.kill()
-            proc.wait()
-            raise
+        proc.wait()
+        raise
 
 
 def pick_free_port() -> int:
@@ -733,7 +735,7 @@ def main() -> None:
     work_root.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="run-", dir=work_root))
 
-    coresim = linux = None
+    coresim = linux = container = None
     try:
         if args.build_fixture:
             app_path = build_parity_fixture(work_dir)
@@ -780,8 +782,9 @@ def main() -> None:
         for d in (linux_state, linux_data, linux_shots):
             d.mkdir(parents=True, exist_ok=True)
         docker_env = find_docker_env()
+        container = f"ipasim-parity-{work_dir.name}"
         linux_cmd = [
-            "docker", "run", "--rm", "--init", "--platform", "linux/arm64",
+            "docker", "run", "--rm", "--init", "--name", container, "--platform", "linux/arm64",
             "-p", f"127.0.0.1:{linux_port}:{linux_port}",
             "-v", f"{app_path}:/input/Parity.app:ro",
             "-v", f"{linux_state}:/state", "-v", f"{linux_data}:/data",
@@ -883,6 +886,16 @@ def main() -> None:
     finally:
         if linux:
             linux.close()
+        if container:
+            # Killing a timed-out docker client leaves its container running.
+            # --rm may already have removed it after a normal quit.
+            try:
+                removed = subprocess.run(["docker", "rm", "-f", container], env=docker_env, timeout=20,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                if removed.returncode and "No such container" not in removed.stderr:
+                    print(f"Could not remove {container}: {removed.stderr.strip()}", file=sys.stderr)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(f"Could not remove {container}: {exc}", file=sys.stderr)
         if coresim:
             coresim.close()
         pool = work_dir / "coresim-state" / "ios" / "pool"
