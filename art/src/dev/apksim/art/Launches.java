@@ -14,9 +14,10 @@ import java.util.List;
  */
 final class Launches {
   static final int NEW_TASK = 0x10000000;
-  private static final int SINGLE_TOP = 0x20000000, MULTIPLE_TASK = 0x08000000, NEW_DOCUMENT = 0x00080000, CLEAR_TOP = 0x04000000;
+  static final int SINGLE_TOP = 0x20000000, MULTIPLE_TASK = 0x08000000, CLEAR_TOP = 0x04000000, REORDER = 0x00020000;
+  private static final int NEW_DOCUMENT = 0x00080000;
   static final int FORWARD = 0x02000000;  // FORWARD_RESULT
-  private static final int REORDER = 0x00020000, CLEAR_TASK = 0x00008000, NO_HISTORY = 0x40000000, NO_USER_ACTION = 0x00040000;
+  private static final int CLEAR_TASK = 0x00008000, NO_HISTORY = 0x40000000, NO_USER_ACTION = 0x00040000;
 
   private Launches() {}
 
@@ -78,10 +79,108 @@ final class Launches {
     queue(vm, intent, found.get(0).info(), request, from);
   }
 
+  /**
+   * Activity.navigateUpTo: FROM and those below it end, down to the one that ASKED names, as it was started (an alias by its
+   * own name). ASKED is then started for that one ({@link AppTask.Up}). False when it is not below: then only FROM ends.
+   */
+  static boolean up(Vm vm, Screen from, Obj asked) {
+    Obj intent = Intents.copy(asked);
+    if (vm.threads.isMain()) return goesUp(vm, from, intent);
+    var answer = new java.util.concurrent.CompletableFuture<Boolean>();
+    vm.framework.loopers.postMain(() -> {
+      try { answer.complete(goesUp(vm, from, intent)); }
+      catch (Throwable e) { answer.completeExceptionally(e); }
+    });
+    try { return answer.join(); }
+    catch (java.util.concurrent.CompletionException e) { throw e.getCause() instanceof RuntimeException r ? r : e; }
+  }
+
+  private static boolean goesUp(Vm vm, Screen from, Obj intent) {
+    Intents i = Intents.of(intent);
+    var found = Packages.resolve(vm, intent, Kind.ACTIVITY, 0);
+    if (i.component == null) {
+      if (found.isEmpty()) return false;
+      i.component = new Component(vm.framework.context.pkg, found.get(0).info().name());
+    }
+    // The default process knows the whole task.
+    boolean other = vm.processes != null && vm.processes.isOther();
+    boolean parent = !found.isEmpty() && (other ? vm.processes.upInHub(intent, from) : up(vm, from, intent, found.get(0).info()));
+    from.finish();
+    return parent;
+  }
+
+  /** The same in the process that has the task, where FROM may stand for another one's: it ends here only if there is such a parent. */
+  static boolean up(Vm vm, Screen from, Obj intent, Info info) {
+    Framework fw = vm.framework;
+    Component asked = Intents.of(intent).component;
+    List<Screen> between = new ArrayList<>();
+    Screen parent = null;
+    boolean below = false;
+    for (Screen s : fw.stackOf(from)) {  // top first
+      if (s.border != from.border || !below && s != from) continue;
+      if (below && !s.finishing && asked.pkg().equals(fw.context.pkg) && asked.name().equals(s.info == null ? s.name() : s.info.name())) {
+        parent = s;
+        break;
+      }
+      if (below) between.add(s);
+      below = true;
+    }
+    if (parent == null) return false;
+    from.finish();
+    for (Screen s : between) Activities.cancel(s);
+    queue(vm, intent, info, -1, from, new AppTask.Up(fw, parent, info, Intents.of(intent).flags));
+    return true;
+  }
+
+  /** The start of {@link #up}, for the screen of NAME. ALL: with NEW_TASK and CLEAR_TASK, nothing of the task stays. */
+  private static void goUp(Framework fw, Framework.Start start, String name, boolean all) {
+    AppTask.Up up = start.up();
+    List<Screen> over = new ArrayList<>(), gone = new ArrayList<>();
+    Screen target = null, top = fw.stack.peek();
+    for (Screen s : fw.stack) {  // top first; what a device has in another task is passed by
+      if (s.border != up.parent.border) continue;
+      if (s.finishing) {  // the one that asked and those between, whose results come first
+        gone.add(s);
+        continue;
+      }
+      if (!all && s.name().equals(name)) {
+        target = s;
+        break;
+      }
+      over.add(s);
+    }
+    boolean takes = up.takes && target != null && (up.clears || up.stays || over.isEmpty());
+    if (all) {
+      gone.addAll(over);
+    } else if (up.clears && target != null) {
+      gone.addAll(over);
+      if (!takes) gone.add(target);
+    }
+    for (Screen s : gone) end(s);
+    if (!takes) {
+      boolean ends = !all && !up.parent.finishing;
+      if (ends) end(up.parent);  // before the new one is made, which is the task's root then (isTaskRoot)
+      fw.start(start, null, null, null);
+      if ((Intents.of(start.intent()).flags & NO_HISTORY) != 0 && fw.stack.peek() != null) fw.stack.element().noHistory = true;
+      for (Screen s : gone) fw.destroy(s);
+      if (ends) fw.closing.add(up.parent);
+      return;
+    }
+    fw.pause(top);
+    fw.stack.remove(target);
+    fw.stack.push(target);
+    renew(fw, target, start, gone);
+    if (top != target && !gone.contains(top)) fw.stop(top);
+  }
+
   private static void queue(Vm vm, Obj intent, Info info, int request, Screen from) {
+    queue(vm, intent, info, request, from, null);
+  }
+
+  private static void queue(Vm vm, Obj intent, Info info, int request, Screen from, AppTask.Up up) {
     AppTask.Turn[] last = AppTask.SEVERAL.get();
     if (last != null) last[0] = new AppTask.Turn(last[0]);
-    vm.framework.pending.add(new Framework.Start(intent, info, request, from, 0, AppTask.asked(vm.framework, from, Intents.of(intent).flags), last == null ? null : last[0]));
+    vm.framework.pending.add(new Framework.Start(intent, info, request, from, 0, AppTask.asked(vm.framework, from, Intents.of(intent).flags), last == null ? null : last[0], up));
     vm.wakeMain();
   }
 
@@ -195,10 +294,19 @@ final class Launches {
     List<Screen> gone = new ArrayList<>();
     for (Screen s : fw.stack) {
       if (s == target) break;
-      s.finishing = true;
+      end(s);
       gone.add(s);
     }
     return gone;
+  }
+
+  /** It goes for a start, and does not send a result that it has set. */
+  private static void end(Screen s) {
+    if (!s.finishing) {
+      s.result = 0;
+      s.resultData = null;
+    }
+    s.finishing = true;
   }
 
   /** On the main thread, outside any guest call. */
@@ -238,6 +346,10 @@ final class Launches {
     }
     if (document != 1 && document != 2 && start.peerToken() == 0 && ArtWidgets.leavesHome(fw, i, name, mode, start.request())) return;
     if (top != null && (flags & NO_USER_ACTION) == 0 && top.resumed) top.leaving = true;
+    if (start.up() != null) {
+      goUp(fw, start, name, (flags & CLEAR_TASK) != 0 && (flags & NEW_TASK) != 0);
+      return;
+    }
     boolean reuse = start.request() < 0 && start.peerToken() == 0 && top != null;
     if (reuse && (flags & CLEAR_TASK) != 0 && (flags & NEW_TASK) != 0) {
       // ActivityScenario's helpers are the test package's, whose task is another: neither start clears the other's.
@@ -267,7 +379,7 @@ final class Launches {
       if (known != null) {
         if (mode == 0 && (flags & SINGLE_TOP) == 0) { // a standard activity is finished and made again
           List<Screen> gone = above(fw, known);
-          known.finishing = true;
+          end(known);
           gone.add(known);
           fw.start(start, null, null, null);
           for (Screen s : gone) fw.destroy(s);
@@ -288,12 +400,24 @@ final class Launches {
     if ((flags & NO_HISTORY) != 0 && fw.stack.peek() != null) fw.stack.element().noHistory = true;
   }
 
+  /** The results of those that go, which the one that comes back is to hear: {@link Framework#destroy} comes after its onResume. */
+  private static void answers(List<Screen> gone, Framework.Start start) {
+    for (Screen s : gone) {
+      if (s.request < 0 || s.caller == null) continue;
+      if (!s.caller.finishing) s.caller.results.add(new Framework.Result(s.request, s.result, s.resultData));
+      s.request = -1;
+    }
+    if (start.up() != null && start.up().answered) start.up().parent.results.add(new Framework.Result(0, 0, null));
+  }
+
   /** An activity that is already there gets the intent, below onResume. */
   private static void renew(Framework fw, Screen screen, Framework.Start start, List<Screen> gone) {
     if (!gone.isEmpty()) fw.pause(fw.stack.element());
     else fw.pause(screen);
     for (Screen s : gone) fw.stack.remove(s);
     if (screen.remote != null) {
+      answers(gone, start);
+      fw.deliver(screen);
       fw.vm.processes.screen(screen, "intent", start.intent(), 0, 0);
       fw.resume(screen);
       for (Screen s : gone) fw.destroy(s);
@@ -304,6 +428,8 @@ final class Launches {
       screen.lifecycle.run("Start", null);
       screen.started = true;
     }
+    answers(gone, start);
+    fw.deliver(screen);  // what waited for it comes before the intent
     fw.vm.call(screen.activity, "onNewIntent", "(" + Intents.TYPE + ")V", Intents.arrived(fw.vm, start.intent(), fw.vm.loaders.app()));
     fw.resume(screen);
     for (Screen s : gone) fw.destroy(s);

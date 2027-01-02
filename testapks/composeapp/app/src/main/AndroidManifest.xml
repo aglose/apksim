@@ -789,7 +789,7 @@
         <!-- scripts/jsengine-check.py starts this with the peer installed. -->
         <activity android:name=".LinkedSandboxActivity" android:exported="false" />
         <!-- Not of the affinity of the others: where finishAffinity() stops (FinishTaskTest). -->
-        <activity android:name=".OtherAffinityActivity" android:exported="false" android:taskAffinity=":other" />
+        <activity android:name=".OtherAffinityActivity" android:exported="false" android:taskAffinity=":other" android:parentActivityName=".SecondActivity" />
         <!-- apksim://faults: deliberate faults for scripts/crawl.py's resilience sweep (docs/crawl.md). -->
         <activity android:name=".FaultsActivity" android:exported="true">
             <intent-filter>

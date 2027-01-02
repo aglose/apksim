@@ -34,11 +34,11 @@ final class Framework {
 
   /**
    * What to start: null info for a system screen, or without a manifest. TASK: {@link AppTask#asked}. TURN: with startActivities,
-   * its place among those, else null.
+   * its place among those, else null. UP: with navigateUpTo, what it is started for, else null.
    */
-  record Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken, AppTask task, AppTask.Turn turn) {
-    Start(Obj intent, ArtManifest.Info info, int request, Screen from) { this(intent, info, request, from, 0, null, null); }
-    Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken) { this(intent, info, request, from, peerToken, null, null); }
+  record Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken, AppTask task, AppTask.Turn turn, AppTask.Up up) {
+    Start(Obj intent, ArtManifest.Info info, int request, Screen from) { this(intent, info, request, from, 0, null, null, null); }
+    Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken) { this(intent, info, request, from, peerToken, null, null, null); }
   }
   PeerApps peers;
   int lastTaskId;
@@ -253,10 +253,7 @@ final class Framework {
     if (!s.finishing) {
       boolean front = stack.peek() == s; // else it is resumed in passing, as when a covered one is recreated: its results wait
       if (s.remote != null) {
-        while (front && !s.results.isEmpty()) {
-          Result r = s.results.remove();
-          vm.processes.screen(s, "result", r.data, r.request, r.code);
-        }
+        if (front) deliver(s);
         vm.processes.screen(s, "resume", null, 0, 0);
         s.resumed = s.started = true;
         return;
@@ -338,7 +335,8 @@ final class Framework {
     }
     for (int i = pending.size(); i > 0; i--) {
       Start entry = pending.removeFirst();
-      pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next, entry.peerToken, entry.task, entry.turn) : entry);
+      if (entry.up != null && entry.up.parent == old) entry.up.parent = next;
+      pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next, entry.peerToken, entry.task, entry.turn, entry.up) : entry);
     }
     next.resultKey = old.resultKey;
     next.noHistory = old.noHistory;
@@ -375,9 +373,13 @@ final class Framework {
   }
 
   /** Results reach their activity before it resumes. */
-  private void deliver(Screen screen) {
+  void deliver(Screen screen) {
     while (!screen.results.isEmpty()) {
       Result r = screen.results.remove();
+      if (screen.remote != null) {
+        vm.processes.screen(screen, "result", r.data, r.request, r.code);
+        continue;
+      }
       Intents.arrived(vm, r.data, vm.loaders.app());
       if (!screen.lifecycle.result(r.request, r.code, r.data)) vm.call(screen.activity, "onActivityResult", "(IILandroid/content/Intent;)V", r.request, r.code, r.data);
     }

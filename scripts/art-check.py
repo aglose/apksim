@@ -545,6 +545,10 @@ def app_facts(cmd):
     check(got == results["ENDS"], ("result-fixture's ways to end several activities", got, results["ENDS"]))
     got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.Client$Tasks", limit=180)  # 20 s here
     check(got == results["TASKS"], ("result-fixture's tasks", got, results["TASKS"]))
+    got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.Client$Ups")
+    check(got == results["UPS"], ("result-fixture's ways up", got, results["UPS"]))
+    got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.Client$Ways", limit=180)  # 20 s here
+    check(got == results["WAYS"], ("result-fixture's table of ways up", got, results["WAYS"]))
 
 
 def device_probe(cmd):

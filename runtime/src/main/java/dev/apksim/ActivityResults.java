@@ -112,6 +112,11 @@ final class ActivityResults {
     if (r != null) answer(r, Activity.RESULT_CANCELED, null);
   }
 
+  /** C hears that its request CODE for INTENT was cancelled, before the next intent or as it resumes. */
+  void answerCancelled(ActivityController<? extends Activity> c, Intent intent, int code) {
+    if (c != null) held.add(new Held(new Request(c, intent, code, null), Activity.RESULT_CANCELED, null));
+  }
+
   /** Cancels any pending result where {@code done} was the callee (e.g. crashed activity), notifying surviving requester once it is in front. */
   void cancelCallee(ActivityController<? extends Activity> done) {
     if (done == null) return;

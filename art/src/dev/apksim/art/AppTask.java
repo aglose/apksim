@@ -67,6 +67,28 @@ final class AppTask {
     }
   }
 
+  /** The start that navigateUpTo makes for the parent, as the default engine's AppTasks.Up has it. */
+  static final class Up {
+    Screen parent;
+    /** Whether all over the one that the intent is for goes, or stays and is under it then (REORDER_TO_FRONT), and whether one that is there takes the intent. */
+    final boolean clears, stays, takes;
+    /** Whether the parent hears of a cancelled result for the request 0: for a device it is who asked for the start, with that number. */
+    final boolean answered;
+
+    Up(Framework fw, Screen parent, Info found, int flags) {
+      this.parent = parent;
+      Info info = declared(fw, found);
+      int mode = info == null ? 0 : info.launchMode();
+      boolean newTask = (flags & Launches.NEW_TASK) != 0, several = (flags & Launches.MULTIPLE_TASK) != 0;
+      boolean document = Launches.apart(info, flags) && !several;  // the parent is the document that it looks for
+      boolean elsewhere = newTask && several && mode <= 1;
+      clears = !elsewhere && (document || mode > 1 || (flags & Launches.CLEAR_TOP) != 0);
+      stays = !elsewhere && !clears && (flags & Launches.REORDER) != 0;
+      takes = stays || !elsewhere && (document || mode != 0 || (flags & Launches.SINGLE_TOP) != 0);
+      answered = !stays && (newTask || mode == 4 || !clears);
+    }
+  }
+
   /** One start of a startActivities: each but the first is asked for by what the one before it made. */
   static final class Turn {
     final Turn after;

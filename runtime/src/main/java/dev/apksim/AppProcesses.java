@@ -1558,6 +1558,28 @@ final class AppProcesses {
     tellAway(null, AwayActivities.TASK, a == null ? 0 : AwayActivities.token(TestActivities.controller(a)), d -> d.writeInt(what));
   }
 
+  /** Activity.navigateUpTo of A, an activity here, with the result it has. Whether UP names one below it, which the default process knows. */
+  static boolean navigateUp(android.app.Activity a, Intent up) {
+    forwardActivities();  // what was started before
+    org.robolectric.shadows.ShadowActivity s = org.robolectric.Shadows.shadowOf(a);
+    Parcel data = request();
+    data.writeInt(AwayActivities.token(TestActivities.controller(a)));
+    data.writeTypedObject(up, 0);
+    data.writeInt(s.getResultCode());
+    data.writeTypedObject(s.getResultIntent(), 0);
+    var found = new java.util.concurrent.CompletableFuture<Boolean>();
+    later(defaultName(), () -> {  // behind those starts
+      try {
+        Parcel reply = call(hub(), NAVIGATE_UP, data);
+        found.complete(reply.readInt() != 0);
+        reply.recycle();
+      } finally {
+        found.complete(false);
+      }
+    });
+    return found.join();
+  }
+
   private static Call startOrCall(String process, int what, int token, Parcel data) {
     return what == AwayActivities.START ? () -> startAway(process, token, data) : awayCall(process, data, token);
   }
@@ -1749,7 +1771,7 @@ final class AppProcesses {
 
   private static final String DESCRIPTOR = "dev.apksim.IAppProcess";
   private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6, RUNNING = 7, PERMISSIONS = 8,
-      NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13, SCREEN = 14, CLIPBOARD = 15;
+      NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13, SCREEN = 14, CLIPBOARD = 15, NAVIGATE_UP = 16;
   /** The default process's alone. */
   private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24;
   /** To a {@link Bound}. */
@@ -1887,6 +1909,12 @@ final class AppProcesses {
         case SCREEN -> {
           screen(main, data.readInt(), data.readInt(), data);
           reply.writeNoException();
+        }
+        case NAVIGATE_UP -> {
+          AwayActivity a = AwayActivity.of(data.readInt());
+          boolean found = a != null && AppTasks.askedUp(a, intent(data), data.readInt(), intent(data));
+          reply.writeNoException();
+          reply.writeInt(found ? 1 : 0);
         }
         case ATTACH -> {
           var notifications = attach(data.readString(), data.readInt(), data.readStrongBinder());

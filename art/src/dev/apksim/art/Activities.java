@@ -12,7 +12,7 @@ final class Activities {
   private Activities() {}
 
   /** {@code s} ends for another that asked for it: a result that it has set is not sent, unless it had finished before. */
-  private static void cancel(Screen s) {
+  static void cancel(Screen s) {
     if (!s.finishing) {
       s.result = 0;
       s.resultData = null;
@@ -101,7 +101,14 @@ final class Activities {
         Component c = Component.of(vm.call(self, "getComponentName", "()" + Component.TYPE));
         return c.name().startsWith(c.pkg() + ".") ? c.name().substring(c.pkg().length() + 1) : c.name();
       }
-      case "isTaskRoot()Z" -> { return fw.stack.peekLast() == screen ? 1 : 0; }
+      case "isTaskRoot()Z" -> {  // one that is finishing is none any more
+        for (var it = fw.stack.descendingIterator(); it.hasNext(); ) {
+          Screen s = it.next();
+          if (s == screen) return 1;
+          if (!s.finishing) break;
+        }
+        return 0;
+      }
       case "getTaskId()I" -> { return screen.task == null ? -1 : screen.task.id; }
       case "getParent()" + TYPE -> { return screen.parent == null ? null : screen.parent.activity; }
       case "isChild()Z" -> { return screen.parent == null ? 0 : 1; }
@@ -139,13 +146,12 @@ final class Activities {
       case "getVolumeControlStream()I" -> { return screen.volumeStream; }
       case "shouldUpRecreateTask(" + INTENT + ")Z" -> { return 0; }
       case "navigateUpTo(" + INTENT + ")Z" -> {
-        Component up = Intents.of(a[0]).component;
-        Screen target = null;
-        for (Screen s : fw.stack) if (s != screen && up != null && s.name().equals(up.name())) { target = s; break; }
-        if (target != null) for (Screen s : List.copyOf(fw.stack)) { if (s == target) break; s.finish(); }
-        else screen.finish();
-        return target == null ? 0 : 1;
+        if (screen.parent != null) return vm.call(screen.parent.activity, "navigateUpToFromChild", "(Landroid/app/Activity;" + INTENT + ")Z", self, a[0]);
+        return Launches.up(vm, screen, (Obj) a[0]) ? 1 : 0;
       }
+      case "navigateUpToFromChild(Landroid/app/Activity;" + INTENT + ")Z" -> { return vm.call(self, "navigateUpTo", "(" + INTENT + ")Z", a[1]); }
+      case "finishFromChild(Landroid/app/Activity;)V" -> vm.call(self, "finish", "()V");
+      case "onNavigateUpFromChild(Landroid/app/Activity;)Z" -> { return vm.call(self, "onNavigateUp", "()Z"); }
       case "onNavigateUp()Z" -> {
         Object parent = vm.call(self, "getParentActivityIntent", "()" + INTENT);
         return parent == null ? 0 : vm.call(self, "navigateUpTo", "(" + INTENT + ")Z", parent) == null ? 0 : 1;

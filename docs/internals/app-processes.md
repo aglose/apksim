@@ -131,7 +131,7 @@ with the first are counted in both.
 - `ui names`, `ui recompositions` and `ui attributes` switch only the process whose activity is in front; `--ui-inspect` at launch switches them all.
 - Of an activity in another process: `screenreader`, `debug layout`, the ARTEMIS helper and the events of `events` see the default process's windows alone. The keyboard that apksim
   draws (`keyboard soft on`) does not come up for its text fields; typing works.
-  `getTaskId`, `isTaskRoot` and `getAppTasks` there see that process's activities alone; removing the task or bringing it to the front is for the whole of it (`tellTask`). The history of a touch (`getHistorySize`) is not passed on.
+  `getTaskId`, `isTaskRoot` and `getAppTasks` there see that process's activities alone; removing the task or bringing it to the front is for the whole of it (`tellTask`), and so is `navigateUpTo`, which waits for the default process to say whether there is such a parent (`navigateUp`, `NAVIGATE_UP`; ART's `upInHub`, `UP`). The history of a touch (`getHistorySize`) is not passed on.
 - `process-death` makes an activity of another process anew without its saved state.
 - The flight recorder: a recording has neither the `tap-text`, `clear-text`, `replace64` and `recreate` that such an activity's process
   answers nor its state in a checkpoint, so a replay differs from there on. All that is typed there is left out (`FlightRecorder.passwordFocused`), as only that
@@ -185,6 +185,13 @@ dump and listening ports for both cases.
   hook so the worker can collect the old guest. The default engine's test restriction above still applies to it.
 - **Clipboard.** The default process holds it (`Clips.current`, `Clips.set`). The others ask it each time and hear of a
   change. A copy too large for a transaction stays off the clipboard, with a line in the log, as on the default engine.
+- **What an activity there asks of the hub.** A start, its end and `navigateUpTo` go to the hub's main thread (`onHub`), which does
+  them in their order, also while it waits for a process (`awaitChild`): the hub sends a tap or a callback and waits until
+  that process has done it, and the process may wait for the hub meanwhile, as `navigateUpTo` does for its answer. Without
+  this, an Up button in another process would stop both until one gives up. They then come where
+  an activity of the default process would have asked, within its callback. What fails among them fails on a turn of its own,
+  not in what the hub waits for. `going_up` in `art-processes-check.py` goes up from a
+  process to the default one, and the other way round.
 - **Parcel bytes.** `Parcels` keeps the cursor apart from the written size. A seek past the end raises
   the reported size until the cursor comes back. A write there must fit the existing capacity.
   A short read stays put. A read across a live object advances but returns zero or null, and a write

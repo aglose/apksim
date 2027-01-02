@@ -20,6 +20,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -43,7 +44,7 @@ final class ArtProcesses implements AutoCloseable {
       CALLBACK = 14, STOP_JOB = 15, SCREEN = 16, PICTURE_ROWS = 17, CLIP_CHANGED = 18;
   // Hub-only transaction codes.
   private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24,
-      FS_OP = 25, KS_OP = 26, NEXT_NOTIFICATION = 27, SCREEN_EVENT = 28, CLIP = 29;
+      FS_OP = 25, KS_OP = 26, NEXT_NOTIFICATION = 27, SCREEN_EVENT = 28, CLIP = 29, UP = 30;
   // Bound callback codes.
   private static final int CONNECTED = Services.CONNECTED, DISCONNECTED = Services.DISCONNECTED, DIED = Services.DIED;
   // Job callbacks to the scheduling process.
@@ -106,6 +107,8 @@ final class ArtProcesses implements AutoCloseable {
   private final Map<String, ExecutorService> callQueues = new HashMap<>();
   private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "apksim-processes"));
   private final ExecutorService asking = Executors.newCachedThreadPool(r -> daemon(r, "apksim-asks-processes"));
+  private final Queue<Runnable> asked = new ConcurrentLinkedQueue<>();  // of the hub's main thread: onHub
+  private volatile Thread waits;  // the hub's main thread, in awaitChild
 
   // Service bindings (client side & server side).
   private final List<Bound> bounds = new ArrayList<>();
@@ -467,12 +470,66 @@ final class ArtProcesses implements AutoCloseable {
 
   // A cold JVM or an activity callback can take longer than the hub's turn budget. Only suspend
   // the hub's main thread timer for the bounded wait. The child's own watchdog stays armed.
-  private <T> T awaitChild(Future<T> answer, long timeoutMs)
+  private <T> T awaitChild(CompletableFuture<T> answer, long timeoutMs)
       throws InterruptedException, ExecutionException, TimeoutException {
-    ArtWatchdog timer = told == null && vm.threads.isMain() && !answer.isDone() ? vm.watchdog : null;
+    if (told != null || !vm.threads.isMain() || answer.isDone()) return answer.get(timeoutMs, TimeUnit.MILLISECONDS);
+    ArtWatchdog timer = vm.watchdog;
+    Thread main = Thread.currentThread(), before = waits;  // what is served here may wait for a process too
+    long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
     if (timer != null) timer.hold();
-    try { return answer.get(timeoutMs, TimeUnit.MILLISECONDS); }
-    finally { if (timer != null) timer.release(); }
+    try {
+      answer.whenComplete((value, failure) -> LockSupport.unpark(main));
+      while (true) {
+        waits = main;  // before it looks: who asks after that wakes it
+        serveAsked();
+        long left = end - System.nanoTime();
+        if (answer.isDone() || left <= 0) return answer.get(0, TimeUnit.MILLISECONDS);
+        if (Thread.interrupted()) throw new InterruptedException();
+        LockSupport.parkNanos(this, left);
+      }
+    } finally {
+      waits = before;
+      if (timer != null) timer.release();
+    }
+  }
+
+  /**
+   * What the other processes ask of the hub's main thread, in their order. It does them also while it waits for one of
+   * them (a tap, a callback), as that one may wait for its answer in turn: they then come where an activity of this
+   * process would have asked, in its callback.
+   */
+  private void onHub(Runnable task) {
+    asked.add(task);
+    LockSupport.unpark(waits);
+    vm.framework.loopers.postMain(() -> { if (asked.remove(task)) task.run(); });
+  }
+
+  /** While the main thread waits. What fails is not of what it waits for, and fails on a turn of its own. */
+  private void serveAsked() {
+    for (Runnable task; (task = asked.poll()) != null; ) {
+      try { task.run(); }
+      catch (RuntimeException | Error e) { vm.framework.loopers.postMain(() -> { throw e; }); }
+    }
+  }
+
+  private static <T> CompletableFuture<T> submit(Executor to, Callable<T> task) {
+    CompletableFuture<T> answer = new CompletableFuture<>();
+    to.execute(new FutureTask<>(task) {  // which close() cancels when it never ran
+      @Override protected void done() {
+        try { answer.complete(get()); }
+        catch (ExecutionException e) { answer.completeExceptionally(e.getCause()); }
+        catch (CancellationException | InterruptedException e) { answer.cancel(false); }
+      }
+    });
+    return answer;
+  }
+
+  /** Whether an activity has its parent, as the process that knows says it: false when it does not in this time. */
+  private static boolean said(CompletableFuture<Boolean> found, int seconds) {
+    try { return found.get(seconds, TimeUnit.SECONDS); }
+    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    catch (ExecutionException | TimeoutException e) { System.err.println("[apksim] navigateUpTo in another process: " + e); }
+    return false;
   }
 
   private Obj started(String name, boolean start) {
@@ -849,7 +906,7 @@ final class ArtProcesses implements AutoCloseable {
     Away a = awayService(intent);
     if (a == null) return null;
     try {
-      Future<Boolean> f = queue(a.process).submit(() -> {
+      CompletableFuture<Boolean> f = submit(queue(a.process), () -> {
         Obj n = nodeOf(a.process, false);
         if (n == null) return false;
         try (Parcels data = request()) {
@@ -1585,7 +1642,7 @@ final class ArtProcesses implements AutoCloseable {
   private Object exchange(Screen s, String op, String line, Obj intent, int request, int result) {
     // Serialize with preceding device changes. Do not retain a Parcel beyond the transaction.
     try {
-      Object answer = awaitChild(queue(s.info.process()).submit(() -> {
+      Object answer = awaitChild(submit(queue(s.info.process()), () -> {
         try (Parcels data = request()) {
           data.writeInt(s.processId);
           data.writeString(op);
@@ -1741,7 +1798,10 @@ final class ArtProcesses implements AutoCloseable {
           if (!s.resumed) fw.resume(s);
           fw.dirty = true;
         }
-        case "intent" -> vm.call(s.activity, "onNewIntent", "(" + Intents.TYPE + ")V", intent);
+        case "intent" -> {
+          fw.deliver(s);  // what waited for it comes before the intent
+          vm.call(s.activity, "onNewIntent", "(" + Intents.TYPE + ")V", intent);
+        }
         case "result" -> fw.answer(s, new Framework.Result(request, result, intent));
         case "destroy" -> { s.processId = 0; s.finish(); }
         default -> throw new IllegalArgumentException(op);
@@ -1796,6 +1856,24 @@ final class ArtProcesses implements AutoCloseable {
         call(hub(), SCREEN_EVENT, data).close();
       }
     });
+  }
+
+  /** Activity.navigateUpTo of FROM, a screen here, with the result it has. Whether INTENT names one below it, which the default process knows. */
+  boolean upInHub(Obj intent, Screen from) {
+    var found = new CompletableFuture<Boolean>();
+    later(defaultName(), () -> {  // behind what was started before
+      try (Parcels data = request()) {
+        data.writeInt(from.processId);
+        data.writeInt(from.result);
+        data.writeInt(from.resultData == null ? 0 : 1);
+        if (from.resultData != null) Parcels.write(vm, Intents.TYPE, from.resultData, data, 0);
+        Parcels.write(vm, Intents.TYPE, intent, data, 0);
+        try (Parcels reply = call(hub(), UP, data)) { found.complete(reply.readInt() != 0); }
+      } finally {
+        found.complete(false);
+      }
+    });
+    return !closed && said(found, 30);
   }
 
   void startActivityInHub(Obj intent, Screen from, int request) {
@@ -2202,16 +2280,16 @@ final class ArtProcesses implements AutoCloseable {
   Map<String, String> queryWork(String[] args) {
     Map<String, String> out = new LinkedHashMap<>();
     if (told != null || closed) return out;
-    Map<String, Future<String>> asked = new LinkedHashMap<>();
+    Map<String, CompletableFuture<String>> replies = new LinkedHashMap<>();
     for (var e : runningOthers(null).entrySet()) {
-      asked.put(e.getKey(), asking.submit(() -> {
+      replies.put(e.getKey(), submit(asking, () -> {
         Parcels data = request();
         data.writeStrings(args);
         Parcels reply = call(e.getValue(), WORK, data);
         return reply.readString();
       }));
     }
-    for (var e : asked.entrySet()) {
+    for (var e : replies.entrySet()) {
       try { out.put(shortName(e.getKey()), awaitChild(e.getValue(), 4_000)); }
       catch (Exception ignored) {}
     }
@@ -2659,7 +2737,7 @@ final class ArtProcesses implements AutoCloseable {
         boolean ended = state == 1;
         int result = ended ? data.readInt() : 0;
         Obj intent = ended && data.readInt() != 0 ? (Obj) data.readPlatform(vm, Intents.TYPE) : null;
-        vm.framework.loopers.postMain(() -> {
+        onHub(() -> {
           Screen s = findScreen(id);
           if (s == null) return;
           if (ended) {
@@ -2677,11 +2755,34 @@ final class ArtProcesses implements AutoCloseable {
       case ACTIVITY -> {
         int id = data.readInt(), request = data.readInt();
         Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
-        vm.framework.loopers.postMain(() -> {
+        onHub(() -> {
           Screen from = findScreen(id);
           Launches.start(vm, from == null ? null : from.activity, intent, request);
         });
         reply.writeInt(0);
+      }
+      case UP -> {
+        int id = data.readInt(), result = data.readInt();
+        Obj answer = data.readInt() != 0 ? (Obj) data.readPlatform(vm, Intents.TYPE) : null;
+        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        var found = new CompletableFuture<Boolean>();
+        onHub(() -> {
+          try {
+            Screen from = findScreen(id);
+            if (from == null) return;
+            from.result = result;
+            from.resultData = answer;
+            var to = Packages.resolve(vm, intent, Kind.ACTIVITY, 0);
+            boolean up = !to.isEmpty() && Launches.up(vm, from, intent, to.get(0).info());
+            if (up) from.remoteEnded = true;  // it ends by itself
+            found.complete(up);
+          } finally {
+            found.complete(false);
+          }
+        });
+        boolean up = said(found, 25);
+        reply.writeInt(0);
+        reply.writeInt(up ? 1 : 0);
       }
       case KILL -> {
         killLocal(data.readInt());
