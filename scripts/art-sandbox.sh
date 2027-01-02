@@ -49,6 +49,7 @@ art_sandbox() {
       -Dapksim.rec=*) rec="${e#*=}" ;;
       -Dapksim.rec.crashDir=*) rec_crash_dir="${e#*=}" ;;
       -Dapksim.dataSlots=*) slots="${e#*=}" ;;
+      -Dapksim.dataFrom=*) files+=("${e#*=}/apksim-data.json" "${e#*=}/apksim-data.bin") ;;
       -Dapksim.processes=*) processes="${e#*=}" ;;
       -Dapksim.instrument=*) instrument=1 ;;
       -Dapksim.record.dir=*) movies="${e#*=}" ;;
@@ -246,12 +247,15 @@ art_sandbox() {
       ro="$ro (subpath \"${ART_REAL[0]}\")"
     done
   fi
-  # A control client names its pictures, traces, recordings and UI exports: temporary folders and the state folder's own.
-  [[ -z "$control" ]] || rw="$rw
-(allow file-write* (require-all (regex #\"([.](png|perfetto-trace|pftrace|apkrec|json|apksim-tmp)|/[.]apksim-(ui|rec)-[^/]+[.]tmp)\$\") (vnode-type REGULAR-FILE) (require-any
+  # A control client names its pictures, traces, recordings, UI exports and the folder of a `data save`: temporary folders
+  # and the state folder's own.
+  local places="(require-any
   (subpath \"$state/screenshots\") (subpath \"$state/mcp-out\") (subpath \"$state/mcp-tmp\")
   (require-all (require-any (subpath \"/private/tmp\") (regex #\"^/private/var/folders/[^/]+/[^/]+/T/\"))
-    (require-not (subpath \"$home\")) (require-not (subpath \"$root\")) (require-not (subpath \"$state\"))))))"
+    (require-not (subpath \"$home\")) (require-not (subpath \"$root\")) (require-not (subpath \"$state\"))))"
+  [[ -z "$control" ]] || rw="$rw
+(allow file-write* (require-all (regex #\"([.](png|perfetto-trace|pftrace|apkrec|json|apksim-tmp)|/[.]apksim-(ui|rec)-[^/]+[.]tmp|/apksim-data[.]bin)\$\") (vnode-type REGULAR-FILE) $places))
+(allow file-write-create (require-all (vnode-type DIRECTORY) $places))"
   [[ -z "$rec" || -n "$control" ]] || rw="$rw
 (allow file-write* (require-all (regex #\"([.]apkrec|/[.]apksim-rec-[^/]+[.]tmp)\$\") (vnode-type REGULAR-FILE) (subpath \"$state/screenshots\")))"
   # Metal's compiled shaders. Without them each launch compiles ANGLE's library again: seconds. macOS keeps them by the

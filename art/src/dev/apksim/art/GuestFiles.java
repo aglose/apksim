@@ -596,30 +596,31 @@ final class GuestFiles {
   /** Save only app-writable nodes. A guest path remains a map key even in a saved slot, and a link the text the
    * app gave it: it can lead anywhere in the guest, or nowhere, and is only followed when the app uses it.
    * Stream spilled files and SQL databases in chunks so a snapshot need not fit on the heap. */
-  synchronized void save(DataOutput out) throws IOException {
+  synchronized void save(DataOutput out) throws IOException { save(out, null); }
+
+  /** copies: for a running app, what to read in place of each of its databases. One made since then is left out. */
+  synchronized void save(DataOutput out, Map<java.nio.file.Path, java.nio.file.Path> copies) throws IOException {
     byte[] buffer = new byte[64 * 1024];
     long total = 0;
     for (var entry : tree.entrySet()) {
       String path = entry.getKey();
       Node n = entry.getValue();
       if (!writable(path) || n.fixed) continue;
+      if (n.host != null && copies != null) {
+        java.nio.file.Path copy = copies.get(n.host);
+        if (copy == null) continue;
+        long size = java.nio.file.Files.size(copy);
+        if (size > LIMIT || (total += size) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
+        head(out, path, n, (int) size);
+        try (InputStream in = java.nio.file.Files.newInputStream(copy)) {
+          for (int count; (count = in.read(buffer)) > 0;) out.write(buffer, 0, count);
+        }
+        continue;
+      }
       if (n.host != null) Database.recoverForSave(n.host);
       long length = n.folder() ? SAVED_FOLDER : n.symlink() ? SAVED_LINK : n.fifo ? SAVED_FIFO : n.host == null ? n.size : n.spill.size();
       if (length > LIMIT || (total += Math.max(0, length)) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
-      out.writeUTF(path);
-      boolean attrs = n.xattrs != null && !n.xattrs.isEmpty();
-      out.writeInt(attrs ? n.mode | WITH_XATTRS : n.mode);
-      out.writeLong(n.created);
-      out.writeLong(n.modified);
-      out.writeInt((int) length);
-      if (attrs) {
-        out.writeInt(n.xattrs.size());
-        for (var attr : n.xattrs.entrySet()) {
-          out.writeUTF(attr.getKey());
-          out.writeInt(attr.getValue().length);
-          out.write(attr.getValue());
-        }
-      }
+      head(out, path, n, (int) length);
       if (n.symlink()) out.writeUTF(n.target);
       for (int at = 0; at < length;) {
         int count = Math.min(buffer.length, (int) length - at);
@@ -629,6 +630,46 @@ final class GuestFiles {
       }
     }
     out.writeUTF("");
+  }
+
+  private static void head(DataOutput out, String path, Node n, int length) throws IOException {
+    out.writeUTF(path);
+    boolean attrs = n.xattrs != null && !n.xattrs.isEmpty();
+    out.writeInt(attrs ? n.mode | WITH_XATTRS : n.mode);
+    out.writeLong(n.created);
+    out.writeLong(n.modified);
+    out.writeInt(length);
+    if (attrs) {
+      out.writeInt(n.xattrs.size());
+      for (var attr : n.xattrs.entrySet()) {
+        out.writeUTF(attr.getKey());
+        out.writeInt(attr.getValue().length);
+        out.write(attr.getValue());
+      }
+    }
+  }
+
+  /** The host files of the app's databases. */
+  synchronized List<java.nio.file.Path> databaseFiles() {
+    return tree.values().stream().map(n -> n.host).filter(Objects::nonNull).distinct().toList();
+  }
+
+  /** Copies a database's file by the channel that is open on it: closing another one would drop SQLite's locks. */
+  synchronized void copyDatabase(java.nio.file.Path host, java.nio.file.Path to) throws IOException {
+    for (Node n : tree.values()) if (host.equals(n.host)) {
+      byte[] buffer = new byte[64 * 1024];
+      long length = n.spill.size();
+      try (OutputStream out = java.nio.file.Files.newOutputStream(to)) {
+        for (long at = 0; at < length;) {
+          int count = (int) Math.min(buffer.length, length - at);
+          n.read(at, buffer, 0, count);
+          out.write(buffer, 0, count);
+          at += count;
+        }
+      }
+      return;
+    }
+    throw new IOException("a database went away while it was saved");
   }
 
   /** Passive snapshot of app-writable storage into a flight-recorder checkpoint data.zip (SlotPack layout). */

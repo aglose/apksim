@@ -477,6 +477,9 @@ at 20% again (AOSP's levels), POWER_SAVE_MODE_CHANGED. A charger turns battery s
 Full and unplugged at launch and at each test's setup; `restart` keeps it. ART (`ArtBattery`) starts full on mains, tells only
 registered receivers of the broadcasts, and keeps the state from test to test. Not done: the drawn status bar's icon stays full, jobs with a charging or
 battery-not-low constraint do not wait for it (`jobs run ID`), battery saver changes nothing else, `dumpsys battery`.
+`data save DIR [replace]` (`SavedData`) writes the app's data folder, /sdcard, the Settings values and the granted runtime permissions into DIR (%20 for a space), which
+`--data-from DIR` starts a launch from (storage-and-device.md), and answers JSON: `path`, `package`, `versionCode`, `files`, `bytes`, `permissions`, `notes`. `data backup DIR [cloud|d2d] [replace]` (`Backups`) keeps only what Android's auto backup would take of
+it, for a launch that is the user's new phone; `rules` and `notTaken` (a count) are in the answer. On `--engine art` `data save` alone (`SavedData` there), with `engine` and no `files` or `notes`.
 `thermal [none|light|moderate|severe|critical|emergency|shutdown]` (`Thermal`, issue 149): PowerManager's thermal status,
 NONE at launch; `addThermalStatusListener(Executor, listener)` registers (Robolectric's shadow covered only the one-argument
 overload, and the real one threw "Thermal status listener failed to set"), is called at once with the status and again on

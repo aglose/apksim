@@ -450,6 +450,11 @@ final class AppProcesses {
     tellRunning();
   }
 
+  /** Whether another process of the app runs now (asked of the default one). */
+  static boolean anyOther() {
+    return !running("").isEmpty();
+  }
+
   /** The nodes of the processes that run now, but for the one named EXCEPT. */
   private static Map<String, IBinder> running(String except) {
     Map<String, IBinder> l = new LinkedHashMap<>();

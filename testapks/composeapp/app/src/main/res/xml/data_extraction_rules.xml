@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- scripts/saved-data-check.py: a backup to the cloud leaves this file out, and a transfer to a new phone takes it. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="this-phone.txt" />
+        <include domain="file" path="." />
+        <include domain="sharedpref" path="." />
+        <include domain="external" path="." />
+    </cloud-backup>
+</data-extraction-rules>

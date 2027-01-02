@@ -64,7 +64,7 @@ android.app.backup.FileBackupHelperBase	dtor	(J)V	unshadowed	internal
 android.app.backup.FileBackupHelperBase	performBackup_native	(Ljava/io/FileDescriptor;JLjava/io/FileDescriptor;[Ljava/lang/String;[Ljava/lang/String;)I	unshadowed	internal
 android.app.backup.FileBackupHelperBase	writeFile_native	(JLjava/lang/String;J)I	unshadowed	internal
 android.app.backup.FileBackupHelperBase	writeSnapshot_native	(JLjava/io/FileDescriptor;)I	unshadowed	internal
-android.app.backup.FullBackup	backupToTar	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/app/backup/FullBackupDataOutput;)I	unshadowed	public
+android.app.backup.FullBackup	backupToTar	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/app/backup/FullBackupDataOutput;)I	shadowed-by dev.apksim.Backups$ShadowSimFullBackup	public
 android.content.res.ApkAssets	nativeDefinesOverlayable	(J)Z	shadowed-by dev.apksim.ShadowSimApkAssets	internal
 android.content.res.ApkAssets	nativeDestroy	(J)V	native-runtime	internal
 android.content.res.ApkAssets	nativeGetAssetPath	(J)Ljava/lang/String;	shadowed-by dev.apksim.ShadowSimApkAssets	internal

@@ -1020,19 +1020,7 @@ final class FlightRecorder {
       }
       Path data = Host.dataDir();
       if (data != null) {
-        // The databases are held in a read transaction while the folder is cloned, so each is cloned as of one
-        // commit even with a worker writing or checkpointing its WAL meanwhile (see holdDatabases).
-        SlotDevice.flush();  // Settings values changed in the last 250 ms (or by the lifecycle above) are on disk
-        List<Path> live = openDatabases(data);
-        Map<Path, android.database.sqlite.SQLiteDatabase> held = holdDatabases(data, live, notes);
-        try {
-          cloneTree(data, dir.resolve("slot"), live, notes);
-          Path device = data.resolveSibling(data.getFileName() + ".device");
-          if (Files.isDirectory(device)) cloneTree(device, dir.resolve("slot.device"), List.of(), notes);
-        } finally {
-          release(held.values());
-        }
-        dropLockFiles(data, dir.resolve("slot"), held.keySet());
+        cloneSlot(data, dir.resolve("slot"), dir.resolve("slot.device"), notes);
       } else {
         notes.add("no data folder");
       }
@@ -1054,6 +1042,31 @@ final class FlightRecorder {
       Storage.deleteTree(dir);
       return Answers.failed("error: checkpoint failed: " + e);
     }
+  }
+
+  /** In a note of cloneTree's: this file of an open database is not in the copy. */
+  static final String LEFT_OUT = " left out";
+
+  /**
+   * Clones the app's data folder and the slot's device folder beside it (a checkpoint, `data save`). The databases are
+   * held in a read transaction meanwhile, so each is cloned as of one commit even with a worker writing or checkpointing
+   * its WAL (see holdDatabases).
+   */
+  static void cloneSlot(Path data, Path to, Path toDevice, List<String> notes) throws IOException {
+    SlotDevice.flush();  // Settings values changed in the last 250 ms (or by a checkpoint's lifecycle) are on disk
+    Path device = SlotDevice.dirFor(data);
+    List<Path> live = openDatabases(data), liveDevice = openDatabases(device);  // the device protected storage's
+    Map<Path, android.database.sqlite.SQLiteDatabase> held = holdDatabases(live, notes);
+    Map<Path, android.database.sqlite.SQLiteDatabase> heldDevice = liveDevice.isEmpty() ? Map.of() : holdDatabases(liveDevice, notes);
+    try {
+      cloneTree(data, to, live, notes);
+      if (Files.isDirectory(device)) cloneTree(device, toDevice, liveDevice, notes);
+    } finally {
+      release(held.values());
+      release(heldDevice.values());
+    }
+    dropLockFiles(data, to, held.keySet());
+    dropLockFiles(device, toDevice, heldDevice.keySet());
   }
 
   /**
@@ -1116,7 +1129,7 @@ final class FlightRecorder {
   }
 
   /**
-   * The databases under the data folder the app has open through the framework's SQLite
+   * The databases under this folder of the slot the app has open through the framework's SQLite
    * (SQLiteDatabase.getActiveDatabases): the ones whose files hold its locks. Found without opening a file: closing any
    * descriptor of a file drops every POSIX lock the process holds on it, SQLite's included. Empty for an app with its
    * own SQLite library (Natives.ownSqlite), whose databases the framework does not see.
@@ -1155,7 +1168,7 @@ final class FlightRecorder {
    * replays the WAL clone's committed frames. Databases of an app with its own SQLite library are cloned as files, as
    * are those that do not open.
    */
-  private static Map<Path, android.database.sqlite.SQLiteDatabase> holdDatabases(Path data, List<Path> live, List<String> notes) {
+  private static Map<Path, android.database.sqlite.SQLiteDatabase> holdDatabases(List<Path> live, List<String> notes) {
     Map<Path, android.database.sqlite.SQLiteDatabase> held = new LinkedHashMap<>();
     if (dev.apksim.Natives.ownSqlite) {
       notes.add("databases cloned as files (the app has its own SQLite library)");
@@ -1336,8 +1349,10 @@ final class FlightRecorder {
         if (Files.isSymbolicLink(p)) continue;
         if (Files.isDirectory(p)) {
           Files.createDirectories(q);
+        } else if (p.equals(from.resolve(".lock"))) {
+          continue;  // the slot's: closing a descriptor of it here would give up this process's claim on the slot
         } else if (!skip.isEmpty() && skip.contains(p.toRealPath().toString())) {
-          notes.add(from.relativize(p) + " left out (open, and no cp to copy it without dropping the app's locks)");
+          notes.add(from.relativize(p) + LEFT_OUT + " (open, and no cp to copy it without dropping the app's locks)");
         } else if (Files.isRegularFile(p)) {
           Files.copy(p, q, StandardCopyOption.REPLACE_EXISTING);
         }

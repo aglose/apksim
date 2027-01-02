@@ -14,6 +14,8 @@ title: "Debug Android apps: breakpoints, logcat, layout"
   screen reader. `next`, `previous` and `activate` then move the focus and double-tap, and each reply is what would be
   spoken ("Save, Button, double tap to activate"). `traversal` lists every stop in order, with "Unlabeled" where a
   label is missing, and `log` returns what was said and announced. It is text only, with no speech engine, and not yet available in `--instrument` test runs.
+- **Start from a saved state.** Get the app to a state once, signed in or set up, and `data save DIR` keeps its data, `/sdcard`, Settings values and permissions. `apksim --data-from DIR app.apk` then starts on a copy of them, as often as you like. `data save DIR replace` saves over it. Both engines do this, and neither takes what the other saved. On a Mac, use a folder under `/tmp`, because the app's sandbox does not write in your home folder.
+- **Backup and restore.** `data backup DIR` writes only what Android's auto backup would take, by the app's own rules and backup agent (`data backup DIR d2d` for a transfer to a new phone). `apksim --data-from DIR app.apk` is then the new phone: the agent's `onRestoreFinished` runs before the app starts. The ART engine does not have `data backup`.
 - **The UI hierarchy.** `ui tree` answers every window, view and Compose layout node as one JSON tree, as Layout Inspector shows them: bounds, modifiers, semantics, the layout XML a view came from, and with `ui names on` each composable's name and file:line; `ui recompositions on` counts recompositions and skips per composable; `ui at X Y` finds the node under a point and `ui node ID` gives one node's details. See [UI inspection](ui-inspection.md).
 
 ## GPU fallbacks
