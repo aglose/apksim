@@ -115,7 +115,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `--cutout` at each test's setup, and `adb shell apksim cutout`, whose setting lasts until the next test on the default engine; on ART,
   where tests share a process, it stays. `scripts/cutout-check.py` (CI, the default engine in the image, both on the Mac) and
   `DisplayDetailsTest` check it.
-  Not done: a window's `layoutInDisplayCutoutMode` is applied on neither engine, so every window gets the whole display; other
+  Not done: a window's `layoutInDisplayCutoutMode` is not applied on ART, so every window gets the whole display there, and only for an activity's window on the default engine (`Host.position`), from its first layout after the cutout is there; other
   displays (glasses, a `Presentation`) are told of the phone's cutout too; it is not drawn (a `shot` shows what the app draws there), the streamed status bar's icons do not avoid it on the default
   engine, and the resource `status_bar_height`, which the overlays change too, stays as it was (with a skin's camera also). The art
   engine has the bounds but no `getCutoutPath`, as with a skin.

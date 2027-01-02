@@ -175,6 +175,9 @@ final class Win {
     return insets;
   }
 
+  /** The size of the display that place() last had. */
+  private final int[] placedOn = new int[2];
+
   private void place() {
     boolean inScreen = (params.flags & 0x100) != 0, noLimits = (params.flags & 0x200) != 0;
     // A sub-window's position counts from its parent window, and the bars only bound it.
@@ -213,6 +216,8 @@ final class Win {
     y = ny;
     width = nw;
     height = nh;
+    placedOn[0] = fw.width;
+    placedOn[1] = fw.height;
   }
 
   /** One frame: attach, insets, measure, layout, listeners and draw callbacks. */
@@ -240,7 +245,7 @@ final class Win {
     try {
       for (int pass = 0; pass < 4 && (first || layoutRequested || insetsDirty || root.width != width || root.height != height); pass++) {
         if (insetsDirty) {
-          if (first) place();
+          if (first || placedOn[0] != fw.width || placedOn[1] != fw.height) place(); // what it is told depends on where it is
           insetsDirty = false;
           insets = null;
           root.vInsets(insets());

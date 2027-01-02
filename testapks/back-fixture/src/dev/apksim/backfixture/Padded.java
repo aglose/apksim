@@ -3,7 +3,6 @@ package dev.apksim.backfixture;
 import android.app.Activity;
 import android.app.Dialog;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -28,7 +27,7 @@ public class Padded extends Activity {
     setContentView(fits);
   }
 
-  /** The next kind of window: behind the navigation bar, then behind the status bar, then with a dialog at the bottom that is as tall as its text. */
+  /** The next kind of window: behind the navigation bar, then behind the status bar, then with a dialog in the middle that is as tall as its text. */
   private void next(TextView text) {
     Window window = getWindow();
     switch (text.getText().toString()) {
@@ -46,7 +45,6 @@ public class Padded extends Activity {
         low.setText("low");
         Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         dialog.setContentView(low, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200));
-        dialog.getWindow().setGravity(Gravity.BOTTOM);
         dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dialog.show();
       }
