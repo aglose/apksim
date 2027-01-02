@@ -750,10 +750,33 @@ public final class TestActivities {
       return testRun() ? super.isInPictureInPictureMode() : fullSize != null || repin || Host.requestedGuide(realActivity);
     }
 
-    /** Carry the request to the new activity, which has its own full-size window attributes. */
+    /** What was said of it in place of the manifest's words, or null: {@link LockScreen}. */
+    private Boolean showWhenLocked, inheritShowWhenLocked;
+
+    @Implementation
+    @Override protected void setShowWhenLocked(boolean on) {
+      super.setShowWhenLocked(on);
+      showWhenLocked = on;
+    }
+
+    @Implementation protected void setInheritShowWhenLocked(boolean on) { inheritShowWhenLocked = on; }
+
+    boolean shows(android.content.pm.ActivityInfo info) {
+      return showWhenLocked != null ? showWhenLocked : (info.flags & android.content.pm.ActivityInfo.FLAG_SHOW_WHEN_LOCKED) != 0;
+    }
+
+    boolean inherits(android.content.pm.ActivityInfo info) {
+      return inheritShowWhenLocked != null ? inheritShowWhenLocked
+          : (info.privateFlags & android.content.pm.ActivityInfo.FLAG_INHERIT_SHOW_WHEN_LOCKED) != 0;
+    }
+
+    /** Carry the request to the new activity, which has its own full-size window attributes, and what it said of the lock screen. */
     static void replaced(Activity old, Activity replacement) {
-      if (old == replacement || !(Shadow.extract(old) instanceof ShadowSimActivity was) || was.fullSize == null) return;
+      if (old == replacement || !(Shadow.extract(old) instanceof ShadowSimActivity was)) return;
       ShadowSimActivity now = Shadow.extract(replacement);
+      if (now.showWhenLocked == null) now.showWhenLocked = was.showWhenLocked;
+      if (now.inheritShowWhenLocked == null) now.inheritShowWhenLocked = was.inheritShowWhenLocked;
+      if (was.fullSize == null) return;
       now.picture = was.picture;
       now.repin = true;
     }

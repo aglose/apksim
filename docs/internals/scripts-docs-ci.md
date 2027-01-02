@@ -883,8 +883,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   shadow apksim replaces, GLSurfaceView with and without `--gles on`, an app's own EGL code at
   `--max-fps 10`, what a SurfaceView's callbacks hear and when, what views show of EGL's frames where there is a real GLES, a movie
   with each rotation upright in a SurfaceView and a TextureView, and a test run; robolectric-overrides.md "Replaced shadows"),
-  `push-check.py` (ci-smoke's `device` part has its three launches on the default engine, `art-check.py` the one on ART, and by hand it does both; starts its own instances: what a push finds in front, behind the home and the lock screen and
-  with no activity, where a tap on its notification leaves the app, and what its icon does with an activity over a `singleTask` one, there on ART too, on `testapks/push-fixture`; control-commands.md, `notifications`),
+  `push-check.py` (ci-smoke's `device` part has its four launches on the default engine, `art-check.py` the two on ART, and by hand it does both; starts its own instances: what a push finds in front, behind the home and the lock screen and
+  with no activity, where a tap on its notification leaves the app, what its icon does with an activity over a `singleTask` one, and which activities are over the lock screen (phone-home.md "The lock screen"), the last two on ART too, on `testapks/push-fixture`; control-commands.md, `notifications`),
   `kotlin-reflect-check.sh` (the same places: `testapks/kotlin-reflect-fixture`, an enum's primary constructor and its
   `@kotlin.Metadata` in a minified app, as built, in copies without what tells that the app reads it, and in two of those
   with a class of kotlin-metadata-jvm's name;

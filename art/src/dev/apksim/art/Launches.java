@@ -343,6 +343,7 @@ final class Launches {
     if (access != null) { fw.prompts.leave(start, screen -> fw.prompts.specialAccess(screen, access, start.request())); return; }
     if (picks) { Pickers.of(vm).ask(start); return; }
     if (start.info() == null) { fw.prompts.leave(start, screen -> fw.prompts.absent(screen, i.action, start.request())); return; }
+    fw.behind.home = false;
     Info info = start.info();
     Info declared = info.target() == null ? info : fw.manifest.component(Kind.ACTIVITY, info.target());
     String name = declared == null ? info.target() : declared.name();
@@ -426,7 +427,7 @@ final class Launches {
     if (!gone.isEmpty()) fw.pause(fw.stack.element());
     else fw.pause(screen);
     fw.change(s -> s.removeAll(gone));
-    boolean back = !fw.behind.locked;
+    boolean back = !fw.behind.away; // also over the lock screen
     if (screen.remote != null) {
       answers(gone, start);
       if (back) fw.deliver(screen);

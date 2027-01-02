@@ -294,7 +294,7 @@ dump and listening ports for both cases.
   window can dispatch ACTION_OUTSIDE and still pass the press on. Settle checks the visible processes'
   timers and frame state. Movie capture replays child display lists without drawing the guest a second time
   and flushes before closing the process coordinator. A secure layer suppresses the whole movie frame.
-  `remote_activity` and `remote_dialog` in `scripts/art-processes-check.py` exercise these windows, input,
+  `remote_activity`, `remote_dialog` and `covered_activity` (one under a dialog is started again after Home and over the lock screen: `Framework.restart`) in `scripts/art-processes-check.py` exercise these windows, input,
   permission grants across Back, the first picture, crash status and exit. `--es KEY STRING` puts a string
   on the launch Intent, including the fixture's request to open two dialogs.
 

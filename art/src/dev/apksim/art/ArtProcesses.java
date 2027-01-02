@@ -1791,6 +1791,7 @@ final class ArtProcesses implements AutoCloseable {
         }
         case "pause" -> fw.pause(s);
         case "stop" -> fw.stop(s);
+        case "start" -> fw.restart(s);
         case "resume" -> {
           fw.toFront(s);
           fw.restart(s);

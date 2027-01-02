@@ -53,6 +53,28 @@ and none of its classes is loaded.
 As on a watch (wear-home.md "Why a window and not an activity"): the app sees what `home` does without the option, and `dumpsys`,
 ActivityLifecycleCallbacks and ProcessLifecycleOwner know of no other activity. The property is `apksim.home` for both.
 
+## The lock screen
+`lock` and `unlock`, with and without `--launcher`, on both engines (issue 1832). `lock` stops the app, as the power button does. What a locked phone
+shows is as AOSP 16's `KeyguardController` has it (android-16.0.0_r1), in `LockScreen.over` and `DeviceControls.overLock`, and in ART's `Behind.cover`:
+- **The top activity decides** (`updateVisibility`): with `android:showWhenLocked`, `setShowWhenLocked(true)` or a window with FLAG_SHOW_WHEN_LOCKED
+  (`ActivityRecord.canShowWhenLocked`; a dialog's window counts, a popup's does not) it is over the lock screen. So is one with FLAG_DISMISS_KEYGUARD on a phone
+  without a PIN, which stays locked, and one with `inheritShowWhenLocked` above one that has the flag itself. Any other brings the lock screen back,
+  over itself and all below it. Each activity that the top one lets through is up only if it may be there too (`checkKeyguardVisibility`), else stopped.
+- It is asked when an activity starts or ends and on every turn of a locked phone, so a flag set or cleared while it is up counts at once, and the
+  lock screen is back when the last such activity has gone. What the setters said goes over to an activity made again, as `ActivityRecord` keeps it. An unlocked phone pays one boolean a turn.
+  While the top one is finishing it waits for its end, so that is paused and its result given before the one below resumes (`push-check.py --only locked`, "Back from there").
+- The phone stays locked meanwhile: `isKeyguardLocked` and `inKeyguardRestrictedInputMode` are true, `isDeviceLocked` too with a PIN (`biometrics enroll`).
+  The process is TOP (100), not TOP_SLEEPING, `sysbars` says `hidden=none` and `launcher` `app`. Home leads behind the lock screen again, Back to what is below.
+- `lock` at the home screen locks the phone, too, and the app that starts an activity then is not behind the home screen any more. Until it does the process is CACHED (400),
+  as only the top app's is TOP_SLEEPING (`OomAdjuster`). `launcher home` and the like do not unlock: they answer `error: behind the lock screen`. `widget show` does, and
+  `tile show` and `watchface show`, which are activities there (wear-home.md). With `--launcher` the default engine keeps a request to pin a widget for the next visit to the home screen.
+- `requestDismissKeyguard` (`KeyguardController.dismissKeyguard`): without a PIN the phone is unlocked and `onDismissSucceeded` follows; with one it waits for
+  `unlock`, or for the next `lock`, which is `onDismissCancelled` (Home is not: `StatusBarKeyguardViewManager.setOccluded` keeps the PIN's screen); `onDismissError` on an unlocked phone and for an activity that another covers.
+- Not done: no screen of apksim's is ever off, so `turnScreenOn`, `setTurnScreenOn` and FLAG_TURN_SCREEN_ON have nothing to turn on and are not read.
+  A notification's full-screen intent is not started, on neither engine. There is no screen for the PIN. `lock` with no activity and no launcher is refused by the default engine (`no activity`). A picker or a notice of the system's that an activity
+  over the lock screen asks for waits for the unlocking on ART. Of an activity in another process only the manifest's attribute is read.
+  One that the lock screen covers as the one above it finishes stays stopped. By AOSP 16's `TaskFragment.completePause` a device resumes it for a moment first.
+
 ## The ART engine
 `--engine art` has a home screen of its own (`ArtLauncher`, docs/art.md), drawn by the host. `launcher status|home|list|info|open|shortcut` are the
 same on both engines (`launcher list|open` on a watch too), and so is which shortcuts start and with how many intents. What differs:
@@ -63,12 +85,12 @@ same on both engines (`launcher list|open` on a watch too), and so is which shor
   app's, and adding one leads to the home screen that `widget` has without the option, over the app. The answer to a pin request stays there too.
   What the app starts behind the lock screen, a pin request's home screen too, is stopped behind it and comes up with the unlocking (`Behind.cover`), as AOSP 16's
   `KeyguardController` has it. So do the system's own screens over the app (a picker, a notice: `Behind.unlocked`), also when the activity is made again meanwhile. One that is under another activity by then is cancelled (`AccessPrompts.leave`). And `moveTaskToFront` and `AppTask.moveToFront` leave the
-  lock screen alone (`Behind.front`), as on the default engine. The user's taps and commands unlock (`Behind.open`). `showWhenLocked` is not read, on neither engine.
+  lock screen alone (`Behind.front`), as on the default engine. The user's taps and commands unlock (`Behind.open`).
 - A launch with `--launcher` starts at the home screen, where the default engine starts with the app in front.
 
 ## Checked
 `scripts/phone-home-check.sh APK OUT [IMAGE]`, part `app` of `ci-smoke.sh`: the icons, the list and its commands, the order and kinds of shortcuts, widgets (placed, tapped, configured, removed and pinned),
-a watch's debug broadcast (with adb), and a turned screen. The last activity's end, `--no-activity` and KEYCODE_HOME were tried by hand; `wear-home-check.sh` has a change from a watch to a phone with an app open. `service-plugin-check.sh` has the settings that hand on. ART: `LauncherTest` (`art-check.py`), also for the lock screen, and `widget-check.sh` for its list of widgets. Test app:
+a watch's debug broadcast (with adb), and a turned screen. The last activity's end, `--no-activity` and KEYCODE_HOME were tried by hand; `wear-home-check.sh` has a change from a watch to a phone with an app open. `service-plugin-check.sh` has the settings that hand on. The lock screen: `locked` and `locked-art` of `scripts/push-check.py` on `testapks/push-fixture`, in the `device` part of `ci-smoke.sh` and in `art-check.py`. ART: `LauncherTest` (`art-check.py`), also for the lock screen, and `widget-check.sh` for its list of widgets. Test app:
 `res/xml/shortcuts.xml` and `ShortcutsActivity`. No phone or emulator was compared.
 
 ## Not done

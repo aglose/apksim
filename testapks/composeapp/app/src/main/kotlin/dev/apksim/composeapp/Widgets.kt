@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
@@ -230,7 +231,7 @@ class ListWidgetRows : RemoteViewsService() {
   }
 }
 
-/** apksim://pin-widget (?when=pause, ?when=resume: by itself, as it is paused or comes back): asks the launcher to pin a [ListWidget], or a [CounterWidget] with its settings, and says what came of it. A list row opens it too. */
+/** apksim://pin-widget (?when=pause, ?when=resume, ?when=lock: by itself, as it is paused, comes back or is over the lock screen): asks the launcher to pin a [ListWidget], or a [CounterWidget] with its settings, and says what came of it. A list row opens it too. */
 class PinWidgetActivity : Activity() {
   private var resumed = 0
 
@@ -245,12 +246,14 @@ class PinWidgetActivity : Activity() {
   }
 
   override fun onPause() {
-    if (intent.data?.getQueryParameter("when") == "pause") ask(ListWidget::class.java)
+    val asks = intent.data?.getQueryParameter("when")
+    if (asks == "pause" || asks == "lock" && getSystemService(KeyguardManager::class.java).isKeyguardLocked) ask(ListWidget::class.java)
     super.onPause()
   }
 
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
+    setShowWhenLocked(intent.data?.getQueryParameter("when") == "lock")
     val manager = AppWidgetManager.getInstance(this)
     setContentView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL

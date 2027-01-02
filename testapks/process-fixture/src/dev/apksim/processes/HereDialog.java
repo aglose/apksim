@@ -20,7 +20,8 @@ public class HereDialog extends Activity {
     if (getIntent().hasExtra("keys")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);  // they are for the one below
     if (!getIntent().hasExtra("two")) return;
     if (getIntent().getStringExtra("two").startsWith("dialogs")) {  // this one stays below them
-      Intent only = new Intent(this, WebActivity.class).putExtra("do", "only dialog");
+      boolean locked = getIntent().getStringExtra("two").equals("dialogs locked");  // the other one may be over the lock screen, too
+      Intent only = new Intent(this, locked ? LockedActivity.class : WebActivity.class).putExtra("do", "only dialog");
       Intent beside = new Intent(this, WebDialog.class).putExtra("do", "beside");
       boolean turned = getIntent().getStringExtra("two").equals("dialogs turned");
       startActivity(turned ? beside : only);

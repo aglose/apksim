@@ -4,9 +4,10 @@ process is FOREGROUND only while the app is in front, which a push library asks 
 a tap brings the app back from behind the home or lock screen when it starts an activity, and leaves it behind the home
 screen when it starts a broadcast, a service or another app's activity (the lock screen goes for any); a singleTask activity
 that runs gets the tap's intent and is not made again; of several activities, the next is in the task of the one before; a notification posted without POST_NOTIFICATIONS is dropped.
+And which activities a locked phone shows over its lock screen (issue 1832).
 
-    scripts/push-check.py [--engine apksim|art] [LAUNCHER]     three launches and one on ART, or those of one engine;
-                                                               exits 1 if any check fails"""
+    scripts/push-check.py [--engine apksim|art] [--only NAME] [LAUNCHER]     four launches and two on ART, those of one
+                                                               engine or the one named; exits 1 if any check fails"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -54,6 +55,59 @@ OPEN = ("the app opens from there, where ART starts with --launcher", ["launcher
 NO_ACTIVITY = [
     ("no activity yet", [GRANT, "push kind=activity"], ["push activity importance 400"], "none"),
     ("tap then", ["posted", "notifications open last"], ["opened tap importance 100"], "none"),
+]
+
+
+def locked(what, acts, up, screen, *logged, secure=False, unlocked=False, home=False):
+    """ACTS of the fixture's LockActivity or commands, then the activities that are started, KeyguardManager's answers and the process's importance."""
+    started = "".join(" " + u for u in up.split()) + ("*" if up else "")  # the top one is resumed
+    guard = "false false false" if unlocked else f"true true {str(secure).lower()}"
+    commands = [c for a in acts for c in (a if a in ("lock", "unlock", "home", "back", "biometrics enroll") else "push kind=lock do=" + a, "wait 400")]
+    return (what, [*commands, "push kind=lock do=say"],
+            [*logged, f"up:{started}; locked {guard}; importance {400 if home else 325 if screen == 'lock' else 100}"], screen)
+
+
+# As AOSP 16's KeyguardController: the top activity decides, and one below it is up only if it may be over the lock screen itself.
+LOCKED = [
+    locked("an app that asks for nothing", ["lock"], "", "lock"),
+    locked("showWhenLocked", ["show"], "Show", "none"),
+    locked("a plain one above it", ["plain"], "", "lock"),
+    locked("which finishes", ["finish"], "Show", "none"),
+    locked("a translucent one above it", ["clear"], "Show Clear", "none"),
+    locked("a translucent one above a plain one", ["finish", "plain", "clear"], "Clear", "none"),
+    locked("which finishes", ["finish"], "", "lock"),
+    locked("setShowWhenLocked(true)", ["set"], "Lock", "none"),
+    locked("recreated", ["recreate"], "Lock", "none"),
+    locked("setShowWhenLocked(false)", ["unset"], "", "lock"),
+    locked("FLAG_SHOW_WHEN_LOCKED", ["flag"], "Lock", "none"),
+    locked("cleared", ["unflag"], "", "lock"),
+    locked("setInheritShowWhenLocked", ["inherit"], "Lock", "none"),
+    locked("back to the one below", ["back"], "Show", "none"),
+    locked("locked again", ["lock"], "Show", "none"),
+    locked("the home key", ["home"], "", "lock", home=True),
+    locked("unlocked", ["unlock"], "Show", "none", unlocked=True),
+    locked("locked with it in front", ["lock"], "Show", "none"),
+    locked("locked at the home screen", ["unlock", "home", "lock"], "", "lock", home=True),
+    locked("showWhenLocked from there", ["show"], "Show", "none"),
+    locked("which finishes", ["finish"], "Show", "none"),
+    locked("back to the app's first", ["back"], "", "lock"),
+    locked("FLAG_DISMISS_KEYGUARD without a PIN", ["plain", "old"], "Lock", "none"),
+    locked("requestDismissKeyguard without a PIN", ["dismiss"], "Lock", "none", "dismiss succeeded", unlocked=True),
+    locked("requestDismissKeyguard of an unlocked phone", ["dismiss"], "Lock", "none", "dismiss error", unlocked=True),
+    locked("FLAG_DISMISS_KEYGUARD with a PIN", ["biometrics enroll", "lock"], "", "lock", secure=True),
+    locked("requestDismissKeyguard of one below another", ["show", "plain", "below"], "", "lock", "dismiss error", secure=True),
+    locked("requestDismissKeyguard with a PIN", ["finish", "dismiss"], "Show", "none", secure=True),
+    locked("locked meanwhile", ["lock"], "Show", "none", "dismiss cancelled", secure=True),
+    locked("unlocked after it", ["dismiss", "unlock"], "Show", "none", "dismiss succeeded", unlocked=True),
+    locked("the home key after it", ["lock", "dismiss", "home"], "", "lock", secure=True, home=True),
+    locked("unlocked from there", ["unlock"], "Show", "none", "dismiss succeeded", unlocked=True),
+    locked("locked again with another above it", ["lock", "dismiss", "plain", "lock"], "", "lock", "dismiss cancelled", secure=True),
+    locked("a PendingIntent's, which no activity asks for", ["sent"], "Show", "none", secure=True),
+    locked("one it starts for a result", ["ask"], "Show", "none", secure=True),
+    ("Back from there", ["back", "wait 400", "push kind=lock do=order"], ["order: pause restart start result resume"], "none"),
+    locked("a plain one, and one above it", ["plain", "show"], "Show", "none", secure=True),
+    # TaskFragment.resumeTopActivity resumes the next one whatever it says of the lock screen, and Task.resumeTopActivityUncheckedLocked pauses it again.
+    ("an intent for the plain one", ["push kind=lock do=again", "wait 400", "push kind=lock do=order"], ["order: pause restart start intent resume pause stop"], "lock"),
 ]
 
 
@@ -133,15 +187,18 @@ def run(name, options, steps, first):
 
 LAUNCHES = {
     "apksim": [("running", [], RUNNING, "first-frame"), ("no-activity", ["--no-activity"], NO_ACTIVITY, "control"),
-               ("icon", ["--launcher"], ICON, "first-frame")],
-    "art": [("icon-art", ["--launcher", "--engine", "art"], [OPEN, *ICON], "first-frame")],
+               ("icon", ["--launcher"], ICON, "first-frame"), ("locked", [], LOCKED, "first-frame")],
+    "art": [("icon-art", ["--launcher", "--engine", "art"], [OPEN, *ICON], "first-frame"),
+            ("locked-art", ["--engine", "art"], LOCKED, "first-frame")],
 }
 parser = argparse.ArgumentParser()
 parser.add_argument("--engine", choices=LAUNCHES)
+parser.add_argument("--only", choices=[launch[0] for some in LAUNCHES.values() for launch in some])
 parser.add_argument("launcher", nargs="?", default=str(ROOT / "apksim"))
 args = parser.parse_args()
 with ThreadPoolExecutor() as pool:
-    runs = [pool.submit(run, *launch) for engine in ([args.engine] if args.engine else LAUNCHES) for launch in LAUNCHES[engine]]
+    runs = [pool.submit(run, *launch) for engine in ([args.engine] if args.engine else LAUNCHES) for launch in LAUNCHES[engine]
+            if args.only in (None, launch[0])]
     lines = [line for r in runs for line in r.result()]
 print("\n".join(line for line, _ in lines))
 failures = sum(not ok for _, ok in lines)

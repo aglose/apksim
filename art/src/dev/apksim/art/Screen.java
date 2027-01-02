@@ -44,6 +44,7 @@ final class Screen {
   final ArrayDeque<Framework.Result> results = new ArrayDeque<>();
   boolean leaving, noHistory, wantsFocus;
   Boolean outsideFinishes; // unless set, the theme decides
+  Boolean showWhenLocked, inheritShowWhenLocked; // and here the manifest
   Integer orientation;
   int keyMode;
   int volumeStream = Integer.MIN_VALUE;
@@ -162,6 +163,18 @@ final class Screen {
     Resources.Value flag = resources.style(style, key);
     if (flag != null && flag.type() == 1) flag = resources.resolve(flag.data(), 0);
     return flag != null && flag.type() == 18 && flag.data() != 0;
+  }
+
+  /** Whether it may be over the lock screen: setShowWhenLocked or the manifest says so, or a window's FLAG_SHOW_WHEN_LOCKED. */
+  boolean showsWhenLocked() { return manifestFlag(showWhenLocked, "showWhenLocked") || asks(0x00080000); }
+  boolean inheritsShowWhenLocked() { return manifestFlag(inheritShowWhenLocked, "inheritShowWhenLocked"); }
+  private boolean manifestFlag(Boolean set, String name) { return set != null ? set : info() != null && info().flag(name, false); }
+
+  /** Whether one of its windows, its dialogs' too, has this flag. */
+  boolean asks(int flag) {
+    if ((window.params.flags & flag) != 0) return true;
+    for (Win w : fw.windows.all) if (w.owner == this && w.params.type < 1000 && (w.params.flags & flag) != 0) return true;
+    return false;
   }
 
   private boolean clientVisible = true, serverVisible;

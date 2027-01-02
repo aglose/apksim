@@ -217,8 +217,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   app requests permission and posts once. Its `check.py` compares the callback, enabled state, active notification
   and simulator listing on fresh allow and deny runs. Android API 32 and 33 comparisons are still open.
 - `testapks/push-fixture`: a receiver for `push` that logs how important its process is, asked on a worker thread as a push
-  library does, and posts a notification whose tap starts an activity, two of another task, a broadcast or a service. Built by its
-  `build.sh`, the APK committed. `scripts/push-check.py` (control-commands.md, `notifications`).
+  library does, and posts a notification whose tap starts an activity, two of another task, a broadcast or a service, and activities with and without
+  the flags for the lock screen. Built by its `build.sh`, the APK committed. `scripts/push-check.py` (control-commands.md, `notifications`).
 - `testapks/kotlin-reflect-fixture`: a Kotlin enum read through kotlin-reflect in an app R8 has minified (all but the enum and
   the activity renamed), kept by the rules Expo's modules have. Built by its `build.sh` (kotlinc and its own libraries, R8,
   aapt2; unsigned), the APK committed. `scripts/kotlin-reflect-check.sh` (translator-and-caches.md "Kotlin's metadata").

@@ -16,11 +16,16 @@ import android.util.Log;
  * notification whose tap starts what the push's {@code kind} names: activity, broadcast,
  * service, main (the app's singleTask activity), ask (the same, which starts one for a result then), stack (one of another
  * task, and over it one that ends its own task) or elsewhere (another app's). Its button always starts the activity.
+ * Kind lock is {@link LockActivity}'s.
  */
 public class PushReceiver extends BroadcastReceiver {
   @Override
   public void onReceive(Context context, Intent push) {
     String kind = push.getStringExtra("kind");
+    if (kind.equals("lock")) {
+      LockActivity.act(context, push.getStringExtra("do"));
+      return;
+    }
     PendingResult result = goAsync();
     new Thread(() -> {
       Log.i("pushfixture", "push " + kind + " importance " + importance(context));

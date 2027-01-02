@@ -135,9 +135,13 @@ final class Activities {
       // No PiP feature on this device: as on a phone without it, the request is refused.
       case "enterPictureInPictureMode(Landroid/app/PictureInPictureParams;)Z", "enterPictureInPictureMode()Z" -> { return 0; }
       case "getMaxNumPictureInPictureActions()I" -> { return 3; }
-      case "setPictureInPictureParams(Landroid/app/PictureInPictureParams;)V", "setShowWhenLocked(Z)V", "setTurnScreenOn(Z)V",
-           "setInheritShowWhenLocked(Z)V", "setRecentsScreenshotEnabled(Z)V", "setLocusContext(Landroid/content/LocusId;" + B + ")V",
-           "setTranslucent(Z)Z", "convertFromTranslucent()V" -> { return name.equals("setTranslucent") ? 1 : null; } // no lock screen, recents or launcher to show it
+      case "setPictureInPictureParams(Landroid/app/PictureInPictureParams;)V", "setTurnScreenOn(Z)V", "setRecentsScreenshotEnabled(Z)V", "setLocusContext(Landroid/content/LocusId;" + B + ")V",
+           "setTranslucent(Z)Z", "convertFromTranslucent()V" -> { return name.equals("setTranslucent") ? 1 : null; } // no dark screen, recents or launcher to show it
+      case "setShowWhenLocked(Z)V", "setInheritShowWhenLocked(Z)V" -> {
+        if (name.startsWith("setShow")) screen.showWhenLocked = (int) a[0] != 0;
+        else screen.inheritShowWhenLocked = (int) a[0] != 0;
+        vm.wakeMain(); // Behind.cover
+      }
       case "setRequestedOrientation(I)V" -> screen.orientation = (int) a[0];
       case "getRequestedOrientation()I" -> { return screen.orientation == null ? screen.info == null ? -1 : screen.info.number("screenOrientation", -1) : screen.orientation; }
       case "overridePendingTransition(II)V", "overridePendingTransition(III)V", "overrideActivityTransition(III)V", "overrideActivityTransition(IIII)V",

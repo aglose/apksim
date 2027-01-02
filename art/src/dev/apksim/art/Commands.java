@@ -440,7 +440,7 @@ final class Commands {
         fw.behind.leave(true);
         for (Screen each : fw.stack) each.recreate = each.forgotten = true;
         vm.callStatic("Landroid/media/MediaRecorder;", "processDied", "()V");
-        if (!away) fw.behind.back();
+        if (!away) fw.behind.front();
       }
       case "camera" -> { return Camera.of(vm).command(arg); }
       case "mic" -> { return Microphone.of(vm).command(arg); }

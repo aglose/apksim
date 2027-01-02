@@ -82,7 +82,7 @@ final class ScreenStream implements FrameStream.Engine {
         + " nav=" + (top != null && top.navHidden() ? 0 : sys.navPx(fw))
         + " darkStatus=" + ((light & 8) != 0 || (ui & 0x2000) != 0 ? 1 : 0)
         + " darkNav=" + ((light & 16) != 0 || (ui & 0x10) != 0 ? 1 : 0)
-        + " hidden=" + (fw.behind.locked ? "lock" : away ? "home" : "none");
+        + " hidden=" + (!away ? "none" : fw.behind.locked ? "lock" : "home");
   }
 
   private void bars(Framework fw, boolean away) {

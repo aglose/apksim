@@ -193,6 +193,9 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   expect 'a source for the one that stays' '-> ok' 'watchface set 101 battery'
   until_it 'its level' 'battery LONG_TEXT shown' watchface
   expect 'none again' '-> ok' 'watchface set 101'
+  expect 'the app over the lock screen' 'launcher -> app' 'launcher apps' 'wait 500' 'tap-text Front' 'wait 1000' lock 'wait 500' launcher
+  expect 'the face over that' 'FaceActivity' 'watchface show PlainFace' 'wait 1000' stack
+  expect 'taking that away, too' 'watchface -> dev.apksim.watchface/.PlainFace shown' 'watchface remove' 'wait 1000' home 'wait 500' watchface
   expect 'the app again' 'launcher -> app' 'launcher apps' 'wait 500' 'tap-text Front' 'wait 1000' launcher
   expect 'a restart' 'watchface -> dev.apksim.watchface/.PlainFace not loaded' restart 'wait 1000' watchface
   expect 'home again' '-> ok' home

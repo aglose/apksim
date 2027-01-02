@@ -412,7 +412,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the one above it. An app that comes back from the home screen for a start stays stopped until the start has its place
   (`Behind.back(Runnable)`): one that gets the intent has onRestart, onStart, onNewIntent, onResume, and one that the start
   covers is not resumed first. Behind the lock screen the app stays stopped and gets the intent there, with no other callback until the
-  unlocking (AOSP 16's `ActivityRecord.deliverNewIntentLocked`, `Launches.renew`), as on the default engine. On ART results wait for the unlocking too; the default engine gives those that wait with the intent. Not done: `open`, and `am start` over adb, bring the app to the front before they start
+  unlocking (AOSP 16's `ActivityRecord.deliverNewIntentLocked`, `Launches.renew`), as on the default engine. On ART results wait for the unlocking too; the default engine gives those that wait with the intent. With an activity over the lock screen
+  (phone-home.md) one that gets it is started first, as in front, and resumed after it, also one that the lock screen covers once those above it are gone: that
+  one is stopped then, as AOSP 16's `TaskFragment.resumeTopActivity` resumes the next one whatever it says of the lock screen (`push-check.py --only locked`). Not done: `open`, and `am start` over adb, bring the app to the front before they start
   anything, on both engines, so there a resumed activity is paused for the intent. On the default engine an app that stays
   hidden behind the home screen gets an intent of its own start while it is stopped (`Host.deliverToRunning`), also in another
   process (the stand-in says with the intent whether it comes back: `AwayActivity.onNewIntent`). `isDestroyed` is true from onDestroy on (it was true in onStop).

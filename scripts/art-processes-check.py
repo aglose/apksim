@@ -416,6 +416,23 @@ def remote_dialog(tmp):
     app.quit()
 
 
+def covered_activity(tmp):
+    """One of another process that shows through a dialog is started again after Home, and over the lock screen."""
+    app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".HereDialog", "--es", "two", "dialogs locked")
+    if not app.says("first-frame"):
+        report("child activities started", False, app.log()[-1200:])
+        return
+    port = int(re.search(r"control port (\d+)", app.log())[1])
+    both = "WebDialog=resumed; dev.apksim.processes.LockedActivity=paused"
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
+        for command, expected in (("settle", "settled"), ("stack", both), ("home", "ok"), ("stack", "LockedActivity=stopped"), ("resume", "ok"), ("stack", both),
+                                  ("lock", "ok"), ("settle", "settled"), ("sysbars", "hidden=none"), ("stack", both)):
+            sock.sendall((command + "\n").encode())
+            answer = f.readline().decode().strip()
+            report("covered " + command.split()[0], expected in answer, answer)
+    app.quit()
+
+
 def screens(tmp):
     for screen, launches in ("Deep", 2), ("DeepBinder", 1), ("DeepWork", 1), ("DeepNotifications", 1):
         for launch in range(launches):
@@ -575,6 +592,7 @@ if __name__ == "__main__":
         remote_intent(tmp)
         remote_launcher(tmp)
         remote_dialog(tmp)
+        covered_activity(tmp)
         screens(tmp)
         ends(tmp)
         offline(tmp)

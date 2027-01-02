@@ -134,7 +134,7 @@ the recorded `home`.
   `watchface set` and `style` have nothing to work on.
 - A tile's state (what its buttons counted) is lost when it is swiped away or an activity it started is in front. A watch keeps it.
 - A widget reached by a swipe is in the container it prefers. One that `tile show` put in another is in that one again when Back leads to it.
-- `lock` over one of these screens leads back to the app after `unlock`, not to that screen. `tile show` and `watchface show` behind the lock screen are
+- `lock` over one of these screens leads back to the app after `unlock`, not to that screen. `tile show` and `watchface show` on a locked watch, also with an activity over its lock screen, are
   activities, as without `--launcher`: that face is not picked.
 - Tiles do not follow the finger, and nothing says which of them is shown.
 - Ongoing activities' animated icons, and a second one on the face.
