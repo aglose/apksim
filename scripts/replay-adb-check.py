@@ -83,6 +83,26 @@ def planned(events, skipped=None, device=None, **options):
     return [(s[1], s[2]) for s in plan.steps]
 
 
+# A dry run and a real replay must agree, including for ART recordings from before density was stored.
+for fields, dpi in [({"dpi": 420}, 420), ({"density": 2.625}, 420), ({"density": 2, "dpi": 420}, 320),
+                    ({"density": 0, "dpi": 420}, 420), ({"dpi": 0}, None), ({}, None)]:
+    device = dict(width=1050, height=2100, **fields)
+    bundle = io.BytesIO()
+    with zipfile.ZipFile(bundle, "w") as z:
+        z.writestr("manifest.json", json.dumps(dict(man, checkpoint={"device": device})))
+    args = Mock(apk=None, scale_coordinates=False)
+    adb = Mock()
+    adb.sh.return_value = "package:base.apk"
+    resets = []
+    with zipfile.ZipFile(bundle) as z:
+        plan = ra.Plan(z)
+        ra.prepare(adb, plan, z, args, [], [], resets)
+    live = [c.args[0] for c in adb.sh.call_args_list if c.args[0].startswith("wm ")]
+    expected = ["wm size 1050x2100"] + (["wm density %d" % dpi] if dpi else [])
+    check(live == expected and "; ".join(expected) in ra.describe(plan, args)
+          and ("density" in resets) == bool(dpi), "replay and dry run agree on density for %s" % fields)
+
+
 # A flick of 120 ms and a press of 60 ms that went out late, after a stall: `at` is the time each touch carried.
 late = [{"t": 3000, "ev": "down", "x": 400, "y": 1200, "at": 2950},
         {"t": 3001, "ev": "move", "x": 400, "y": 600, "at": 3070, "history": [[2990, 400, 1000], [3030, 400, 800]]},

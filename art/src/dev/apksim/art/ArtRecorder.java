@@ -789,7 +789,7 @@ final class ArtRecorder {
           for (String act : cp.activities) m.str(act);
           m.endArr().key("device").obj()
               .kv("qualifiers", cp.qualifiers).kv("width", cp.width).kv("height", cp.height).kv("dpi", cp.dpi)
-              .kv("rotation", cp.rotation)
+              .kv("density", cp.dpi / 160f).kv("rotation", cp.rotation)
               .endObj().endObj();
         }
         if (b.crash != null) m.kv("crash", b.crash);
