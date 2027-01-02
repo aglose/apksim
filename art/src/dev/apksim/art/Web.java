@@ -374,8 +374,11 @@ final class Web extends Box.Absolute {
     void getUsageForOrigin(String origin, Object callback) { vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", Interpreter.boxed(0L)); }
     void getQuotaForOrigin(String origin, Object callback) { getUsageForOrigin(origin, callback); }
     void setQuotaForOrigin(String origin, long quota) {}
-    void deleteOrigin(String origin) {}
-    void deleteAllData() { Mac.clearStorage(vm, profileId); }
+    void deleteOrigin(String origin) { WebServiceWorkers.registry(vm).clearCaches(profileId, origin); }
+    void deleteAllData() {
+      WebServiceWorkers.registry(vm).clearCaches(profileId);
+      Mac.clearStorage(vm, profileId);
+    }
   }
 
   static final class Locations implements Hosts.Peer {

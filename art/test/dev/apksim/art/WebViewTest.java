@@ -1034,8 +1034,10 @@ public final class WebViewTest {
         self.addEventListener('fetch', e => {
           const p = new URL(e.request.url).pathname;
           if (p === '/app/hello') e.respondWith(new Response('from-sw:' + p));
-          else if (p === '/app/cached') e.respondWith(caches.match('/app/cached'));
+          else if (p === '/app/cached') e.respondWith(caches.match('/app/cached').then(r => r || new Response('miss')));
           else if (p === '/app/upstream') e.respondWith(fetch('/api/sw-upstream'));
+          else if (p === '/app/relative') e.respondWith(fetch('data.json'));
+          else if (p === '/app/opts') e.respondWith(e.request.text().then(b => new Response(e.request.method + ':' + e.request.headers.get('x-opt') + ':' + b)));
           else if (p === '/app/foreign') e.respondWith(fetch('https://other.example.test/api/sw-upstream').catch(() => new Response('denied')));
           else if (p === '/app/blocked') e.respondWith(fetch('/api/unintercepted').catch(err => new Response('blocked:' + err.message)));
         });
@@ -1047,9 +1049,13 @@ public final class WebViewTest {
       @Override public Object call(Vm guest, String key, Object[] words) {
         String u = (String) guest.call(guest.call(words[1], "getUrl", "()Landroid/net/Uri;"), "toString", "()Ljava/lang/String;");
         swRequests.add(u);
-        if (u.endsWith("/sw.js")) {
+        if (u.endsWith("/workers/sw.js")) {
           Obj in = guest.construct("Ljava/io/ByteArrayInputStream;", "([B)V", (Object) swCode.getBytes(java.nio.charset.StandardCharsets.UTF_8));
           return guest.construct("Landroid/webkit/WebResourceResponse;", "(Ljava/lang/String;Ljava/lang/String;Ljava/io/InputStream;)V", "application/javascript", "utf-8", in);
+        }
+        if (u.endsWith("/workers/data.json")) {
+          Obj in = guest.construct("Ljava/io/ByteArrayInputStream;", "([B)V", (Object) "worker-relative".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          return guest.construct("Landroid/webkit/WebResourceResponse;", "(Ljava/lang/String;Ljava/lang/String;Ljava/io/InputStream;)V", "application/json", "utf-8", in);
         }
         if (u.endsWith("/api/sw-upstream")) {
           Obj in = guest.construct("Ljava/io/ByteArrayInputStream;", "([B)V", (Object) "sw-client-intercepted".getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -1067,21 +1073,24 @@ public final class WebViewTest {
     eval("""
         window.__swOut = null;
         (async () => {
-          const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/app/' });
+          const reg = await navigator.serviceWorker.register('/workers/sw.js', { scope: '/app/' });
           await navigator.serviceWorker.ready;
           const r1 = await (await fetch('/app/hello')).text();
           const r2 = await (await fetch('/app/cached')).text();
           const r3 = await (await fetch('/app/upstream')).text();
+          const r4 = await (await fetch('/app/relative')).text();
+          const r5 = await (await fetch(new Request('/app/opts'), { method: 'POST', headers: { 'x-opt': 'ok' }, body: 'hi' })).text();
           const msg = await new Promise(resolve => {
             navigator.serviceWorker.addEventListener('message', e => resolve(e.data));
             navigator.serviceWorker.controller.postMessage('ping');
           });
-          window.__swOut = [reg.active.state, !!navigator.serviceWorker.controller, r1, r2, r3, msg].join('|');
+          window.__swOut = [reg.active.state, !!navigator.serviceWorker.controller, r1, r2, r3, r4, r5, msg].join('|');
         })().catch(e => { window.__swOut = 'ERR:' + e; });
         0""");
     awaitScript("window.__swOut !== null");
-    expect("\"activated|true|from-sw:/app/hello|from-cache|sw-client-intercepted|pong:ping\"", eval("window.__swOut"));
-    if (!swRequests.contains("https://sw.example.test/sw.js") || !swRequests.contains("https://sw.example.test/api/sw-upstream"))
+    expect("\"activated|true|from-sw:/app/hello|from-cache|sw-client-intercepted|worker-relative|POST:ok:hi|pong:ping\"", eval("window.__swOut"));
+    if (!swRequests.contains("https://sw.example.test/workers/sw.js") || !swRequests.contains("https://sw.example.test/api/sw-upstream")
+        || !swRequests.contains("https://sw.example.test/workers/data.json"))
       throw new AssertionError("ServiceWorkerClient.shouldInterceptRequest not invoked as expected: " + swRequests);
 
     eval("window.__foreign = null; fetch('/app/foreign').then(r => r.text()).then(t => window.__foreign = t); 0");
@@ -1094,13 +1103,13 @@ public final class WebViewTest {
     if (WebServiceWorkers.originOf("http://example.test") != null || WebServiceWorkers.originOf("null") != null)
       throw new AssertionError("untrusted worker origin accepted");
 
-    // Navigate to a second page in scope: registered SW auto-boots as controller.
+    // Navigate to a second page in scope: registered SW auto-boots as controller and keeps install caches.
     web.loadDataWithBaseURL("https://sw.example.test/app/page2", "<p>page2</p>", "text/html", "utf-8", null);
     settle();
     expect("true", eval("!!navigator.serviceWorker.controller"));
-    eval("window.__sw2 = null; fetch('/app/hello').then(r => r.text()).then(t => window.__sw2 = t); 0");
+    eval("window.__sw2 = null; Promise.all([fetch('/app/hello').then(r => r.text()), fetch('/app/cached').then(r => r.text())]).then(a => window.__sw2 = a.join('|')); 0");
     awaitScript("window.__sw2 !== null");
-    expect("\"from-sw:/app/hello\"", eval("window.__sw2"));
+    expect("\"from-sw:/app/hello|from-cache\"", eval("window.__sw2"));
 
     // ServiceWorkerWebSettings.setBlockNetworkLoads(true) blocks unintercepted SW fetch.
     Obj swSettings = (Obj) vm.call(swCtrl, "getServiceWorkerWebSettings", "()Landroid/webkit/ServiceWorkerWebSettings;");
