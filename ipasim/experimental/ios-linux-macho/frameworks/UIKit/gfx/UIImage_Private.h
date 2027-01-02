@@ -46,6 +46,10 @@ int ApxSymbolParts(NSString *name);
 void ApxDrawSymbolPart(CGContextRef c, NSString *name, CGRect rect, int weight, double value, int how, int part);
 // Width over height of the drawing; 0 when there is none for the name.
 CGFloat ApxSymbolAspect(NSString *name);
+// Measured Apple SF Symbol layout (size, baselineOffsetFromBottom, alignmentRectInsets) for a configuration.
+// symbolWeight is UIImageSymbolWeight (1..9, 0 = regular); symbolScale is UIImageSymbolScale (1..3, 0 = medium).
+BOOL ApxSymbolMetrics(NSString *name, CGFloat pointSize, int symbolWeight, int symbolScale, CGFloat screenScale,
+                      CGSize *outSize, CGFloat *outBaseline, UIEdgeInsets *outInsets);
 #ifdef __cplusplus
 }
 #endif
