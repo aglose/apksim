@@ -28,14 +28,12 @@ import sys
 import tempfile
 import threading
 import time
-import zipfile
+import ios_archive
 import zlib
-from collections import namedtuple
+from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LINUX_DIR = ROOT / "experimental" / "ios-linux-macho"
-Node = namedtuple("Node", "text desc id role rect line")
 
 # Built-in UIKit arm64 Simulator parity fixture covering typography, SF Symbols,
 # interactive controls, scroll view, and translucent blur/glass materials.
@@ -363,7 +361,7 @@ def resize_png_to(src: Path, dst_w: int, dst_h: int) -> tuple[int, int, bytearra
 
 def compare_images(ref_path: Path, test_path: Path, diff_path: Path, side_path: Path,
                    channel_delta: int, mask_top_px: int, mask_bottom_px: int) -> dict:
-    rw, rh, _ = decode_png_rgba(ref_path)
+    rw, rh, rbuf = decode_png_rgba(ref_path)
     tw, th, tbuf = decode_png_rgba(test_path)
     # Compare at the smaller resolution when scales differ (e.g. 3x CoreSimulator vs 2x Linux)
     if (rw, rh) != (tw, th):
@@ -371,15 +369,16 @@ def compare_images(ref_path: Path, test_path: Path, diff_path: Path, side_path: 
             w, h, rbuf = resize_png_to(ref_path, tw, th)
         else:
             w, h, tbuf = resize_png_to(test_path, rw, rh)
-            _, _, rbuf = decode_png_rgba(ref_path)
     else:
-        w, h, rbuf = decode_png_rgba(ref_path)
+        w, h = rw, rh
 
     y0 = max(0, min(h, mask_top_px))
     y1 = max(y0, min(h, h - mask_bottom_px))
     diff_buf = bytearray(w * h * 4)
     total_all = w * h
-    total_masked = max(1, w * (y1 - y0))
+    if y0 == y1:
+        raise ValueError("the masks cover the entire screenshot")
+    total_masked = w * (y1 - y0)
     over_all = over_masked = exact_masked = 0
     abs_sum_masked = 0
 
@@ -471,22 +470,26 @@ def compare_nodes(ref_nodes: list[dict], test_nodes: list[dict]) -> dict:
         label = n["text"] or n["desc"]
         return ("label", label) if label else None
 
-    ref_by_key, test_by_key = {}, {}
-    for n in ref_nodes:
-        k = key_of(n)
-        if k and k not in ref_by_key:
-            ref_by_key[k] = n
-    for n in test_nodes:
-        k = key_of(n)
-        if k and k not in test_by_key:
-            test_by_key[k] = n
+    def index(nodes):
+        # Keep repeated labels (such as rows with identical titles) in traversal order.
+        result, counts = {}, {}
+        for n in nodes:
+            k = key_of(n)
+            if k:
+                counts[k] = counts.get(k, 0) + 1
+                result[(k[0], k[1], counts[k])] = n
+        return result
 
+    def node_name(k):
+        return f"{k[0]}={k[1]}" + (f"#{k[2]}" if k[2] > 1 else "")
+
+    ref_by_key, test_by_key = index(ref_nodes), index(test_nodes)
     matched, missing, extra = [], [], []
     drifts = []
     for k, rn in ref_by_key.items():
         tn = test_by_key.get(k)
         if not tn:
-            missing.append(f"{k[0]}={k[1]}")
+            missing.append(node_name(k))
             continue
         rx, ry, rw, rh = rn["rect_pt"]
         tx, ty, tw, th = tn["rect_pt"]
@@ -494,7 +497,7 @@ def compare_nodes(ref_nodes: list[dict], test_nodes: list[dict]) -> dict:
         drift = max(abs(dx), abs(dy), abs(dw), abs(dh))
         drifts.append(drift)
         matched.append({
-            "key": f"{k[0]}={k[1]}",
+            "key": node_name(k),
             "coresim_pt": rn["rect_pt"],
             "linux_pt": tn["rect_pt"],
             "delta_pt": [round(dx, 1), round(dy, 1), round(dw, 1), round(dh, 1)],
@@ -503,7 +506,7 @@ def compare_nodes(ref_nodes: list[dict], test_nodes: list[dict]) -> dict:
         })
     for k in test_by_key:
         if k not in ref_by_key:
-            extra.append(f"{k[0]}={k[1]}")
+            extra.append(node_name(k))
 
     return {
         "coresim_count": len(ref_by_key),
@@ -517,47 +520,66 @@ def compare_nodes(ref_nodes: list[dict], test_nodes: list[dict]) -> dict:
     }
 
 
+def parse_display(reply):
+    match = re.fullmatch(r"(\d+)x(\d+) @([0-9]+(?:\.[0-9]+)?)x", reply)
+    if not match or min(map(float, match.groups())) <= 0:
+        raise ValueError(f"invalid display reply: {reply!r}")
+    return int(match[1]), int(match[2]), float(match[3])
+
+
+def gate_failures(checkpoints, max_pixels, max_drift):
+    failures = []
+    if max_pixels is not None and not any("pixels" in c for c in checkpoints):
+        failures.append("no screenshots to compare")
+    if max_drift is not None and not any("nodes" in c for c in checkpoints):
+        failures.append("no node checks to compare")
+    for cp in checkpoints:
+        name = cp["name"]
+        if max_pixels is not None and "pixels" in cp:
+            diff = cp["pixels"]["masked_diff_pct"]
+            if diff > max_pixels:
+                failures.append(f"{name}: pixel diff {diff:.2f}% > {max_pixels:.2f}%")
+        if max_drift is not None and "nodes" in cp:
+            nd = cp["nodes"]
+            if not nd["matched_count"] or nd["missing_on_linux"] or nd["extra_on_linux"]:
+                failures.append(f"{name}: incomplete node match ({nd['matched_count']} matched, "
+                                f"{len(nd['missing_on_linux'])} missing, {len(nd['extra_on_linux'])} extra)")
+            if any(not m["text_match"] for m in nd["matched"]):
+                failures.append(f"{name}: different accessibility text")
+            drift = nd["max_drift_pt"]
+            if drift > max_drift:
+                failures.append(f"{name}: node drift {drift:.2f} pt > {max_drift:.2f} pt")
+    return failures
+
+
 class ControlSession:
-    def __init__(self, name: str, proc: subprocess.Popen, port: int, log_lines: list[str], scale_hint: float = 2.0):
+    def __init__(self, name: str, proc: subprocess.Popen, port: int, log_lines: deque):
         self.name = name
         self.proc = proc
         self.port = port
         self.log = log_lines
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=90)
         self.file = self.sock.makefile("rw", encoding="utf-8", newline="\n")
-        self.scale = scale_hint
-        self.width_px = 0
-        self.height_px = 0
-        self.cmd("ping")
-        self.cmd("settle 20000")
-        self._read_display()
-
-    def _read_display(self):
-        st = self.cmd("stats")
-        mw = re.search(r"\bwidth=(\d+)", st)
-        mh = re.search(r"\bheight=(\d+)", st)
-        if mw and mh:
-            self.width_px, self.height_px = int(mw[1]), int(mh[1])
-        disp = self.raw("display")
-        ms = re.search(r"scale=([0-9.]+)", disp)
-        if ms:
-            self.scale = float(ms[1])
-        elif self.width_px > 1000:
-            self.scale = 3.0
-        elif self.width_px > 0:
-            self.scale = 2.0
+        try:
+            self.cmd("ping")
+            self.cmd("settle 20000")
+            self.width_px, self.height_px, self.scale = parse_display(self.cmd("display"))
+        except Exception:
+            self.file.close()
+            self.sock.close()
+            raise
 
     def raw(self, line: str) -> str:
         self.file.write(line + "\n")
         self.file.flush()
         reply = self.file.readline()
         if not reply:
-            raise RuntimeError(f"{self.name} disconnected during `{line}`\n" + "\n".join(self.log[-40:]))
+            raise RuntimeError(f"{self.name} disconnected during `{line}`\n" + "\n".join(self.log))
         return reply.rstrip("\n")
 
     def cmd(self, line: str) -> str:
         r = self.raw(line)
-        if r.startswith(("error", "unknown command")):
+        if r.startswith(("error", "unknown command", "not found:")):
             raise RuntimeError(f"{self.name} `{line}` -> {r}")
         return r
 
@@ -579,7 +601,7 @@ class ControlSession:
 
 def start_process(name: str, cmd: list[str], *, env=None, timeout: float = 180.0, port_override: int | None = None) -> ControlSession:
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env)
-    logs: list[str] = []
+    logs = deque(maxlen=40)
     port_box: list[int] = []
     ready = threading.Event()
 
@@ -596,7 +618,7 @@ def start_process(name: str, cmd: list[str], *, env=None, timeout: float = 180.0
     threading.Thread(target=reader, daemon=True).start()
     if not ready.wait(timeout) or not port_box:
         proc.kill()
-        raise RuntimeError(f"{name} failed to emit control port within {timeout}s:\n" + "\n".join(logs[-40:]))
+        raise RuntimeError(f"{name} failed to emit control port within {timeout}s:\n" + "\n".join(logs))
     # Brief retry for Docker port-forward readiness
     deadline = time.time() + 15
     while True:
@@ -607,6 +629,10 @@ def start_process(name: str, cmd: list[str], *, env=None, timeout: float = 180.0
                 proc.kill()
                 raise
             time.sleep(0.15)
+        except Exception:
+            proc.kill()
+            proc.wait()
+            raise
 
 
 def pick_free_port() -> int:
@@ -673,7 +699,9 @@ def run_step_action(sess: ControlSession, step: dict) -> None:
         time.sleep(float(arg) / 1000.0)
     else:
         sess.cmd(f"{act} {arg}".strip())
-    sess.cmd("settle 15000")
+    # CoreSimulator acknowledges appearance before the system crossfade finishes.
+    # A paused intermediate frame can outlast the default 250 ms quiet period.
+    sess.cmd("settle 15000 1500" if act == "appearance" and sess.name == "coresim" else "settle 15000")
 
 
 def main() -> None:
@@ -683,16 +711,16 @@ def main() -> None:
     p.add_argument("--flow", type=Path, help="JSON interaction flow file")
     p.add_argument("--device", default="iPhone 16 Pro", help="iOS device preset for both runners (default: iPhone 16 Pro)")
     p.add_argument("--out", type=Path, default=Path("/tmp/ipasim-parity"), help="output directory for shots, diffs, and report")
-    p.add_argument("--linux-image", default=os.environ.get("APKSIM_IOS_IMAGE", "ipasim-fidelity-build"),
+    p.add_argument("--linux-image", default=os.environ.get("APKSIM_IOS_IMAGE", "ipasim:test"),
                    help="Docker image for the Linux runner")
-    p.add_argument("--linux-build", type=Path, default=LINUX_DIR / "build",
-                   help="host path to experimental/ios-linux-macho/build")
+    p.add_argument("--linux-build", type=Path,
+                   help="use a mounted development build instead of the image’s runner")
     p.add_argument("--ios-udid", help="optional existing CoreSimulator UDID to reuse")
     p.add_argument("--channel-delta", type=int, default=16, help="per-channel RGB threshold out of 255 (default: 16)")
     p.add_argument("--mask-top-pt", type=float, default=62.0, help="top status-bar/island mask in points (default: 62)")
     p.add_argument("--mask-bottom-pt", type=float, default=34.0, help="bottom home-indicator mask in points (default: 34)")
-    p.add_argument("--max-pixel-diff", type=float, help="fail if median masked pixel diff exceeds this %%")
-    p.add_argument("--max-node-drift", type=float, help="fail if median node layout drift exceeds this pt")
+    p.add_argument("--max-pixel-diff", type=float, help="fail if any masked pixel diff exceeds this %%")
+    p.add_argument("--max-node-drift", type=float, help="require matching nodes and labels and limit every geometry delta in points")
     args = p.parse_args()
 
     if not args.app and not args.build_fixture:
@@ -713,21 +741,27 @@ def main() -> None:
         else:
             app_path = args.app.resolve()
             if app_path.suffix == ".zip":
-                with zipfile.ZipFile(app_path) as zf:
-                    zf.extractall(work_dir / "extracted")
-                app_path = next((work_dir / "extracted").rglob("*.app"))
+                bundle = ios_archive.inspect_archive(app_path)["bundleName"]
+                ios_archive.safe_extract_zip(app_path, work_dir / "extracted")
+                app_path = next(p for p in (work_dir / "extracted").rglob("*.app") if p.name == bundle and "__MACOSX" not in p.parts)
             flow = json.loads(args.flow.read_text()) if args.flow else {"steps": [{"name": "initial", "shot": True, "nodes": True}]}
+
+        for step in flow["steps"]:
+            if "name" in step and not re.fullmatch(r"[A-Za-z0-9_.-]+", step["name"]):
+                p.error("checkpoint names must use letters, numbers, dots, hyphens or underscores")
+            if "expect_text" in step and not step.get("nodes", True):
+                p.error("expect_text requires nodes")
 
         # 1. Start CoreSimulator runner on macOS
         cs_state = work_dir / "coresim-state"
         cs_state.mkdir(parents=True, exist_ok=True)
         cs_env = dict(os.environ, APKSIM_HOME=str(cs_state))
         cs_cmd = [str(ROOT / "ipasim"), "--headless", "--control", "auto", "--ios-backend", "coresim",
-                  "--locale", "en_US", "--timezone", "UTC", "--appearance", "light", "--fresh"]
+                  "--locale", "en_US", "--timezone", "UTC", "--appearance", "light"]
         if args.ios_udid:
             cs_cmd += ["--ios-udid", args.ios_udid]
         else:
-            cs_cmd += ["--ios-device", args.device]
+            cs_cmd += ["--ios-device", args.device, "--fresh"]
         cs_cmd.append(str(app_path))
         print(f"[parity] launching CoreSimulator ({args.device})...", flush=True)
         coresim = start_process("coresim", cs_cmd, env=cs_env, timeout=240.0)
@@ -735,7 +769,11 @@ def main() -> None:
 
         # 2. Start Linux runner in arm64 Docker container on the exact same .app binary
         linux_port = pick_free_port()
-        linux_build = args.linux_build.resolve()
+        mounts = []
+        runner = "/usr/local/bin/apksim-ios-linux"
+        if args.linux_build:
+            mounts = ["-v", f"{args.linux_build.resolve()}:/build:ro"]
+            runner = "/build/apksim-ios-linux"
         linux_state = work_dir / "linux-state"
         linux_data = work_dir / "linux-data"
         linux_shots = work_dir / "linux-shots"
@@ -745,17 +783,14 @@ def main() -> None:
         linux_cmd = [
             "docker", "run", "--rm", "--init", "--platform", "linux/arm64",
             "-p", f"127.0.0.1:{linux_port}:{linux_port}",
-            "-v", f"{ROOT}:{ROOT}",
-            "-v", f"{linux_build}:{linux_build}",
-            "-v", f"{app_path.parent}:{app_path.parent}",
-            "-v", f"{work_dir}:{work_dir}",
-            "-w", str(LINUX_DIR),
-            args.linux_image,
-            str(linux_build / "apksim-ios-linux"),
+            "-v", f"{app_path}:/input/Parity.app:ro",
+            "-v", f"{linux_state}:/state", "-v", f"{linux_data}:/data",
+            "-v", f"{linux_shots}:/shots", *mounts,
+            "--entrypoint", runner, args.linux_image,
             "--control", str(linux_port), "--control-bind", "0.0.0.0",
-            "--state", str(linux_state), "--data", str(linux_data),
+            "--state", "/state", "--data", "/data",
             "--device", args.device, "--locale", "en_US", "--timezone", "UTC", "--appearance", "light",
-            str(app_path),
+            "/input/Parity.app",
         ]
         print(f"[parity] launching Linux runner ({args.device})...", flush=True)
         linux = start_process("linux", linux_cmd, env=docker_env, timeout=90.0, port_override=linux_port)
@@ -775,7 +810,7 @@ def main() -> None:
                 ln_tmp = linux_shots / f"{name}-linux.png"
                 ln_png = out_dir / f"{name}-linux.png"
                 coresim.cmd(f"shot {cs_png}")
-                linux.cmd(f"shot {ln_tmp}")
+                linux.cmd(f"shot /shots/{ln_tmp.name}")
                 shutil.copy2(ln_tmp, ln_png)
                 cmp_scale = min(coresim.scale, linux.scale)
                 cp["pixels"] = compare_images(
@@ -787,8 +822,8 @@ def main() -> None:
                     mask_bottom_px=int(round(args.mask_bottom_pt * cmp_scale)),
                 )
             if step.get("nodes", True):
-                cs_nodes = parse_nodes(coresim.raw("nodes"), coresim.scale)
-                ln_nodes = parse_nodes(linux.raw("nodes"), linux.scale)
+                cs_nodes = parse_nodes(coresim.cmd("nodes"), coresim.scale)
+                ln_nodes = parse_nodes(linux.cmd("nodes"), linux.scale)
                 cp["nodes"] = compare_nodes(cs_nodes, ln_nodes)
                 (out_dir / f"{name}-nodes.json").write_text(json.dumps({"coresim": cs_nodes, "linux": ln_nodes}, indent=2))
                 if "expect_text" in step:
@@ -802,7 +837,9 @@ def main() -> None:
 
         pixel_diffs = [c["pixels"]["masked_diff_pct"] for c in checkpoints if "pixels" in c]
         node_drifts = [c["nodes"]["median_drift_pt"] for c in checkpoints if "nodes" in c]
+        gates = gate_failures(checkpoints, args.max_pixel_diff, args.max_node_drift)
         summary = {
+            "gate_failures": gates,
             "app": str(app_path),
             "device": args.device,
             "coresim_size": [coresim.width_px, coresim.height_px],
@@ -839,16 +876,9 @@ def main() -> None:
         (out_dir / "report.md").write_text(report_md)
         print("\n" + report_md, flush=True)
 
-        failed = False
-        if behavior_failures:
-            failed = True
-        if args.max_pixel_diff is not None and summary["median_pixel_diff_pct"] > args.max_pixel_diff:
-            print(f"FAIL: median pixel diff {summary['median_pixel_diff_pct']:.2f}% > {args.max_pixel_diff:.2f}%", file=sys.stderr)
-            failed = True
-        if args.max_node_drift is not None and summary["median_node_drift_pt"] > args.max_node_drift:
-            print(f"FAIL: median node drift {summary['median_node_drift_pt']:.2f} pt > {args.max_node_drift:.2f} pt", file=sys.stderr)
-            failed = True
-        if failed:
+        for failure in gates:
+            print(f"FAIL: {failure}", file=sys.stderr)
+        if behavior_failures or gates:
             sys.exit(1)
     finally:
         if linux:

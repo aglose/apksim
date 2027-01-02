@@ -1,5 +1,4 @@
-// The materials of iOS 26 as plain ones: a blur, a translucent colour and a thin bright edge. Nothing is bent, glass in one
-// container does not flow together, and glass that reacts to a touch does not.
+// CARenderer draws the refracted backdrop. Adjacent shapes do not merge or respond to touch.
 #import "Controls_Private.h"
 #include "apx.h"
 

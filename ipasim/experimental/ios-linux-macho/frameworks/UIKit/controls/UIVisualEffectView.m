@@ -1,4 +1,4 @@
-// Materials: a blur of what is behind the view, and over it a flat colour near to what the material looks like.
+// CARenderer applies the material response and blur. Reduced transparency uses a flat colour.
 #import "Controls_Private.h"
 
 @interface UIVisualEffect (ApxDress)

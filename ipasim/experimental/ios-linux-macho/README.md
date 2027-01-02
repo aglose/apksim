@@ -202,7 +202,11 @@ Objective-C, and the unit of the clock that timers use.
   (`toolchain/`) and the sources (`swift-src/`, `string-processing/`) already. A test app's `.swift` files need no more than being there;
   `build.py --help` has the files that change how.
 
-Fonts are Inter in place of San Francisco: text is a little wider or narrower than on a phone. The image has fonts for
+The system font uses Inter with spacing fitted to measured iOS string widths (`runtime/SystemFontWidths.inc.h`).
+The tools under `tests/tools` generate the spacing and symbol metrics from numeric measurements
+(see [third-party notices](../../THIRD-PARTY-NOTICES.md)). Symbol measurements set the image size,
+alignment and baseline separately from our drawings. Unmeasured symbols use estimated sizes.
+Even with this adjustment, text is a little wider or narrower than on a phone. The image has fonts for
 emoji, Chinese and Japanese too, which also stand in for PingFang, Hiragino, Apple SD Gothic Neo and Apple Color Emoji:
 those have the names and sizes of iOS's fonts, not their shapes. Text in a script without a font shows as boxes: install one, or put it into
 `/usr/local/share/fonts` (Korean: `fonts-nanum`). Text is ordered by the Unicode bidirectional
@@ -392,7 +396,7 @@ The Objective-C checks need no Swift libraries.
 - **Newer parts of UIKit**, checked by `apps/CheckKitNew`: `UIArrangementViewController` and the fold as a reserved region (`vc/UIArrangementViewController.m`; the command `hinge` folds the
   device), menu elements that the responders fill, the main menu's configuration, a navigation bar that scrolling puts away, printers of an extension in the picker, the font panel, suggestions and
   dictated phrases (`suggest`, `dictate`), shadows of backgrounds and the restriction to share no copies.
-- **Smaller parts of UIKit**, each with a page in `apps/CheckKitMore`. The focus of a hardware keyboard on an iPad with groups, guides and the halo (`core/UIFocusSystem.m`); glass (a plate of one colour over a blur, which neither bends light nor merges), the ticks and the
+- **Smaller parts of UIKit**, each with a page in `apps/CheckKitMore`. The focus of a hardware keyboard on an iPad with groups, guides and the halo (`core/UIFocusSystem.m`); glass (refraction and a highlighted rim on the CPU, without merging adjacent shapes), the ticks and the
   neutral value of a slider, a page control that runs by a timer, search suggestions, items of a text with their menus, the large content viewer, `UIUpdateLink`, `UIImageAsset` and `UIImageReader`, placeholders of drops,
   `UICollectionViewTransitionLayout`, the document browser (a plain list of the app's documents), `UIDocumentViewController` and `UIManagedDocument`. In UIKit Dynamics: fields of forces, regions and item groups, which collide
   as the convex outline of their items (`dynamics/`). Text is dragged out of a selection and dropped with a proposal, and pasted through `UITextPasteDelegate` (`drag/`); a drag that rests opens what is `springLoaded`
@@ -712,6 +716,13 @@ blurs, frames. The same step twice, or a step that changes one word, and the dif
 the machine, so a check can ask for it (`app.counts()` in `apptest.py`; the page "Calm" of `CheckUIDraw`, `tests/native/Counts.swift`).
 `profile start [MS]` and `profile stop FILE` give where the main thread was, as folded stacks for a flame graph; a function of the app's is only `app` there.
 Under emulation what works on every pixel with floating-point numbers is dearest.
+
+To measure rendering during a 5,000-row scroll, run `python3 tests/bench_scroll.py` in the test image.
+It compares a plain table with material and glass overlays. The `frametimes` window covers up to
+256 draws. The reciprocal of mean rendering time estimates rendering capacity, not displayed frames
+per second. Set `APKSIM_FRAME_TRACE` to a duration in milliseconds to log slow draws.
+The renderer caches up to 32 MB of source and scaled images on the main thread. Changing surfaces
+and pairs over 16 MB skip the cache.
 
 A second `shot` of an unchanged screen reuses the last picture. With no stream, `settle` normally commits pending changes without painting.
 If an engine keeps presenting frames after the graphics wait, the runner compares rendered pixels. This lets an editor with a blinking caret
