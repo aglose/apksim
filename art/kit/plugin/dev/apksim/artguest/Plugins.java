@@ -49,6 +49,8 @@ public final class Plugins {
   private static final Map<String, PackageInfo> packages = new LinkedHashMap<>();
   private static final Map<String, List<ClassLoader>> loaders = new HashMap<>();
   private static final Map<ComponentName, ServiceInfo> services = new LinkedHashMap<>();
+  /** Activities that are found by what they answer, each with its filter. */
+  private static final List<ResolveInfo> answering = new ArrayList<>();
   private static final Map<ComponentName, Bound> bound = new LinkedHashMap<>();
   private static final List<Screen> screens = new ArrayList<>();
   private static final List<Replies> replies = new ArrayList<>();
@@ -163,7 +165,7 @@ public final class Plugins {
   }
 
   /** What answers INTENT: the services whose matcher takes it, or the activity it names. */
-  public static ResolveInfo[] resolve(Intent intent, boolean service) {
+  public static ResolveInfo[] resolve(Intent intent, boolean service, long flags) {
     List<ResolveInfo> found = new ArrayList<>();
     if (service) {
       for (Bound b : bound.values()) {
@@ -176,6 +178,12 @@ public final class Plugins {
     } else if (intent.getComponent() != null) {
       ActivityInfo info = activity(intent.getComponent());
       if (info != null && info.enabled) found.add(resolved(info));
+    } else {
+      for (ResolveInfo r : answering) {
+        if ((flags & PackageManager.MATCH_DEFAULT_ONLY) != 0 && !r.filter.hasCategory(Intent.CATEGORY_DEFAULT)) continue;
+        boolean asked = intent.getPackage() == null || intent.getPackage().equals(r.activityInfo.packageName);
+        if (asked && r.activityInfo.enabled && r.filter.match(null, intent, false, "apksim") >= 0) found.add(resolved(r.activityInfo));
+      }
     }
     return found.toArray(new ResolveInfo[0]);
   }
@@ -348,7 +356,14 @@ public final class Plugins {
         if (info.providers != null) old.providers = joined(old.providers, info.providers);
       }
       if (info.services != null) for (ServiceInfo s : info.services) add(s);
-      if (list != null) for (ResolveInfo r : list) if (r != null && r.serviceInfo != null) add(r.serviceInfo);
+      if (list == null) return;
+      for (ResolveInfo r : list) {
+        if (r == null) continue;
+        if (r.serviceInfo != null) add(r.serviceInfo);
+        if (r.activityInfo == null) continue;
+        belongs(r.activityInfo, info);
+        if (r.filter != null) answering.add(r);
+      }
     }
 
     /** Those of both, each once: granted where either says so. */

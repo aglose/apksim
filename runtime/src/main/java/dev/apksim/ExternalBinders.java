@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.os.Handler;
@@ -215,7 +216,8 @@ public final class ExternalBinders {
    *
    * <p>Multiple callers targeting the same external package (for example {@code com.google.android.gms}
    * or {@code com.android.vending}) are merged safely: signatures and the higher version code are
-   * preserved without clobbering activities or services registered by earlier callers.
+   * preserved without clobbering activities or services registered by earlier callers, and providers and
+   * permissions add up.
    */
   public static void registerPackage(
       Application app,
@@ -240,6 +242,8 @@ public final class ExternalBinders {
           existing.setLongVersionCode(info.getLongVersionCode());
           if (info.versionName != null) existing.versionName = info.versionName;
         }
+        if (info.providers != null) for (ProviderInfo provider : info.providers) spm.addOrUpdateProvider(provider);
+        if (info.requestedPermissions != null) grant(existing, info);
         if (info.activities != null) {
           for (ActivityInfo a : info.activities) {
             if (a.packageName == null) a.packageName = info.packageName;
@@ -253,7 +257,15 @@ public final class ExternalBinders {
         if (ri != null && ri.activityInfo != null) {
           ComponentName cn = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name);
           spm.addOrUpdateActivity(ri.activityInfo);
-          if (ri.filter != null) spm.addIntentFilterForActivity(cn, ri.filter);
+          if (ri.filter == null) continue;
+          try {
+            spm.addIntentFilterForActivity(cn, ri.filter);
+          } catch (IllegalArgumentException e) {
+            // Named in PackageInfo.activities too: Robolectric then keeps no filters for it, as it does for one added by itself.
+            spm.removeActivity(cn);
+            spm.addOrUpdateActivity(ri.activityInfo);
+            spm.addIntentFilterForActivity(cn, ri.filter);
+          }
         }
       }
     }
@@ -266,6 +278,19 @@ public final class ExternalBinders {
         }
       }
     }
+  }
+
+  /** Adds to {@code to} the permissions that {@code from} asks for, granted where either says so. */
+  private static void grant(PackageInfo to, PackageInfo from) {
+    List<String> names = new ArrayList<>(to.requestedPermissions == null ? List.of() : List.of(to.requestedPermissions));
+    int[] had = to.requestedPermissionsFlags;
+    int[] given = from.requestedPermissionsFlags;
+    for (String name : from.requestedPermissions) if (!names.contains(name)) names.add(name);
+    int[] flags = new int[names.size()];
+    if (had != null) System.arraycopy(had, 0, flags, 0, Math.min(had.length, flags.length));
+    for (int i = 0; given != null && i < given.length; i++) flags[names.indexOf(from.requestedPermissions[i])] |= given[i];
+    to.requestedPermissions = names.toArray(new String[0]);
+    to.requestedPermissionsFlags = flags;
   }
 
   static final int NOT_HANDLED = 0;

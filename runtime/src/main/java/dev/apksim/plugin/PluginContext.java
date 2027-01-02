@@ -25,8 +25,12 @@ public interface PluginContext {
     throw new UnsupportedOperationException("external activity results");
   }
 
-  /** Make a simulated package and its services visible to PackageManager. */
-  void addPackage(PackageInfo info, List<ResolveInfo> services);
+  /**
+   * Make a simulated package and its components visible to PackageManager. {@code components} are its services, and those of its activities
+   * that are to be found by what they answer: each such {@link ResolveInfo} has an activityInfo and, as its filter, an IntentFilter.
+   * Activities in {@link PackageInfo#activities} alone are found by their names.
+   */
+  void addPackage(PackageInfo info, List<ResolveInfo> components);
 
   /** The matcher also answers service discovery. Only a bind calls the handler. */
   void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler);
