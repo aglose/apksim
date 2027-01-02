@@ -258,6 +258,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim --instrument TEST.apk [-e KEY VALUE]... APP.apk
        apksim os --shared-jvm TRUSTED_DIR   experimental Mac desktop from scripts/shared_jvm.py (source checkout only, one sandbox)
        apksim os [--engine apksim|art] --headless APP.apk PEER.apk [THIRD.apk]   start peers on demand, one control port per app
+       apksim os [--engine apksim|art] --headless --control PORT|auto [--control-token-file FILE] [--open] APP.apk [APP.apk...] [-- OPTIONS]   the same with one control port for the device
        apksim os [--engine apksim|art] [--window front|background] [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
        apksim skin add|list|show|preview|remove|export   device skins (docs/skins.md)
        apksim map CRAWL_DIR [--site DIR|--file FILE.html]   a crawl's screens as a map in the browser (docs/app-map.md)
@@ -527,15 +528,21 @@ EOF
       set -- --engine art "$@"
     fi
     if [[ -n "$os_headless" ]]; then
-      exec python3 -I "$ROOT/scripts/headless-os.py" "$ROOT/apksim" "$@"
-    fi
-    [[ "$(uname)" == Darwin ]] || { echo "apksim os: Mac only (the shell composites the apps' shared IOSurfaces)" >&2; exit 2; }
+      # Options before the first APK: one control port for the device, whose shell is a plain JVM below (docs/multi-app.md
+      # "Without a window"). Only APKs: a control port per app.
+      if [[ "${os_args[0]:-}" != --* || "${os_args[0]:-}" == --help ]]; then
+        exec python3 -I "$ROOT/scripts/headless-os.py" "$ROOT/apksim" "$@"
+      fi
+      SERVE=1; OSHEADLESS=1
+    else
+    [[ "$(uname)" == Darwin ]] || { echo "apksim os: Mac only (the shell composites the apps' shared IOSurfaces); --headless runs anywhere, without a window" >&2; exit 2; }
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
     [[ $# -gt 0 ]] || { echo "usage: apksim os [--engine apksim|art] [--window front|background] [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] (APP.apk [APP.apk...] | --shared-jvm TRUSTED_DIR)" >&2; exit 2; }
     # The shell exits this launcher before the JVM's malloc setting below. Return its wallpaper
     # and snapshot scratch buffers too, even when no app has been opened yet.
     export MallocSpaceEfficient="${MallocSpaceEfficient:-1}"
-    exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
+    exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@"
+    fi ;;
   # Its device has a state folder of its own, deleted at the end: the script links this install's startup cache into it.
   maestro) shift; read_aot_root
     set -- --state-folder "$STATE" "$@"  # the kept translated classes need no AOT cache
@@ -1779,6 +1786,12 @@ fi
 if [[ -n "${RECSECRETS:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx256m -XX:TieredStopAtLevel=1 -Dapksim.state="$STATE" -Dapksim.secrets.dir="$HOME/.apksim-secrets" \
     -cp "$ROOT/work/apksim.jar" dev.apksim.Secrets "$@"
+fi
+if [[ -n "${OSHEADLESS:-}" ]]; then
+  # As PID 1 of a container, under tini, for the instances it starts (see serve, below).
+  if [[ "$OS" == Linux && $$ == 1 ]] && command -v tini >/dev/null; then exec tini -- "$ROOT/apksim" os --headless "$@"; fi
+  exec "$JAVA" -XX:+UseSerialGC -Xmx128m -XX:TieredStopAtLevel=1 -Dapksim.root="$ROOT" -Dapksim.state="$STATE" \
+    -cp "$ROOT/work/apksim.jar" dev.apksim.serve.HeadlessShell "$@"
 fi
 if [[ -n "${MAPIMAGES:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx1g -Djava.awt.headless=true -cp "$ROOT/work/apksim.jar" dev.apksim.serve.MapImages "$@"

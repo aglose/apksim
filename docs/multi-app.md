@@ -284,6 +284,9 @@ shared run. SDK Clock was unavailable for the shell check.
 apksim os --headless APP.apk PEER.apk [THIRD.apk]
 ```
 
+This is the form with an APK straight after `--headless`. With an option there (`--control`, `--open`, `--fresh`)
+the command is the shell with one control port instead, described under [Without a window](#without-a-window).
+
 Use local APKs with different package names. The first opens its launcher activity. Each app knows the others'
 manifests from startup, subject to Android package visibility. Either peer starts only when an activity,
 service bind, provider request or explicit broadcast needs it. Only the requested activity opens. An implicit
@@ -318,7 +321,7 @@ app and 1,024 outstanding requests and bindings. Exceeding those limits ends the
 ### Using the Mac window
 
 ```bash
-apksim os APP.apk OTHER.apk ...      # Mac only
+apksim os APP.apk OTHER.apk ...      # Mac only; without a window anywhere, below
 ```
 
 For checks, add `--window background --weather off` to open behind the active window without a weather lookup.
@@ -465,6 +468,42 @@ too (apps are spawned with every signal at its default: they inherited the shell
 an app caught mid-start outlived the shell); a shell that crashes or is killed with SIGKILL leaves them running. Each app
 also keeps its own `--control` port (`state` lists it), so scripts/drive.py works on it as on any instance.
 `scripts/multiapp-check.sh` (Mac, by hand) checks the whole flow.
+
+### Without a window
+
+```bash
+apksim os [--engine apksim|art] --headless --control PORT|auto [--control-token-file FILE] [--open] APP.apk OTHER.apk ... [-- OPTIONS]   # Mac and Linux
+```
+
+An option has to follow `--headless`, for example `--control auto`. With an APK there, `apksim os --headless` is
+[the two or three apps without a shell](#two-or-three-apps-without-a-window), each on a port of its own.
+
+The same device with nothing drawn, for tests, agents and CI: a small JVM (`dev.apksim.serve.HeadlessShell`) in place of
+the Mac's shell, with the same protocol to the apps, so everything under "Across apps" works on Linux too. It prints
+`[apksim] control port N`. On that port, one line in and one out:
+
+- `state`, `open NAME|N`, `home`, `back`, `close NAME|N` and `quit` are the shell's own, as in the window, and `start NAME|N`, which starts
+  an app behind the one in front. No app runs until it is opened, started or needed by another; `--open` opens the first at once. `back` answers once what was under the app's last activity is there: home, or the app that opened it.
+- `app NAME|N COMMAND` asks one app; any other line goes to the app in front (`tap 100 200`, `nodes`, `shot FILE.png`), and
+  waits for it while it starts. `open URI` is therefore the shell's: an app's own is `app NAME open URI`.
+- `checked COMMAND` says `ok` or `failed` before the answer, as an app's own port does.
+- `watch` keeps the connection and gets the state at each change (an empty line every 5 s without one).
+- `stream [QUALITY] [bars]` and `framewatch FILE` are the frames of the app in front, on one connection whichever app that is; while
+  none is, the last frame stays. `logwatch` is every app's log as one, and `audiowatch [opus]` every
+  app's sound, behind the others or not, its tracks numbered anew. `micwatch`
+  is the device's one microphone: it says when any app records, and what is sent goes to the apps that do. Video and the other feeds are asked of an app's own port, which
+  `state` lists.
+- With `--control-token-file` this port and the apps' own take only connections that first send `auth TOKEN`.
+
+A program on the JVM starts and drives such a device with the client: [`beside`](jvm-client.md#several-apps-on-one-device).
+
+What follows `--` is given to every app at each launch: `-- --device tablet --data-slots ci`. `--fresh` wipes an app's data at its
+first start only. Each app's output is printed after its
+name and a colon, and is in `STATE/cache/shell/headless-PID/NAME.log`, kept for the last ten devices. Notifications stay in the app that posted them, and there are no recents, home screen
+or quick settings. An app with no launcher activity is started as any other, which fails, as under the window.
+With `--engine art`, apps reach each other's activities, with results, and receivers. Services and providers of another app
+are not there yet, and nor are `logwatch` and `framewatch`, which are refused.
+`scripts/os-headless-check.py [--engine art]` checks it, in CI too on the default engine (`ci-smoke.sh`).
 
 ### Across apps
 

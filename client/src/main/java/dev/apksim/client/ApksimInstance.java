@@ -36,6 +36,8 @@ public final class ApksimInstance implements AutoCloseable {
   private final Path folder;
   private final String token;
   private final Duration commandTimeout;
+  /** Whether this is a device with several apps ({@link ApksimLaunch#beside}). */
+  private final boolean device;
   private final CompletableFuture<Integer> port = new CompletableFuture<>();
   private final CompletableFuture<ApksimExit> exit = new CompletableFuture<>();
   private final ArrayDeque<String> tail = new ArrayDeque<>();
@@ -53,6 +55,8 @@ public final class ApksimInstance implements AutoCloseable {
     this.folder = folder;
     this.token = token;
     this.commandTimeout = launch.commandTimeout;
+    this.device = !launch.beside.isEmpty();
+    this.checks = device; // an apksim that starts one knows; and asking it is asking the app in front, if there is one
     // An app must not outlive the program that started it.
     atShutdown = new Thread(this::endAtShutdown, "apksim-client-shutdown");
     Thread reader = new Thread(() -> read(launch), "apksim-client-output");
@@ -62,6 +66,11 @@ public final class ApksimInstance implements AutoCloseable {
     log.setDaemon(true);
     if (launch.log == null) logging.complete(null);
     else log.start();
+    if (launch.apps != null) {
+      Thread apps = new Thread(() -> readApps(launch.apps), "apksim-client-apps");
+      apps.setDaemon(true);
+      apps.start();
+    }
     process.onExit().thenAcceptAsync(p -> {
       try {
         // Its last lines, the exit line among them. Bounded: something it started may hold its output open.
@@ -88,8 +97,17 @@ public final class ApksimInstance implements AutoCloseable {
       Path tokenFile = Files.writeString(folder.resolve("token"), token);
       List<String> command = new ArrayList<>();
       command.add(launch.launcher.toString());
-      command.addAll(launch.options);
-      command.addAll(List.of("--control", "auto", "--control-token-file", tokenFile.toString(), launch.apk.toString()));
+      List<String> control = List.of("--control", "auto", "--control-token-file", tokenFile.toString(), launch.apk.toString());
+      if (launch.beside.isEmpty()) {
+        command.addAll(launch.options);
+        command.addAll(control);
+      } else {
+        command.addAll(List.of("os", "--headless", "--open"));
+        command.addAll(control);
+        for (Path other : launch.beside) command.add(other.toString());
+        command.add("--");
+        command.addAll(launch.options);
+      }
       Process process = launch.processBuilder.apply(new ApksimLaunch.Command(List.copyOf(command), folder))
           .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.PIPE).start();
       process.getOutputStream().close();
@@ -117,7 +135,7 @@ public final class ApksimInstance implements AutoCloseable {
       if (port.isDone()) {
         int left = (int) Math.max(1, Math.min(Integer.MAX_VALUE, (deadline - System.nanoTime()) / 1_000_000));
         String answer = ask("ping", left);
-        if (!answer.equals("pong")) throw new IOException("ping: " + answer);
+        if (!answer.equals("pong")) throw new IOException("ping: " + answer + (device ? lastLines() : ""));
         logging.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
         return;
       }
@@ -173,10 +191,10 @@ public final class ApksimInstance implements AutoCloseable {
   }
 
   /** The command's name, of a line that one answer can follow. */
-  private static String name(String line) {
+  private String name(String line) {
     if (line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) throw new IllegalArgumentException("a command is one line");
     String name = line.trim().split("\\s+")[0];
-    if (name.equals("stream") || name.endsWith("watch") && !name.equals("watch")) throw new IllegalArgumentException(name + " answers with a feed, not a line");
+    if (name.equals("stream") || name.endsWith("watch") && (!name.equals("watch") || device && line.trim().equals(name))) throw new IllegalArgumentException(name + " answers with a feed, not a line");
     return name;
   }
 
@@ -221,6 +239,21 @@ public final class ApksimInstance implements AutoCloseable {
     Integer number = port.getNow(null);
     if (number == null) throw new IOException("no control port yet");
     return new Channel(number, token, timeoutMs);
+  }
+
+  /**
+   * The apps of a device with several, in the order they were given: the launch's own first.
+   *
+   * @throws IllegalStateException for a launch without apps {@link ApksimLaunch#beside} its own
+   */
+  public List<ApksimApp> apps() throws IOException {
+    if (!device) throw new IllegalStateException("this launch has one app");
+    String answer = run("state");
+    try {
+      return ApksimApp.parse(answer);
+    } catch (IllegalArgumentException e) {
+      throw new IOException("state answered something else: " + answer, e);
+    }
   }
 
   /** The device and what is on its screen, now. */
@@ -451,6 +484,27 @@ public final class ApksimInstance implements AutoCloseable {
       }
     }
     logging.complete(null); // or it ended before there was a log
+  }
+
+  private void readApps(Consumer<List<ApksimApp>> listener) {
+    CompletableFuture.anyOf(port, process.onExit()).join();
+    if (!port.isDone()) return;
+    try (Channel channel = connect(10_000)) {
+      channel.waitForever();
+      channel.send("watch");
+      while (true) {
+        String line = channel.line();
+        if (line.isEmpty()) continue; // it looks whether anybody listens
+        List<ApksimApp> apps = ApksimApp.parse(line);
+        try {
+          listener.accept(apps);
+        } catch (Throwable e) {
+          // The listener's own fault must not cost it the changes after this one.
+        }
+      }
+    } catch (IOException e) {
+      // The device has ended.
+    }
   }
 
   private String lastLines() {

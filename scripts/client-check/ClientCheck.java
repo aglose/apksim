@@ -1,3 +1,4 @@
+import dev.apksim.client.ApksimApp;
 import dev.apksim.client.ApksimAudio;
 import dev.apksim.client.ApksimCommandException;
 import dev.apksim.client.ApksimExit;
@@ -7,9 +8,9 @@ import dev.apksim.client.ApksimInfo;
 import dev.apksim.client.ApksimInstance;
 import dev.apksim.client.ApksimLaunch;
 import dev.apksim.client.ApksimLogLine;
-import dev.apksim.client.ApksimShellResult;
 import dev.apksim.client.ApksimRawFrame;
 import dev.apksim.client.ApksimRawFrames;
+import dev.apksim.client.ApksimShellResult;
 import dev.apksim.client.ApksimSound;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -85,6 +86,7 @@ public class ClientCheck {
       launches(Path.of(args[0]), Path.of(args[1]));
       frames(Path.of(args[0]), Path.of(args[1]));
       rawFrames(Path.of(args[0]), Path.of(args[1]));
+      device(Path.of(args[0]), Path.of(args[1]));
       audio(Path.of(args[0]), Path.of(args[1]), Path.of(args[2]));
     }
     badLaunchers();
@@ -586,6 +588,71 @@ public class ClientCheck {
     }
     String ended = failure(() -> { while (true) open.next(Duration.ofSeconds(10)); });
     check("a raw stream ends with the app and says how", ended.startsWith("the app has ended (exit 0"), ended);
+  }
+
+  /** Two apps on one device: the same APK under another name, so that no second one is needed. */
+  private static void device(Path launcher, Path apk) throws Exception {
+    Path other = Files.copy(apk, Files.createTempDirectory("client-check").resolve("other.apk"));
+    String first = apk.getFileName().toString().replaceFirst("\\.apk$", "");
+    List<List<ApksimApp>> changes = new CopyOnWriteArrayList<>();
+    List<ApksimLogLine> log = new CopyOnWriteArrayList<>();
+    long pid;
+    try (ApksimInstance device = ApksimLaunch.of(launcher, apk).beside(other).options("--device", "galaxy-s25").apps(changes::add).log(log::add).start()) {
+      pid = device.pid();
+      device.command("home");
+      check("its own commands need no app in front", device.apps().stream().noneMatch(ApksimApp::front), device.apps());
+      device.run("open " + first);
+      check("a device opens the launch's own app", device.apps().equals(List.of(new ApksimApp(first, ApksimApp.State.RUNNING, true),
+          new ApksimApp("other", ApksimApp.State.STOPPED, false))), device.apps());
+      check("the options are the apps'", device.info().device().equals("galaxy-s25"), device.info());
+      try (ApksimRawFrames raw = device.rawFrames(); ApksimFrames frames = device.frames()) {
+        ApksimRawFrame one = last(raw);
+        check("its frames are the front app's", one.width() == device.info().width() && one.number() >= 1, one);
+        until(frames, f -> true);
+        device.run("open other");
+        device.run("settle");
+        ApksimRawFrame two = last(raw);
+        check("and follow the app in front", two.number() > one.number() && Arrays.equals(argb(two), argb(device.screenshot())), two.number() + " after " + one.number());
+        until(frames, f -> true);
+        check("one app is in front", device.apps().equals(List.of(new ApksimApp(first, ApksimApp.State.BACKGROUND, false),
+            new ApksimApp("other", ApksimApp.State.RUNNING, true))), device.apps());
+        device.run("open " + first);
+        device.run("settle");
+        for (int i = 0; i < 8; i++) { // more than the buffers there are: each must have been given back
+          device.run("rotate");
+          device.run("settle");
+        }
+        ApksimRawFrame three = last(raw);
+        check("and back", Arrays.equals(argb(three), argb(device.screenshot())), three.number());
+      }
+      String silent = refused(() -> device.run("app other tap-text nothing shows this"));
+      check("a failure that does not say error is one", silent.startsWith("app: "), silent);
+      String wrong = refused(() -> device.run("app other tap"));
+      check("a command for the app behind fails as its own", wrong.startsWith("app: "), wrong);
+      device.run("app other tap 5 5");
+      check("the log is every app's", log.stream().filter(l -> l.message().contains("dev.apksim.gapsfixture.Main")).map(ApksimLogLine::thread).count() >= 2, log.size());
+      device.run("home");
+      String none = refused(() -> device.run("tap 5 5"));
+      check("a command at the home screen fails", none.contains("no app is in front"), none);
+      device.run("close other");
+      for (int i = 0; i < 100 && device.apps().get(1).state() != ApksimApp.State.STOPPED; i++) Thread.sleep(50);
+      check("an app that ends leaves the device", device.apps().get(1).state() == ApksimApp.State.STOPPED && !device.onExit().isDone(), device.apps());
+      Thread.sleep(100);
+      check("the changes were told", changes.get(changes.size() - 1).equals(device.apps()) && changes.size() >= 6, changes);
+      try {
+        device.command("watch");
+        check("its feed is not a command", false, "accepted");
+      } catch (IllegalArgumentException e) {
+        check("its feed is not a command", true, e);
+      }
+    } finally {
+      Files.delete(other);
+      Files.delete(other.getParent());
+    }
+    check("no process of the device is left", ProcessHandle.of(pid).map(p -> !p.isAlive()).orElse(true), pid);
+    Path notAnApk = Files.writeString(Files.createTempFile("client-check", ".apk"), "not an APK");
+    String bad = failure(() -> ApksimLaunch.of(launcher, notAnApk).beside(apk).start());
+    check("a device whose app cannot start says why", bad.contains("the launch failed"), bad);
   }
 
   private static void launches(Path launcher, Path apk) throws Exception {
