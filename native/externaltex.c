@@ -809,6 +809,46 @@ static void *e_native_client_buffer(HwBuffer *buffer) {
   return buffer;
 }
 
+// Strips EGL_ANGLE_platform_angle* client extensions for the experimental Android WebView provider so Chromium opens
+// ANGLE as an ordinary EGL display rather than requesting nested ANGLE platform attributes.
+static const char *without_platform_angle(const char *s) {
+  static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+  static const char *cached_in;
+  static char *cached_out;
+  if (!s || !strstr(s, "EGL_ANGLE_platform_angle")) return s;
+  pthread_mutex_lock(&mu);
+  if (s == cached_in && cached_out) {
+    const char *r = cached_out;
+    pthread_mutex_unlock(&mu);
+    return r;
+  }
+  char *buf = malloc(strlen(s) + 1);
+  if (!buf) {
+    pthread_mutex_unlock(&mu);
+    return s;
+  }
+  char *dst = buf;
+  for (const char *p = s; *p;) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    const char *end = p;
+    while (*end && *end != ' ') end++;
+    size_t len = (size_t)(end - p);
+    if (len < 24 || strncmp(p, "EGL_ANGLE_platform_angle", 24)) {
+      if (dst != buf) *dst++ = ' ';
+      memcpy(dst, p, len);
+      dst += len;
+    }
+    p = end;
+  }
+  *dst = 0;
+  free(cached_out);
+  cached_in = s;
+  cached_out = buf;
+  pthread_mutex_unlock(&mu);
+  return buf;
+}
+
 static const char *e_query_string(void *display, GLint name) {
   static const char *const ours[] = {"EGL_KHR_image_base", "EGL_ANDROID_image_native_buffer", "EGL_ANDROID_get_native_client_buffer"};
   const char *(*real)(void *, GLint) = LIBRARY("eglQueryString", const char *(*)(void *, GLint));
@@ -817,6 +857,7 @@ static const char *e_query_string(void *display, GLint name) {
   gles_lock();
   const char *s = real(display, name);
   if (display && name == 0x3055 /* EGL_EXTENSIONS */) s = longer(s, ours, 3);
+  else if (native_webview_provider && !display && name == 0x3055 /* EGL_EXTENSIONS */) s = without_platform_angle(s);
   gles_unlock();
   return s;
 }

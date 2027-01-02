@@ -252,6 +252,10 @@ final class ElfLoader {
     nativeSetScratch(Storage.scratch().toString());
     Path sys = syslibDir();
     if (sys != null) nativeSetSyslibDir(sys.toString());
+    if (!Boolean.getBoolean("apksim.beamSandbox")
+        && System.getProperty("apksim.experimental.androidWebView.path") != null) {
+      nativeSetWebViewProvider(true);
+    }
     if (HostOs.MAC) {
       // Natives follow `network offline` too (native/bionic_net.c). Linux's shim has no network layer of its own.
       nativeSetOffline(dev.apksim.net.Net.offline());
@@ -758,6 +762,8 @@ final class ElfLoader {
   private static native void nativeSetAAudio(boolean on);
 
   private static native void nativeSetFallthrough(boolean on);
+
+  private static native void nativeSetWebViewProvider(boolean on);
 
   private static native void nativeSetSyslibDir(String folder);
   private static native String nativeJavaSymbols(long handle);

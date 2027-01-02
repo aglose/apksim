@@ -37,17 +37,22 @@ import org.robolectric.shadows.ShadowParcelFileDescriptor;
  *
  * <p>Reopening by path rather than handing over the descriptor itself (SCM_RIGHTS) works because every app's sandbox may
  * read the others' files (the launcher's sandbox limits writes to the state folder, which holds every app's data), and
- * because a pipe made beside other apps is a file too (LocalSockets' createPipe). What differs from a device: the two apps' offsets move apart after the
- * hand-over, and a file deleted while open (a temporary file unlinked at once) cannot be reopened, so it is refused.
- * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) is refused at
- * encoding too. A bare Parcel.writeFileDescriptor is not carried.
+ * because a pipe made beside other apps is a file too (LocalSockets' createPipe). What differs from a device: the two
+ * apps' offsets move apart after the hand-over, and without a registered {@link DescriptorTransport} that has a channel
+ * for the peer, a file deleted while open (a temporary file unlinked at once) or a ParcelFileDescriptor made from a bare
+ * FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) cannot be reopened by path and is refused at encoding (when a
+ * channel is present, {@link RemoteBinders} sends the live transit descriptor out-of-band instead). A bare
+ * Parcel.writeFileDescriptor is not carried.
  */
 final class RemoteFds {
   /** Where a marked int's file is. */
   record Ref(String path, String mode, long position) {}
 
-  /** A file that cannot cross (deleted while open, closed): refused when it would go to another app, not before. */
+  /** A file that cannot cross (closed): refused when it would go to another app, not before. */
   private static final Ref UNREADABLE = new Ref(null, null, 0);
+
+  /** An open file deleted from disk while open: refused unless a {@link DescriptorTransport} carries it. */
+  static final Ref UNLINKED = new Ref(null, null, 0);
 
   /**
    * One made from a bare descriptor. Close the duplicate put in transit for a reader here
@@ -108,12 +113,23 @@ final class RemoteFds {
 
   private static Ref describe(ShadowParcelFileDescriptor s) throws ReflectiveOperationException, IOException {
     reflect();
+    if (closed.getBoolean(s)) return UNREADABLE;
     RandomAccessFile f = (RandomAccessFile) file.get(s);
     if (f == null) return fromDescriptor(s) ? NONE : null;
+    if (fdNumber.getInt(f.getFD()) < 0) return UNREADABLE;
     File orig = (File) origFile.get(s);
     Ref from = opened.get(f);
     if (orig == null && from != null) return new Ref(from.path(), from.mode(), f.getFilePointer());
-    String path = orig != null ? orig.getAbsolutePath() : pathOf(f.getFD());
+    String path;
+    if (orig != null) {
+      path = orig.getAbsolutePath();
+    } else {
+      try {
+        path = pathOf(f.getFD());
+      } catch (IOException e) {
+        return UNLINKED;
+      }
+    }
     String mode;
     if (orig != null) {
       int m = origMode.getInt(s);
@@ -231,6 +247,34 @@ final class RemoteFds {
       if (f != null) f.close();
     } catch (ReflectiveOperationException | IOException ignored) {
       // Left open: it goes with the app.
+    }
+  }
+
+  /** The OS file descriptor number of a live transit duplicate, or -1 if absent or closed. */
+  static int fdOfTransit(int id) throws IOException {
+    try {
+      reflect();
+      RandomAccessFile f = transit().get(id);
+      if (f == null) return -1;
+      return fdNumber.getInt(f.getFD());
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Takes ownership of a raw OS file descriptor received out-of-band and places a duplicate in transit. */
+  static int adopt(int rawFd) throws IOException {
+    FileDescriptor raw = Descriptors.owning(rawFd);
+    try {
+      reflect();
+      RandomAccessFile copy = Descriptors.dupAsFile(raw);
+      int id = ((AtomicInteger) nextFileId.get(null)).incrementAndGet();
+      transit().put(id, copy);
+      return id;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    } finally {
+      Descriptors.close(raw);
     }
   }
 

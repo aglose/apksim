@@ -181,6 +181,7 @@ extern char bionic_sF[];               // bionic's __sF, and the host's FILE for
 FILE *bionic_file(FILE *f);
 // Takes every import and dlsym the shim has no function for from the host's libraries again, whatever the census says.
 extern volatile int native_fallthrough;  // -Dapksim.nativeFallthrough=true
+extern volatile int native_webview_provider;  // -Dapksim.experimental.androidWebView.path=... (experimental offline Android WebView provider)
 int bionic_host_has(const char *name);  // whether that switch finds it
 #ifdef __APPLE__
 int bionic_errno_to_host(int android);

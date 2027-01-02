@@ -192,6 +192,9 @@ find_java() {
 }
 # Resolves LIBS (space-free symlink to work/runtime/lib) and base CP (without trailing colon).
 EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
+EXP_WEBVIEW=""  # not from the environment: only --jvm -Dapksim.experimental.androidWebView.path=... enables it
+NO_NET=""  # not from the environment: only --no-network enables it
+NO_SANDBOX=""  # not from the environment: only --no-sandbox enables it
 build_base_cp() {
   TMP="${TMPDIR:-/tmp}"
   LIBDIR="$ROOT/work/runtime/lib"
@@ -204,12 +207,19 @@ build_base_cp() {
     if [[ -n "${APKSIM_SANDBOXED:-}" && "$ROOT" != *" "* ]]; then LIBS="$LIBDIR"
     else echo "[apksim] cannot link $LIBS to $LIBDIR" >&2; exit 1; fi
   fi
-  if [[ "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 && -f "$ROOT/work/runtime/android-all-flat.jar" ]]; then
-    CP="$ROOT/work/apksim.jar:$ROOT/work/runtime/android-all-flat.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | grep -v android-all-instrumented- | tr '\n' ':')"
+  local flat_jar="$ROOT/work/runtime/android-all-flat.jar"
+  if [[ -n "${EXP_WEBVIEW:-}" ]]; then
+    flat_jar="$ROOT/work/experimental/android-webview/android-all-flat.jar"
+    [[ -f "$flat_jar" && -d "$ROOT/work/experimental/android-webview/classes" ]] \
+      || { echo "[apksim] experimental/android-webview is not built (run experimental/android-webview/build.sh)" >&2; exit 2; }
+  fi
+  if [[ "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 && -f "$flat_jar" ]]; then
+    CP="$ROOT/work/apksim.jar:$flat_jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | grep -v android-all-instrumented- | tr '\n' ':')"
   else
     CP="$ROOT/work/apksim.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | tr '\n' ':')"
   fi
   CP="${CP%:}"
+  if [[ -n "$EXP_WEBVIEW" ]]; then CP="$CP:$ROOT/work/experimental/android-webview/classes"; fi
   if [[ -n "${EXTRA_CP:-}" ]]; then CP="$CP:$EXTRA_CP"; fi
 }
 # An installed release builds the startup cache in the background (once, and after an upgrade: a new folder or release), from the
@@ -952,6 +962,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # An app's own AOT cache is not used with the user's JVM options; gapsAtExit (corpus-run.py's) only prints at the end.
     # A test run's may go with the options CI jobs give: memory, the JIT's limits, logs and properties.
     --jvm) ART_JVM_ARG[${#EXTRA[@]}]=1; EXTRA+=("$2"); [[ "$2" == -Dapksim.gapsAtExit=* ]] || USER_JVM=1
+      [[ -z "${APKSIM_BEAM_SANDBOX:-}" && "$2" == -Dapksim.experimental.androidWebView.path=* ]] && EXP_WEBVIEW=1 && APK_AOT_OFF=1
       case "$2" in -Xm[xsn]*|-Xss*|-Xlog*|-XX:MaxRAM*|-XX:InitialRAM*|-XX:MinRAM*|-XX:MaxMetaspaceSize=*|-XX:TieredStopAtLevel=*|-XX:CICompilerCount=*|-XX:ActiveProcessorCount=*|-XX:?HeapDump*|-XX:HeapDump*|-D*) ;; *) TEST_JVM=1 ;; esac
       shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
@@ -1323,6 +1334,18 @@ if [[ -n "$ART_TRANSLATE" && "$ENGINE" != art ]]; then
 fi
 if [[ -n "$ART_NO_NATIVE" && "$ENGINE" != art ]]; then
   echo "--no-native requires --engine art" >&2; exit 2
+fi
+if [[ -n "$EXP_WEBVIEW" && -z "$NO_NET" ]]; then
+  echo "experimental Android WebView requires --no-network" >&2; exit 2
+fi
+if [[ -n "$EXP_WEBVIEW" && ( -n "$NO_SANDBOX" || -n "${APKSIM_NOCACHE:-}" || -n "${APKSIM_SANDBOXED:-}" ) ]]; then
+  echo "experimental Android WebView requires the sandbox (refusing --no-sandbox, APKSIM_NOCACHE, or APKSIM_SANDBOXED)" >&2; exit 2
+fi
+if [[ -n "$EXP_WEBVIEW" && -n "$ENGINE" ]]; then
+  echo "experimental Android WebView supports the default engine only (not --engine $ENGINE)" >&2; exit 2
+fi
+if [[ -n "$EXP_WEBVIEW" && "$OS" != Darwin ]]; then
+  echo "experimental Android WebView requires macOS (Linux has no launcher network sandbox)" >&2; exit 2
 fi
 if [[ -n "$ART_NO_NATIVE" && -n "$ART_NATIVE$ART_TRANSLATE" ]]; then
   echo "--no-native cannot be combined with --allow-native or --translate-arm64" >&2; exit 2
@@ -2258,7 +2281,7 @@ AOT=()
 if [[ "${APKSIM_APK_AOT:-}" == build && -z "${APKSIM_BEAM_SANDBOX:-}" && -n "${APKSIM_APK_AOT_JAR:-}" && -f "$APKSIM_APK_AOT_JAR" && ! -L "$APKSIM_APK_AOT_JAR" ]]; then
   # ApkAot's own record/create invocations: attach the framed per-APK JAR on -cp and let its --jvm AOTMode flags run.
   CP="$CP:$APKSIM_APK_AOT_JAR"
-elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
+elif [[ "$AOT_ROOT" == "$ROOT" && -z "${EXP_WEBVIEW:-}" ]]; then
   AOT=("-XX:AOTCache=$STATE/app.aot")
   if [[ -z "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_AOT_RELOCATE:-}" != 1 ]]; then AOT+=(-XX:ArchiveRelocationMode=0); fi
   # Per-APK Leyden AOT cache for eligible cold launches (dev.apksim.ApkAot): maps startup APK classes and lambdas
@@ -2339,7 +2362,7 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
       fi
     fi
   fi
-elif [[ -n "$AOT_ROOT" && ! -f "$ROOT/work/release" ]]; then
+elif [[ -n "$AOT_ROOT" && "$AOT_ROOT" != "$ROOT" && ! -f "$ROOT/work/release" ]]; then
   echo "[apksim] the startup cache was built in another folder; run scripts/train.sh once for faster launches" >&2
 fi
 # A small young generation keeps GC pauses inside a frame: fewer objects live long enough to be copied

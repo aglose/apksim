@@ -307,7 +307,13 @@ int elf_is_code_range(const Module *m, uintptr_t start, uintptr_t end) {
   return 0;
 }
 
+static int webview_platform_render_mode(void) { return 0; }
+
 void *elf_find_visible(Module *from, const char *name) {
+  if (native_webview_provider &&
+      !strcmp(name, "_ZN7android10uirenderer38WebViewFunctor_queryPlatformRenderModeEv")) {
+    return (void *)webview_platform_render_mode;
+  }
   if (from && from->space) {
     void *p = elf_find_in_group(from, name);
     if (p) return p;
@@ -383,6 +389,10 @@ static void *resolve(Module *self, const Sym *sym) {
   if (p) return p;
   p = bionic_lookup(name);
   if (p) return p;
+  if (native_webview_provider &&
+      !strcmp(name, "_ZN7android10uirenderer38WebViewFunctor_queryPlatformRenderModeEv")) {
+    return (void *)webview_platform_render_mode;
+  }
   int weak = (sym->info >> 4) == 2;
   for (Module *m = weak ? NULL : modules; m && !p; m = m->next) if (!m->space) p = import_from(m, name, is_call);
   if (p) return p;
@@ -1205,12 +1215,21 @@ static int is_system_lib(const char *n) {
   return 0;
 }
 
+volatile int native_webview_provider;
+
 // Those nothing here implements a function of: dlopen answers as on a device without them (bionic_common.c).
 int elf_system_lib(const char *n) {
 #ifdef __APPLE__
   extern int aaudio_enabled(void);
   if (!strcmp(n, "libaaudio.so") && aaudio_enabled()) return ELF_SYSTEM;
 #endif
+  if (native_webview_provider) {
+    static const char *const wv[] = {
+        "libandroidfw.so", "libcutils.so", "libhwui.so", "libui.so", "libutils.so", "libc++.so"};
+    for (size_t i = 0; i < sizeof wv / sizeof wv[0]; i++) {
+      if (!strcmp(n, wv[i])) return ELF_SYSTEM;
+    }
+  }
   static const char *none[] = {"libvulkan.so", "libaaudio.so", "libOpenSLES.so", "libOpenMAXAL.so", "libmediandk.so", "libcamera2ndk.so",
                                "libneuralnetworks.so", "libbinder_ndk.so", "libamidi.so", "libicu.so", "libsync.so"};
   if (!is_system_lib(n)) return 0;
