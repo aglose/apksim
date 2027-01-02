@@ -521,8 +521,8 @@ def app_facts(cmd):
     """The fixtures that log what a device tells an app about its manifest and in which order results arrive."""
     manifest, seen = ROOT / "testapks/manifest-fixture", 0
 
-    def logged(apk, tag):
-        app = subprocess.run([*cmd, "--headless", "--no-network", "--timeout", "60", apk], capture_output=True, timeout=80)
+    def logged(apk, tag, *options):
+        app = subprocess.run([*cmd, "--headless", "--no-network", "--timeout", "60", *options, apk], capture_output=True, timeout=80)
         check(app.returncode == 0, (apk.name, app.returncode, app.stderr[-1500:]))
         return re.findall(rf"^I/{tag}: (.*?)\r?$", app.stderr.decode("utf-8", "replace"), re.M)
 
@@ -535,10 +535,13 @@ def app_facts(cmd):
         seen += len(got)
     print("manifest-fixture", seen, "facts of the manifest as a device gives them")
     # A dialog that a stopped activity shows never takes the focus from the one in front.
-    want = runpy.run_path(str(ROOT / "scripts/check-activity-results.py"))["calls"](("cover focus true", "cover check true", "cover focus false"))
+    results = runpy.run_path(str(ROOT / "scripts/check-activity-results.py"))
+    want = results["calls"](("cover focus true", "cover check true", "cover focus false"))
     got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck")
     check(got == want, ("result-fixture", got, want))
     print("result-fixture", len(got), "results, resumes and focus changes in a device's order")
+    got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.EndsAlias")
+    check(got == results["ENDS"], ("result-fixture's ways to end several activities", got, results["ENDS"]))
 
 
 def device_probe(cmd):

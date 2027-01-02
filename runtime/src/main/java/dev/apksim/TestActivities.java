@@ -79,11 +79,16 @@ public final class TestActivities {
 
   /** The activities that have a window, bottom to top. */
   static List<Activity> withWindows() {
+    return withWindows(null);
+  }
+
+  /** The same, with {@code caller} also while it finishes. */
+  static List<Activity> withWindows(Activity caller) {
     List<View> views = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");
     List<Activity> out = new ArrayList<>();
     for (View v : new ArrayList<>(views)) {
       Activity a = v == null ? null : activityOf(v);  // null: the main thread removed a window during the copy
-      if (a != null && !a.isFinishing() && !a.isDestroyed() && !out.contains(a)) out.add(a);
+      if (a != null && (a == caller || !a.isFinishing()) && !a.isDestroyed() && !out.contains(a)) out.add(a);
     }
     return out;
   }
@@ -868,8 +873,26 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void finishAffinity() {
-      Exits.finishing(realActivity, "finishAffinity");
-      super.finishAffinity();
+      // As the framework has them, where Robolectric only marks this one finishing.
+      if (realActivity.getParent() != null) throw new IllegalStateException("Can not be called from an embedded activity");
+      if (super.getResultCode() != Activity.RESULT_CANCELED || super.getResultIntent() != null) {
+        throw new IllegalStateException("Can not be called to deliver a result");
+      }
+      AppTasks.finishAffinity(realActivity);
+    }
+
+    /** What this one started for the result REQUESTCODE ends. In a test run such a start is only recorded, and another process does not know what its own ones started. */
+    @Implementation
+    protected void finishActivity(int requestCode) {
+      if (!testRun() && !(AppProcesses.on && AppProcesses.other())) Host.finishChild(realActivity, requestCode);
+    }
+
+    /** It finishes without a call to the app's finish(). Unless it asked for that itself, a result it has set is not sent. */
+    void ended(Throwable by, boolean asked) {
+      if (!asked) sentResult = true;  // RESULT_CANCELED, no data, if it had not finished before
+      Exits.finishing(realActivity, by);
+      Bundles.finishing(realActivity);
+      ReflectionHelpers.setField(Activity.class, realActivity, "mFinished", true);
     }
 
     /**
@@ -894,15 +917,8 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void finishAndRemoveTask() {
-      Exits.finishing(realActivity, "finishAndRemoveTask");
-      Bundles.finishing(realActivity);
-      AppTasks.removed(List.of(realActivity));
-      super.finishAndRemoveTask();
-      // Destroyed as finish() is (Robolectric's only marks it finishing); in a running instance Host's loop does it.
-      if (testRun()) {
-        Activity a = realActivity;
-        post(() -> finished(a));
-      }
+      if (!testRun() && !sentResult) snapshotResult();
+      AppTasks.finishAndRemoveTask(realActivity);
     }
 
     /**

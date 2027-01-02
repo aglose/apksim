@@ -122,6 +122,7 @@ public class WebActivity extends Activity {
         if (s.toString().endsWith("long")) all.setContentDescription("x".repeat(9 << 20));
         if (s.toString().endsWith("much")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "x".repeat(9 << 20)));
         if (s.toString().endsWith("remove")) getSystemService(ActivityManager.class).getAppTasks().get(0).finishAndRemoveTask();
+        if (s.toString().endsWith("affinity")) finishAffinity();
         if (s.toString().equals("front")) text.postDelayed(() -> getSystemService(ActivityManager.class).getAppTasks().get(0).moveToFront(), 1500);
         if (s.toString().equals("again")) startActivity(new Intent(getIntent()).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       }

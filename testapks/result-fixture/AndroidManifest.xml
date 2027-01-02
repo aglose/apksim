@@ -19,6 +19,9 @@
     <activity android:name=".Client$Again" />
     <activity android:name=".Client$HandOff" />
     <activity android:name=".Client$Alone" />
+    <activity android:name=".Client$Ends" android:taskAffinity=":ends" />
+    <activity android:name=".Client$Ending" />
+    <activity-alias android:name=".EndsAlias" android:targetActivity=".Client$Ends" android:exported="true" />
     <activity android:name=".Client$Mixed" />
     <activity android:name=".Client$Between" />
     <activity android:name=".Client$Cover" />

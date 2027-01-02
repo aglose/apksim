@@ -295,7 +295,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   See the [workflow plan](../workflow-plan.md) for what each check establishes and next steps.
 - `scripts/check-activity-results.py` (the app part of ci-smoke, on the committed `testapks/result-fixture/result-fixture.apk`;
   `build.sh` there rebuilds it with Android SDK 36) checks nested result delivery, window focus (a late dialog's window
-  hidden under a stopped activity), finish-time snapshots and intents used again after a start in a headless instance, and, not in a container, the order of another app's answer. See test-app.md, “Test APKs”.
+  hidden under a stopped activity), finish-time snapshots, intents used again after a start, and the calls that end several activities in a headless instance, and, not in a container, the order of another app's answer. See test-app.md, “Test APKs”.
 - `scripts/critical-thunk-check.sh` (Linux, in the quick checks) calls the code that stands before a `@CriticalNative` method's function, for this architecture and, under qemu, arm64, and registers one with each allocation failing in turn (native.md).
 - `scripts/aaudio-output-check.sh` (Mac, default output device) checks PCM16 and float callback output, mono and stereo
   channel masks, mute, pause, flush and restart. `scripts/aaudio-launch-check.sh` (Mac, built runtime, Android SDK 35,

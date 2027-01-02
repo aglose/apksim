@@ -397,6 +397,9 @@ def suite(args, check):
         "StartActivityTest": "aHandOffStaysInTheTask aFinishingActivityStartsTheNextInItsTask aHandOffFromTheApplicationStaysInTheTask "
                              "aHandOffKeepsTheTasksIntent aNewTaskStartFromTheLastFinishingActivityIsANewTask "
                              "aStartAfterTheTaskWasRemovedIsANewTask aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce",
+        "FinishTaskTest": "finishAffinityEndsThoseBelow finishAffinityLeavesThoseAbove finishAffinityStopsAtAnotherAffinity "
+                          "finishAffinityWithAResultIsRefused finishAndRemoveTaskOfTheRootEndsTheTask "
+                          "finishAndRemoveTaskOfAnotherEndsThatOne finishAndRemoveTaskSendsItsResult",
     }, flags=("-e", "startActivities", "true"))
     check("UI Automator app journeys", {
         "upgrade.AppUiAutomatorUpgradeTest": (

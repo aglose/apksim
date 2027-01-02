@@ -40,6 +40,10 @@ def calls(late=("cover focus true", "cover focus false", "cover focus true", "co
     return expected
 
 
+ENDS = ["ending resumed lower", "ending resumed upper", "ends result 71 0", "ending resumed sub", "ends result 72 0",
+        "ending resumed remove", "ends result 73 -1", "ending resumed over", "ends gone"]
+
+
 def check(command, cwd, env, expected):
     result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=45)
     if result.returncode:
@@ -105,10 +109,14 @@ def main():
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Same", apk], cwd, env,
           ["twin 22 []", "in front 21 [a, b]", "in front 23", "same result 51 -1", "in front 24", "same fragment result 52 -1",
            "in front 25", "in front 26", "in front 27", "done"])
+    # finishAffinity ends those below of its affinity, which hear of no result and do not come up, and what one of them had set
+    # as its result is not sent. finishActivity ends what was started, without its result. finishAndRemoveTask sends its result, and the root's ends all.
+    # Started through an alias, which has its activity's affinity.
+    check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.EndsAlias", apk], cwd, env, ENDS)
     if not os.environ.get("APKSIM"):  # its control port is not to be reached in a container
         peered(launcher, apk, cwd, env)
     print("Activity results: finish-time data and callback order passed, including dialog focus, nested finish, two starts at once, "
-          "a start of a running activity and intents used again after a start.")
+          "a start of a running activity, intents used again after a start, and the ways to end several activities.")
 
 
 if __name__ == "__main__":

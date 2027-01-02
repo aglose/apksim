@@ -11,6 +11,15 @@ final class Activities {
 
   private Activities() {}
 
+  /** {@code s} ends for another that asked for it: a result that it has set is not sent, unless it had finished before. */
+  private static void cancel(Screen s) {
+    if (!s.finishing) {
+      s.result = 0;
+      s.resultData = null;
+    }
+    s.finish();
+  }
+
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
     if (self == null || !(self.data instanceof Screen screen)) return Platform.MISSING;
     Framework fw = vm.framework;
@@ -41,11 +50,25 @@ final class Activities {
         }
         return 0;
       }
-      case "finishActivity(I)V" -> { for (Screen s : List.copyOf(fw.stack)) if (s.caller == screen && s.request == (int) a[0]) s.finish(); }
-      case "finishAndRemoveTask()V" -> screen.task.remove(fw);
+      case "finishActivity(I)V" -> { for (Screen s : List.copyOf(fw.stack)) if (s.caller == screen && s.request == (int) a[0]) cancel(s); }
+      case "finishAndRemoveTask()V" -> {
+        // The task goes with its root only.
+        Screen root = null;
+        for (Screen s : fw.stack) if (s.task == screen.task && (s == screen || !s.finishing)) root = s;
+        if (root == screen) screen.task.remove(fw);
+        else screen.finish();  // not by an override of the app's finish()
+      }
       case "finishAffinity()V" -> {
+        if (screen.parent != null) throw new Vm.Thrown(new IllegalStateException("Can not be called from an embedded activity"));
+        if (screen.result != 0 || screen.resultData != null) throw new Vm.Thrown(new IllegalStateException("Can not be called to deliver a result"));
+        // Down to the first of another affinity, as the system's ActivityRecord.finishIfSameAffinity. They send no result they have set.
+        String affinity = Packages.affinity(screen);
         boolean below = false;
-        for (Screen s : List.copyOf(fw.stack)) if (below |= s == screen) s.finish();
+        for (Screen s : List.copyOf(fw.stack)) {
+          if (!(below |= s == screen) || s.task != screen.task) continue;
+          if (!java.util.Objects.equals(affinity, Packages.affinity(s))) break;
+          cancel(s);
+        }
       }
       case "finishAfterTransition()V" -> vm.call(self, "finish", "()V");
       case "createPendingResult(I" + INTENT + "I)Landroid/app/PendingIntent;" -> { return PendingIntents.of(vm).result(screen, (int) a[0], (Obj) a[1], (int) a[2]); }

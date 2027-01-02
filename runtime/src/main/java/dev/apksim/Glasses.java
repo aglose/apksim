@@ -172,10 +172,16 @@ final class Glasses {
     return added;
   }
 
-  /** The glasses' windows, bottom first: each activity's together, in the stack's order. */
-  static List<View> windows() {
+  /** The glasses' activities, bottom first. */
+  static List<Activity> activities() {
     List<Activity> order = new ArrayList<>();
     for (ActivityController<? extends Activity> c : stack) order.add(0, c.get());
+    return order;
+  }
+
+  /** The glasses' windows, bottom first: each activity's together, in the stack's order. */
+  static List<View> windows() {
+    List<Activity> order = activities();
     List<View> out = new ArrayList<>(ReflectionHelpers.<List<View>>getField(android.view.WindowManagerGlobal.getInstance(), "mViews"));
     out.removeIf(v -> !owns(v));
     out.sort(java.util.Comparator.comparingInt(v -> order.indexOf(TestActivities.activityOf(v))));
