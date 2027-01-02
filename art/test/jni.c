@@ -1,6 +1,78 @@
 // Host counterpart for existing native declarations in two checked-in test apps. No system calls.
 #include <jni.h>
 
+static void say(JNIEnv *env, const char *text) {
+  jclass activity = (*env)->FindClass(env, "dev/apksim/gapsfixture/Main");
+  if (!activity) return;
+  jmethodID m = (*env)->GetStaticMethodID(env, activity, "say", "(Ljava/lang/String;)V");
+  if (!m) return;
+  (*env)->CallStaticVoidMethod(env, activity, m, (*env)->NewStringUTF(env, text));
+}
+
+static void JNICALL native_init_registered(JNIEnv *env, jclass owner) {
+  (void)owner;
+  say(env, "registered <clinit>");
+}
+
+static void JNICALL native_init_face(JNIEnv *env, jclass owner) {
+  (void)owner;
+  say(env, "face <clinit>");
+}
+
+static void JNICALL checks_face(JNIEnv *env, jclass owner) {
+  (void)owner;
+  say(env, "checks face <clinit>");
+}
+
+static void JNICALL checks_new_registered(JNIEnv *env, jobject self, jint n) {
+  jclass cls = (*env)->FindClass(env, "fixture/Checks$NativeNew");
+  if (!self || !cls || !(*env)->IsInstanceOf(env, self, cls) || n != 9) {
+    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), "bad registered <init>");
+    return;
+  }
+  say(env, "registered <init>");
+}
+
+static jint JNICALL register_checks_new(JNIEnv *env, jclass owner) {
+  (void)owner;
+  jclass cls = (*env)->FindClass(env, "fixture/Checks$NativeNew");
+  if (!cls) return -1;
+  JNINativeMethod method = {"<init>", "(I)V", (void *)checks_new_registered};
+  return (*env)->RegisterNatives(env, cls, &method, 1) == 0 ? 1 : -1;
+}
+
+JNIEXPORT void JNICALL Java_fixture_NativeInit_00024Exported__0003cclinit_0003e(JNIEnv *env, jclass owner) {
+  (void)owner;
+  say(env, "exported <clinit>");
+}
+
+JNIEXPORT void JNICALL Java_fixture_NativeInit_00024Made__0003cinit_0003e(JNIEnv *env, jobject self, jint n) {
+  jclass cls = (*env)->FindClass(env, "fixture/NativeInit$Made");
+  if (!self || !cls || !(*env)->IsInstanceOf(env, self, cls) || n != 7) {
+    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), "bad exported <init>");
+    return;
+  }
+  say(env, "exported <init>");
+}
+
+JNIEXPORT void JNICALL Java_fixture_Checks_00024NativeInit__0003cclinit_0003e__(JNIEnv *env, jclass owner) {
+  (void)owner;
+  say(env, "overloaded <clinit>");
+}
+
+JNIEXPORT void JNICALL Java_fixture_Checks_00024NativeNew__0003cinit_0003e__I(JNIEnv *env, jobject self, jint n) {
+  if (n < 0) {
+    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), "negative <init>");
+    return;
+  }
+  jclass cls = (*env)->FindClass(env, "fixture/Checks$NativeNew");
+  if (!self || !cls || !(*env)->IsInstanceOf(env, self, cls) || n != 3) {
+    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), "bad overloaded <init>");
+    return;
+  }
+  say(env, "overloaded <init>");
+}
+
 static jint JNICALL answer(JNIEnv *env, jclass owner) {
   return 42;
 }
@@ -8,6 +80,28 @@ static jint JNICALL answer(JNIEnv *env, jclass owner) {
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *unused) {
   JNIEnv *env;
   if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+  jclass reg = (*env)->FindClass(env, "fixture/NativeInit$Registered");
+  if (reg) {
+    jclass face = (*env)->FindClass(env, "fixture/NativeInit$Face");
+    if (!face) return JNI_ERR;
+    JNINativeMethod regInit = {"<clinit>", "()V", (void *)native_init_registered};
+    JNINativeMethod faceInit = {"<clinit>", "()V", (void *)native_init_face};
+    if ((*env)->RegisterNatives(env, reg, &regInit, 1) != JNI_OK) return JNI_ERR;
+    if ((*env)->RegisterNatives(env, face, &faceInit, 1) != JNI_OK) return JNI_ERR;
+    return JNI_VERSION_1_6;
+  }
+  (*env)->ExceptionClear(env);
+  jclass checksFace = (*env)->FindClass(env, "fixture/Checks$NativeFace");
+  if (checksFace) {
+    jclass gapsNative = (*env)->FindClass(env, "dev/apksim/gapsfixture/Main$Native");
+    if (!gapsNative) return JNI_ERR;
+    JNINativeMethod faceInit = {"<clinit>", "()V", (void *)checks_face};
+    JNINativeMethod late = {"missing", "()I", (void *)register_checks_new};
+    if ((*env)->RegisterNatives(env, checksFace, &faceInit, 1) != JNI_OK) return JNI_ERR;
+    if ((*env)->RegisterNatives(env, gapsNative, &late, 1) != JNI_OK) return JNI_ERR;
+    return JNI_VERSION_1_6;
+  }
+  (*env)->ExceptionClear(env);
   jclass type = (*env)->FindClass(env, "dev/apksim/gapsfixture/Main$Native");
   if (!type) {  // ComposeApp's FdFixture uses exported instance methods instead.
     (*env)->ExceptionClear(env);
@@ -17,9 +111,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *unused) {
   // discoverable through the same loader and callable from JNI_OnLoad.
   jclass activity = (*env)->FindClass(env, "dev/apksim/gapsfixture/Main");
   if (!activity) return JNI_ERR;
-  jmethodID say = (*env)->GetStaticMethodID(env, activity, "say", "(Ljava/lang/String;)V");
-  if (!say) return JNI_ERR;
-  (*env)->CallStaticVoidMethod(env, activity, say, (*env)->NewStringUTF(env, "JNI callback"));
+  jmethodID sayMethod = (*env)->GetStaticMethodID(env, activity, "say", "(Ljava/lang/String;)V");
+  if (!sayMethod) return JNI_ERR;
+  (*env)->CallStaticVoidMethod(env, activity, sayMethod, (*env)->NewStringUTF(env, "JNI callback"));
   jthrowable failed = (*env)->ExceptionOccurred(env);
   if (failed) {  // an IllegalStateException becomes one of the library's own, and the rest is thrown again
     (*env)->ExceptionClear(env);

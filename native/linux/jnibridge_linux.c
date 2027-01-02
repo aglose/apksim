@@ -1,6 +1,7 @@
 // JNI for loaded ELF code on Linux (x86_64 or arm64). Android and the host JVM share the calling convention (SysV on
 // x86_64, AAPCS64 on arm64, varargs included), so unlike ../jnibridge.c (macOS) nothing needs translating: the JVM's
 // own JNI table and function pointers work, but for class lookups (install_class_lookup).
+#include <dlfcn.h>
 #include <jni.h>
 #include <jvmti.h>
 #include <pthread.h>
@@ -429,6 +430,57 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
   }
 }
 
+#ifdef APKSIM_STANDALONE_ART
+// Standalone ART peer classes (NativeClass) declare native <clinit> and <init> under synthetic names because HotSpot
+// forbids ACC_NATIVE on <clinit> and verified <init>. Translate RegisterNatives entries for those two once per process.
+static char *art_hotspot_name(char *name) {
+  if (!name) return NULL;
+  if (!strcmp(name, "<clinit>")) return "$apksim$clinit";
+  if (!strcmp(name, "<init>")) return "$apksim$init";
+  return name;
+}
+
+static jint JNICALL art_register_natives(JNIEnv *env, jclass cls, const JNINativeMethod *methods, jint n) {
+  jint i = 0;
+  while (methods && i < n && art_hotspot_name(methods[i].name) == methods[i].name) i++;
+  if (!methods || i >= n) return orig_register_natives(env, cls, methods, n);
+  JNINativeMethod *copy = malloc(sizeof *copy * (size_t)n);
+  if (!copy) {
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    jclass oom = (*env)->FindClass(env, "java/lang/OutOfMemoryError");
+    if (oom) (*env)->ThrowNew(env, oom, "cannot register native initializer"), (*env)->DeleteLocalRef(env, oom);
+    return JNI_ERR;
+  }
+  for (i = 0; i < n; i++) {
+    copy[i] = methods[i];
+    copy[i].name = art_hotspot_name(copy[i].name);
+  }
+  jint r = orig_register_natives(env, cls, copy, n);
+  free(copy);
+  return r;
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeInstallInitHook(JNIEnv *env, jclass c) {
+  (void)c;
+  JavaVM *jvm = NULL;
+  jvmtiEnv *ti = NULL;
+  jniNativeInterface *table = NULL;
+  if ((*env)->GetJavaVM(env, &jvm) != JNI_OK || !jvm) return;
+  if ((*jvm)->GetEnv(jvm, (void **)&ti, JVMTI_VERSION_1_2) != JNI_OK || !ti) return;
+  if ((*ti)->GetJNIFunctionTable(ti, &table) == JVMTI_ERROR_NONE && table) {
+    Dl_info info;
+    if (dladdr((void *)art_register_natives, &info) && info.dli_fname
+        && dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE)) {
+      orig_register_natives = table->RegisterNatives;
+      table->RegisterNatives = art_register_natives;
+      (*ti)->SetJNIFunctionTable(ti, table);
+    }
+    (*ti)->Deallocate(ti, (unsigned char *)table);
+  }
+  (*ti)->DisposeEnvironment(ti);
+}
+#endif
+
 JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir, jlong space) {
   if (!vm) {
     (*env)->GetJavaVM(env, &vm);
@@ -437,8 +489,8 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
 #endif
   }
 #ifndef APKSIM_STANDALONE_ART
-  // The standalone DEX interpreter uses its own class loader. Keep HotSpot's JNI table intact
-  // there and leave these bindings to the default runtime's framework classes uninitialized.
+  // The standalone DEX interpreter uses its own class loader. Leave the default runtime's
+  // framework class bindings and class-lookup JNI hooks uninitialized there.
   jnigraphics_init(env);
   assets_init(env);
   alooper_init(env);
