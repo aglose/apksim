@@ -2,6 +2,7 @@ package dev.apksim.video;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
+import android.media.AudioFormat;
 import android.media.MediaDataSource;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -19,16 +20,17 @@ import org.robolectric.util.ReflectionHelpers;
 /**
  * MediaExtractor on real files: an MP4's (M4A, 3GP, MOV; fragmented too) tracks, formats and samples, from its boxes
  * ({@link Mp4}), where Robolectric's knows only what a test registered with addTrack() and answered no tracks for
- * everything else, an Ogg file's Opus ({@link OggOpus}: voice notes), a WebM's Opus, VP8, VP9 and AV1 ({@link WebM}), and a
- * FLAC file as raw PCM, which is how Android gives it ({@link Flac}).
+ * everything else, an Ogg file's Opus ({@link OggOpus}: voice notes), a WebM's Opus, VP8, VP9 and AV1 ({@link WebM}), a
+ * WAV or FLAC file as raw PCM, which is how Android gives them ({@link Pcm}), and an MP3's or ADTS file's frames.
  * Several tracks may be selected, and samples come in time order across them, as on a device. A source somebody
- * registered keeps Robolectric's behaviour. Another container (Ogg Vorbis, MP3...) still has no tracks, with a line on
+ * registered keeps Robolectric's behaviour. Another container (Ogg Vorbis, MPEG-TS...) still has no tracks, with a line on
  * stderr saying so, as before. HTTP sources are spooled before the first read.
  */
 @Implements(MediaExtractor.class)
 public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   private MediaInput input;
   private Mp4 mp4;
+  private Pcm pcm;  // or this: its one track is selected[0]
   private boolean[] selected;
   private int[] next;
 
@@ -44,17 +46,19 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
     MediaInput in = open.open();
     if (in == null) return false;
     try {
-      Mp4 flac = Flac.extracted(in);
-      Mp4 found = flac != null ? flac : Mp4.looksLike(in) ? Mp4.read(in) : WebM.looksLike(in) ? WebM.read(in) : OggOpus.read(in);
-      if (found == null) {
+      Pcm sound = Pcm.of(in);
+      Mp4 found = sound != null ? null : Mp4.looksLike(in) ? Mp4.read(in) : WebM.looksLike(in) ? WebM.read(in) : OggOpus.read(in);
+      if (sound == null && found == null) found = MediaProbe.extracted(in);
+      if (sound == null && found == null) {
         in.close();
         if (in.length() == 0) throw new IOException("Failed to instantiate extractor.");
-        System.err.println("[apksim] MediaExtractor: not an MP4, a WebM, a FLAC or an Ogg Opus file with a track it reads here: no tracks");
+        System.err.println("[apksim] MediaExtractor: not an MP4, a WebM, a WAV, a FLAC, an MP3, an ADTS AAC or an Ogg Opus file with a track it reads here: no tracks");
         return false;
       }
       mp4 = found;
+      pcm = sound;
       input = in;
-      selected = new boolean[mp4.tracks.size()];
+      selected = new boolean[pcm != null ? 1 : mp4.tracks.size()];
       next = new int[selected.length];
       return true;
     } catch (IOException e) {
@@ -63,8 +67,14 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
     }
   }
 
+  /** Whether the source is one that this class reads. */
+  private boolean real() {
+    return mp4 != null || pcm != null;
+  }
+
   private void close() {
     mp4 = null;
+    pcm = null;
     if (input == null) return;
     try {
       input.close();
@@ -153,18 +163,35 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @Implementation
   @Override
   protected int getTrackCount() {
-    return mp4 == null ? super.getTrackCount() : mp4.tracks.size();
+    return pcm != null ? 1 : mp4 == null ? super.getTrackCount() : mp4.tracks.size();
+  }
+
+  private void check(int index) {
+    if (index < 0 || index >= selected.length) throw new IllegalArgumentException("track " + index + " of " + selected.length);
   }
 
   private Mp4.Track track(int index) {
-    if (index < 0 || index >= selected.length) throw new IllegalArgumentException("track " + index + " of " + selected.length);
+    check(index);
     return mp4.tracks.get(index);
   }
 
   @Implementation
   @Override
   protected MediaFormat getTrackFormat(int index) {
+    if (pcm != null) {
+      check(index);
+      return format(pcm);
+    }
     return mp4 == null ? super.getTrackFormat(index) : format(mp4, track(index));
+  }
+
+  private static MediaFormat format(Pcm p) {
+    MediaFormat f = MediaFormat.createAudioFormat(p.mime, p.rate, p.channels);
+    f.setInteger(MediaFormat.KEY_TRACK_ID, 1);
+    f.setLong(MediaFormat.KEY_DURATION, p.durationUs());
+    f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, p.most);
+    if (p.raw()) f.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+    return f;
   }
 
   /** A track as a device's extractor describes it. */
@@ -185,7 +212,7 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
     } else if (t.audio()) {
       f.setInteger(MediaFormat.KEY_SAMPLE_RATE, t.rate);
       f.setInteger(MediaFormat.KEY_CHANNEL_COUNT, t.channels);
-      if (t.mime.equals("audio/raw")) f.setInteger(MediaFormat.KEY_PCM_ENCODING, 2);
+      if (t.aacProfile() > 0) f.setInteger(MediaFormat.KEY_AAC_PROFILE, t.aacProfile());
     }
     for (int i = 0; i < t.csd.size(); i++) f.setByteBuffer("csd-" + i, ByteBuffer.wrap(t.csd.get(i).clone()));
     return f;
@@ -194,6 +221,12 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @Implementation
   @Override
   protected void selectTrack(int index) {
+    if (pcm != null) {
+      check(index);
+      if (!selected[index]) pcm.seek(0);
+      selected[index] = true;
+      return;
+    }
     if (mp4 == null) {
       super.selectTrack(index);
       return;
@@ -208,16 +241,17 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @Implementation
   @Override
   protected void unselectTrack(int index) {
-    if (mp4 == null) {
+    if (!real()) {
       super.unselectTrack(index);
       return;
     }
-    track(index);
+    check(index);
     selected[index] = false;
   }
 
   /** The selected track whose next sample is earliest, or -1 at the end (or with none selected). */
   private int current() {
+    if (pcm != null) return selected[0] && pcm.more() ? 0 : -1;
     int best = -1;
     for (int i = 0; i < selected.length; i++) {
       Mp4.Track t = mp4.tracks.get(i);
@@ -230,29 +264,29 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @Implementation
   @Override
   protected int getSampleTrackIndex() {
-    return mp4 == null ? super.getSampleTrackIndex() : current();
+    return real() ? current() : super.getSampleTrackIndex();
   }
 
   @Implementation
   protected long getSampleTime() {
-    if (mp4 == null) return 0;
+    if (!real()) return 0;
     int i = current();
-    return i < 0 ? -1 : mp4.tracks.get(i).pts[next[i]];
+    return i < 0 ? -1 : pcm != null ? pcm.timeUs() : mp4.tracks.get(i).pts[next[i]];
   }
 
   @Implementation
   protected int getSampleFlags() {
-    if (mp4 == null) return 0;
+    if (!real()) return 0;
     int i = current();
-    return i < 0 ? -1 : mp4.tracks.get(i).sync[next[i]] ? MediaExtractor.SAMPLE_FLAG_SYNC : 0;
+    return i < 0 ? -1 : pcm != null || mp4.tracks.get(i).sync[next[i]] ? MediaExtractor.SAMPLE_FLAG_SYNC : 0;
   }
 
   @Implementation
   protected long getSampleSize() {
-    if (mp4 == null) return 0;
+    if (!real()) return 0;
     int i = current();
     try {
-      return i < 0 ? -1 : mp4.sampleSize(mp4.tracks.get(i), next[i]);
+      return i < 0 ? -1 : pcm != null ? pcm.size() : mp4.sampleSize(mp4.tracks.get(i), next[i]);
     } catch (IOException e) {
       return -1;
     }
@@ -261,9 +295,10 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @Implementation
   @Override
   protected boolean advance() {
-    if (mp4 == null) return super.advance();
+    if (!real()) return super.advance();
     int i = current();
     if (i < 0) return false;
+    if (pcm != null) return pcm.advance();
     next[i]++;
     return current() >= 0;
   }
@@ -271,15 +306,16 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @Implementation
   @Override
   protected int readSampleData(ByteBuffer buffer, int offset) {
-    if (mp4 == null) return super.readSampleData(buffer, offset);
+    if (!real()) return super.readSampleData(buffer, offset);
     int i = current();
     if (i < 0) return -1;
     byte[] sample;
     try {
-      sample = mp4.sample(mp4.tracks.get(i), next[i]);
+      sample = pcm != null ? pcm.read() : mp4.sample(mp4.tracks.get(i), next[i]);
     } catch (IOException e) {
-      return -1;  // the file was cut short under it
+      sample = null;
     }
+    if (sample == null) return -1;  // the file was cut short under it
     if (offset < 0 || offset > buffer.capacity() || sample.length > buffer.capacity() - offset) {
       throw new IllegalArgumentException("a sample of " + sample.length + " bytes at " + offset + " in a buffer of " + buffer.capacity());
     }
@@ -294,6 +330,7 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
 
   @Implementation
   protected void seekTo(long timeUs, int mode) {
+    if (pcm != null) pcm.seek(timeUs);
     if (mp4 == null) return;
     for (int i = 0; i < selected.length; i++) {
       Mp4.Track t = mp4.tracks.get(i);
@@ -309,12 +346,12 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
 
   @Implementation
   protected long getCachedDuration() {
-    return mp4 == null ? 0 : -1;  // a local file has no cache
+    return real() ? -1 : 0;  // a local file has no cache
   }
 
   @Implementation
   protected boolean hasCacheReachedEndOfStream() {
-    return mp4 != null;
+    return real();
   }
 
   @Implementation

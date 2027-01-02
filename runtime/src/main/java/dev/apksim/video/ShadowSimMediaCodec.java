@@ -326,12 +326,31 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     } else if (codec == AAC || codec == MP3 || codec == OPUS || codec == FLAC) {
       audio = new AudioDecoder(codec == MP3 ? SimAudio.MP3 : codec == OPUS ? SimAudio.OPUS : codec == FLAC ? AudioDecoder.LOSSLESS : SimAudio.AAC, this);
       ReflectionHelpers.setField(this, "fakeCodec", audio);
+    } else if (codec == RAW) {
+      ReflectionHelpers.setField(this, "fakeCodec", new Raw(this));
     } else if (codec == AAC_OUT || codec == AVC_OUT) {
       SimEncoder.Events events = (callback, index, what) -> postEvent(callback, index, what);
       this.encoder = codec == AAC_OUT ? new SimEncoder.Aac(AAC_ENCODER, events) : new SimEncoder.Avc(AVC_ENCODER, events);
       ReflectionHelpers.setField(this, "fakeCodec", new EncoderSettings(this));
     }
     canonicalName = !nameIsType ? name : decoder != null ? decoder.name : audio != null ? audio.name : this.encoder != null ? this.encoder.name : nameOfType(name, encoder);
+  }
+
+  /** {@link #RAW} with room for what the format says: a frame of a FLAC file can be over a megabyte. */
+  private record Raw(ShadowSimMediaCodec codec) implements CodecConfig.Codec {
+    @Override
+    public void onConfigured(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
+      int most = format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE) ? format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) : 0;
+      for (String side : new String[] {"inputBuffers", "outputBuffers"}) {
+        ByteBuffer[] buffers = ReflectionHelpers.getField(codec, side);
+        for (int i = 0; i < buffers.length; i++) if (buffers[i].capacity() < most) buffers[i] = ByteBuffer.allocateDirect(most);
+      }
+    }
+
+    @Override
+    public void process(ByteBuffer in, ByteBuffer out) {
+      RAW.process(in, out);
+    }
   }
 
   /** Robolectric tells an encoder its settings as it does a decoder; the rest goes to {@link SimEncoder} from the calls themselves. */

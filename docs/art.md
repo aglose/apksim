@@ -554,7 +554,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   With `--camera fake`, `ACTION_IMAGE_CAPTURE` offers "Take photo". The Mac's own files are outside
   [the sandbox](#the-mac-sandbox): a `pick` of one says which folder of this launch to copy it to. With `--no-sandbox`, a window
   shows the Mac's file panel. A share is written to the log and cancelled: the Mac's share menu does not open.
-- `MediaExtractor` reads local MP4, M4A, 3GP, WebM and Ogg Opus samples, and WAV and FLAC files as PCM. `MediaMuxer` writes
+- `MediaExtractor` reads local MP4, M4A, 3GP, WebM, Ogg Opus, MP3 and ADTS AAC samples, and WAV and FLAC files as 16-bit PCM. `MediaMuxer` writes
   encoded H.264, HEVC, MPEG-4 video and AAC samples into guest MP4 and 3GP files.
   Writing through a file descriptor preserves the caller's file position.
   `MediaMetadataRetriever` reads track information, duration and dimensions from those local

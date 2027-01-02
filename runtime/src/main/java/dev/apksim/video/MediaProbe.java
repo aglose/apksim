@@ -94,15 +94,8 @@ final class MediaProbe {
   }
 
   private static long flac(Source s) throws IOException {
-    byte[] b = new byte[42];
-    if (fill(s, 0, b) < 42) return -1;
-    long rate = (be(b, 18, 3) >> 4);
-    long total = ((b[21] & 0x0fL) << 32) | be(b, 22, 4);
-    if (total == 0) {  // not said: where the last frame ends
-      Flac f = Flac.of(s);
-      return f == null ? -1 : f.total * 1000 / f.rate;
-    }
-    return rate > 0 ? total * 1000 / rate : -1;
+    Flac f = Flac.of(s);  // none when it claims more than the file has room for
+    return f == null ? -1 : f.total * 1000 / f.rate;
   }
 
   private static long webm(Source s) throws IOException {
@@ -290,6 +283,7 @@ final class MediaProbe {
         samples += 1024L * (1 + (h[6] & 3));
         pos += length;
       }
+      t.durationUs = samples * 1_000_000 / t.rate;
       return t.count == 0 ? null : t;
     }
     // The first frame that another follows; then from one to the next, looking again after bytes that are no frame.
@@ -322,7 +316,21 @@ final class MediaProbe {
       pos += f[3];
     }
     if (lead[1] > 0) t.endUs = (samples - lead[1] + 529) * 1_000_000 / t.rate;
+    if (t.count > 0) t.durationUs = samples * 1_000_000 / t.rate;
     return t.count == 0 ? null : t;
+  }
+
+  /**
+   * An MP3 or an ADTS file as MediaExtractor gives it, on both engines: its frames, an ADTS one's without the header that
+   * the track's csd-0 stands for. Null for another file: an MP3 begins with four frames in a row, as Android looks for too.
+   */
+  static Mp4 extracted(Source file) throws IOException {
+    byte[][] config = {null};
+    Mp4.Track t = frames(file, new int[2], config);
+    if (t == null || config[0] == null && t.count < 4) return null;
+    if (config[0] == null) for (int i = 0; i < 3; i++) if (t.offset[i + 1] != t.offset[i] + t.size[i]) return null;
+    if (config[0] != null) t.csd.add(config[0]);
+    return Mp4.of(file, t);
   }
 
   /** Whether the frame at [pos] is a Xing or Info tag, which holds no sound; [lead] as in {@link #frames}. */
@@ -332,6 +340,7 @@ final class MediaProbe {
     boolean v1 = (b[1] >> 3 & 3) == 3, mono = (b[3] >> 6 & 3) == 3;
     int at = 4 + (v1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
     if (!eq(b, at, "Xing") && !eq(b, at, "Info")) return false;
+    if (at + 8 > b.length) return false;
     int flags = b[at + 7], off = at + 8 + ((flags & 1) != 0 ? 4 : 0) + ((flags & 2) != 0 ? 4 : 0) + ((flags & 4) != 0 ? 100 : 0) + ((flags & 8) != 0 ? 4 : 0);
     if (off + 24 <= b.length && (eq(b, off, "LAME") || eq(b, off, "Lavc") || eq(b, off, "Lavf"))) {
       lead[0] = ((b[off + 21] & 0xff) << 4 | (b[off + 22] & 0xf0) >> 4) + 529;

@@ -43,6 +43,7 @@ runtime/src/main/java/dev/apksim/video/Mp4Writer.java
 runtime/src/main/java/dev/apksim/video/OggOpus.java
 runtime/src/main/java/dev/apksim/video/OpusEncoder.java
 runtime/src/main/java/dev/apksim/video/OpusTap.java
+runtime/src/main/java/dev/apksim/video/Pcm.java
 runtime/src/main/java/dev/apksim/video/Resampler.java
 runtime/src/main/java/dev/apksim/video/VideoEncoder.java
 runtime/src/main/java/dev/apksim/video/WebM.java

@@ -122,7 +122,7 @@ the CoreAudio output in `libsimaudio` or the Windows Java Sound `SourceDataLine`
 signed 16-bit little-endian PCM. Write only whole frames that fit now, so a full queue cannot stall the mixer.
 `SpeakerTest` uses a substitute line to check the writes and cleanup without a sound device. A test tap sees the mixed 48 kHz stereo PCM before output
 even when headless. Missing speakers leave the guest clocks running. Playback rate uses nearest
-sample resampling, without pitch correction. Ogg support is Opus only. MP3 and ADTS frame offsets
+sample resampling, without pitch correction. Ogg support is Opus only. MP3 and ADTS frame offsets (`MediaProbe.extracted`)
 use the same sample table as MP4. For MediaRecorder, the kit drains simulated input periodically,
 at pause and at stop. A mic switch encodes the previous source up to the switch even if the looper
 was busy. The JVM client's `audio()` receives each voice before stereo mixing, at its effective
@@ -410,7 +410,7 @@ heard, on the Mac's output and by a listener of `audiowatch` (a serve tab), as a
   frames of up to 65535 samples; each way to join two channels; predictors of up to 32 samples; one from a pipe, whose header has no length), and after 200 seeks in each.
   20 s of stereo take under 0.1 s, the first time. A seek halves the file until it finds a frame near the place, in a few ms, and reads no seek table. What is deeper than 16 bits is cut to
   them, as a WAV is. A damaged frame is silent, and what follows is in its place; a file cut out of a longer one begins at once, whatever its frames' numbers; and the search for
-  a frame gives up on a file made of false ones, by the bytes they take and the samples they make. A header that claims more frames than the file has room for makes it no FLAC file. ART's `ContainerReader` gives such a file as raw PCM, as Android's extractor does, so its MediaExtractor,
+  a frame gives up on a file made of false ones, by the bytes they take and the samples they make. A header that claims more frames than the file has room for makes it no FLAC file; one that claims more than 16 to 1 is compared with where the last frame ends. ART's `ContainerReader` gives such a file as raw PCM (`Pcm`), as Android's extractor does, so its MediaExtractor,
   MediaPlayer and SoundPool have it; of one or two channels, as with its WAV.
   MediaCodec has it on both engines (`apksim.flac.decoder`, ART's `c2.apksim.flac.decoder`), for Media3, which reads the file itself and hands it over a frame at a time: the header comes
   as `csd-0` or in a buffer, 16-bit PCM goes out; to a player that asks for float the output format says 16 bits, as
@@ -471,7 +471,13 @@ device. What a test registers (`ShadowMediaExtractor.addTrack`, `ShadowMediaMeta
 answers for its source as before. An Ogg file's Opus is read too (`OggOpus`: a voice note; packets across pages, the times
 from the granule positions less the lead-in; `scripts/check-media-probe.sh` has the odd files), and a WebM's Opus, VP8, VP9 and AV1 tracks (`WebM`: laced blocks and the unknown
 lengths of a live recording too; formats as AOSP's MatroskaExtractor gives them, so a file without a duration says 0). VP8 and AV1 have
-no decoder here. A `.flac` file's track is raw 16-bit PCM in pieces of 4 KB, as Android's extractor decodes it itself (`Flac.extracted`, issue 1899; a device gives a frame at a time). Both engines list a decoder for `audio/raw`, as a device does, which gives PCM back as it came: an app's usual loop of extractor and codec works on such a file. ART's extractor says what a WAV's samples are (8, 16, 24 or 32 bits, or floats); A-law and ADPCM in one are not called PCM. Not done: other containers (an extractor finds no tracks in WAV, ADTS AAC, MP3, Ogg Vorbis, MPEG-TS; ART's does in the first three; Matroska's H.264, HEVC, AAC and Vorbis
+no decoder here. A WAV's and a `.flac` file's track is raw PCM of 16 bits, whatever the file has (8 to 32 bits, floats), as Android's own
+extractors give it to an app: only mediaserver gets floats (`Pcm`, one class for both engines, issues 1899 and 1955). A piece is 32 KB of a WAV, or a FLAC's frame, and a seek goes
+to the sample itself. A-law and mu-law come as they are, with a mime of their own and no decoder; a WAV of ADPCM has no track. Both engines list a decoder for
+`audio/raw`, as a device does, which gives PCM back as it came: an app's usual loop of extractor and codec works on such a file. An MP3's and an ADTS file's track is its frames
+(`MediaProbe.extracted`, for both engines too): an MP3's without the Xing or Info tag in front, which holds no sound, and ADTS's without their headers, whose facts are in `csd-0`. All
+this follows AOSP's `WAVExtractor`, `FLACExtractor`, `MP3Extractor` and `AACExtractor`, read and not compared on a device. Not done there: an MP3's `encoder-delay`, `encoder-padding` and `bitrate`,
+its ID3 tags, and MPEG layers I and II. Not done: other containers (an extractor finds no tracks in Ogg Vorbis and MPEG-TS; Matroska's H.264, HEVC, AAC and Vorbis
 tracks are left out; MediaMetadataRetriever knows nothing of WebM),
 a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF, and for AMR, H.263, AV1 and Opus tracks in an MP4;
 stderr says so once), encrypted samples,

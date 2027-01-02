@@ -79,6 +79,12 @@ final class Mp4 {
       return head != null && head.length >= 19 && head[0] == 'O' ? mapped(head, 18, head.length, head[9] & 0xff) : mapped;
     }
 
+    /** An AAC track's `aac-profile`, which is its audio object type, or 0. */
+    int aacProfile() {
+      int type = "audio/mp4a-latm".equals(mime) && !csd.isEmpty() && csd.get(0).length > 0 ? (csd.get(0)[0] & 0xff) >> 3 : 0;
+      return type == 31 ? 0 : type;
+    }
+
     boolean video() {
       return mime != null && mime.startsWith("video/");
     }
