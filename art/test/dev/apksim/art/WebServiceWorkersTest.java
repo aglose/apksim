@@ -471,7 +471,9 @@ public final class WebServiceWorkersTest {
         });
         """.formatted(BrowserJson.quote(pageUrl), BrowserJson.quote(PREFIX), BrowserJson.quote(swRuntime), scenarioJs);
 
-    Process p = new ProcessBuilder("node", "-e", harness).start();
+    java.nio.file.Path scriptFile = java.nio.file.Files.createTempFile("apksim-sw-", ".js");
+    java.nio.file.Files.writeString(scriptFile, harness, StandardCharsets.UTF_8);
+    Process p = new ProcessBuilder("node", scriptFile.toString()).start();
     MockPage page = new MockPage();
     AtomicInteger callId = new AtomicInteger();
     try (BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
@@ -497,6 +499,8 @@ public final class WebServiceWorkersTest {
       throw new AssertionError("node exited " + p.waitFor() + ": " + err);
     } finally {
       p.destroyForcibly();
+      try { p.waitFor(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+      try { java.nio.file.Files.deleteIfExists(scriptFile); } catch (java.io.IOException ignored) {}
     }
   }
 
