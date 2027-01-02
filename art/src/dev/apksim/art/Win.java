@@ -170,7 +170,7 @@ final class Win {
       Obj[] corners = {skin.roundedCornerObj(fw, 0), skin.roundedCornerObj(fw, 1),
           skin.roundedCornerObj(fw, 2), skin.roundedCornerObj(fw, 3)};
       insets = Insets.window(top, bottom, ime, hiddenMask, top == 0 && bottom == 0 ? 0 : fw.width, new int[]{width, height},
-          skin.cutoutObj(fw), corners);
+          ArtCutout.within(skin.cutoutObj(fw), x, y, x + width, y + height, fw.width, fw.height), corners);
     }
     return insets;
   }

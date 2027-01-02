@@ -104,6 +104,39 @@ final class ArtCutout {
     return out;
   }
 
+  /** CUTOUT as a window at these edges of a W x H display hears of it, in its own coordinates: null where it doesn't touch it. */
+  static Obj within(Obj cutout, int left, int top, int right, int bottom, int w, int h) {
+    if (cutout == null || right <= left || bottom <= top || left <= 0 && top <= 0 && right >= w && bottom >= h) return cutout;
+    Obj out = new Obj(WindowEdges.CUTOUT);
+    out.fields = new HashMap<>(cutout.fields);
+    int[] off = {left, top, w - right, h - bottom};
+    boolean touches = false;
+    for (String name : new String[] {"safe", "waterfall"}) {
+      if (!(cutout.fields.get(name) instanceof int[] sides)) continue;
+      int[] own = new int[4];
+      for (int i = 0; i < 4; i++) touches |= (own[i] = Math.max(0, sides[i] - Math.max(0, off[i]))) > 0;
+      out.fields.put(name, own);
+    }
+    if (!touches) return null;
+    if (cutout.fields.get("rects") instanceof int[][] rects) {
+      int[][] own = new int[rects.length][];
+      for (int i = 0; i < rects.length; i++)
+        if (rects[i] != null) own[i] = new int[] {rects[i][0] - left, rects[i][1] - top, rects[i][2] - left, rects[i][3] - top};
+      out.fields.put("rects", own);
+    }
+    return out;
+  }
+
+  /** Takes PAD at each side, which a window keeps clear of itself, off the cutout that INSETS tell of. */
+  static void inset(Obj insets, int[] pad) {
+    int far = 1 << 20; // the display's size plays no part
+    Obj left = insets.fields.get("cutout") instanceof Obj cutout ? within(cutout, pad[0], pad[1], far - pad[2], far - pad[3], far, far) : null;
+    if (left == null) { insets.fields.remove("cutout"); insets.fields.remove("128"); return; }
+    int[] safe = (int[]) left.fields.get("safe");
+    insets.fields.put("cutout", left);
+    insets.fields.put("128", WindowEdges.edges(safe[0], safe[1], safe[2], safe[3]));
+  }
+
   /** {@code cutout [NAME]}: the cutout, and where it is on the display as it is turned now. */
   String command(Framework fw, String arg) {
     String name = arg.trim();

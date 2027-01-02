@@ -63,7 +63,10 @@ def run(engine, out, apk, options, checks):
         checks(lambda what: f"{engine}: {what}", ask, insets)
     finally:
         if port:
-            ask("quit")
+            try:
+                ask("quit")
+            except OSError:
+                pass  # it hangs, or has ended: what follows ends it
         try:
             app.wait(20)
         except subprocess.TimeoutExpired:
@@ -102,10 +105,19 @@ def cutouts(say, ask, insets):
 def between_the_bars(say, ask, insets):
     """An app for Android 14 or lower: the window keeps its content clear of the bars and the cutout, and a view with
     fitsSystemWindows in it hears of neither, so that it is not padded again."""
-    for name, bounds in (("tall", "0,96,822,1734"), ("waterfall", "40,48,782,1734"), ("double", "0,64,822,1718"), ("none", "0,48,822,1734")):
+    screen = {"tall": "0,96,822,1734", "waterfall": "40,48,782,1734", "double": "0,64,822,1718", "none": "0,48,822,1734"}
+    for text in ("inside", "behind navigation", "behind status"):  # a tap asks for the next: one bar translucent, one layout flag
+        for name, bounds in screen.items():
+            ask("cutout " + name)
+            insets()
+            check(say(f"{name}, {text}: clear of the bars and the cutout once"), ask("nodes"), f'[{bounds}] clickable text="{text}"')
+        ask("tap 411 900")
+        insets()
+    # A dialog at the bottom, 200 pixels tall: only a cutout that reaches it counts.
+    for name, bounds in (("tall", "0,1534,822,1734"), ("double", "0,1518,822,1718"), ("waterfall", "40,1534,782,1734"), ("none", "0,1534,822,1734")):
         ask("cutout " + name)
         insets()
-        check(say(f"{name}: content between the bars"), ask("nodes"), f'[{bounds}] text="inside"')
+        check(say(f"{name}: a dialog at the bottom"), ask("nodes"), f'[{bounds}] text="low"')
 
 
 with tempfile.TemporaryDirectory() as tmp:

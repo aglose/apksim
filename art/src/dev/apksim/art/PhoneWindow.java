@@ -117,17 +117,22 @@ final class PhoneWindow implements Hosts.Attached {
         return insets;
       }
       // The content is kept clear of the cutout with the bars, and hears of neither (PhoneWindow.sDefaultContentInsetsApplier).
-      int[] cutout = window.decorFits && !status && !nav ? Insets.type(insets, 128) : new int[4];
-      padTop = Math.max(padTop, cutout[1]);
-      padBottom = Math.max(padBottom, cutout[3]);
-      boolean cut = cutout[0] + cutout[1] + cutout[2] + cutout[3] != 0;
-      window.frame.setPadding(cutout[0], padTop, cutout[2], padBottom);
+      // A window that lies behind one of the bars is padded by the other alone, and hears of what is left of the cutout.
+      int[] cutout = Insets.type(insets, 128), pad = {0, padTop, 0, padBottom};
+      boolean cut = false;
+      for (int i = 0; i < 4; i++) {
+        if (window.decorFits && !status && !nav) pad[i] = Math.max(pad[i], cutout[i]);
+        cut |= cutout[i] > 0 && pad[i] > 0;
+      }
+      padTop = pad[1];
+      padBottom = pad[3];
+      window.frame.setPadding(pad[0], padTop, pad[2], padBottom);
       if (padTop != 0 || padBottom != 0 || cut) {
         Obj left = new Obj(WindowEdges.WINDOW);
         left.fields = new java.util.HashMap<>(insets.fields);
         if (padTop != 0) left.fields.remove("1");
         if (padBottom != 0) { left.fields.remove("2"); left.fields.remove("8"); }
-        if (cut) { left.fields.remove("128"); left.fields.remove("cutout"); }
+        if (cut) ArtCutout.inset(left, pad);
         insets = left;
       }
       super.dispatchApplyWindowInsets(insets);
