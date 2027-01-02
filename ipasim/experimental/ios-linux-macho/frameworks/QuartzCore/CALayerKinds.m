@@ -641,7 +641,7 @@ static const double kEchoBlur = 20;  // UNDOCUMENTED: how much
       cairo_scale(c, x & 1 ? -1 : 1, y & 1 ? -1 : 1);
       cairo_rectangle(c, 0, 0, w, h);
       cairo_clip(c);
-      ApxCARenderLayer(source, c, 1, YES);
+      ApxCARenderLayer(source, c, YES, NO);
       cairo_restore(c);
     }
   }

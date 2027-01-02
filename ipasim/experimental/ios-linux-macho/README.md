@@ -524,8 +524,8 @@ The Objective-C checks need no Swift libraries.
   contents: 32BGRA is shown as it lies there, 32RGBA and 64RGBAHalf are converted, other formats are a gap. There is one process, so ports and archives are not there, and "purgeable" is only
   remembered. GUESSED: the numbers of the options and errors, the text of the keys, rows of 64 bytes, the largest sizes, that a new colour space does not change the seed. Checked by CheckSurface.
   The same check samples material and glass with the background both inside and outside a fading group, a masked and a
-  projected material, and a snapshot of an attached effect view. Backdrop filters composite the surfaces beneath the
-  group on demand. Snapshots replay ancestor content and preceding siblings in the view's coordinates. Ancestor
+  projected material, a reflection and a snapshot of an attached effect view. Backdrop filters composite the region
+  sampled by the effect and its blur. Only snapshots replay ancestor content and preceding siblings. Ancestor
   transforms in this replay are affine approximations, and a detached view has no external backdrop.
 - **Engines that draw their own screen**, as Flutter's: `CADisplayLink` on a thread's own run loop, layers that take the picture of an IOSurface, a hidden view for the text,
   and what they say of their screen for `nodes` and `tap-text`: Flutter's from the first question on, others after `voiceover on`. CheckEmbedder does these as Flutter's public embedder does, and CheckFlutter (`swift/fixtures`) is an app of Flutter's, built on a Mac. A gap by name: the spelling checker's
