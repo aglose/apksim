@@ -170,7 +170,8 @@ def webview_messages(check):
     check("WebView message listeners", {
         "WebViewMessageListenerTest": "repliesReachThePageThatAsked onlyTheOriginsNamedHaveTheObject "
                                       "aPageCannotReadTheKeyOrForgeAReply aRemovedListenerHearsNoMore "
-                                      "aPageIsHeardAfterGoingBackToIt aMessageSentWithAPortComesWithoutIt",
+                                      "aPageIsHeardAfterGoingBackToIt aMessageSentWithAPortComesWithoutIt "
+                                      "aReplyIsNotForThePageAfter aReplyIsNotForTheNextPageOfTheSite",
     }, flags=("--webview", "on", "-e", "webview", "true"))
 
 

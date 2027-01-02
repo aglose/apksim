@@ -623,7 +623,7 @@ class WebViewPageTest {
   /** Only with `-e webviewBroken true`, in a run of its own: WebKit's rules find no folder to be compiled into. */
   @Test fun aPageThatCannotBeMadeAnswersAll() {
     assumeTrue("no -e webviewBroken true", InstrumentationRegistry.getArguments().getString("webviewBroken") == "true")
-    val rules = File(System.getenv("APKSIM_SCRATCH") ?: System.getProperty("java.io.tmpdir")!!, "webview-rules")
+    val rules = File(System.getenv("APKSIM_SCRATCH") ?: System.getProperty("java.io.tmpdir")!!, "webview-rules-${android.os.Process.myPid()}")  // Mac.java's
     assertTrue("$rules", rules.mkdirs() && rules.setWritable(false))
     val web = web()
     val drawn = CountDownLatch(1)
