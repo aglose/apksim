@@ -190,5 +190,3 @@ SEVERAL(MKMultiPolygon, Polygons, polygons)
 - (CLLocationCoordinate2D)coordinate { return _location ? _location.coordinate : kCLLocationCoordinate2DInvalid; }
 - (NSString *)title { return _title ?: @"My Location"; }
 @end
-
-

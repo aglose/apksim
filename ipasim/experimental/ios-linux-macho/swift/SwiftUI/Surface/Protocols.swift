@@ -114,5 +114,3 @@ public protocol ControlWidgetTemplate {
 extension Never: ControlWidgetTemplate {}
 
 // MARK: UIKit in SwiftUI
-
-
