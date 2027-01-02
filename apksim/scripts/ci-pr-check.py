@@ -16,7 +16,8 @@ class Selection(unittest.TestCase):
     def test_selection(self):
         paths = ["scripts/swipe-check.py", "scripts/serve-check.py", "docs/beam.md"]
         self.assertEqual(pr["subset"](paths), ["app", "timing", "serve", "replay", "suites"])
-        for path in ("native/elfloader.c", "apksim", ".github/workflows/release.yml", java + "Main.java",
+        self.assertEqual(pr["subset"](["apksim/" + p for p in paths[:2]] + paths[2:]), pr["subset"](paths))
+        for path in ("apksim/apksim", "apksim/native/elfloader.c", "native/elfloader.c", "apksim", ".github/workflows/release.yml", java + "Main.java",
                      java + "dex/Probes.java", java + "health/ShadowSimPackageManager.java", "unknown",
                      "scripts/swipe-check.py\nother"):
             self.assertEqual(pr["subset"](paths + [path]), all_legs)

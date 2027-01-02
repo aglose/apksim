@@ -64,14 +64,14 @@ a runtime fix. Share optional device data through existing formats and build ext
 control channel. A useful contribution can also be a public test APK source or a journey with no runtime edits.
 
 For a specific vendor SDK, propose a separately maintained, explicitly selected simulation. The
-[experimental service plugin API](examples/service-plugin/) lets a local JAR register packages and
+[experimental service plugin API](apksim/examples/service-plugin) lets a local JAR register packages and
 bound services with `--plugin FILE.jar`. Before porting a library, bring one unmodified client, one method, a success
 case, an error case and a trace of where the call goes. Identify which shared capability is missing.
 If a second integration needs it too, we can design that narrow interface together.
 
 ### Suggested Google Play services pilot
 
-Try fused location. The [location simulator](runtime/src/main/java/dev/apksim/LocationSim.java) already
+Try fused location. The [location simulator](apksim/runtime/src/main/java/dev/apksim/LocationSim.java) already
 feeds Android's framework providers. An opt-in adapter could consume that same test location. Prove
 one pinned client's last-location call with a known fix, no fix, and permission denied. Check that
 the same client still observes missing services with the adapter off. Report any workarounds and the
@@ -83,7 +83,7 @@ threads and polling out of ordinary launches and standbys. Measure startup and i
 experiment absent, present but disabled, and enabled. Include any companion process. Check isolation
 between tests and between successive launches. [Binder across apps](docs/multi-app.md#services-across-apps)
 is an option for a client that reaches a service bind. An SDK entry point bundled in the APK may need
-a different adapter. The [framework loader](runtime/src/main/java/dev/apksim/SimRunner.java) uses
+a different adapter. The [framework loader](apksim/runtime/src/main/java/dev/apksim/SimRunner.java) uses
 pre-instrumented framework classes, so registering a shadow alone does not establish SDK support.
 
 ## Show one journey
@@ -92,10 +92,10 @@ A journey is a task with a result another person can check. For example, in a no
 empty test data, create a note called `sample-42`, save, return to the list, reopen it and check the
 body. Seeing the editor appear would miss a failed save.
 
-For an app in the [corpus](scripts/corpus.json), you can submit a [runnable task](docs/corpus.md#app-journeys).
+For an app in the [corpus](apksim/scripts/corpus.json), you can submit a [runnable task](docs/corpus.md#app-journeys).
 People and agents can use this checklist for one small PR.
 
-1. Copy [one example](scripts/journeys/opencalculator/multiply.json) into `scripts/journeys/APP/TASK.json`.
+1. Copy [one example](apksim/scripts/journeys/opencalculator/multiply.json) into `scripts/journeys/APP/TASK.json`.
    Check that APP matches the pinned build. Choose stable labels and an observable final result.
 2. Run `python3 scripts/corpus_journeys.py --check`, then
    `python3 scripts/corpus_journeys.py --image apksim:corpus --only APP` with the Linux arm64 image.
@@ -172,7 +172,7 @@ Keep the patch local unless asked to publish it.
 ## Build and verify
 
 For runtime development on Apple Silicon, follow [building from source](website/docs/building-and-contributing.md).
-Run commands from the repository root. Use headless instances with `--control auto` unless checking a
+For Android commands, run `cd apksim` from the repository root first (existing checkouts with saved state in the old root `work/` folder should move `work/` into `apksim/work/` and re-run `scripts/train.sh`; any symlink to the old root `./apksim` launcher should point to `bin/apksim` or `apksim/apksim`). Run site and repository checks from the root. Use headless instances with `--control auto` unless checking a
 window. Quit only your own instance with `python3 scripts/drive.py PORT quit`. For an existing build in a
 new worktree, follow the separate runtime and cache instructions in AGENTS.md.
 

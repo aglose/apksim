@@ -1,6 +1,6 @@
 # Compare the OpenCalc journey with Android
 
-Run one [five-step task](../scripts/journeys/opencalculator/multiply.json) twice on apksim and twice on
+Run one [five-step task](../apksim/scripts/journeys/opencalculator/multiply.json) twice on apksim and twice on
 a dedicated Android phone. Each side also runs two negative controls. You can collect the two reports
 on separate machines and compare them offline.
 
@@ -11,7 +11,7 @@ ends before tapping +. Ambiguous keys fail the step.
 
 ## Prepare the input
 
-Use Python 3 in a checkout with the [pinned OpenCalc build](../scripts/corpus.json).
+Use Python 3 in a checkout with the [pinned OpenCalc build](../apksim/scripts/corpus.json).
 The runner accepts only [OpenCalc build 53](https://f-droid.org/repo/com.darkempire78.opencalculator_53.apk)
 and the matching journey. It stages a private copy of the APK and checks both SHA-256 values before
 contacting adb or starting an app.
@@ -96,5 +96,5 @@ failures. apksim also writes [interactive layouts](ui-inspection.md#save-an-inte
 Look beside the evidence for the case name, for example `negative-1.png`. Device screenshots can include
 notifications or other private information. Inspect artifacts before sharing them.
 
-The [offline regression checks](../scripts/device-parity-check.py) use a stand-in adb.
-The [existing reference notes](../scripts/journeys/opencalculator/README.md) list completed host runs.
+The [offline regression checks](../apksim/scripts/device-parity-check.py) use a stand-in adb.
+The [existing reference notes](../apksim/scripts/journeys/opencalculator/README.md) list completed host runs.

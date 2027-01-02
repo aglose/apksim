@@ -27,6 +27,10 @@ concurrency:
   group: release-images
   cancel-in-progress: false
 
+defaults:
+  run:
+    working-directory: apksim
+
 jobs:
   tag:
     runs-on: ubuntu-latest

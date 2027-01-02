@@ -6,7 +6,9 @@
   "permissions": {
     "deny": [
       "Read(/work/autofill/**)",
-      "Read(~/apksim/work/autofill/**)"
+      "Read(/apksim/work/autofill/**)",
+      "Read(~/apksim/work/autofill/**)",
+      "Read(~/apksim/apksim/work/autofill/**)"
     ]
   },
   "hooks": {

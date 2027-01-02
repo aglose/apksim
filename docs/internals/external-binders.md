@@ -126,7 +126,7 @@ On ART, `ServiceManager.getService` gives an app or a library the plugin's binde
 service behind them and don't ask it: Credential Manager there says that there are no credentials, plugin or not.
 
 `scripts/build.sh` writes the API classes to `work/plugin-api.jar` for plugin authors. See the
-[example](../../examples/service-plugin/) for the format, build and `scripts/service-plugin-check.sh`.
+[example](../../apksim/examples/service-plugin) for the format, build and `scripts/service-plugin-check.sh`.
 
 ### Service plugins in the standalone DEX interpreter
 

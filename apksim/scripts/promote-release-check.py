@@ -47,7 +47,7 @@ spec = importlib.util.spec_from_file_location("promote_release", os.path.join(RO
 pr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pr)
 CV = "0.0.0-ci.abc1234"  # the candidate's version
-WORKFLOW = open(os.path.join(ROOT, ".github", "workflows", "release.yml")).read()
+WORKFLOW = open(os.path.join(ROOT, "..", ".github", "workflows", "release.yml")).read()
 failures = []
 
 

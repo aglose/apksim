@@ -19,13 +19,14 @@ Use one HotSpot JDK 17 or newer to compile, package and launch ART so Java can r
 archive. The PowerShell scripts check `$env:APKSIM_JDK` first, then `$env:JAVA_HOME`, then `PATH`.
 If you have several JDKs on `PATH`, set `$env:JAVA_HOME` to the chosen JDK directory for this session
 and make sure `$env:APKSIM_JDK` is unset or points to the same directory. This avoids mixing tools
-such as a newer compiler and an older `jar.exe`. From the source checkout run
+such as a newer compiler and an older `jar.exe`. From the repository root, change to the Android project before running these examples.
 
 ```powershell
+Set-Location .\apksim
 .\scripts\build-art.ps1
-.\apksim.ps1 --engine art .\testapks\keyboard-fixture\keyboard-fixture.apk
-.\apksim.ps1 --engine art --headless --exit-after-first-frame --shot screen.png .\testapks\keyboard-fixture\keyboard-fixture.apk
-.\apksim.ps1 --engine art --headless --control 7400 .\testapks\focus-fixture\focus-fixture.apk
+..\apksim.ps1 --engine art .\testapks\keyboard-fixture\keyboard-fixture.apk
+..\apksim.ps1 --engine art --headless --exit-after-first-frame --shot screen.png .\testapks\keyboard-fixture\keyboard-fixture.apk
+..\apksim.ps1 --engine art --headless --control 7400 .\testapks\focus-fixture\focus-fixture.apk
 ```
 
 For the Compose sample's home screen, build and run with JDK 22+ so the
@@ -59,8 +60,8 @@ an APK argument with question marks. Test APKs, local service plugins
 and the loopback adb device work without starting a container. Use trusted code only.
 
 ```powershell
-.\apksim.ps1 --engine art --no-network --headless --timeout 90 --instrument TEST.apk APP.apk
-.\apksim.ps1 --engine art --no-network --headless --plugin SERVICE.jar --adb auto APP.apk
+..\apksim.ps1 --engine art --no-network --headless --timeout 90 --instrument TEST.apk APP.apk
+..\apksim.ps1 --engine art --no-network --headless --plugin SERVICE.jar --adb auto APP.apk
 ```
 
 These are separate launches. See the
@@ -101,7 +102,7 @@ An APK's ARM64 libraries run in the local interpreter.
 
 ```powershell
 .\scripts\build-art.ps1
-.\apksim.ps1 --engine art --headless --control 7400 app.apk
+..\apksim.ps1 --engine art --headless --control 7400 app.apk
 ```
 
 The [ARM64 interpreter](art-jni.md) reads Android ELF libraries directly from the APK. It supports a
@@ -143,7 +144,7 @@ python scripts\bench.py 5 --engine art --cold --headless --mem .\testapks\focus-
 .\apksim.ps1 pull                                            # once: ghcr.io/aglose/apksim:latest (about 1.2 GB)
 .\apksim.ps1 --headless --exit-after-first-frame --shot out\app.png app-debug.apk
 .\apksim.ps1 serve -Apps C:\builds                           # browser UI at http://127.0.0.1:8080 (opens itself)
-.\apksim.ps1 control app-debug.apk -Port 7400                # control channel on 127.0.0.1:7400, drive with scripts\drive.py
+.\apksim.ps1 control app-debug.apk -Port 7400                # control channel on 127.0.0.1:7400, drive with apksim\scripts\drive.py
 .\apksim.ps1 instrument app-debug.apk app-debug-androidTest.apk -e class a.B#m --xml out\junit.xml
 .\apksim.ps1 shell
 ```

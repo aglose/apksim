@@ -159,7 +159,7 @@ while IFS= read -r f; do
     *.py|*.sh|*.bash|*.yml|*.yaml|*.java|*.kts|*/Dockerfile*) FILES+=("$f") ;;
     *) [[ -f "$f" && ! -L "$f" ]] && IFS= read -r l 2>/dev/null < "$f" && [[ "$l" == '#!'*sh* ]] && FILES+=("$f") ;;
   esac
-done < <({ git ls-files -- apksim install.sh scripts docker packaging .github testapks runtime native build.gradle.kts || true; } 2>/dev/null)
+done < <({ git ls-files -- apksim ../install.sh scripts ../scripts docker packaging ../.github testapks runtime native build.gradle.kts || true; } 2>/dev/null)
 [[ ${#FILES[@]} -gt 100 ]] || bad "only ${#FILES[@]} files to look at: not a git checkout?"
 calls="$(scan "${FILES[@]}")"
 if [[ -z "$calls" ]]; then ok "no BSD-only call through PATH in ${#FILES[@]} files"

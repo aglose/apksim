@@ -32,7 +32,7 @@ OBB files are unsupported.
 
 For a source checkout, use a HotSpot JDK 17 or newer. No Android SDK, Gradle build or apksim setup is needed.
 On macOS and Linux, the build and launcher prefer a JDK 22+ installation for SQLite. Set
-`APKSIM_JDK` to a JDK home to pin a specific version. Run
+`APKSIM_JDK` to a JDK home to pin a specific version. From `apksim/`, run
 
 ```bash
 scripts/build-art.sh
@@ -42,8 +42,9 @@ scripts/build-art.sh
 On [Windows](windows.md) run locally in PowerShell without Docker or WSL.
 
 ```powershell
+# Run from the apksim subdirectory of the repository.
 .\scripts\build-art.ps1
-.\apksim.ps1 --engine art --headless --control 7400 .\testapks\keyboard-fixture\keyboard-fixture.apk
+..\apksim.ps1 --engine art --headless --control 7400 .\testapks\keyboard-fixture\keyboard-fixture.apk
 ```
 
 In another terminal, use Python 3 to drive the same activity on either platform.
@@ -183,7 +184,7 @@ radio. Notification policy reads return snapshots. Changing Do Not Disturb still
 During instrumentation, UiAutomation can grant and revoke normal and dangerous permissions
 for the target in that test VM. These overrides do not persist or grant access on the host.
 
-A trusted local [service plugin](../examples/service-plugin/README.md) can register packages and
+A trusted local [service plugin](../apksim/examples/service-plugin/README.md) can register packages and
 bound services before the application starts. Repeat `--plugin FILE.jar` for several. The portable
 API carries package signing certificates, Intent extras, typed Parcel values and Binder callbacks
 on both engines. The optional ART adapter also supports a subset of Android APIs used by existing
@@ -193,7 +194,7 @@ with `addActivityResultHandler`. Return an `ActivityReply` with a result code an
 or null to let the next handler try. Built-in commands, system screens and the app's own activities
 take precedence. These hooks are local to the default process.
 A plugin with `art=dex` in its descriptor runs in the guest instead, with the same JAR for
-[both engines](../examples/service-plugin/README.md#run-inside-the-app-on-art).
+[both engines](../apksim/examples/service-plugin/README.md#run-inside-the-app-on-art).
 
 On a watch, use `--launcher --no-activity` to start on the face. Pass `--watchface-apk FACE.apk`
 to select a Watch Face Format APK at startup. Use `watchface set 0 battery` for a face with slot 0,
@@ -267,7 +268,7 @@ pages in fresh, offline sessions with the beam sandbox and no native app code.
 
 Build the interpreter with a **HotSpot JDK 22 or newer** to include the SQLite adapter. It uses
 the system library (`libsqlite3.so.0`, `libsqlite3.dylib` or Windows' `winsqlite3.dll`). A JDK 17–21
-build can still run apps that do not use SQLite. Build the [sample app](https://github.com/aglose/apksim/tree/main/testapks/composeapp)
+build can still run apps that do not use SQLite. Build the [sample app](https://github.com/aglose/apksim/tree/main/apksim/testapks/composeapp)
 with the Android SDK if the debug APK is missing. Then run
 
 ```bash

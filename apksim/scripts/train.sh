@@ -38,7 +38,7 @@ if [[ $# -eq 0 && ! -f "$APK" && ! -f "$ROOT/work/release" ]]; then
   COMMON="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   MAIN="${COMMON%/.git}"
   if [[ -n "$COMMON" && "$MAIN" != "$COMMON" && "$MAIN" != "$ROOT" ]]; then
-    for f in "$MAIN/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk" "$MAIN/work/testapp.apk"; do
+    for f in "$MAIN/apksim/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk" "$MAIN/apksim/work/testapp.apk" "$MAIN/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk" "$MAIN/work/testapp.apk"; do
       [[ -f "$f" ]] && { APK="$f"; break; }
     done
   fi

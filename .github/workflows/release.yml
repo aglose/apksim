@@ -66,6 +66,10 @@ concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/') }}
 
+defaults:
+  run:
+    working-directory: apksim
+
 jobs:
   # Wait for the candidate (up to 40 min). Only candidate promotion failures trigger
   # a rebuild. Signing or draft failures stop the tag without publishing unsigned files.
@@ -113,13 +117,13 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ github.token }}
           V: ${{ steps.version.outputs.version }}
-        run: python3 scripts/promote-release.py promote "$V" --image "$IMAGE" --out dist --readme README.md
+        run: python3 scripts/promote-release.py promote "$V" --image "$IMAGE" --out dist --readme ../README.md
       - uses: actions/upload-artifact@v4
         if: steps.promote.outcome == 'success' && startsWith(github.ref, 'refs/tags/v')
         with:
           name: promoted-dist
           overwrite: true  # the whole run started again
-          path: dist/
+          path: apksim/dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -136,7 +140,7 @@ jobs:
         with:
           name: promoted-images
           overwrite: true  # the whole run started again
-          path: images/digests
+          path: apksim/images/digests
           if-no-files-found: error
           retention-days: 7
       - name: Build from the tag instead
@@ -166,7 +170,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.promote.outputs.promoted == 'true' && 'promoted-dist' || 'dist' }}
-          path: dist
+          path: apksim/dist
       - name: Sign and notarize
         env:
           MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
@@ -179,7 +183,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: notarized-dist
-          path: dist/
+          path: apksim/dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
@@ -217,7 +221,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: notarized-dist
-          path: dist
+          path: apksim/dist
       # Again: these jobs can be started long after `promote` (a retry), and the release may have been made by hand since.
       - name: No release for this tag yet
         env:
@@ -278,6 +282,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.number }}
+        working-directory: .
         run: |
           key="mac-package-$PR-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           for i in {1..7}; do
@@ -319,8 +324,8 @@ jobs:
         uses: actions/cache@v4
         if: runner.environment == 'github-hosted'
         with:
-          path: work/jdk-24
-          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+          path: apksim/work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('apksim/scripts/fetch-jdk.sh') }}
       - name: Cache Gradle
         uses: actions/cache@v4
         if: runner.environment == 'github-hosted'
@@ -328,7 +333,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: mac-arm64-gradle-${{ hashFiles('build.gradle.kts', 'testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
+          key: mac-arm64-gradle-${{ hashFiles('apksim/build.gradle.kts', 'apksim/testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             mac-arm64-gradle-
       # A Mac of our own can be a new virtual machine for each job, with no Gradle cache, and Maven Central refuses the
@@ -340,9 +345,9 @@ jobs:
         if: runner.environment == 'self-hosted'
         with:
           path: |
-            work/lib
-            work/runtime/lib
-          key: apksim-libs-v1-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'scripts/relocate-libs.java', '.github/actions/linux-build/action.yml') }}
+            apksim/work/lib
+            apksim/work/runtime/lib
+          key: apksim-libs-v1-${{ hashFiles('apksim/build.gradle.kts', 'apksim/settings.gradle.kts', 'apksim/scripts/relocate-libs.java', '.github/actions/linux-build/action.yml') }}
       - name: Version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-ci.${GITHUB_SHA::7}"; fi
@@ -361,7 +366,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       - name: Check release scripts
         run: |
           bash -n scripts/notarize-release.sh
@@ -451,10 +456,10 @@ jobs:
         with:
           name: release
           path: |
-            dist/SHA256SUMS
-            launch.log
-            crawl.log
-            evidence.log
+            apksim/dist/SHA256SUMS
+            apksim/launch.log
+            apksim/crawl.log
+            apksim/evidence.log
             ${{ runner.temp }}/state/train-*.log
       # The files the draft release gets, made by `draft` once the images are pushed; on main, the candidate's, which a
       # tag may promote days later.
@@ -462,10 +467,10 @@ jobs:
         with:
           name: dist
           path: |
-            dist/apksim-${{ env.VERSION }}-macos-arm64.tar.gz
-            dist/apksim-testapp-${{ env.VERSION }}.apk
-            dist/apksim-launcher.jar
-            dist/SHA256SUMS
+            apksim/dist/apksim-${{ env.VERSION }}-macos-arm64.tar.gz
+            apksim/dist/apksim-testapp-${{ env.VERSION }}.apk
+            apksim/dist/apksim-launcher.jar
+            apksim/dist/SHA256SUMS
           compression-level: 0
           retention-days: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && 7 || 2 }}
 
@@ -516,14 +521,14 @@ jobs:
         with:
           name: testapp
           path: |
-            testapks/composeapp/app/build/outputs/apk
-            testapks/composeapp/uiserver/build/outputs/apk
-            testapks/composeapp/peer/build/outputs/apk
-            testapks/composeapp/probe/build/outputs/apk
-            testapks/composeapp/webrtc/build/outputs/apk
-            testapks/composeapp/car/build/outputs/apk
-            testapks/composeapp/xr/build/outputs/apk
-            testapks/composeapp/glasses/build/outputs/apk
+            apksim/testapks/composeapp/app/build/outputs/apk
+            apksim/testapks/composeapp/uiserver/build/outputs/apk
+            apksim/testapks/composeapp/peer/build/outputs/apk
+            apksim/testapks/composeapp/probe/build/outputs/apk
+            apksim/testapks/composeapp/webrtc/build/outputs/apk
+            apksim/testapks/composeapp/car/build/outputs/apk
+            apksim/testapks/composeapp/xr/build/outputs/apk
+            apksim/testapks/composeapp/glasses/build/outputs/apk
           retention-days: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && 7 || 2 }}
 
   # Each image, built on its own architecture. On main it is pushed as the candidate (ghcr.io/aglose/apksim-candidate:ARCH,
@@ -564,7 +569,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
       # For the legs with the test APKs' classes translated beside it (scripts/ci-load-image.sh); the candidate, which no leg
       # checks before a tag promotes it, into this machine's Docker, to be pushed.
       - name: Build the image
@@ -605,7 +610,7 @@ jobs:
         if: env.CANDIDATE == 'true'
         with:
           name: candidate-${{ matrix.arch }}
-          path: candidate/digest
+          path: apksim/candidate/digest
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: env.CANDIDATE != 'true'
@@ -653,7 +658,7 @@ jobs:
         if: env.PROMOTED == 'true'
         with:
           name: testapp
-          path: testapks/composeapp
+          path: apksim/testapks/composeapp
           run-id: ${{ needs.promote.outputs.candidate-run }}
           github-token: ${{ github.token }}
       # apksim:shipped, the image itself, and for the smoke test apksim:ci, with the test APKs' classes translated.
@@ -711,12 +716,12 @@ jobs:
           name: image-check-${{ matrix.arch }}-${{ matrix.leg }}
           if-no-files-found: ignore
           path: |
-            smoke/*.png
-            smoke/*.log
-            smoke/tarball/**
-            smoke/serve*-sessions/**
-            smoke/serve*-hs_err/**
-            tests/junit.xml
+            apksim/smoke/*.png
+            apksim/smoke/*.log
+            apksim/smoke/tarball/**
+            apksim/smoke/serve*-sessions/**
+            apksim/smoke/serve*-hs_err/**
+            apksim/tests/junit.xml
 
   # A pull request that builds both the Mac package and the images promotes them as a tag would, in a registry of this
   # job's own (registry:2): the images pushed there as candidates, in a repository of their own as on ghcr.io, promoted
@@ -766,7 +771,7 @@ jobs:
         run: |
           set -o pipefail
           C="0.0.0-ci.${GITHUB_SHA::7}" V="0.0.0-check.${GITHUB_SHA::7}" P=scripts/promote-release.py
-          python3 $P mac "$RUNNER_TEMP/candidate" "$V" dist --readme README.md
+          python3 $P mac "$RUNNER_TEMP/candidate" "$V" dist --readme ../README.md
           # As a tag's run: by digest, the index of the two, then the tags.
           for arch in amd64 arm64; do
             python3 $P image "$(cat "$RUNNER_TEMP/$arch.digest")" "$V" "$R" --platform "linux/$arch" --from-version "$C" \
@@ -791,7 +796,7 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           mkdir -p "$RUNNER_TEMP/inst" && tar -xzf "dist/apksim-$V-macos-arm64.tar.gz" -C "$RUNNER_TEMP/inst"
           D="$RUNNER_TEMP/inst/apksim-$V-macos-arm64"
-          [ "$(cat "$D/work/release")" = "$V" ] && cmp README.md "$D/README.md"
+          [ "$(cat "$D/work/release")" = "$V" ] && cmp ../README.md "$D/README.md"
           # Every other entry as the candidate had it, by name and size (promote-release.py copies each entry's header and
           # bytes as they are; scripts/promote-release-check.py checks that on a tarball of its own).
           C="0.0.0-ci.${GITHUB_SHA::7}"
@@ -812,6 +817,7 @@ jobs:
       - name: Every release check that ran passed
         env:
           RESULTS: ${{ needs.promote.result }} ${{ needs.apks.result }} ${{ needs.package.result }} ${{ needs.image.result }} ${{ needs.check.result }} ${{ needs.promote-check.result }}
+        working-directory: .
         run: |
           echo "promote, apks, package, image, check, promote-check: $RESULTS"
           test "${{ needs.apks.result }}" = success || test "${{ needs.promote.outputs.promoted }}" = true
@@ -837,6 +843,7 @@ jobs:
       - name: No release for this tag yet
         env:
           GH_TOKEN: ${{ github.token }}
+        working-directory: .
         run: |
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")
           if [ -n "$ids" ]; then
@@ -849,6 +856,7 @@ jobs:
           path: ${{ runner.temp }}
       - name: Load and push
         shell: bash
+        working-directory: .
         run: |
           V="${GITHUB_REF#refs/tags/v}"
           command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
@@ -882,6 +890,7 @@ jobs:
       - name: No release for this tag yet
         env:
           GH_TOKEN: ${{ github.token }}
+        working-directory: .
         run: |
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")
           if [ -n "$ids" ]; then
@@ -889,6 +898,7 @@ jobs:
             exit 1
           fi
       - name: :VERSION as both architectures
+        working-directory: .
         run: |
           V="${GITHUB_REF#refs/tags/v}"
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -896,6 +906,7 @@ jobs:
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
+        working-directory: .
         run: |
           V="${GITHUB_REF#refs/tags/v}"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
@@ -927,6 +938,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
           IMAGE: ghcr.io/${{ vars.IMAGE_REPO || (github.repository_owner == 'aglose' && 'aglose/apksim' || github.repository) }}
+        working-directory: .
         run: |
           LATEST="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
           if [ "$LATEST" != "$TAG" ] && [ "$(printf '%s\n' "$LATEST" "$TAG" | sort -V | tail -1)" = "$LATEST" ]; then

@@ -43,7 +43,7 @@ function fixture(changes = {}, beforeAdd = () => {}, assigned = []) {
 }
 
 test('workflow declares a shared queue across all issues', () => {
-  const workflow = readFileSync('.github/workflows/issue-claims.yml', 'utf8');
+  const workflow = readFileSync(new URL('../.github/workflows/issue-claims.yml', import.meta.url), 'utf8');
   assert.match(workflow, /concurrency:\s+group: issue-claims\s+queue: max/);
   assert.match(workflow, /github.run_attempt == '1'/);
 });

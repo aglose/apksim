@@ -40,9 +40,9 @@ runs:
       uses: actions/cache@v4
       with:
         path: |
-          work/lib
-          work/runtime/lib
-        key: apksim-libs-v1-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'scripts/relocate-libs.java', '.github/actions/linux-build/action.yml') }}
+          apksim/work/lib
+          apksim/work/runtime/lib
+        key: apksim-libs-v1-${{ hashFiles('apksim/build.gradle.kts', 'apksim/settings.gradle.kts', 'apksim/scripts/relocate-libs.java', '.github/actions/linux-build/action.yml') }}
     # (Without what Gradle writes there, module by module: the key is worked out again after the build, which took up to
     # 7 s. A source folder must never be left out, or its change would get an old APK.)
     - name: The test app, from the cache
@@ -51,10 +51,11 @@ runs:
       uses: actions/cache@v4
       with:
         path: |
-          testapks/composeapp/*/build/outputs/apk
-          testapks/composeapp/app/build-t28/outputs/apk
-        key: apksim-testapp-v1-${{ inputs.minified == 'true' && 'minified' || 'debug' }}-t28-${{ inputs.target-28 }}-${{ inputs.minified == 'true' && hashFiles('testapks/composeapp/**', '!testapks/composeapp/*/build/**', '!testapks/composeapp/*/build-t28/**', '!testapks/composeapp/.gradle/**', '!testapks/composeapp/app/src/androidTest/**', '.github/actions/linux-build/action.yml') || hashFiles('testapks/composeapp/**', '!testapks/composeapp/*/build/**', '!testapks/composeapp/*/build-t28/**', '!testapks/composeapp/.gradle/**', '.github/actions/linux-build/action.yml') }}
+          apksim/testapks/composeapp/*/build/outputs/apk
+          apksim/testapks/composeapp/app/build-t28/outputs/apk
+        key: apksim-testapp-v1-${{ inputs.minified == 'true' && 'minified' || 'debug' }}-t28-${{ inputs.target-28 }}-${{ inputs.minified == 'true' && hashFiles('apksim/testapks/composeapp/**', '!apksim/testapks/composeapp/*/build/**', '!apksim/testapks/composeapp/*/build-t28/**', '!apksim/testapks/composeapp/.gradle/**', '!apksim/testapks/composeapp/app/src/androidTest/**', '.github/actions/linux-build/action.yml') || hashFiles('apksim/testapks/composeapp/**', '!apksim/testapks/composeapp/*/build/**', '!apksim/testapks/composeapp/*/build-t28/**', '!apksim/testapks/composeapp/.gradle/**', '.github/actions/linux-build/action.yml') }}
     - id: gradle
+      working-directory: apksim
       shell: bash
       env:
         LIBS: ${{ inputs.runtime != 'true' || steps.libs.outputs.cache-hit == 'true' }}
@@ -66,6 +67,7 @@ runs:
     # Prefer the runner's JDK 17 for Gradle. Use the same JDK 24 release as scripts/fetch-jdk.sh.
     - name: Temurin for Gradle and the runtime
       if: steps.gradle.outputs.needed == 'true' || inputs.runtime == 'true'
+      working-directory: apksim
       shell: bash
       env:
         GRADLE_NEEDED: ${{ steps.gradle.outputs.needed }}
@@ -107,6 +109,7 @@ runs:
         gradle-version: 8.14.2
     - name: Fetch the runtime's libraries
       if: steps.gradle.outputs.libs != 'true'
+      working-directory: apksim
       shell: bash
       env:
         JAVA_HOME: ${{ env.JAVA_HOME_17_X64 || env.JAVA_HOME_17_ARM64 }}
@@ -123,6 +126,7 @@ runs:
         fetch deps
         for a in work/lib/*.aar; do unzip -p "$a" classes.jar > "${a%.aar}.jar"; done
     - name: Compile the runtime and build the test app
+      working-directory: apksim
       shell: bash
       env:
         RUNTIME: ${{ inputs.runtime }}

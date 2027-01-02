@@ -147,7 +147,7 @@ The same test APK ran headless on an M4 Pro with launches interleaved between ap
 <details>
 <summary>How the droidsim comparison was measured</summary>
 
-On 2026-12-16, [`scripts/compare.py`](scripts/compare.py) timed 8 warm and 6 cold runs at a system load of about 2. The table gives median wall time from running the command to each tool’s first-frame log line. The droidsim command was `ANDROID_CLI_APKSIM=1 android apksim`. Repeat launches took about as long as the first.
+On 2026-12-16, [`scripts/compare.py`](apksim/scripts/compare.py) timed 8 warm and 6 cold runs at a system load of about 2. The table gives median wall time from running the command to each tool’s first-frame log line. The droidsim command was `ANDROID_CLI_APKSIM=1 android apksim`. Repeat launches took about as long as the first.
 
 The ends of each memory range are the macOS physical footprints for warm and cold runs. The estimate including apksim’s standby comes from the 0.92.0 release measurements.
 
@@ -181,9 +181,10 @@ Use a real device for release verification. Check the [compatibility guide](http
 ## Building from source
 
 Use an Apple Silicon Mac with the Xcode command-line tools (`xcode-select --install`).
+The [Android project](apksim/README.md) lives in `apksim/`. From the repository root, use `bin/apksim` after setup.
 
 ```bash
-git clone https://github.com/aglose/apksim && cd apksim
+git clone https://github.com/aglose/apksim && cd apksim/apksim
 scripts/setup.sh
 ./apksim app.apk
 ```

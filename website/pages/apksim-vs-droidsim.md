@@ -57,7 +57,7 @@ numbers are, and are not:
 
 - **Conditions:** medians of 8 warm and 6 cold runs of this project's test app (a small Compose app) on an M4 Pro at
   a load average of about 2, measured on 2026-12-16 with
-  [`scripts/compare.py`](https://github.com/aglose/apksim/blob/main/scripts/compare.py). One app, one machine, one
+  [`scripts/compare.py`](https://github.com/aglose/apksim/blob/main/apksim/scripts/compare.py). One app, one machine, one
   preview build of Google's tool: another build or another app may give different numbers.
 - **Time** is wall time from starting each tool's command to that tool's own first-frame log line, read on the
   script's clock. One unmeasured launch per tool comes first, and the order alternates each run.
@@ -73,7 +73,7 @@ its first-run download for you, and measures apksim alone when `android` is miss
 source checkout of this project on a quiet Mac:
 
 ```bash
-git clone https://github.com/aglose/apksim && cd apksim
+git clone https://github.com/aglose/apksim && cd apksim/apksim
 scripts/setup.sh                        # builds apksim and builds or downloads the test app
 scripts/compare.py 8 APP.apk            # warm
 scripts/compare.py 6 APP.apk --cold

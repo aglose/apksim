@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: apksim
+
 jobs:
   # The test app and its androidTest APK: Google's Android build tools run on x86_64 Linux only, so both other machines
   # take them from here, as in ci.yml.
@@ -32,7 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp/app/build/outputs/apk
+          path: apksim/testapks/composeapp/app/build/outputs/apk
           retention-days: 1
 
   # In one container of the image, where throughput.py runs beside instrument.py: the test processes are then its own
@@ -60,7 +64,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp/app/build/outputs/apk
+          path: apksim/testapks/composeapp/app/build/outputs/apk
       - uses: docker/setup-buildx-action@v3
         with:
           driver-opts: network=host
@@ -95,7 +99,7 @@ jobs:
         if: always()
         with:
           name: throughput-${{ matrix.runner }}
-          path: out/
+          path: apksim/out/
           if-no-files-found: ignore
 
   # As ci.yml's mac-native builds (no Android SDK in sight, so setup.sh builds no test app), then trained: without the
@@ -111,15 +115,15 @@ jobs:
       - name: Cache JDK 24
         uses: actions/cache@v4
         with:
-          path: work/jdk-24
-          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+          path: apksim/work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('apksim/scripts/fetch-jdk.sh') }}
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: mac-arm64-gradle-${{ hashFiles('build.gradle.kts', 'testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
+          key: mac-arm64-gradle-${{ hashFiles('apksim/build.gradle.kts', 'apksim/testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             mac-arm64-gradle-
       - name: Build
@@ -130,7 +134,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testapp
-          path: testapks/composeapp/app/build/outputs/apk
+          path: apksim/testapks/composeapp/app/build/outputs/apk
       - name: Train the startup cache
         run: scripts/train.sh --headless
       - name: Measure
@@ -149,5 +153,5 @@ jobs:
         if: always()
         with:
           name: throughput-macos-15
-          path: out/
+          path: apksim/out/
           if-no-files-found: ignore

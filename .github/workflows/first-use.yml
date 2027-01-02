@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: apksim
+
 jobs:
   first-use:
     strategy:
@@ -40,5 +44,5 @@ jobs:
         if: always()
         with:
           name: first-use-${{ matrix.runner }}-${{ matrix.route }}
-          path: first-use.json
+          path: apksim/first-use.json
           retention-days: 14

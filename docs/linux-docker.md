@@ -49,6 +49,8 @@ anything that measures a real device, such as startup time.
 
 ## Build
 
+Run these commands from `apksim/` in a source checkout:
+
 ```bash
 scripts/build.sh                     # the image takes work/apksim.jar as it is
 scripts/docker-build.sh              # apksim:latest; trains the AOT cache inside the image

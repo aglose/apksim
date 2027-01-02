@@ -1,6 +1,7 @@
 """Build /compatibility/ from public, bounded launch evidence. See docs/compatibility-plan.md."""
 import argparse
 import datetime as dt
+import functools
 import html
 import io
 import json
@@ -43,9 +44,18 @@ def number(n):
     return n
 
 
+@functools.lru_cache(maxsize=64)
+def scripts_at(commit):
+    """The compatibility history spans the move of Android into apksim/."""
+    check(re.fullmatch("[0-9a-f]{40}", commit), "invalid commit")
+    probe = subprocess.run(["git", "cat-file", "-e", commit + ":apksim/scripts/corpus.json"],
+                           cwd=ROOT, stderr=subprocess.DEVNULL)
+    return "apksim/scripts" if probe.returncode == 0 else "scripts"
+
+
 def manifest(commit):
     check(re.fullmatch("[0-9a-f]{40}", commit), "invalid commit")
-    data = subprocess.check_output(["git", "show", commit + ":scripts/corpus.json"], cwd=ROOT)
+    data = subprocess.check_output(["git", "show", f"{commit}:{scripts_at(commit)}/corpus.json"], cwd=ROOT)
     return json.loads(data)["apps"]
 
 
@@ -58,7 +68,7 @@ def public_journeys(items, commit, app):
         task = item["id"]
         check(re.fullmatch(journeys.SLUG, task) and task not in seen, "invalid or duplicate journey")
         seen.add(task)
-        path = f"scripts/journeys/{app}/{task}.json"
+        path = f"{scripts_at(commit)}/journeys/{app}/{task}.json"
         try:
             raw = subprocess.check_output(["git", "show", f"{commit}:{path}"], cwd=ROOT)
         except subprocess.CalledProcessError as error:
@@ -239,7 +249,7 @@ def journey_details(app, commit):
 
     parts = []
     for task in app.get("journeys", []):
-        link = f'{GITHUB}/blob/{commit}/scripts/journeys/{app["name"]}/{task["id"]}.json'
+        link = f'{GITHUB}/blob/{commit}/{scripts_at(commit)}/journeys/{app["name"]}/{task["id"]}.json'
         attempts = " / ".join(map(describe, task["attempts"]))
         steps = "1 step" if task["steps"] == 1 else f'{task["steps"]} steps'
         parts.append(f'<p><a href="{link}">{esc(task["title"])}</a> · {steps} · {attempts}</p>')
@@ -253,7 +263,7 @@ def pending_row(app):
 <span class="status pending">Pending</span><span class="time">—</span><span class="journey">Untested</span></summary>
 <div class="more"><p>Awaiting the first complete main run for this build.</p>
 <div class="hash">APK SHA-256 <code>{app["sha256"]}</code></div>
-<nav><a href="#{name}">Link to app</a><a href="{GITHUB}/blob/main/scripts/corpus.json">APK sources</a></nav>
+<nav><a href="#{name}">Link to app</a><a href="{GITHUB}/blob/main/apksim/scripts/corpus.json">APK sources</a></nav>
 </div></details>'''
 
 
@@ -289,7 +299,7 @@ def row(app, run, before):
 <div class="more">{journey_details(app, run["apksim"])}<p>{evidence}</p>
 <div class="hash">APK SHA-256 <code>{app["sha256"]}</code></div>
 <p><b>{"Starter journey" if task else "How to help"}</b> · {hint}</p>
-<nav><a href="#{name}">Link to app</a><a href="{GITHUB}/blob/{run["apksim"]}/scripts/corpus.json">APK sources</a>
+<nav><a href="#{name}">Link to app</a><a href="{GITHUB}/blob/{run["apksim"]}/{scripts_at(run["apksim"])}/corpus.json">APK sources</a>
 <a href="{GITHUB}/issues?q={query}">Find issues</a>
 <a href="{GITHUB}/issues/new?template={template}.yml">{label} ↗</a></nav></div></details>'''
 

@@ -85,7 +85,9 @@ def install(args, root, report, mark, jdk=None):
         folder = root / ("apksim-" + v)
         mark("extract")
         ps = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
-        run(*ps, folder / "scripts/build-art.ps1", cwd=folder, env=jdk)
+        # Source archives before the monorepo have the build scripts at the top level.
+        project = folder / "apksim" if (folder / "apksim").is_dir() else folder
+        run(*ps, project / "scripts/build-art.ps1", cwd=project, env=jdk)
         mark("build")
         return [*ps, folder / "apksim.ps1", "--engine", "art"]
 

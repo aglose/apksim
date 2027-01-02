@@ -6,7 +6,7 @@
 
 <!-- For a fix or anything a user sees; delete the section otherwise. The same command or steps on main and on this branch,
 with what each printed, or a picture of each (a video when it moves). "The tests pass" is not it: CI says that.
-From a recording of the bug, scripts/pr-evidence.py makes this (docs/bug-to-pr.md). Remove private data. -->
+From a recording of the bug, apksim/scripts/pr-evidence.py makes this (docs/bug-to-pr.md). Remove private data. -->
 **Before and after**
 - Steps:
 - Before (`main`):

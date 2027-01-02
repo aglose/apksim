@@ -44,7 +44,12 @@ elif [[ -f "$ROOT/work/release" ]]; then
     # Starting the app after a failed move could create a new slot over the missing data.
     "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || exit 1
   fi
-else STATE="$ROOT/work"; fi
+else
+  STATE="$ROOT/work"
+  if [[ -z "${APKSIM_SANDBOXED:-}" && ! -d "$STATE/cache/data" && ! -d "$STATE/autofill" && ( -d "$ROOT/../work/cache/data" || -d "$ROOT/../work/autofill" ) ]]; then
+    echo "[apksim] note: found state in $ROOT/../work from the old layout; move it to $STATE (or set APKSIM_HOME) to keep saved app data and autofill." >&2
+  fi
+fi
 # A packaged release on Linux may run on a desktop or a bare host, not in the image. WebView's windows go to an X server of
 # their own, as there: with a display set they would open, and take clicks, on the user's screen. And file names are UTF-8.
 # Here, so that `--train`, serve and the rest have it too.

@@ -11,6 +11,11 @@ read an area's file before changing or debugging it. The short rules that apply 
 `runtime/`, `native.md` before `native/`, and `checks.md` before the launcher (`apksim`), `scripts/`,
 `.github/`, `docker/`, `docs/` or `website/`.
 
+## Repository layout
+Run Android commands from `apksim/` in the repository. Paths to Android sources, scripts and work files
+below are relative to that directory. From the repository root use `bin/apksim`. Shared documentation,
+the website, Git hooks and review scripts stay at the repository root.
+
 ## Owner's goals (in order asked)
 1. Launch as fast as possible: done, and CI's `startup-gate` holds it (docs/startup-gate.md).
 2. Run real APKs, including the owner's own app: done.
@@ -31,8 +36,9 @@ read an area's file before changing or debugging it. The short rules that apply 
   guesses broke hundreds of tests, and every fix in docs/ci-testbed.md came from a trace. `scripts/jdi/Trace.java` and
   `Ret.java`: translator-and-caches.md "Rules".
 
-## Commands (from the checkout's root)
+## Commands (from `apksim/`)
 ```bash
+cd apksim                                      # Android commands run from apksim/; repo-wide scripts stay in ../scripts/
 scripts/build.sh && scripts/train.sh          # after Java changes; without train.sh there is no AOT cache and launches are slow
 scripts/build-native.sh                        # after any native/ change (no retrain needed)
 ./apksim --headless --control 7400 testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk

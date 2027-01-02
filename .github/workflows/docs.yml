@@ -31,14 +31,14 @@ on:
       - '!docs/internals/**'  # not on the site, and most changes edit them
       - 'website/**'
       - 'scripts/docs-site.py'
-      - 'scripts/ci-recipes-check.py'
-      - 'scripts/compatibility*.py'
-      - 'scripts/corpus_journeys.py'
-      - 'scripts/journey.py'
-      - 'scripts/journeys/**'
-      - 'scripts/corpus.json'
-      - 'scripts/playground-check.py'
-      - 'scripts/playground-live-check.cjs'
+      - 'apksim/scripts/ci-recipes-check.py'
+      - 'apksim/scripts/compatibility*.py'
+      - 'apksim/scripts/corpus_journeys.py'
+      - 'apksim/scripts/journey.py'
+      - 'apksim/scripts/journeys/**'
+      - 'apksim/scripts/corpus.json'
+      - 'apksim/scripts/playground-check.py'
+      - 'apksim/scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
@@ -46,14 +46,14 @@ on:
       - '!docs/internals/**'  # not on the site, and most changes edit them
       - 'website/**'
       - 'scripts/docs-site.py'
-      - 'scripts/ci-recipes-check.py'
-      - 'scripts/compatibility*.py'
-      - 'scripts/corpus_journeys.py'
-      - 'scripts/journey.py'
-      - 'scripts/journeys/**'
-      - 'scripts/corpus.json'
-      - 'scripts/playground-check.py'
-      - 'scripts/playground-live-check.cjs'
+      - 'apksim/scripts/ci-recipes-check.py'
+      - 'apksim/scripts/compatibility*.py'
+      - 'apksim/scripts/corpus_journeys.py'
+      - 'apksim/scripts/journey.py'
+      - 'apksim/scripts/journeys/**'
+      - 'apksim/scripts/corpus.json'
+      - 'apksim/scripts/playground-check.py'
+      - 'apksim/scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
   release:
     types: [published]
@@ -88,7 +88,7 @@ jobs:
           fetch-depth: 0
       - name: Verify the released tag before refreshing the site
         if: github.event_name == 'release'
-        run: python3 scripts/release-gate.py "$GITHUB_REF_NAME" "$GITHUB_SHA"
+        run: python3 apksim/scripts/release-gate.py "$GITHUB_REF_NAME" "$GITHUB_SHA"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -96,11 +96,11 @@ jobs:
           cache-dependency-path: website/requirements.txt
       - run: pip install -r website/requirements.txt
       - name: Check app CI recipes and agent instructions
-        run: python3 scripts/ci-recipes-check.py
+        run: python3 apksim/scripts/ci-recipes-check.py
       - name: Check compatibility report validation and page generation
-        run: python3 scripts/compatibility-check.py
+        run: python3 apksim/scripts/compatibility-check.py
       - name: Check playground downloads with local fixtures
-        run: python3 scripts/playground-check.py
+        run: python3 apksim/scripts/playground-check.py
       # Every copy is built on a pull request too, so that the per-release path is exercised before a merge.
       # GitHub's release list is needed on main (it says which tags are released); a pull request builds without it
       # when it cannot be read.
@@ -113,7 +113,7 @@ jobs:
         run: |
           args=()
           if [[ "$REBUILD" == true ]]; then args+=(--rebuild-history); fi
-          python3 scripts/compatibility.py --refresh --out work/site/tree/compatibility "${args[@]}"
+          python3 apksim/scripts/compatibility.py --refresh --out work/site/tree/compatibility "${args[@]}"
       - name: Install the Firebase CLI
         if: github.event_name == 'release' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
         run: npm install --global firebase-tools@15.12.0

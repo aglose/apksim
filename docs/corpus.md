@@ -188,15 +188,15 @@ runner are for comparing one week with the next, not with a Mac's.
 
 ### App journeys
 
-After the launch check, CI runs [reviewed tasks](https://github.com/aglose/apksim/tree/main/scripts/journeys)
+After the launch check, CI runs [reviewed tasks](https://github.com/aglose/apksim/tree/main/apksim/scripts/journeys)
 on pinned APKs. The results are advisory. A journey starts independently even if the launch check failed.
 Each attempt gets a fresh headless Linux arm64 container, no network or autofill, a phone in `en-US`,
 and read-only mounts for its verified APK and JSON. No app data survives between attempts.
 
-[OpenCalc on macOS and Linux](../scripts/journeys/opencalculator/README.md) shows two attempts
+[OpenCalc on macOS and Linux](../apksim/scripts/journeys/opencalculator/README.md) shows two attempts
 per host with matching APK and journey hashes, plus a deliberately failing assertion on the Mac.
 
-To contribute, copy [the calculator example](../scripts/journeys/opencalculator/multiply.json) to
+To contribute, copy [the calculator example](../apksim/scripts/journeys/opencalculator/multiply.json) to
 `scripts/journeys/APP/TASK.json`. Use the exact corpus name, a lowercase task slug and a short title.
 Use only synthetic data. Number steps from 1, up to 16. Tap a single exact `text`, `desc` or `id`,
 `type` text, go `back` or use `home-resume` to check that the top activity stops, returns and draws a new
@@ -205,9 +205,9 @@ frame. The final step needs an `expect` list. Each list holds one to four checks
 - A string matches exact visible text. Choose a result that would be missing if the action failed.
   Avoid a label already on screen. For a round trip, check the destination before going back.
 - `{"desc": "File"}` matches an exact visible accessibility description. Preserve line breaks in tab
-  labels as `\n`, as in [LocalSend](../scripts/journeys/localsend/send.json).
+  labels as `\n`, as in [LocalSend](../apksim/scripts/journeys/localsend/send.json).
 - For a game without accessible controls, check its specific render view after `home-resume`, as in
-  [Mindustry](../scripts/journeys/mindustry/resume.json). `{"view": "fully.qualified.Class"}` matches an
+  [Mindustry](../apksim/scripts/journeys/mindustry/resume.json). `{"view": "fully.qualified.Class"}` matches an
   exact view class with visible bounds in a reachable window. This checks the view hierarchy only.
   A frame can still be blank and gameplay remains untested.
 

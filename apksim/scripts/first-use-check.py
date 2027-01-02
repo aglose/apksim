@@ -82,13 +82,19 @@ class FirstUse(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "JAVA_HOME"):
                 bench.windows_jdk()
 
-    def test_windows_build_and_launch(self):
+    def test_windows_legacy_archive(self):
+        self.check_windows_archive("")
+
+    def test_windows_monorepo_archive(self):
+        self.check_windows_archive("apksim/")
+
+    def check_windows_archive(self, prefix):
         args = SimpleNamespace(route="windows-art", version="1.2.3")
 
         def fake(url, path):
             self.assertTrue(url.endswith("/refs/tags/v1.2.3"))
             with zipfile.ZipFile(path, "w") as z:
-                z.writestr("apksim-1.2.3/scripts/build-art.ps1", "")
+                z.writestr(f"apksim-1.2.3/{prefix}scripts/build-art.ps1", "")
             return path.stat().st_size
 
         stages = []
@@ -96,6 +102,7 @@ class FirstUse(unittest.TestCase):
             cmd = bench.install(args, self.root, {}, stages.append)
         self.assertEqual(stages, ["download", "extract", "build"])
         self.assertTrue(run.call_args.args[-1].is_file())
+        self.assertEqual(run.call_args.kwargs["cwd"], self.root / "apksim-1.2.3" / prefix)
         self.assertEqual(cmd[-3:], [self.root / "apksim-1.2.3/apksim.ps1", "--engine", "art"])
 
     def test_docker_local(self):

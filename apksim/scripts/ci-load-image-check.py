@@ -196,7 +196,7 @@ def run_case(name, args, *, testapp_mode="fast", testapp_rc=0, img_payload="imag
 
 
 def check_workflow_order():
-    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    text = (ROOT.parent / ".github/workflows/ci.yml").read_text()
     m = re.search(r"^  linux-minified:\n(.*?)(?=^  [a-z0-9-]+:|\Z)", text, re.M | re.S)
     assert m, "linux-minified job not found in .github/workflows/ci.yml"
     job = m.group(1)

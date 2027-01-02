@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".claude", "hooks", "guard-command.py")
+HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "..", ".claude", "hooks", "guard-command.py")
 MAIL = "1+someone@users.noreply.github.com"
 failed = 0
 project = ""  # the repository the hook protects

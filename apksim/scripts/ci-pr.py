@@ -46,6 +46,7 @@ def subset(paths):
     keep = REQUIRED.copy()
     matched = False
     for path in paths:
+        path = path.removeprefix("apksim/")
         if path.startswith(("docs/", "website/")) or path in {"README.md", "AGENTS.md"}:
             continue
         for pattern, extra in RULES.items():

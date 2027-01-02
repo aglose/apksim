@@ -7,7 +7,7 @@ description: "Build apksim from a source checkout on an Apple Silicon Mac, rebui
 Browse the [roadmap](https://apksim.dev/roadmap/) or [pick a first contribution](public-roadmap.md#pick-a-first-contribution). See the [contribution guide](https://github.com/aglose/apksim/blob/main/CONTRIBUTING.md) for ways to help, a task template for AI agents and local checks by subsystem. You can [propose an app journey](https://github.com/aglose/apksim/issues/new?template=journey.yml) without building apksim.
 
 ```bash
-git clone https://github.com/aglose/apksim && cd apksim
+git clone https://github.com/aglose/apksim && cd apksim/apksim
 scripts/setup.sh          # once: finds or fetches JDK 24, builds the runtime and the test app, trains the cache
 ./apksim app.apk
 ```
@@ -20,6 +20,7 @@ This needs the Xcode command-line tools (`xcode-select --install`).
     - After a Java change: `scripts/build.sh && scripts/train.sh`.
     - After a native change: `scripts/build-native.sh`.
     - After moving the folder: `scripts/train.sh`, because the cache is tied to the folder's location.
+    - Updating an older source checkout (before the `apksim/` subfolder layout): move your existing root `work/` directory (including `work/autofill/` and saved app state) into `apksim/work/`, update any external symlink from `./apksim` to `bin/apksim` (or `apksim/apksim`), and run `scripts/train.sh` from `apksim/`.
 
 Changes reach `main` through pull requests, and each needs the `linux-smoke`, `startup-gate` and `release-checks` checks to pass. One from somebody
 without write access also needs an approval from a collaborator, and a new one after each push (`outside-approval`). CI builds the Linux image

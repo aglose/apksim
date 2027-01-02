@@ -8,7 +8,7 @@ import tempfile
 import textwrap
 from unittest.mock import patch
 
-WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 SHA = "a" * 40
 LABEL = "reviewed-" + "b" * 32
 DESCRIPTION = SHA + "-" + LABEL
