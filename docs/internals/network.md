@@ -187,6 +187,10 @@ server hangs up before the rest is sent (`checkEarlyWire`). Not done: a request 
 such entry, nor has such an upload when the app gives it up after a failed write and never asks for the answer. The default engine also records a client close while waiting
 for the mapped server, including a partial response when available. Replay skips these entries.
 
+In `checkEarlyWire` the server replies as soon as it has the headers of each of the first two uploads, then reads
+their two bytes before letting the client proceed. Waiting for EOF let the second upload's redirect reset the socket
+with the reply unread. That ended the server before the third upload, the one it has to reset itself.
+
 Each redirect gets its own inspector match and HAR entry. A request is one hit of its rule: `GuestInspector.match` counts,
 and `find` only looks. For a followed response the live socket has a short read budget, also where the app set no timeout,
 and a capture limit. With a JDK authenticator only already available

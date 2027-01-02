@@ -1300,13 +1300,16 @@ public final class GuestNetworkParityTest {
             for (int b; head.indexOf("\r\n\r\n") < 0 && (b = in.read()) >= 0; ) head.append((char) b);
             if (head.isEmpty()) continue; // no request came on it
             boolean reset = head.indexOf(" /reset ") > 0;
-            if (!reset) s.getOutputStream().write("HTTP/1.1 200 OK\r\nX-Reply: early\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
-            else {
+            if (reset) {
               s.setSoLinger(true, 0);
               s.close();
+            } else {
+              s.getOutputStream().write("HTTP/1.1 200 OK\r\nX-Reply: early\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+              // Read the two bytes before letting the client redirect. Closing with the reply unread can reset
+              // the socket, so a read to EOF could end the server before it accepts /reset.
+              expect(2, in.readNBytes(2).length);
             }
             done.release();
-            if (!reset) in.readAllBytes();
           }
         } catch (IOException over) { /* the test is over */ }
       }, "early-server");
