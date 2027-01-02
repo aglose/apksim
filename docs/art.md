@@ -527,7 +527,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Replay supports `--network-match`, `--network-loose`, `--network-redact`, `--network-ignore-header`,
   `--network-ignore-query`, `--network-replay-mark`, `--network-replay-timing`, and
   `--network-unmatched fail|respond|fetch:OUT` (with `.secrets`), plus live inspector rules
-  (`network rule add|set|remove|clear|list|max`, `network detail ID`) and radio controls (`--wifi`,
+  (`network rule add|set|remove|clear|list|max`, a `fail` rule too, `network exchanges [AFTER_ID]`, `network detail ID`) and radio controls (`--wifi`,
   `--wifi-signal`, `--cellular`). HTTP/2 tapping remains unsupported.
 - The simulated Bluetooth adapter starts on. Use `--bluetooth off`, then `bluetooth on`, `off`
   or `toggle`. Add [scripted peripherals](ble.md) with `--ble heart-rate`, `--ble battery`

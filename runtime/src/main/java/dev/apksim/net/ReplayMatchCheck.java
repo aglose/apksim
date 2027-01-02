@@ -48,6 +48,18 @@ public final class ReplayMatchCheck {
 
   @SuppressWarnings("unchecked")
   public static void main(String[] args) throws Exception {
+    byte[] text = "{}".getBytes(StandardCharsets.UTF_8), zipped = {0x1f, (byte) 0x8b, 8};
+    check(Recording.decoded("gzip", text) && Recording.decoded("br", text), "a browser's HAR: a decoded body under its Content-Encoding");
+    check(!Recording.decoded("gzip", zipped), "a gzip body another tool kept as it was sent stays so");
+    check(!Recording.decoded(null, text) && !Recording.decoded("identity", text), "no encoding, nothing to undo");
+    for (String by : new String[] {"apksim", "WebInspector"}) {
+      Path har = Files.createTempFile("browser", ".har");
+      Files.writeString(har, "{\"log\":{\"creator\":{\"name\":\"" + by + "\"},\"entries\":[{\"request\":{\"method\":\"GET\",\"url\":\"https://h.test/p\",\"headers\":[]},"
+          + "\"response\":{\"status\":200,\"headers\":[{\"name\":\"Content-Encoding\",\"value\":\"br\"}],\"content\":{\"text\":\"AAEC\",\"encoding\":\"base64\"}}}]}}");
+      boolean gzip = Recording.load(har, new Recording.Match(Set.of("method", "url"), Set.of(), Set.of(), Set.of())).entries.get(0).gzip;
+      check(gzip == !by.equals("apksim"), by + "'s HAR: a binary body is " + (gzip ? "decoded" : "as it was sent"));
+      Files.delete(har);
+    }
     Recording.Match match = new Recording.Match(Set.of("method", "url", "body"), Set.of("t"), Set.of(), Set.of());
 
     // ---- a replay's own password, blanked in what the app sends with the recorded one's length (Net.blank)

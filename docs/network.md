@@ -65,7 +65,8 @@ a patch of a gRPC message. Clients that offer HTTP/1.1 too are still read as HTT
 ```
 --network record FILE        capture every HTTP(S) exchange into FILE (HAR 1.2)
 --network replay FILE        answer from FILE; nothing leaves the process
---network-profile NAME       launch with a condition: online (default), offline, 3g, lossy, latency:MS, bandwidth:KBPS
+--network-profile NAME       launch with a condition: online (default), offline, 3g, lossy, latency:MS, bandwidth:KBPS,
+                             or both: latency:MS,bandwidth:KBPS
 --wifi on|off                Wi-Fi at launch (on by default); see "Wi-Fi and mobile data" below
 --cellular on|off            mobile data at launch (off by default)
 --wifi-signal DBM|level:N    Wi-Fi's signal at launch: dBm (-126..-1; -50 by default) or a level 0-4
@@ -158,6 +159,7 @@ network online|offline       offline: DNS fails (UnknownHostException), connects
 network 3g|lossy             profiles below
 network latency MS           extra round-trip time
 network bandwidth KBPS       down and up
+network latency MS bandwidth KBPS  both at once (each command replaces the condition before it)
 network unmatched [clear]    unmatched replay requests since the test started (or launch), and forget them
 network failures [clear]     the app's failed requests since launch, with or without a --network option: "N failed: LAST |
                              LAST" (connects refused, unreachable or timed out, lookups that failed, replay misses, and
@@ -168,6 +170,9 @@ network failures [clear]     the app's failed requests since launch, with or wit
 network save                 write the recording (or fetch:OUT) now (it is also written 300 ms after each exchange and on exit)
 network reconnect            close the app's open connections, as a change of network does; the app makes them again
                              (after `rec on net` in a running app: connections opened before it are not read, below)
+network rule add GET */feed fail 0 reset - -  with --network-inspect: a request that gets no answer (reset, eof or timeout)
+network exchanges [AFTER_ID] with --network-inspect: the last 300 exchanges, or those of them after that one, as a JSON array
+network detail ID            and one of them with its headers and bodies (docs/pr-preview.md has both forms)
 network wifi [on|off|toggle] Wi-Fi's switch (alone: its state and signal)
 network wifi signal DBM      Wi-Fi's signal in dBm, or `signal level N` (0-4)
 network cellular [on|off|toggle]  mobile data's switch (`mobile` and `data` work too)
@@ -224,7 +229,7 @@ not slow anything by itself. Pair them with a condition for that (`network wifi 
 Not done: a cellular signal strength (TelephonyManager's SignalStrength), roaming, Wi-Fi scan results, and a VPN shown over mobile data.
 
 Profiles: `3g` = 300 ms RTT, 750 kbps down, 250 kbps up; `lossy` = 150 ms RTT ± 100 ms jitter, 2% of connections
-refused, 3% of exchanges reset before their response, 1 Mbps; `latency:MS` and `bandwidth:KBPS` alone; `online` none.
+refused, 3% of exchanges reset before their response, 1 Mbps; `latency:MS` and `bandwidth:KBPS`, one or both; `online` none.
 
 ## File format: HAR 1.2
 
@@ -232,7 +237,8 @@ The recording is a standard HAR (Chrome DevTools, Charles and most proxies read 
 by hand. Per entry: `startedDateTime`, `time`, `request` (method, url, httpVersion, headers, queryString, `postData`
 with mimeType and text), `response` (status, statusText, headers, `content` with size, mimeType, text and
 `encoding: base64` for binary), `timings` (connect, send, wait, receive). Text bodies are stored as text; gzip bodies
-are stored decoded with `content._apksimGzip: true` and re-encoded on replay (only for a client that accepts gzip).
+are stored decoded with `content._apksimGzip: true` and re-encoded on replay (only for a client that accepts gzip). A browser's
+HAR has every body decoded under the `Content-Encoding` it came with, without that mark: it is replayed the same way.
 An exchange over HTTP/2 has `httpVersion: "HTTP/2"`, its URL and method from the pseudo-headers (which are not
 listed again as headers), and header names in lower case as they were sent. Each entry names its `connection` and
 `serverIPAddress`. Extensions (HAR allows `_` fields):

@@ -794,6 +794,9 @@ public final class Net {
       case "rule" -> {
         return Inspector.rule(a);
       }
+      case "exchanges" -> {
+        return Inspector.exchanges(a);
+      }
       case "detail" -> {
         return Inspector.detail(a);
       }
@@ -1264,12 +1267,15 @@ public final class Net {
       if (!proto.equals("http")) throw new ConnectException(TabRelay.HOST + " is plain HTTP only");
       return new RelayConnection(u);
     }
+    URLConnection asked = p == null ? u.openConnection() : u.openConnection(p);  // it connects when used
+    // Neither http nor https, or made by a factory of the app's (URL.setURLStreamHandlerFactory): that one runs over its
+    // own client, whose sockets are ours already. Nothing is asked of it, not even its default port: one built for a
+    // single library throws from what that library does not call.
+    if (!(proto.equals("http") || proto.equals("https"))
+        || !asked.getClass().getName().startsWith("sun.net.www.protocol.")) return asked;
     int urlPort = u.getPort() > 0 ? u.getPort() : u.getDefaultPort();
     // An opened loopback port's plain-http URLConnection is not listed (the JDK's client has no socket the tap reads).
-    if (!(proto.equals("http") || proto.equals("https")) || bypass(InetSocketAddress.createUnresolved(host, urlPort))
-        || isLiteralLoopback(host)) {
-      return p == null ? u.openConnection() : u.openConnection(p);
-    }
+    if (bypass(InetSocketAddress.createUnresolved(host, urlPort)) || isLiteralLoopback(host)) return asked;
     // Offline, a connection that fails when used, without the JDK: its cached keep-alive sockets and a numeric address
     // (no lookup to fail) would otherwise still reach the server.
     if (conditions.offline()) return OfflineConnection.of(u, p);
@@ -1278,7 +1284,7 @@ public final class Net {
     // Plain http through the JDK's client has no socket the tap could read: while exchanges are kept it goes through
     // the engine, which reads HTTP/1.1 as it stands (what the JDK's client speaks anyway).
     if (route == Route.DIRECT && proto.equals("http") && !ownProxy && !inMemory && Tap.on) route = Route.MITM;
-    if (route == Route.DIRECT) return trackedTls(p == null ? u.openConnection() : u.openConnection(p));
+    if (route == Route.DIRECT) return trackedTls(asked);
     if (inMemory && mode != Mode.REPLAY && !ownProxy) {
       // The engine's proxy would be on loopback, which the beam sandbox denies: out directly (read by the tap, if https).
       if (!urlConnectionLogged) {

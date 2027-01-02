@@ -125,7 +125,8 @@ public final class WriteLease {
       };
       case "events", "what-happened" -> !sub.equals("on") && !sub.equals("off");
       case "mode" -> a.length == 2 && sub.equals("cursor");
-      case "network" -> a.length == 1 || a.length == 2 && (sub.equals("failures") || sub.equals("status"));
+      case "network" -> a.length == 1 || a.length == 2 && (sub.equals("failures") || sub.equals("status"))
+          || (a.length == 2 || a.length == 3) && sub.equals("exchanges") || a.length == 3 && sub.equals("detail");
       case "notifications" -> a.length == 1 || sub.equals("actions") || sub.equals("ongoing") && a.length == 2;
       case "launcher" -> a.length == 1 || sub.equals("status") || sub.equals("list") || sub.equals("info");
       case "device", "window", "keyboard", "permission", "jobs", "rec", "skin", "audio",

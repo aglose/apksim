@@ -15,25 +15,32 @@ record Conditions(String name, boolean offline, int rttMs, int jitterMs, int dow
   static final Conditions THREE_G = new Conditions("3g", false, 300, 0, 750, 250, 0, 0);
   static final Conditions LOSSY = new Conditions("lossy", false, 150, 100, 1000, 1000, 2, 3);
 
-  /** online|offline|3g|lossy|latency:MS|bandwidth:KBPS (a space works as well as the colon). */
+  /** online|offline|3g|lossy, or latency:MS and bandwidth:KBPS, one or both (a comma or a space between them, and a space for the colon). */
   static Conditions parse(String spec) {
-    String s = spec.trim().toLowerCase(Locale.ROOT).replace(' ', ':');
+    String s = spec.trim().toLowerCase(Locale.ROOT);
     return switch (s) {
       case "online", "none", "" -> ONLINE;
       case "offline", "airplane" -> OFFLINE;
       case "3g" -> THREE_G;
       case "lossy" -> LOSSY;
-      default -> {
-        int colon = s.indexOf(':');
-        if (colon < 0) throw new IllegalArgumentException("unknown network profile " + spec);
-        int n = Integer.parseInt(s.substring(colon + 1));
-        yield switch (s.substring(0, colon)) {
-          case "latency" -> new Conditions("latency " + n, false, n, 0, 0, 0, 0, 0);
-          case "bandwidth" -> new Conditions("bandwidth " + n, false, 0, 0, n, n, 0, 0);
-          default -> throw new IllegalArgumentException("unknown network profile " + spec);
-        };
-      }
+      default -> custom(spec, s.split("[\\s:,]+"));
     };
+  }
+
+  private static Conditions custom(String spec, String[] words) {
+    if (words.length == 0) throw new IllegalArgumentException("unknown network profile " + spec);
+    int rtt = -1;
+    int kbps = -1;
+    for (int i = 0; i < words.length; i += 2) {
+      boolean latency = words[i].equals("latency");
+      if (!latency && !words[i].equals("bandwidth")) throw new IllegalArgumentException("unknown network profile " + spec);
+      int n = i + 1 < words.length && words[i + 1].matches("\\d{1,9}") ? Integer.parseInt(words[i + 1]) : -1;
+      if (n < 0) throw new IllegalArgumentException(words[i] + " takes a number of " + (latency ? "ms" : "kbps") + ", not " + spec);
+      if ((latency ? rtt : kbps) >= 0) throw new IllegalArgumentException(words[i] + " twice in " + spec);
+      if (latency) rtt = n; else kbps = n;
+    }
+    String name = kbps < 0 ? "latency " + rtt : rtt < 0 ? "bandwidth " + kbps : "latency " + rtt + " bandwidth " + kbps;
+    return new Conditions(name, false, Math.max(rtt, 0), 0, Math.max(kbps, 0), Math.max(kbps, 0), 0, 0);
   }
 
   boolean shaped() {

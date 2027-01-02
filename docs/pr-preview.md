@@ -169,7 +169,7 @@ or removing a rule closes the connections it concerns, so the app reconnects the
   loopback can be the target; bodies are limited to 4 MB each way there.
 
 Wire: the instance gets `netwatch` on a control connection of its own (`dev.apksim.net.Inspector`: the last 300 exchanges, then
-each as one JSON line); the server relays them to the tab as `n e {json}`. A tab may turn that down (issue 498, opt-in: a socket that
+each as one JSON line; `network exchanges [AFTER_ID]` answers the same lines as one JSON array, for a client that asks now and then); the server relays them to the tab as `n e {json}`. A tab may turn that down (issue 498, opt-in: a socket that
 never sends it gets `n e` as before): `inspect watch off` stops the per-exchange messages, the server still capturing and sending
 `n c {"total": N, "errors": M}` (every exchange since the session began; errors are those with an `error` or a status of 0 or 400-599)
 at most once a second while the count changes; `inspect watch on` sends those of the last 300 exchanges not yet sent to this tab, then everything that arrived,
@@ -193,7 +193,11 @@ survive). Anything else is relayed as it came: a non-2xx or non-JSON answer, a b
 over 8 MB (held in memory to be patched); the exchange's row says why in `patchSkipped`, and has `"patched":true` when it was patched. The detail and a
 recording hold what the app got. A chunked answer is relayed with a `Content-Length` once read whole (a skipped one too, unless over the limit,
 which goes on chunk for chunk). It works where the server's answer is real: not replaying (the row says the answer came from the recording), and the
-rule needs no allow-list since it reaches only the app's own server. Nothing in them names a file (`Session.check` is unchanged: `inspect` and `rec` are their own
+rule needs no allow-list since it reaches only the app's own server. A fail rule, `network rule add METHOD PATTERN fail LATENCY_MS HOW - [-]` (the
+instance's own command and `set`, not the tab's), ends the request in place of an answer: HOW is `reset` (the connection is reset), `eof` (closed with
+nothing said) or `timeout` (never answered, until the app gives up). The request is read whole first and its row has status 0 and the reason in
+`error`; an HTTP/2 stream is reset alone, for `reset` and `eof` alike, and the connection's others go on. The server need not be there. A failed name
+lookup or TLS handshake comes before any request, so no rule makes one. Nothing in them names a file (`Session.check` is unchanged: `inspect` and `rec` are their own
 messages). Without `--inspect-network` the tab's `inspect` is refused (`r refused: inspect`), as it is in a session that did not ask when the server runs
 with `--inspect-network optional` (issue 371: `/ws?...&inspect=1` asks; the beam agent's `inspect-network optional` and a start's `"inspect": true` do the
 same there, and `/beam/hello` says `"inspect": "off|optional|on"` for an agent that has it). The `i` message's `"inspectAllowed"` says whether a session could have it. Where the inspector is on for every session (`--inspect-network`, the agent's `inspect-network on`) a session

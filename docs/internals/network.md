@@ -303,7 +303,9 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   `Socket.connect`, `Socket.getInputStream`/`getOutputStream` (the tap's seam: the stream is wrapped, never the
   socket, so Conscrypt's and gRPC's own calls on the socket's class are untouched),
   `SocketFactory`/`SSLSocketFactory.createSocket(host, port)`, `SSLSocketFactory.createSocket(socket,
-  host, port, autoClose)`, `URL.openConnection`/`openStream` and `HttpsURLConnection.setSSLSocketFactory`. A connection
+  host, port, autoClose)`, `URL.openConnection`/`openStream` and `HttpsURLConnection.setSSLSocketFactory`. (A URL whose
+  handler is the app's own, `URL.setURLStreamHandlerFactory`, keeps its connection as it is: one that Horologist makes for
+  Firebase throws from `getSSLSocketFactory`, and its OkHttp's sockets go through the hooks anyway.) A connection
   routed to the engine goes to its loopback port instead (a first line says where it was going and `answer|relay`;
   the engine answers with the real connect's result). Answered, TLS on such a socket is a `FakeTlsSocket`: its
   handshake gets the server's certificates from the engine (the real chain, so hostname checks and pins pass) and the

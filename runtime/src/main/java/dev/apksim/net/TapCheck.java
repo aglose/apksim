@@ -782,6 +782,20 @@ public final class TapCheck {
     Map<String, Object> e = find("/from-jdk");
     check(e != null && "jdk".equals(body(e)) && String.valueOf(req(e).get("url")).startsWith("https://localhost:" + port), "and the exchange is captured, with no proxy in between");
     check(Net.engine == null, "still no engine");
+    // One a library made for itself alone (URL.setURLStreamHandlerFactory, or a URL's own handler): it has no factory to give.
+    HttpsURLConnection own = new HttpsURLConnection(null) {
+      @Override public SSLSocketFactory getSSLSocketFactory() { throw new UnsupportedOperationException(); }
+      @Override public String getCipherSuite() { return null; }
+      @Override public java.security.cert.Certificate[] getLocalCertificates() { return null; }
+      @Override public java.security.cert.Certificate[] getServerCertificates() { return null; }
+      @Override public void connect() {}
+      @Override public void disconnect() {}
+      @Override public boolean usingProxy() { return false; }
+    };
+    URL theirs = new URL(null, "https://example.com/", new java.net.URLStreamHandler() {
+      @Override protected java.net.URLConnection openConnection(URL u) { return own; }
+    });
+    check(Net.openConnection(theirs) == own, "an app's own kind of connection is given as it is");
   }
 
   private static void opaque() throws Exception {

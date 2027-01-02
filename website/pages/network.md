@@ -86,7 +86,7 @@ Switch between `online`, `offline`, `3g`, `lossy`, custom latency/bandwidth, and
 |---|---|
 | `--network record FILE` | Record every HTTP(S) exchange into `FILE` (HAR 1.2) |
 | `--network replay FILE` | Answer requests from `FILE`; nothing leaves the process |
-| `--network-profile NAME` | Start with `online`, `offline`, `3g`, `lossy`, `latency:MS`, or `bandwidth:KBPS` |
+| `--network-profile NAME` | Start with `online`, `offline`, `3g`, `lossy`, `latency:MS`, `bandwidth:KBPS`, or both (`latency:300,bandwidth:500`) |
 | `--wifi on\|off`, `--cellular on\|off` | Set initial Wi-Fi (default `on`) and mobile data (default `off`) states |
 | `--wifi-signal DBM\|level:N` | Set initial Wi-Fi RSSI in dBm (`-126..-1`, default `-50`) or level `0–4` |
 | `--network-redact NAMES` | Extra comma-separated header names to redact (`-Name` un-redacts a default) |
@@ -108,7 +108,9 @@ Change network state while the app runs via the [control channel](automation.md)
 | `network` | Print current mode, profile, exchange counts, and Wi-Fi / cellular status |
 | `network online\|offline` | Toggle full connectivity (DNS fails, sockets close, `ConnectivityManager` fires `onLost` / `onAvailable`) |
 | `network 3g\|lossy` | Apply built-in mobile throttle or packet-loss profiles |
-| `network latency MS`, `network bandwidth KBPS` | Inject custom round-trip latency or bandwidth cap |
+| `network latency MS`, `network bandwidth KBPS`, `network latency MS bandwidth KBPS` | Inject custom round-trip latency or bandwidth cap |
+| `network rule add METHOD PATTERN fail 0 reset\|eof\|timeout - -` | With `--network-inspect`: make matching requests fail without an answer |
+| `network exchanges [AFTER_ID]` | With `--network-inspect`: the last requests as a JSON array |
 | `network wifi [on\|off\|toggle\|signal DBM]` | Toggle Wi-Fi or adjust signal strength (`signal level 0–4`) |
 | `network cellular [on\|off\|toggle]` | Toggle metered cellular network (`isActiveNetworkMetered` updates when default) |
 | `network unmatched [clear]` | List or clear unmatched replay requests |

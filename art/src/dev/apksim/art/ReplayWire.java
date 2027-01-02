@@ -19,9 +19,13 @@ final class ReplayWire extends InputStream {
   private boolean secure;
   private SSLSocketFactory sslFactory;
   private volatile boolean closed;
+  /** The socket's SO_TIMEOUT, for a request that a rule leaves without an answer. */
+  private final Timeout readTimeout;
 
-  ReplayWire(Vm vm, InetSocketAddress peer) { this(vm, peer, false); }
-  ReplayWire(Vm vm, InetSocketAddress peer, boolean liveRules) {
+  interface Timeout { int call() throws IOException; }
+
+  ReplayWire(Vm vm, InetSocketAddress peer, boolean liveRules, Timeout readTimeout) {
+    this.readTimeout = readTimeout;
     this.vm = vm;
     this.peer = peer;
     this.liveRules = liveRules;
@@ -110,9 +114,16 @@ final class ReplayWire extends InputStream {
     }
     if (in.available() != 0) throw new ProtocolException("pipelined HTTP requests are unsupported");
     if (!liveRules) vm.replay.follow(words[0], url, body, false); // a client may write the address in its own way
-    Reply reply = liveRules
-        ? GuestHttp.dispatchLive(vm, words[0], url, reqHeaders, body, sslFactory, null, 30_000, 30_000, null)
-        : vm.replay.request(vm, words[0], url, reqHeaders, body, sslFactory);
+    Reply reply;
+    try {
+      reply = liveRules
+          ? GuestHttp.dispatchLive(vm, words[0], url, reqHeaders, body, sslFactory, null, 30_000, 30_000, null)
+          : vm.replay.request(vm, words[0], url, reqHeaders, body, sslFactory);
+    } catch (GuestHttp.RuleFailure e) {
+      IOException end = e.end(readTimeout.call(), () -> closed);
+      if (e.eof()) return InputStream.nullInputStream();
+      throw end;
+    }
     StringBuilder out = new StringBuilder("HTTP/1.1 ").append(reply.status()).append(' ').append(reply.reason()).append("\r\n");
     boolean noBody = "HEAD".equalsIgnoreCase(words[0]) || reply.status() == 204 || reply.status() == 304;
     boolean hasCl = false;

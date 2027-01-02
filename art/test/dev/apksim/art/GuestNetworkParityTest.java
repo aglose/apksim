@@ -524,6 +524,41 @@ public final class GuestNetworkParityTest {
       Connectivity.command(vm, "failures clear");
       expect("ok", Connectivity.command(vm, "rule clear"));
       expect("[]", Connectivity.command(vm, "rule list"));
+      // A fail rule: no answer, the way it says, over both kinds of client, and a row that says so.
+      for (String bad : List.of("0 dns - -", "0 reset aGk= -", "x eof - -"))
+        check(Connectivity.command(vm, "rule add * */data fail " + bad).startsWith("error"), "a failure that is none: " + bad);
+      for (String how : List.of("reset", "eof", "timeout")) {
+        String listed = Connectivity.command(vm, "rule add * */data fail 0 " + how + " - -");
+        check(listed.contains("\"fail\":\"" + how + "\""), "fail rule: " + listed);
+        String all = Connectivity.command(vm, "exchanges");
+        long before = Long.parseLong(all.replaceAll(".*\\{\"id\":(\\d+),.*", "$1"));
+        HttpURLConnection failed = (HttpURLConnection) GuestNet.url(vm, null, "http://insp.example.test/data").openConnection();
+        failed.setReadTimeout(150);
+        String thrown = "nothing";
+        try { failed.getResponseCode(); } catch (java.io.IOException e) { thrown = e.toString(); }
+        expect(switch (how) {
+          case "reset" -> "java.net.SocketException: Connection reset";
+          case "eof" -> "java.io.IOException: unexpected end of stream on http://insp.example.test/data";
+          default -> "java.net.SocketTimeoutException: timeout";
+        }, thrown);
+        try (GuestSocket sock = new GuestSocket(vm)) {
+          sock.connect(new InetSocketAddress(GuestNet.addresses(vm, "insp.example.test")[0], 80), 5000);
+          sock.setSoTimeout(150);
+          sock.getOutputStream().write("POST /data HTTP/1.1\r\nHost: insp.example.test\r\nContent-Length: 2\r\n\r\nhi".getBytes(StandardCharsets.ISO_8859_1));
+          try { thrown = "read " + sock.getInputStream().read(); } catch (java.io.IOException e) { thrown = e.toString(); }
+        }
+        expect(switch (how) {
+          case "reset" -> "java.net.SocketException: Connection reset";
+          case "eof" -> "read -1";
+          default -> "java.net.SocketTimeoutException: timeout";
+        }, thrown);
+        String rows = Connectivity.command(vm, "exchanges " + before);
+        check(rows.split("\"id\":").length == 3 && rows.split(java.util.regex.Pattern.quote(GuestInspector.FAILURES.get(how))).length == 3
+            && rows.contains("\"status\":0") && rows.contains("\"reqBytes\":2"), "the two rows: " + rows);
+        Connectivity.command(vm, "rule clear");
+      }
+      expect("[]", Connectivity.command(vm, "exchanges 999"));
+      Connectivity.command(vm, "failures clear");
       // One request is one hit of its rule, whatever the rule does and however the app began it.
       for (String rule : List.of("0 1 - -", "200 0 - -", "patch 0 - " + patchB64, "forward 0 - " + fwdB64)) {
         Connectivity.command(vm, "rule add * */data " + rule + " -");

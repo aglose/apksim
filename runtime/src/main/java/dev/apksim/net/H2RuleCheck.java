@@ -72,6 +72,7 @@ final class H2RuleCheck {
       // Wait for the listener to exit before using its port to test a refused connection.
       a.join();
       Net.command(new String[] {"network", "rule", "clear"});
+      if (!tls) failures(lan, ss.getLocalPort());  // with no server either
       missing(lan, ss.getLocalPort(), tls ? client : null);
       Net.command(new String[] {"network", "rule", "clear"});
     }
@@ -143,6 +144,16 @@ final class H2RuleCheck {
       c.frame(3, 0, cancelled, new byte[] {0, 0, 0, 8});
       for (int i = 0; i < 100 && !resets.containsKey("/hang"); i++) Thread.sleep(20);
       check("8".equals(resets.remove("/hang")), how + ": the app's reset reaches the server with its code");
+      int cut = rule("*/cut", "fail", "0", "reset", "-", "-"), never = rule("*/never", "fail", "0", "timeout", "-", "-");
+      Answer failed = c.call("POST", "/cut", "x".getBytes(), true);
+      check(failed.reset > 0 && failed.headers.isEmpty() && !served.containsKey("/cut") && hits(cut) == 1 && row("/cut", "a rule reset the connection") && row("/cut", "\"reqBytes\":1"),
+          how + ": a fail rule resets the one stream (" + failed + ")");
+      int waiting = c.begin("POST", "/never", false);
+      c.data(waiting, big, true);
+      check(c.call("GET", "/plain", null, true).status() == 200 && !c.answers.get(waiting).headed && !c.answers.get(waiting).done, how + ": a timed out request has no answer, and holds back no other");
+      c.frame(3, 0, waiting, new byte[] {0, 0, 0, 8});
+      for (int i = 0; i < 100 && !row("/never", "\"rule\":" + never); i++) Thread.sleep(20);
+      check(row("/never", "\"rule\":" + never) && row("/never", Inspector.FAILURES.get("timeout")) && row("/never", "\"reqBytes\":600000") && !served.containsKey("/never"), how + ": and is a row once the app gave up");
       Answer g = c.call("POST", "/grpc", "x".getBytes(), true);
       check(g.status() == 200 && g.body.size() == 7 && "5".equals(g.trailers.get("grpc-status")) && "none".equals(g.trailers.get("grpc-message")) && g.head("content-length") == null,
           how + ": a gRPC mock's status is in its trailers (" + g + ")");
@@ -163,6 +174,34 @@ final class H2RuleCheck {
       Answer bye = c.call("GET", "/goaway", null, true);
       for (int i = 0; i < 100 && !c.closed; i++) Thread.sleep(20);
       check(bye.status() == 200 && c.goaway && c.closed, how + ": the server's GOAWAY and close reach the app after its answer");
+    }
+  }
+
+  /** How an HTTP/1.1 request ends under a rule: "answer", "eof", "reset" or "timeout" (after 400 ms). */
+  private static String http1(InetAddress lan, int port, String path) throws IOException {
+    Socket s = Net.inMemory ? Net.createSocket(javax.net.SocketFactory.getDefault()) : new Socket();
+    try (s) {
+      Net.connect(s, new InetSocketAddress(lan, port), 5000);
+      s.setSoTimeout(400);
+      InputStream in = s.getInputStream();
+      s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: fixture.test\r\nContent-Length: 2\r\n\r\nhi").getBytes(StandardCharsets.US_ASCII));
+      s.getOutputStream().flush();
+      return in.read() < 0 ? "eof" : "answer";
+    } catch (java.net.SocketTimeoutException e) {
+      return "timeout";
+    } catch (java.net.SocketException e) {
+      return "reset";
+    }
+  }
+
+  private static void failures(InetAddress lan, int port) throws Exception {
+    for (String how : new String[] {"reset", "eof", "timeout"}) {
+      int id = rule("*/one-" + how, "fail", "0", how, "-", "-");
+      String got = http1(lan, port, "/one-" + how);
+      check(got.equals(Net.inMemory && how.equals("reset") ? "eof" : how), "HTTP/1.1: a request failed by " + how + " (" + got + ")");
+      String row = "\"rule\":" + id;
+      for (int i = 0; i < 100 && Inspector.eventsForCheck().stream().noneMatch(e -> e.contains(row)); i++) Thread.sleep(20);
+      check(Inspector.eventsForCheck().stream().anyMatch(e -> e.contains(row) && e.contains("\"status\":0") && e.contains(Inspector.FAILURES.get(how)) && e.contains("\"reqBytes\":2")), "HTTP/1.1: and is a row that says so");
     }
   }
 

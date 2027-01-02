@@ -49,6 +49,8 @@ final class GuestInspector {
   static final class Rule {
     final int id;
     final String method, pattern, type, forward;
+    /** How a fail rule ends the request in place of an answer: a key of {@link #FAILURES}, or null. */
+    final String fail;
     final boolean rebase, patching;
     final Object patch;
     final int status, latencyMs;
@@ -60,6 +62,12 @@ final class GuestInspector {
 
     Rule(int id, String method, String pattern, int status, int latencyMs, String type, byte[] body,
          List<Header> headers, String forward, boolean patching, Object patch, boolean rebase) {
+      this(id, method, pattern, status, latencyMs, type, body, headers, forward, patching, patch, rebase, null);
+    }
+
+    Rule(int id, String method, String pattern, int status, int latencyMs, String type, byte[] body,
+         List<Header> headers, String forward, boolean patching, Object patch, boolean rebase, String fail) {
+      this.fail = fail;
       this.id = id;
       this.method = method;
       this.pattern = pattern;
@@ -108,17 +116,24 @@ final class GuestInspector {
       return true;
     }
 
-    boolean answers() { return status > 0 || forward != null; }
+    boolean answers() { return status > 0 || forward != null || fail != null; }
 
     String json() {
       return "{\"id\":" + id + ",\"method\":" + q(method) + ",\"pattern\":" + q(pattern) + ",\"status\":" + status
           + ",\"latencyMs\":" + latencyMs + ",\"type\":" + q(type) + ",\"bytes\":" + body.length
           + (forward == null ? "" : ",\"forward\":" + q(forward) + (rebase ? ",\"rebase\":true" : ""))
           + (patching ? ",\"patch\":true" : "")
+          + (fail == null ? "" : ",\"fail\":" + q(fail))
           + (headers.isEmpty() ? "" : ",\"headers\":" + headersJson(headers))
           + ",\"hits\":" + hits.get() + "}";
     }
   }
+
+  /** What a fail rule can do to a request, and what its row says became of it. */
+  static final Map<String, String> FAILURES = Map.of(
+      "reset", "a rule reset the connection",
+      "eof", "a rule closed the connection without an answer",
+      "timeout", "a rule left the request without an answer until the app gave up");
 
   void configure(boolean enable, int limit) {
     on = enable;
@@ -165,7 +180,6 @@ final class GuestInspector {
 
   void exchange(HarFile.Entry e, Set<String> redact, int ruleId, long addedMs, boolean forwarded, String patch) {
     if (!on) return;
-    long id = ids.incrementAndGet();
     String type = e.header(e.respHeaders, "Content-Type");
     byte[] shown = e.status == 0 && e.error != null && (e.respBody == null || e.respBody.length == 0)
         ? e.error.getBytes(StandardCharsets.UTF_8) : (e.respBody == null ? new byte[0] : e.respBody);
@@ -178,7 +192,7 @@ final class GuestInspector {
     }
     boolean longUrl = e.url.length() > URL_SHOWN;
     String url = longUrl ? e.url.substring(0, URL_SHOWN) + "\u2026" : e.url;
-    String line = "{\"id\":" + id + ",\"t\":" + e.wallMs + ",\"method\":" + q(e.method) + ",\"url\":" + q(url)
+    String rest = ",\"t\":" + e.wallMs + ",\"method\":" + q(e.method) + ",\"url\":" + q(url)
         + (longUrl ? ",\"urlCut\":true" : "") + ",\"status\":" + e.status + ",\"ms\":" + (e.timeMs + addedMs)
         + ",\"reqBytes\":" + reqBytes + ",\"respBytes\":" + respBytes
         + (type == null ? "" : ",\"type\":" + q(type))
@@ -191,6 +205,8 @@ final class GuestInspector {
     Detail d = new Detail(e.method, e.url, e.status, redactHeaders(e.reqHeaders, redact), redactHeaders(e.respHeaders, redact),
         cut(e.reqBody), e.reqTruncated || big(e.reqBody), cut(shown), e.truncated || e.redirectBodyTruncated || big(shown), e.httpVersion, e.error);
     synchronized (events) {
+      long id = ids.incrementAndGet(); // here, so they are numbered in the order they are told in
+      String line = "{\"id\":" + id + rest;
       events.addLast(line);
       while (events.size() > KEEP) events.removeFirst();
       synchronized (details) {
@@ -204,6 +220,19 @@ final class GuestInspector {
       }
       for (Viewer v : viewers) v.offer(line);
     }
+  }
+
+  /** `network exchanges [AFTER_ID]`: the remembered exchanges as `netwatch` tells them, those after that one, as a JSON array. */
+  String exchangesCommand(String[] a) {
+    if (!on) return "error: the network inspector is off (--network-inspect)";
+    if (a.length > 2 || a.length == 2 && !a[1].matches("[0-9]{1,18}")) return "error: network exchanges [AFTER_ID]";
+    long after = a.length == 2 ? Long.parseLong(a[1]) : 0;
+    StringBuilder b = new StringBuilder("[");
+    synchronized (events) {
+      long id = ids.get() - events.size(); // the last of them has the last number
+      for (String line : events) if (++id > after) b.append(b.length() > 1 ? "," : "").append(line);
+    }
+    return b.append(']').toString();
   }
 
   /** One `netwatch` connection: a bounded queue its own thread writes out. One that stops reading is closed, never waited for. */
@@ -361,7 +390,7 @@ final class GuestInspector {
       }
       case "add" -> {
         if (a.length != 8 && a.length != 9)
-          return "error: network rule add METHOD PATTERN STATUS|forward|patch LATENCY_MS TYPE BODY64|URL64 [HEADERS64]";
+          return "error: network rule add METHOD PATTERN STATUS|forward|patch|fail LATENCY_MS TYPE BODY64|URL64 [HEADERS64]";
         try {
           Rule r;
           synchronized (rulesLock) {
@@ -419,6 +448,7 @@ final class GuestInspector {
   private Rule parseRule(String[] a, int at, boolean hasHeaders) {
     if (a[at + 2].equals("forward")) return parseForward(a, at, hasHeaders);
     if (a[at + 2].equals("patch")) return parsePatch(a, at, hasHeaders);
+    if (a[at + 2].equals("fail")) return parseFail(a, at, hasHeaders);
     int status, latency;
     try {
       status = Integer.parseInt(a[at + 2]);
@@ -460,6 +490,19 @@ final class GuestInspector {
       throw new IllegalArgumentException("a forward target is an http(s) URL without user info or fragment");
     if (rebase && url.indexOf('?') >= 0) throw new IllegalArgumentException("a rebase target has no query");
     return new Rule(ruleIds.incrementAndGet(), a[at].toUpperCase(Locale.ROOT), a[at + 1], 0, latency, "-", new byte[0], List.of(), url, false, null, rebase);
+  }
+
+  private Rule parseFail(String[] a, int at, boolean hasHeaders) {
+    int latency;
+    try { latency = Integer.parseInt(a[at + 3]); }
+    catch (NumberFormatException e) { throw new IllegalArgumentException("a latency is a number"); }
+    if (latency < 0 || latency > 60_000) throw new IllegalArgumentException("latency is 0-60000 ms");
+    if (a[at + 1].isEmpty() || a[at + 1].length() > 300) throw new IllegalArgumentException("the pattern is 1-300 characters");
+    if (!(a[at].equals("*") || a[at].matches("[A-Za-z]{3,10}"))) throw new IllegalArgumentException("invalid method");
+    String how = a[at + 4];
+    if (!FAILURES.containsKey(how)) throw new IllegalArgumentException("a request fails by reset, eof or timeout");
+    if (!a[at + 5].equals("-") || hasHeaders && !a[at + 6].equals("-")) throw new IllegalArgumentException("a fail rule has no body or headers (-)");
+    return new Rule(ruleIds.incrementAndGet(), a[at].toUpperCase(Locale.ROOT), a[at + 1], 0, latency, "-", new byte[0], List.of(), null, false, null, false, how);
   }
 
   private Rule parsePatch(String[] a, int at, boolean hasHeaders) {

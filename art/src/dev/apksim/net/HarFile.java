@@ -365,6 +365,16 @@ public final class HarFile {
     return certificates.getOrDefault(host.toLowerCase(Locale.ROOT), List.of());
   }
 
+  /**
+   * Whether another tool's HAR holds a body decoded although its headers name an encoding, as a browser's does. Some keep
+   * gzip as it came, which its first bytes tell. The default engine's Recording.decoded is the same.
+   */
+  private static boolean decoded(String encoding, byte[] body) {
+    String e = encoding.strip();
+    if (e.isEmpty() || e.equalsIgnoreCase("identity") || body.length == 0) return false;
+    return !e.equalsIgnoreCase("gzip") || body.length < 2 || body[0] != 0x1f || body[1] != (byte) 0x8b;
+  }
+
   private static byte[] body(Map<?, ?> part, String encoding) {
     if (part == null || part.get("text") == null) return new byte[0];
     String text = (String) part.get("text");
@@ -416,6 +426,8 @@ public final class HarFile {
 
   private HarFile(Map<?, ?> log, MatchConfig config, Map<String, List<Header>> secrets) {
     this.config = config;
+    // Ours says which bodies it decoded (_apksimGzip) and keeps the rest as they came.
+    boolean ours = log.get("creator") instanceof Map<?, ?> by && "apksim".equals(by.get("name"));
     if (log.get("_apksimRedacted") instanceof List<?> list) {
       for (Object o : list) if (o instanceof String s) recordedRedactions.add(s.toLowerCase(Locale.ROOT));
     }
@@ -469,7 +481,7 @@ public final class HarFile {
         if (lower.equals("content-length") && !method.equals("HEAD")) continue;
         // Decoded by the recorder. Serve identity bytes with the new length.
         if (lower.equals("content-encoding") && content != null &&
-            (Boolean.TRUE.equals(content.get("_apksimGzip")) || Boolean.TRUE.equals(content.get("_apksimRedirectBodyTruncated")))) continue;
+            (Boolean.TRUE.equals(content.get("_apksimGzip")) || Boolean.TRUE.equals(content.get("_apksimRedirectBodyTruncated")) || !ours && decoded(value, answer))) continue;
         headers.add(new Header(name, value));
       }
       headers.addAll(secretHeaders);

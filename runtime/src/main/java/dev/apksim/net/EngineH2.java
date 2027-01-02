@@ -669,7 +669,9 @@ final class EngineH2 {
         }
       }
       x.t0 = System.nanoTime();
-      if (rule != null && rule.answers()) {
+      if (rule != null && rule.fail != null) {
+        failed();
+      } else if (rule != null && rule.answers()) {
         answer();
       } else if (up == null) {
         // The server is not there (Conn.inspected) and no rule answers this request: the failure, as over HTTP/1.1.
@@ -691,6 +693,23 @@ final class EngineH2 {
       } else {
         forward();
       }
+    }
+
+    /** A fail rule: the request is read whole, then this stream alone fails: the connection's others are not the rule's. */
+    private void failed() throws InterruptedException {
+      for (boolean whole = false; !whole; ) {
+        Ev e = req.poll(BODY_IDLE_MS, TimeUnit.MILLISECONDS);
+        if (e == null) break;  // a stream the app keeps open: failed with what came
+        if (e.kind == Kind.LOST) return;
+        if (e.kind == Kind.DATA) {
+          if (x.reqBody == null) x.reqBody = new Tap.Body(true);
+          x.reqBody.add(e.data, 0, e.data.length);
+          consumed(app, this, e.flow);
+        }
+        whole = e.end;
+      }
+      // Never answered: the row comes when the app gives the stream or the connection up.
+      if (!rule.fail.equals("timeout")) fail(INTERNAL_ERROR, Inspector.FAILURES.get(rule.fail));
     }
 
     // ---------------------------------------------------------------- answered by a rule
@@ -1023,6 +1042,8 @@ final class EngineH2 {
       synchronized (this) {
         if (emitted || x.t0 == 0) return;  // t0: it had not begun
         emitted = true;
+        // The app gave it up, but only for the rule.
+        if (rule != null && "timeout".equals(rule.fail)) error = Inspector.FAILURES.get(rule.fail);
         e = Tap.entry(x, System.nanoTime(), error, false);
       }
       e.reqHeaders = Tap.redacted(e.reqHeaders);

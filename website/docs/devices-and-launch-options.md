@@ -488,7 +488,7 @@ rate. It is the biggest saving for many headless instances: the test app's Shade
 | `--no-network` | Only localhost (127.0.0.1 and ::1) is reachable. macOS only, enforced by the sandbox (not with `--no-sandbox`); in a Linux container use `docker run --network none` |
 | `--no-sandbox` | Run without the `sandbox-exec` profile (macOS). With `--engine art` only when typed, not from saved options |
 | `--network record\|replay FILE` | Record the app's HTTP(S) into a HAR file, or answer from one with no backend ([below](network-overview.md)) |
-| `--network-profile NAME` | Start with `offline`, `3g`, `lossy`, `latency:MS` or `bandwidth:KBPS` |
+| `--network-profile NAME` | Start with `offline`, `3g`, `lossy`, `latency:MS`, `bandwidth:KBPS` or both (`latency:300,bandwidth:500`) |
 | `--network-host H=ADDR[:PORT]` | Send connections for host H to a fixture server instead (`--network-trust CERT` for its certificate) |
 | `--header "NAME: VALUE"` | HTTP header sent when launching an APK from an `http(s)://` URL (for example `Authorization: Bearer ...` or `X-JFrog-Art-Api: ...`). Repeatable (up to 16); sent to the URL's origin only (dropped once a redirect changes scheme, host or port, an http to https upgrade included: a server that upgrades first then answers 401). apksim's own processes (the JVM, curl, a warm launch's client) never carry it on their command lines or in a JVM property, but the shell's own `apksim --header ...` is in `ps` while the launcher starts: `--netrc` keeps a credential out of `ps` altogether |
 | `--netrc` | Use credentials from `~/.netrc` when launching an APK from an `http(s)://` URL (keeps tokens off the command line) |

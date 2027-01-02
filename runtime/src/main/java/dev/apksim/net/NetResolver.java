@@ -43,6 +43,7 @@ public final class NetResolver extends InetAddressResolverProvider {
         }
         if (Net.conditions.offline()) {
           NetFailures.note("DNS lookup of " + host + " failed: offline");
+          if (Inspector.on) Inspector.failure(host, 0, "DNS lookup failed: offline");
           throw new UnknownHostException("Unable to resolve host \"" + host + "\": No address associated with hostname");
         }
         String h = host.toLowerCase(Locale.ROOT);

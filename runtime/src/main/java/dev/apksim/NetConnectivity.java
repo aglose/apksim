@@ -48,6 +48,7 @@ final class NetConnectivity {
     if (!listening) {
       listening = true;
       dev.apksim.net.Net.onOfflineChange(offline -> {
+        if (Looper.getMainLooper() == null) return;  // a launch with --wifi off: published below
         if (Looper.getMainLooper().isCurrentThread()) publish();
         else new Handler(Looper.getMainLooper()).post(NetConnectivity::publish);
       });

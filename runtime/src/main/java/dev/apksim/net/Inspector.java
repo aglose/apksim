@@ -104,6 +104,8 @@ public final class Inspector {
     /** A patch rule (issue 373): the real server's JSON answer is merged with this (RFC 7386, from `body`) on its way to the app. */
     final boolean patching;
     final Object patch;
+    /** How a fail rule ends the request in place of an answer: a key of {@link #FAILURES}, or null. */
+    final String fail;
     final int status, latencyMs;
     final byte[] body;
     /** Response headers the answer carries beside its content type (name, value), in the order given. */
@@ -130,6 +132,11 @@ public final class Inspector {
     }
 
     Rule(int id, String method, String pattern, int status, int latencyMs, String type, byte[] body, List<String[]> headers, String forward, boolean patching, Object patch, boolean rebase) {
+      this(id, method, pattern, status, latencyMs, type, body, headers, forward, patching, patch, rebase, null);
+    }
+
+    Rule(int id, String method, String pattern, int status, int latencyMs, String type, byte[] body, List<String[]> headers, String forward, boolean patching, Object patch, boolean rebase, String fail) {
+      this.fail = fail;
       this.rebase = rebase;
       this.patching = patching;
       this.patch = patch;
@@ -187,16 +194,22 @@ public final class Inspector {
       return true;
     }
 
-    /** Whether the rule answers requests itself (a status, or another server's answer): nothing reaches the app's server. */
+    /** Whether the rule deals with requests itself (a status, another server's answer, a failure): nothing reaches the app's server. */
     boolean answers() {
-      return status > 0 || forward != null;
+      return status > 0 || forward != null || fail != null;
     }
 
     String json() {
       return "{\"id\":" + id + ",\"method\":" + q(method) + ",\"pattern\":" + q(pattern) + ",\"status\":" + status + ",\"latencyMs\":" + latencyMs
-          + ",\"type\":" + q(type) + ",\"bytes\":" + body.length + (forward == null ? "" : ",\"forward\":" + q(forward) + (rebase ? ",\"rebase\":true" : "")) + (patching ? ",\"patch\":true" : "") + (headers.isEmpty() ? "" : ",\"headers\":" + headers(headers)) + ",\"hits\":" + hits.get() + "}";
+          + ",\"type\":" + q(type) + ",\"bytes\":" + body.length + (forward == null ? "" : ",\"forward\":" + q(forward) + (rebase ? ",\"rebase\":true" : "")) + (patching ? ",\"patch\":true" : "") + (fail == null ? "" : ",\"fail\":" + q(fail)) + (headers.isEmpty() ? "" : ",\"headers\":" + headers(headers)) + ",\"hits\":" + hits.get() + "}";
     }
   }
+
+  /** What a fail rule can do to a request, and what its row says became of it. */
+  static final Map<String, String> FAILURES = Map.of(
+      "reset", "a rule reset the connection",
+      "eof", "a rule closed the connection without an answer",
+      "timeout", "a rule left the request without an answer until the app gave up");
 
   /** Whether a rule answers requests itself (a status or a forward): a connection to a server that is not there may then go on. */
   static boolean hasAnswerRules() {
@@ -295,7 +308,6 @@ public final class Inspector {
   /** As above; `patch`: a patch rule's outcome, "" when it patched the answer, else why it left it as it was (null: no patch rule). */
   static void exchange(Recording.Entry e, int rule, long addedMs, boolean forwarded, String patch) {
     if (!on) return;
-    long id = ids.incrementAndGet();
     String type = e.header(e.respHeaders, "Content-Type");
     // An exchange with no answer at all shows why where its answer's body would be.
     byte[] shown = e.status == 0 && e.error != null && e.respBody.length == 0 ? e.error.getBytes(StandardCharsets.UTF_8) : e.respBody;
@@ -308,7 +320,7 @@ public final class Inspector {
     // enough for the server to relay, and `detail` has the whole address.
     boolean longUrl = e.url.length() > URL_SHOWN;
     String url = longUrl ? e.url.substring(0, URL_SHOWN) + "…" : e.url;
-    String line = "{\"id\":" + id + ",\"t\":" + e.wallMs + ",\"method\":" + q(e.method) + ",\"url\":" + q(url) + (longUrl ? ",\"urlCut\":true" : "") + ",\"status\":" + e.status
+    String rest = ",\"t\":" + e.wallMs + ",\"method\":" + q(e.method) + ",\"url\":" + q(url) + (longUrl ? ",\"urlCut\":true" : "") + ",\"status\":" + e.status
         + ",\"ms\":" + (e.timeMs + addedMs) + ",\"reqBytes\":" + reqBytes + ",\"respBytes\":" + respBytes
         + (type == null ? "" : ",\"type\":" + q(type)) + (rule > 0 ? ",\"rule\":" + rule : "") + (forwarded ? ",\"forwarded\":true" : "")
         + ("HTTP/1.1".equals(e.httpVersion) ? "" : ",\"http\":" + q(e.httpVersion)) + (e.error == null ? "" : ",\"error\":" + q(e.error))
@@ -318,6 +330,8 @@ public final class Inspector {
     // History and each viewer's queue change together, under one lock, so a viewer that joins gets every event once and in
     // order; nothing is written to a socket here (a viewer that stops reading is dropped, never waited for).
     synchronized (events) {
+      long id = ids.incrementAndGet();  // here, so they are numbered in the order they are told in
+      String line = "{\"id\":" + id + rest;
       events.addLast(line);
       while (events.size() > KEEP) events.removeFirst();
       synchronized (details) {
@@ -452,6 +466,7 @@ public final class Inspector {
   private static Rule parseRule(String[] a, int at, boolean headers) {
     if (a[at + 2].equals("forward")) return parseForward(a, at, headers);
     if (a[at + 2].equals("patch")) return parsePatch(a, at, headers);
+    if (a[at + 2].equals("fail")) return parseFail(a, at, headers);
     int status, latency;
     try {
       status = Integer.parseInt(a[at + 2]);
@@ -490,7 +505,8 @@ public final class Inspector {
    * in that order, at once (new ids, hits from 0), and answers the new list; nothing changes when one of them is refused.
    * A STATUS of `forward` makes a forward rule: BODY64 is then the target URL (base64), TYPE and HEADERS64 `-`. Which targets
    * a tab may name is the server's to decide (serve --inspect-forward-allow): this command is the owner's. A STATUS of `patch`
-   * (issue 373) makes a patch rule: BODY64 is the JSON merge patch, TYPE and HEADERS64 `-`.
+   * (issue 373) makes a patch rule: BODY64 is the JSON merge patch, TYPE and HEADERS64 `-`. A STATUS of `fail` makes a rule that
+   * fails the request: TYPE is `reset`, `eof` or `timeout`, BODY64 and HEADERS64 `-`.
    */
   static String rule(String[] a) {
     if (!on) return Answers.failed("error: the network inspector is off");
@@ -521,7 +537,7 @@ public final class Inspector {
         return "ok";
       }
       case "add" -> {
-        if (a.length != 9 && a.length != 10) return Answers.failed("error: network rule add METHOD PATTERN STATUS|forward|patch LATENCY_MS TYPE BODY64|URL64 [HEADERS64]");
+        if (a.length != 9 && a.length != 10) return Answers.failed("error: network rule add METHOD PATTERN STATUS|forward|patch|fail LATENCY_MS TYPE BODY64|URL64 [HEADERS64]");
         try {
           Rule r;
           synchronized (rulesLock) {
@@ -596,6 +612,23 @@ public final class Inspector {
     return new Rule(ruleIds.incrementAndGet(), a[at].toUpperCase(Locale.ROOT), a[at + 1], 0, latency, "-", new byte[0], List.of(), url, false, null, rebase);
   }
 
+  /** A fail rule from the same words: STATUS `fail`, TYPE how it fails ({@link #FAILURES}), BODY64 and HEADERS64 `-`. */
+  private static Rule parseFail(String[] a, int at, boolean headers) {
+    int latency;
+    try {
+      latency = Integer.parseInt(a[at + 3]);
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("a latency is a number");
+    }
+    if (latency < 0 || latency > 60_000) throw new IllegalArgumentException("latency is 0-60000 ms");
+    if (a[at + 1].length() > 300 || a[at + 1].isEmpty()) throw new IllegalArgumentException("the pattern is 1-300 characters");
+    if (!(a[at].equals("*") || a[at].matches("[A-Za-z]{3,10}"))) throw new IllegalArgumentException("the method is * or a name such as GET");
+    String how = a[at + 4];
+    if (!FAILURES.containsKey(how)) throw new IllegalArgumentException("a request fails by reset, eof or timeout");
+    if (!a[at + 5].equals("-") || headers && !a[at + 6].equals("-")) throw new IllegalArgumentException("a fail rule has no body or headers (-)");
+    return new Rule(ruleIds.incrementAndGet(), a[at].toUpperCase(Locale.ROOT), a[at + 1], 0, latency, "-", new byte[0], List.of(), null, false, null, false, how);
+  }
+
   /**
    * A patch rule from the same words (issue 373): STATUS `patch`, TYPE `-` (or any type, unused), BODY64 the JSON merge patch (RFC 7386),
    * HEADERS64 `-`. The request goes to the real server; its 2xx JSON answer is merged with the patch before the app gets it.
@@ -665,6 +698,19 @@ public final class Inspector {
     if (!(scheme.equals("http") || scheme.equals("https")) || u.getHost() == null || u.getHost().isEmpty()) return "a forward target is an http(s) URL";
     if (u.getRawUserInfo() != null || u.getRawFragment() != null) return "a forward target has no user info and no fragment";
     return null;
+  }
+
+  /** `network exchanges [AFTER_ID]`: the remembered exchanges as `netwatch` tells them, those after that one, as a JSON array on one line. */
+  static String exchanges(String[] a) {
+    if (!on) return Answers.failed("error: the network inspector is off (--network-inspect)");
+    if (a.length > 3 || a.length == 3 && !a[2].matches("[0-9]{1,18}")) return Answers.failed("error: network exchanges [AFTER_ID]");
+    long after = a.length == 3 ? Long.parseLong(a[2]) : 0;
+    StringBuilder b = new StringBuilder("[");
+    synchronized (events) {
+      long id = ids.get() - events.size();  // the last of them has the last number
+      for (String line : events) if (++id > after) b.append(b.length() > 1 ? "," : "").append(line);
+    }
+    return b.append(']').toString();
   }
 
   /** `network detail ID`: the exchange's headers (redacted as recordings are) and bodies (at most {@link #BODY_MAX}), one JSON line. */

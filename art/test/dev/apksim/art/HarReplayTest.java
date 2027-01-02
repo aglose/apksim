@@ -117,6 +117,8 @@ public final class HarReplayTest {
            "response":{"status":200,"content":{"encoding":"base64","text":"AP8="}}},
           {"request":{"method":"GET","url":"https://sample.invalid/"},
            "response":{"status":204,"content":{}}},
+          {"request":{"method":"GET","url":"https://sample.invalid/browser"},
+           "response":{"status":200,"headers":[{"name":"Content-Encoding","value":"br"}],"content":{"text":"decoded"}}},
           {"request":{"method":"GET","url":"https://sample.invalid/missing"},
            "response":{"status":200,"content":{"_apksimTruncated":true,"text":"partial"}}}
           ]}}
@@ -133,6 +135,10 @@ public final class HarReplayTest {
       expect(4L, vm.callStatic("Landroid/net/TrafficStats;", "getTotalTxBytes", "()J"));
       expect(201, post.getResponseCode());
       expect("Created", post.getResponseMessage());
+      // A browser's HAR has the body decoded under the encoding it came with: that header would have the app decode it again.
+      HttpsURLConnection browser = (HttpsURLConnection) open(vm, "/browser");
+      expect("decoded", new String(browser.getInputStream().readAllBytes(), UTF_8));
+      expect(null, browser.getHeaderField("Content-Encoding"));
       expect("hello", new String(post.getInputStream().readAllBytes(), UTF_8));
       expect(null, post.getHeaderField("set-cookie"));
       expect(null, post.getHeaderField("Content-Encoding"));
