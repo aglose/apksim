@@ -593,7 +593,12 @@ final class Camera implements AutoCloseable {
 
     /** Null for a Surface released before the session had it. */
     GuestSurface producer(Obj output) {
-      return producers.computeIfAbsent(output, o -> o.data instanceof GuestSurface s ? s : null);
+      synchronized (producers) {
+        if (producers.containsKey(output)) return producers.get(output);
+        GuestSurface s = output.data instanceof GuestSurface g ? g : null;
+        producers.put(output, s);
+        return s;
+      }
     }
   }
 

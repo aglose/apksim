@@ -264,6 +264,132 @@ public final class SurfaceMovieTest {
     view.setVisibility(0);
     windows.frame();
     check((int) vm.call(own, "isValid", "()Z") == 1, "the view has no Surface when it is back");
+    check(vm.call(play, "activeSurface", active) == null, "the old player draws into the recreated Surface");
+  }
+
+  /** A SurfaceView that hides or leaves its window and comes back gets a fresh producer: old producers cannot draw into the new one. */
+  private static void recreated(Vm vm, Windows windows, Group panel, Surfaces.Surface view, Win win) throws InterruptedException {
+    String surface = GuestSurface.SURFACE, valid = "()Z", active = "()" + surface,
+        writer = "Landroid/media/ImageWriter;", image = "Landroid/media/Image;", none = "()V";
+    Obj holder = view.getHolder(), own = (Obj) vm.call(holder, "getSurface", active);
+    int x = win.x + 8, y = win.y + 8;
+
+    // Resizing while visible keeps the same producer so existing players/syncs draw on.
+    GuestSurface beforeResize = (GuestSurface) own.data;
+    Obj keptPlayer = vm.construct("Landroid/media/MediaPlayer;");
+    vm.call(keptPlayer, "setSurface", "(" + surface + ")V", own);
+    vm.call(holder, "setFixedSize", "(II)V", 3, 3);
+    windows.frame();
+    check(own.data == beforeResize && vm.call(keptPlayer, "activeSurface", active) != null, "resize replaced a live SurfaceView producer");
+    vm.call(keptPlayer, "release", none);
+    beforeResize = null;
+
+    // Test all three ways a SurfaceView loses and regains its surface: visibility, detach/reattach, and window hide/show.
+    List<WeakReference<GuestSurface>> retired = new ArrayList<>();
+    for (int how = 0; how < 3; how++) retired.add(recreatedOnce(vm, windows, panel, view, win, how));
+    gone(retired, "retired SurfaceView GuestSurface stays reachable");
+  }
+
+  private static WeakReference<GuestSurface> recreatedOnce(Vm vm, Windows windows, Group panel, Surfaces.Surface view, Win win, int how) {
+    String surface = GuestSurface.SURFACE, valid = "()Z", active = "()" + surface,
+        writer = "Landroid/media/ImageWriter;", image = "Landroid/media/Image;", none = "()V";
+    Obj holder = view.getHolder(), own = (Obj) vm.call(holder, "getSurface", active);
+    int x = win.x + 8, y = win.y + 8;
+
+    GuestSurface old = (GuestSurface) own.data;
+    check(old != null && old.valid(), "expected live SurfaceView producer");
+    WeakReference<GuestSurface> ref = new WeakReference<>(old);
+
+    Obj playDisplay = vm.construct("Landroid/media/MediaPlayer;");
+    Obj playSurface = vm.construct("Landroid/media/MediaPlayer;");
+    Obj sync = vm.construct("Landroid/media/MediaSync;");
+    Obj renderer = vm.construct("Landroid/graphics/HardwareRenderer;");
+    vm.call(playDisplay, "setDisplay", "(" + GuestSurface.HOLDER + ")V", holder);
+    vm.call(playSurface, "setSurface", "(" + surface + ")V", own);
+    vm.call(sync, "setSurface", "(" + surface + ")V", own);
+    Obj syncInput = (Obj) vm.call(sync, "createInputSurface", active);
+    vm.call(renderer, "setSurface", "(" + surface + ")V", own);
+    Object req = vm.call(renderer, "createRenderRequest", "()" + SurfaceRenderer.REQUEST);
+    Object iw = vm.callStatic(writer, "newInstance", "(" + surface + "I)" + writer, own, 2);
+    Obj codecSurface = old.wrapper();
+    Obj copy = parceled(vm, own, 0);
+
+    // A canvas locked on the holder across detach must unlock cleanly without drawing into the next surface.
+    Object heldCanvas = how == 0 ? vm.call(holder, "lockCanvas", "()Landroid/graphics/Canvas;") : null;
+    if (heldCanvas != null) vm.call(heldCanvas, "drawColor", "(I)V", RED);
+
+    if (how == 0) {
+      view.setVisibility(4);
+      windows.frame();
+    } else if (how == 1) {
+      panel.removeView(view);
+      windows.frame();
+    } else {
+      win.show(false);
+    }
+    check((int) vm.call(own, "isValid", valid) == 0 && !old.valid(), "view Surface still valid while gone (" + how + ")");
+
+    // Producers given an invalid SurfaceView surface while it is gone must not latch onto the next one.
+    Obj lateDisplay = vm.construct("Landroid/media/MediaPlayer;");
+    Obj lateSurface = vm.construct("Landroid/media/MediaPlayer;");
+    Obj lateSync = vm.construct("Landroid/media/MediaSync;");
+    vm.call(lateDisplay, "setDisplay", "(" + GuestSurface.HOLDER + ")V", holder);
+    vm.call(lateSurface, "setSurface", "(" + surface + ")V", own);
+    vm.call(lateSync, "setSurface", "(" + surface + ")V", own);
+    Obj lateSyncInput = (Obj) vm.call(lateSync, "createInputSurface", active);
+
+    if (how == 0) {
+      view.setVisibility(0);
+      windows.frame();
+    } else if (how == 1) {
+      panel.addView(view, Views.frame(vm, 16, 16));
+      windows.frame();
+    } else {
+      win.show(true);
+      windows.frame();
+    }
+
+    if (heldCanvas != null) vm.call(holder, "unlockCanvasAndPost", UNLOCK, heldCanvas);
+
+    check(vm.call(holder, "getSurface", active) == own, "SurfaceView changed its Surface object");
+    check((int) vm.call(own, "isValid", valid) == 1, "recreated Surface is not valid");
+    check(own.data instanceof GuestSurface next && next != old && next.valid(), "SurfaceView reused the old GuestSurface (" + how + ")");
+
+    // None of the old producers (or those attached while gone) may draw into the new surface.
+    check(vm.call(playDisplay, "activeSurface", active) == null, "old setDisplay player active after return");
+    check(vm.call(playSurface, "activeSurface", active) == null, "old setSurface player active after return");
+    check(vm.call(lateDisplay, "activeSurface", active) == null, "late setDisplay player active after return");
+    check(vm.call(lateSurface, "activeSurface", active) == null, "late setSurface player active after return");
+    check((int) vm.call(syncInput, "isValid", valid) == 0, "old MediaSync input valid after return");
+    check((int) vm.call(lateSyncInput, "isValid", valid) == 0, "late MediaSync input valid after return");
+    check((int) vm.call(copy, "isValid", valid) == 0, "old parceled Surface valid after return");
+    refused(IllegalStateException.class, () -> vm.call(copy, "lockCanvas", LOCK, (Object) null), "lock on old parceled Surface");
+    check((int) vm.call(req, "syncAndDraw", "()I") == 2, "old HardwareRenderer drew into recreated Surface");
+    check((int) MediaCodecPeer.call(vm, "renderFrame(Landroid/view/Surface;[IIIIJ)Z",
+        new Object[]{codecSurface, new int[]{RED, RED, RED, RED, RED, RED, RED, RED, RED}, 3, 3, 0, 1L}) == 0,
+        "old MediaCodec surface drew into recreated Surface");
+    vm.call(iw, "queueInputImage", "(" + image + ")V", vm.call(iw, "dequeueInputImage", "()" + image));
+    old.post(new int[]{RED, RED, RED, RED, RED, RED, RED, RED, RED}, 3, 3, 3);
+    check(!((GuestSurface) own.data).painted(), "old producer painted into recreated Surface (" + how + ")");
+    pixel(windows.movieFrame(), x, y, BLUE);
+
+    // A new draw on the returned view's holder shows up normally.
+    Object freshCanvas = vm.call(holder, "lockCanvas", "()Landroid/graphics/Canvas;");
+    check(freshCanvas != null, "fresh holder.lockCanvas returned null");
+    vm.call(freshCanvas, "drawColor", "(I)V", GREEN);
+    vm.call(holder, "unlockCanvasAndPost", UNLOCK, freshCanvas);
+    pixel(windows.movieFrame(), x, y, GREEN);
+
+    vm.call(playDisplay, "release", none);
+    vm.call(playSurface, "release", none);
+    vm.call(lateDisplay, "release", none);
+    vm.call(lateSurface, "release", none);
+    vm.call(sync, "release", none);
+    vm.call(lateSync, "release", none);
+    vm.call(renderer, "destroy", none);
+    vm.call(iw, "close", none);
+    vm.call(copy, "release", none);
+    return ref;
   }
 
   /** A view's Surface returned through a Parcel is released, and is the view's again at its next size. */
@@ -322,14 +448,14 @@ public final class SurfaceMovieTest {
     };
     texture.setSurfaceTextureListener(listener);
     GuestSurface producer = texture.eglWindow(texture.getSurfaceTexture());
-    surface.surface.post(new int[]{RED}, 1, 1, 1);
+    surface.surface.active().post(new int[]{RED}, 1, 1, 1);
     producer.post(new int[]{GREEN & 0xffffff}, 1, 1, 1); // opaque texture ignores producer alpha
     BufferedImage first = windows.movieFrame();
     pixel(first, x + 8, y, RED);
     pixel(first, x + 22, y, BLUE);
     pixel(first, x + 28, y, GREEN);
     pixel(first, x + 38, y, BLUE);
-    surface.surface.post(new int[]{GREEN}, 1, 1, 1);
+    surface.surface.active().post(new int[]{GREEN}, 1, 1, 1);
     producer.post(new int[]{RED}, 1, 1, 1);
     BufferedImage next = windows.movieFrame();
     pixel(next, x + 8, y, GREEN);
@@ -362,6 +488,7 @@ public final class SurfaceMovieTest {
     pixel(windows.movieFrame(), x + 7, y, GREEN);
     parcel(vm, windows, surface);
     releasedByTheApp(vm, windows, surface);
+    recreated(vm, windows, panel, surface, win);
     vm.movies.finish(false);
     System.out.println("surface movie pixels and texture updates passed");
   }

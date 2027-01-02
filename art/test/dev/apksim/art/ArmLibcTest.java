@@ -96,7 +96,7 @@ final class ArmLibcTest {
   }
 
   private void window(long out) {
-    GuestSurface surface = new GuestSurface(rt.vm);
+    GuestSurface.Holder surface = new GuestSurface.Holder(rt.vm);
     View v = new View(rt.vm.allocate(GuestSurface.VIEW), GuestSurface.VIEW, null);
     v.attached = true;
     v.width = 2;
@@ -144,6 +144,22 @@ final class ArmLibcTest {
     check(0, call(geometry, window, 0, 0, 0));
     check(2, call("ANativeWindow_getWidth", window));
     check(1, call("ANativeWindow_getFormat", window));
+    // After detach and return, the old ANativeWindow stays disconnected and cannot draw into the new surface.
+    surface.detach();
+    check(-19, call("ANativeWindow_lock", window, out, 0));
+    surface.size(v);
+    check(-19, call("ANativeWindow_lock", window, out, 0));
+    long next = call("ANativeWindow_fromSurface", state.env, state.refs.local(surface.surface));
+    if (next == 0 || next == window) throw new AssertionError("expected fresh ANativeWindow handle");
+    check(0, call("ANativeWindow_lock", next, out, 0));
+    mem.write(mem.read(out + 16, 8), 4, 0xffff0000L);
+    mem.write(mem.read(out + 16, 8) + 4, 4, 0xffff0000L);
+    check(0, call("ANativeWindow_unlockAndPost", next));
+    g = image.createGraphics();
+    try { surface.draw(g, v.width, v.height); }
+    finally { g.dispose(); }
+    check(0xff0000ff, image.getRGB(0, 0));
+    call("ANativeWindow_release", next);
     call("ANativeWindow_release", window);
     check(before, mem.used());
   }

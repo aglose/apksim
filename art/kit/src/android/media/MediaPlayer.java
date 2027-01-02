@@ -414,12 +414,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
   public int getVideoHeight() { alive(); return videoHeight; }
 
   private Surface activeSurface() {
-    if (surface != null && surface.isValid()) return surface;
-    if (holder != null) {
-      Surface s = holder.getSurface();
-      if (s != null && s.isValid()) return s;
-    }
-    return null;
+    return surface != null && surface.isValid() ? surface : null;
   }
 
   private void renderCurrentFrame() {

@@ -36,6 +36,8 @@ final class SoftwareEgl {
 
   private GuestSurface window(Vm vm, Obj target) {
     if (target.data instanceof Surfaces.Texture view) return view.eglWindow(target);
+    if (target.data instanceof Surfaces.Surface view) target = view.surface.surface;
+    else if (target.data instanceof GuestSurface.Holder holder) target = holder.surface;
     if (target.data instanceof GuestSurface surface) return surface;
     if (!target.type.equals(Textures.TYPE) || target.data == null) return null;
     var saved = textures.get(target);

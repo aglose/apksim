@@ -84,6 +84,20 @@ final class GuestSurface {
     holder.data = surface.data = this;
   }
 
+  private GuestSurface(Vm vm, Obj holder, Obj surface, int width, int height, int format) {
+    this.vm = vm;
+    this.watched = true;
+    this.consumer = null;
+    this.persistent = false;
+    this.holder = holder;
+    this.surface = surface;
+    this.width = width;
+    this.height = height;
+    this.activeFormat = format;
+    this.valid = true;
+    surface.data = this;
+  }
+
   static GuestSurface persistent(Vm vm) {
     GuestSurface s = new GuestSurface(vm, false, ConsumerType.ENCODER, true);
     s.follow(1, 1);
@@ -103,6 +117,18 @@ final class GuestSurface {
   synchronized void detach(FrameSink current) {
     if (sink == current) sink = null;
   }
+
+  synchronized void resize(int w, int h, int nextFormat) {
+    if (!valid) return;
+    image = back = null;
+    width = w;
+    height = h;
+    activeFormat = nextFormat;
+    surface.data = this; // the app may have released the last one
+  }
+
+  synchronized boolean owns(Object canvas) { return locked != null && locked.peer == canvas; }
+  synchronized boolean isLocked() { return locked != null; }
   static GuestSurface activity(Vm vm) { return new GuestSurface(vm, true, ConsumerType.ACTIVITY); }
   boolean activityWindow() { return consumer == ConsumerType.ACTIVITY; }
   boolean imageReader() { return consumer == ConsumerType.IMAGE_READER; }
@@ -257,9 +283,10 @@ final class GuestSurface {
     if (locked == null || locked.peer != canvas)
       throw new Vm.Thrown(new IllegalArgumentException("canvas object must be the same instance that was previously returned by lockCanvas"));
     if (!close()) return;
+    // follow() retires both buffers on resize, and end() retires the surface, even if a canvas is still locked.
+    if (!valid) return;
     if (letGo(by)) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
-    // follow() retires both buffers on resize, even if a canvas is still locked.
-    if (!valid || back == null || back.getWidth() != width || back.getHeight() != height) return;
+    if (back == null || back.getWidth() != width || back.getHeight() != height) return;
     swap();
   }
 
@@ -309,42 +336,130 @@ final class GuestSurface {
     return switch (format) { case -3, -2, 1, 6, 7, 8, 10, 22, 43 -> true; default -> false; };
   }
 
-  void size(View v) {
-    int w = fixedWidth > 0 ? fixedWidth : v.width, h = fixedHeight > 0 ? fixedHeight : v.height;
-    if (!v.attached || v.visibility != 0 || w <= 0 || h <= 0) {
-      detach();
-      return;
-    }
-    if ((long) w * h > 16_777_216) throw new IllegalArgumentException("oversize Surface");
-    if (valid && width == w && height == h && format == activeFormat) return;
-    creating = !valid;
-    synchronized (this) {
-      image = null;
-      width = w;
-      height = h;
-      activeFormat = format;
-      valid = true;
-      surface.data = this; // the app may have released the last one
-    }
-    // Never hold the pixel lock during callbacks. These can block until a native worker has drawn.
-    try {
-      var listeners = List.copyOf(callbacks);
-      if (creating) for (Object o : listeners) vm.call(o, "surfaceCreated", "(" + HOLDER + ")V", holder);
-      for (Object o : listeners) {
-        if (!valid) return; // the app took the view away when it heard of the surface
-        vm.call(o, "surfaceChanged", "(" + HOLDER + "III)V", holder, activeFormat, w, h);
-      }
-    } finally {
-      creating = false;
-    }
-  }
+  /** A SurfaceView's SurfaceHolder: keeps one holder and one Surface for the view's life, and makes a fresh
+   * GuestSurface each time the surface comes up so producers holding an earlier Surface cannot draw into the next. */
+  static final class Holder {
+    final Vm vm;
+    final Obj holder, surface;
+    private final List<Object> callbacks = new ArrayList<>();
+    private int fixedWidth, fixedHeight, format = 4;
+    private boolean creating, destroying;
+    private volatile GuestSurface current;
+    private GuestSurface lockedIn;
 
-  void detach() {
-    if (!valid) return;
-    try {
-      for (Object o : List.copyOf(callbacks)) vm.call(o, "surfaceDestroyed", "(" + HOLDER + ")V", holder);
-    } finally {
-      end();
+    Holder(Vm vm) {
+      this.vm = vm;
+      holder = vm.allocate(HOLDER);
+      surface = vm.allocate(SURFACE);
+      holder.data = this;
+    }
+
+    GuestSurface active() { return current; }
+
+    void draw(Graphics2D g, int w, int h) {
+      GuestSurface active = current;
+      if (active != null) active.draw(g, w, h);
+    }
+
+    void size(View v) {
+      if (destroying) return;
+      int w = fixedWidth > 0 ? fixedWidth : v.width, h = fixedHeight > 0 ? fixedHeight : v.height;
+      if (!v.attached || v.visibility != 0 || w <= 0 || h <= 0) {
+        detach();
+        return;
+      }
+      if ((long) w * h > 16_777_216) throw new IllegalArgumentException("oversize Surface");
+      GuestSurface active = current;
+      if (active != null && active.valid() && active.width() == w && active.height() == h && format == active.activeFormat) return;
+      creating = active == null || !active.valid();
+      if (creating) {
+        active = new GuestSurface(vm, holder, surface, w, h, format);
+        current = active;
+      } else {
+        active.resize(w, h, format);
+      }
+      // Never hold the pixel lock during callbacks. These can block until a native worker has drawn.
+      try {
+        var listeners = List.copyOf(callbacks);
+        if (creating) for (Object o : listeners) {
+          if (current != active) return; // a callback took the view away
+          vm.call(o, "surfaceCreated", "(" + HOLDER + ")V", holder);
+        }
+        for (Object o : listeners) {
+          if (current != active) return; // the app took the view away when it heard of the surface
+          vm.call(o, "surfaceChanged", "(" + HOLDER + "III)V", holder, active.activeFormat, w, h);
+        }
+      } finally {
+        creating = false;
+      }
+    }
+
+    void detach() {
+      GuestSurface active = current;
+      if (active == null || destroying) return;
+      destroying = true;
+      try {
+        for (Object o : List.copyOf(callbacks)) vm.call(o, "surfaceDestroyed", "(" + HOLDER + ")V", holder);
+      } finally {
+        destroying = false;
+        current = null;
+        synchronized (this) {
+          if (lockedIn == active && !active.isLocked()) lockedIn = null;
+        }
+        active.endSurface(surface);
+      }
+    }
+
+    private Object lock(Obj dirty, boolean hardware) {
+      GuestSurface active = current;
+      if (active == null) return null;
+      Object canvas = active.lock(holder, dirty, hardware);
+      if (canvas != null) synchronized (this) { lockedIn = active; }
+      return canvas;
+    }
+
+    private void unlock(Object canvas) {
+      GuestSurface target;
+      synchronized (this) {
+        boolean owned = lockedIn != null && lockedIn.owns(canvas);
+        target = owned ? lockedIn : current;
+        if (owned) lockedIn = null;
+      }
+      if (target == null)
+        throw new Vm.Thrown(new IllegalArgumentException("canvas object must be the same instance that was previously returned by lockCanvas"));
+      target.unlock(holder, canvas);
+    }
+
+    Object invoke(Obj self, String method, Object[] a) {
+      switch (method) {
+        case "addCallback(Landroid/view/SurfaceHolder$Callback;)V" -> {
+          if (!callbacks.contains(a[0])) callbacks.add(a[0]);
+        }
+        case "removeCallback(Landroid/view/SurfaceHolder$Callback;)V" -> callbacks.remove(a[0]);
+        case "lockCanvas()Landroid/graphics/Canvas;" -> { return lock(null, false); }
+        case "lockCanvas(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", "lockHardwareCanvas()Landroid/graphics/Canvas;",
+            "lockHardwareWideColorGamutCanvas()Landroid/graphics/Canvas;" -> {
+          return lock(a.length == 0 ? null : (Obj) a[0], a.length == 0);
+        }
+        case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> unlock(a[0]);
+        case "setKeepScreenOn(Z)V", "setType(I)V" -> {} // the screen never sleeps, and a type has meant nothing since Android 3
+        case "getSurface()Landroid/view/Surface;" -> { return surface; }
+        case "getSurfaceFrame()Landroid/graphics/Rect;" -> {
+          GuestSurface active = current;
+          Obj rect = vm.allocate("Landroid/graphics/Rect;");
+          vm.call(rect, "set", "(IIII)V", 0, 0, active == null ? 0 : active.width(), active == null ? 0 : active.height());
+          return rect;
+        }
+        case "setFormat(I)V" -> { format = (int) a[0]; vm.framework.invalidate(); }
+        case "setFixedSize(II)V", "setSizeFromLayout()V" -> {
+          fixedWidth = a.length == 0 ? 0 : (int) a[0];
+          fixedHeight = a.length == 0 ? 0 : (int) a[1];
+          vm.framework.invalidate();
+        }
+        case "isCreating()Z" -> { return creating ? 1 : 0; }
+        default -> throw new UnsupportedOperationException("SurfaceHolder." + method);
+      }
+      return null;
     }
   }
 
@@ -353,6 +468,12 @@ final class GuestSurface {
     valid = false;
     image = back = null;
     width = height = 0;
+    if (locked != null) locked.letGo();
+  }
+
+  private synchronized void endSurface(Obj ownSurface) {
+    end();
+    if (ownSurface.data == this) ownSurface.data = null;
   }
 
   /** For a Surface constructed from a texture, even when the framework allocated its Java peer separately. */

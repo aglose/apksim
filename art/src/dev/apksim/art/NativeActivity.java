@@ -195,7 +195,7 @@ final class NativeActivity {
     if (surface == null) return;
     try { call(10, window); }
     finally {
-      surface.detach();
+      surface.end();
       arm.libc.windows.release(window);
       surface = null;
       window = 0;

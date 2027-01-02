@@ -700,6 +700,17 @@ public final class GraphicsTest {
       ((Widget) view.data).attachedWin().show(true);
       vm.framework.tick();
       check((int) vm.call(vm.call(holder, "getSurface", "()" + GuestSurface.SURFACE), "isValid", "()Z") == 1, "surface of a window shown again");
+      check((int) egl.call(vm, "eglSwapBuffers", "Z", new Object[]{d, s}) == 0 && (int) egl.call(vm, "eglGetError", "I", new Object[0]) == 0x300b,
+          "old EGLSurface rejects swaps after window returns");
+      Object fresh = egl.call(vm, "eglCreateWindowSurface", base + "Surface;", new Object[]{d, configs[0], holder, null, 0});
+      check((int) egl.call(vm, "eglMakeCurrent", "Z", new Object[]{d, fresh, fresh, c}) == 1, "rebind returned window");
+      egl.gl("glClearColor", new Object[]{0, some, 0, half});
+      egl.gl("glClear", new Object[]{0x4000});
+      check((int) egl.call(vm, "eglSwapBuffers", "Z", new Object[]{d, fresh}) == 1, "swap on fresh window surface");
+      drawn = GuestCanvas.buffer(822, 1782);
+      canvas = new GuestCanvas(GuestCanvas.graphics(drawn), 822, 1782, null).peer;
+      vm.call(view, "draw", "(Landroid/graphics/Canvas;)V", canvas);
+      pixel(drawn, 400, 900, format == -1 ? 0xff006600 : 0x8000cb00);
       egl.call(vm, "eglReleaseThread", "Z", new Object[0]);
     }
   }
@@ -921,14 +932,14 @@ public final class GraphicsTest {
     vm.call(peer, "<init>", "(Landroid/content/Context;)V", activity);
     Object holder = vm.call(peer, "getHolder", "()Landroid/view/SurfaceHolder;");
     var surface = (Vm.Obj) vm.call(holder, "getSurface", "()Landroid/view/Surface;");
-    GuestSurface buffer = (GuestSurface) surface.data;
-    check(!buffer.valid(), "Surface valid before attach");
+    check(surface.data == null && vm.call(surface, "isValid", "()Z").equals(0), "Surface valid before attach");
     // In the middle: the title bar covers the top of an edge-to-edge window.
     var size = vm.allocate("Landroid/widget/FrameLayout$LayoutParams;");
     vm.call(size, "<init>", "(III)V", 2, 2, 17);
     vm.call(activity, "setContentView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", peer, size);
     f.tick();
-    check(buffer.valid() && buffer.width() == 2 && buffer.height() == 2, "Surface size");
+    GuestSurface buffer = (GuestSurface) surface.data;
+    check(buffer != null && buffer.valid() && buffer.width() == 2 && buffer.height() == 2, "Surface size");
     int[] argb = {0xffff0000, 0xff0000ff, 0, 0xff00ff00, 0xffffffff, 0};
     Thread worker = new Thread(() -> buffer.post(argb, 2, 2, 3));
     worker.start();
@@ -945,8 +956,8 @@ public final class GraphicsTest {
     f.tick();
     check(buffer.width() == 4 && buffer.height() == 4, "Surface resize");
     buffer.post(new int[4], 2, 2, 2);
-    buffer.detach();
-    check(vm.call(surface, "isValid", "()Z").equals(0), "stale Surface after detach");
+    ((Surfaces.Surface) peer.data).surface.detach();
+    check(!buffer.valid() && vm.call(surface, "isValid", "()Z").equals(0), "stale Surface after detach");
   }
 
   private static void gradients() {
