@@ -557,6 +557,34 @@ public final class GuestNetworkParityTest {
             && rows.contains("\"status\":0") && rows.contains("\"reqBytes\":2"), "the two rows: " + rows);
         Connectivity.command(vm, "rule clear");
       }
+      // Given up while it waits: one row. Over TLS the socket's own read timeout ends it.
+      check(Connectivity.command(vm, "rule add * */data fail 0 timeout - -").contains("\"fail\""), "a rule that never answers");
+      String told = Connectivity.command(vm, "exchanges");
+      long last = Long.parseLong(told.replaceAll(".*\\{\"id\":(\\d+),.*", "$1"));
+      HttpURLConnection left = (HttpURLConnection) GuestNet.url(vm, null, "http://insp.example.test/data").openConnection();
+      left.setDoOutput(true);
+      left.getOutputStream().write(1);
+      Thread reading = new Thread(() -> { try { left.getResponseCode(); } catch (java.io.IOException expected) { } });
+      reading.start();
+      Thread.sleep(200);
+      left.disconnect();
+      reading.join(5000);
+      check(!reading.isAlive(), "a request that is given up ends");
+      String gaveUp = Connectivity.command(vm, "exchanges " + last);
+      expect(2, gaveUp.split("\"id\":").length);
+      GuestSocket under = new GuestSocket(vm);
+      under.connect(new InetSocketAddress(GuestNet.addresses(vm, "insp.example.test")[0], 443), 5000);
+      try (ReplayTls tls = new ReplayTls(vm, under, "insp.example.test", 443, true)) {
+        tls.setSoTimeout(150);
+        expect(150, tls.getSoTimeout());
+        tls.getOutputStream().write("GET /data HTTP/1.1\r\nHost: insp.example.test\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+        String thrown = "nothing";
+        long from = System.nanoTime();
+        try { tls.getInputStream().read(); } catch (java.io.IOException e) { thrown = e.toString(); }
+        expect("java.net.SocketTimeoutException: timeout", thrown);
+        check(System.nanoTime() - from < 5_000_000_000L, "after the socket's own timeout");
+      }
+      Connectivity.command(vm, "rule clear");
       expect("[]", Connectivity.command(vm, "exchanges 999"));
       Connectivity.command(vm, "failures clear");
       // One request is one hit of its rule, whatever the rule does and however the app began it.

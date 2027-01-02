@@ -111,7 +111,7 @@ final class ProcessDevice {
       case "cellular", "mobile", "data" -> a.length < 3 ? null : new String[] {"network", "cellular", Radios.cellular ? "on" : "off"};
       // It answers a bare "ok" when airplane mode was not on. The others get the conditions it restored, by name.
       case "airplane-off" -> r.equals("ok") ? null : ("network " + dev.apksim.net.Net.conditionsName()).split(" ");
-      case "status", "failures", "unmatched", "rule", "detail", "save" -> null;
+      case "status", "failures", "unmatched", "rule", "exchanges", "detail", "save" -> null;
       default -> a;  // the conditions, or `reconnect`
     };
   }

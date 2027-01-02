@@ -14,7 +14,7 @@ LOG="$(mktemp)"
 CONFIG="$(mktemp -d)"
 trap 'kill "$PID" 2>/dev/null; rm -rf "$LOG" "$CONFIG"' EXIT
 echo "--fresh" > "$CONFIG/defaults.conf"  # emptied again as another process starts, the data would go under the app
-APKSIM_CONFIG_DIR="$CONFIG" APKSIM_LOGCAT=1 "$LAUNCHER" --headless --processes declared --permissions grant --clock 2024-02-03T04:05:06Z --control auto --data-slots processcheck \
+APKSIM_CONFIG_DIR="$CONFIG" APKSIM_LOGCAT=1 "$LAUNCHER" --headless --network-inspect --processes declared --permissions grant --clock 2024-02-03T04:05:06Z --control auto --data-slots processcheck \
   --broadcast "dev.apksim.processes.SHELL;es:text=sent" "$APK" > "$LOG" 2>&1 &
 PID=$!
 for _ in $(seq 1 720); do
@@ -52,6 +52,7 @@ reaches "the time zone" "timezone Asia/Tokyo" " zone=Asia/Tokyo " "$DEVICE"
 reaches "the animation scale" "animscale 0" " anim=0.0 " "$DEVICE"
 reaches "the clock" "clock 2031-01-02T03:04:05Z" " year=2031" "$DEVICE"
 reaches "going offline" "network offline" " network=off " "$DEVICE"
+python3 "$HERE/drive.py" "$PORT" "network exchanges" "network rule list" > /dev/null  # questions: no conditions for the others
 reaches "settings put" "tabshell full $(printf 'settings put global process_check 5' | base64)" " setting=5 " "$DEVICE"
 python3 "$HERE/drive.py" "$PORT" "sensor steps 5" "sensor steps +7" "sensor tilt +10 20" > /dev/null
 python3 "$HERE/drive.py" "$PORT" "biometrics auto" "biometrics unenroll" "biometrics enroll" > /dev/null
@@ -87,6 +88,8 @@ for _ in $(seq 1 40); do devices && break; sleep 0.25; done  # told after the bi
 if devices; then
   echo "PASS and the Bluetooth devices as they are now"
 else FAILED=1; echo "FAIL bluetooth: $(grep "bluetooth" "$LOG" | tail -8)"; fi
+if grep -q "remote\] .*control .*network \(exchanges\|rule\)" "$LOG"; then FAILED=1; echo "FAIL a question about the network is told to the other process as its conditions"
+else echo "PASS a question about the network stays with the process asked"; fi
 reaches "a later change" "network online" " network=on " "$DEVICE"
 answers() {  # NAME, COMMAND, what the answer must have
   LAST="$(python3 "$HERE/drive.py" "$PORT" "$2" 2>&1)"

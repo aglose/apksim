@@ -196,7 +196,8 @@ which goes on chunk for chunk). It works where the server's answer is real: not 
 rule needs no allow-list since it reaches only the app's own server. A fail rule, `network rule add METHOD PATTERN fail LATENCY_MS HOW - [-]` (the
 instance's own command and `set`, not the tab's), ends the request in place of an answer: HOW is `reset` (the connection is reset), `eof` (closed with
 nothing said) or `timeout` (never answered, until the app gives up). The request is read whole first and its row has status 0 and the reason in
-`error`; an HTTP/2 stream is reset alone, for `reset` and `eof` alike, and the connection's others go on. The server need not be there. A failed name
+`error`; an HTTP/2 stream is reset alone, for `reset` and `eof` alike, and the connection's others go on. On the default engine
+the JDK's `HttpURLConnection` asks once more after a connection that was reset or closed, so one such request is two hits and two rows. The server need not be there. A failed name
 lookup or TLS handshake comes before any request, so no rule makes one. Nothing in them names a file (`Session.check` is unchanged: `inspect` and `rec` are their own
 messages). Without `--inspect-network` the tab's `inspect` is refused (`r refused: inspect`), as it is in a session that did not ask when the server runs
 with `--inspect-network optional` (issue 371: `/ws?...&inspect=1` asks; the beam agent's `inspect-network optional` and a start's `"inspect": true` do the
