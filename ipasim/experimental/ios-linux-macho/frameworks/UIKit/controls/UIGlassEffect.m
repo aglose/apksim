@@ -34,8 +34,12 @@
   return o->_style == _style && o->_interactive == _interactive && (o->_tintColor == _tintColor || [o->_tintColor isEqual:_tintColor]);
 }
 - (NSUInteger)hash { return (NSUInteger)_style + 31; }
-// UNDOCUMENTED: all of the colours.
 - (void)_apxDress:(UIView *)shade {
+  if (!UIAccessibilityIsReduceTransparencyEnabled()) {
+    shade.backgroundColor = nil;
+    shade.layer.borderWidth = 0;
+    return;
+  }
   double alpha = _style == UIGlassEffectStyleClear ? 0.3 : 0.72;
   UIColor *tint = _tintColor;
   shade.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
@@ -45,7 +49,14 @@
   shade.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
   shade.layer.borderWidth = 0.5;
 }
-- (double)_apxBlur { return _style == UIGlassEffectStyleClear ? 2 : 8; }  // UNDOCUMENTED
+- (double)_apxBlur { return _style == UIGlassEffectStyleClear ? 2 : 15; }
+- (NSArray *)_apxBackdropForTraits:(UITraitCollection *)traits {
+  UITraitCollection *t = traits ?: UITraitCollection.currentTraitCollection;
+  int dark = t.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0;
+  CGFloat r = 0, g = 0, b = 0, a = 0;
+  if (_tintColor) [[_tintColor resolvedColorWithTraitCollection:t] getRed:&r green:&g blue:&b alpha:&a];
+  return @[ @[ @5, @(_style == UIGlassEffectStyleClear ? 1 : 0), @(dark), @(r), @(g), @(b), @(a) ] ];
+}
 @end
 @implementation UIGlassContainerEffect
 - (id)copyWithZone:(NSZone *)zone {

@@ -66,9 +66,92 @@ static void fillPath(cairo_t *cr, CGColorRef color, double alpha) {
   cairo_restore(cr);
 }
 
+// ---- Scaled image cache (LRU, capped at 32 MB) ----
+// Avoids resampling full-resolution photos on every frame when drawn shrunk during scrolling.
+typedef struct ScaledEntry {
+  cairo_surface_t *src;
+  cairo_surface_t *scaled;
+  int dst_w, dst_h;
+  size_t bytes;
+  uint64_t tick;
+} ScaledEntry;
+enum { SCALED_CAP = 32, SCALED_MAX_BYTES = 32 * 1024 * 1024 };
+static ScaledEntry scaled_cache[SCALED_CAP];
+static size_t scaled_bytes;
+static uint64_t scaled_clock;
+
+static void scaled_clear_slot(int idx) {
+  if (!scaled_cache[idx].src) return;
+  cairo_surface_destroy(scaled_cache[idx].src);
+  cairo_surface_destroy(scaled_cache[idx].scaled);
+  scaled_bytes -= scaled_cache[idx].bytes;
+  scaled_cache[idx] = (ScaledEntry){0};
+}
+
+static cairo_surface_t *scaled_copy_for(cairo_surface_t *s, int dst_w, int dst_h) {
+  if (dst_w < 16 || dst_h < 16 || dst_w > 1024 || dst_h > 1024) return NULL;
+  if (cairo_surface_get_type(s) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
+  for (int i = 0; i < SCALED_CAP; i++) {
+    if (scaled_cache[i].src == s && scaled_cache[i].dst_w == dst_w && scaled_cache[i].dst_h == dst_h) {
+      scaled_cache[i].tick = ++scaled_clock;
+      return scaled_cache[i].scaled;
+    }
+  }
+  int sw = cairo_image_surface_get_width(s), sh = cairo_image_surface_get_height(s);
+  size_t bytes = ((size_t)dst_w * (size_t)dst_h + (size_t)sw * (size_t)sh) * 4;
+  if (bytes > SCALED_MAX_BYTES / 2) return NULL;
+  int slot = -1;
+  uint64_t oldest = UINT64_MAX;
+  for (int i = 0; i < SCALED_CAP; i++) {
+    if (!scaled_cache[i].src) { slot = i; break; }
+    if (scaled_cache[i].tick < oldest) oldest = scaled_cache[i].tick, slot = i;
+  }
+  while (scaled_bytes + bytes > SCALED_MAX_BYTES) {
+    int victim = -1;
+    uint64_t vt = UINT64_MAX;
+    for (int i = 0; i < SCALED_CAP; i++)
+      if (scaled_cache[i].src && scaled_cache[i].tick < vt) vt = scaled_cache[i].tick, victim = i;
+    if (victim < 0) break;
+    scaled_clear_slot(victim);
+    slot = victim;
+  }
+  scaled_clear_slot(slot);
+  cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, dst_w, dst_h);
+  if (cairo_surface_status(copy) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(copy);
+    return NULL;
+  }
+  cairo_t *c = cairo_create(copy);
+  cairo_scale(c, (double)dst_w / sw, (double)dst_h / sh);
+  cairo_set_source_surface(c, s, 0, 0);
+  cairo_pattern_set_filter(cairo_get_source(c), CAIRO_FILTER_GOOD);
+  cairo_pattern_set_extend(cairo_get_source(c), CAIRO_EXTEND_PAD);
+  cairo_paint(c);
+  cairo_destroy(c);
+  scaled_cache[slot] = (ScaledEntry){cairo_surface_reference(s), copy, dst_w, dst_h, bytes, ++scaled_clock};
+  scaled_bytes += bytes;
+  return copy;
+}
+
 // ---- Contents ----
 static void drawPart(cairo_t *cr, cairo_surface_t *s, CGRect src, CGRect dst, double alpha, int filter) {
   if (dst.size.width <= 0 || dst.size.height <= 0 || src.size.width <= 0 || src.size.height <= 0) return;
+  if (filter == CAIRO_FILTER_GOOD && src.origin.x == 0 && src.origin.y == 0 &&
+      (int)src.size.width == cairo_image_surface_get_width(s) &&
+      (int)src.size.height == cairo_image_surface_get_height(s)) {
+    cairo_matrix_t cm;
+    cairo_get_matrix(cr, &cm);
+    double dw = dst.size.width * hypot(cm.xx, cm.yx), dh = dst.size.height * hypot(cm.xy, cm.yy);
+    if (dw >= 16 && dh >= 16 && src.size.width > dw * 1.5 && src.size.height > dh * 1.5) {
+      int iw = (int)llround(dw), ih = (int)llround(dh);
+      cairo_surface_t *cached = scaled_copy_for(s, iw, ih);
+      if (cached) {
+        s = cached;
+        src = CGRectMake(0, 0, iw, ih);
+        filter = CAIRO_FILTER_BILINEAR;
+      }
+    }
+  }
   cairo_matrix_t m;
   double sx = src.size.width / dst.size.width, sy = src.size.height / dst.size.height;
   cairo_matrix_init(&m, sx, 0, 0, sy, src.origin.x - dst.origin.x * sx, src.origin.y - dst.origin.y * sy);
@@ -577,12 +660,19 @@ static BOOL maskReach(Pen *pen, CALayer *mask, CGRect *reach) {
   return YES;
 }
 
-// ---- Effects: `filters` and `backgroundFilters` hold what SwiftUI puts there, arrays of numbers: 1 and the radius of a
-// blur (and 1 more, for one that leaves nothing transparent), or 2 and the five by four numbers of a color matrix; and what is an ApxPictureFilter. Anything else in them does nothing, as on iOS.
+// ---- Effects: `filters` and `backgroundFilters` hold arrays of numbers:
+//   1: [1, radius(, opaque)] gaussian blur
+//   2: [2, m0..m19] 4x5 color matrix
+//   4: [4, materialKind, dark] system material (luminance curve + chroma + per-style blur)
+//   5: [5, glassStyle, dark, r, g, b, a] Liquid Glass (bevel refraction + wide blur + response + rim light)
 static NSArray<NSNumber *> *effectOf(id e) {
   if (![e isKindOfClass:[NSArray class]] || ![[e firstObject] isKindOfClass:[NSNumber class]]) return nil;
   int kind = [[e firstObject] intValue];
-  return (kind == 1 && ([e count] == 2 || [e count] == 3)) || (kind == 2 && [e count] == 21) ? e : nil;
+  NSUInteger n = [e count];
+  return (kind == 1 && (n == 2 || n == 3)) || (kind == 2 && n == 21) ||
+                 (kind == 4 && n == 3) || (kind == 5 && n == 7)
+             ? e
+             : nil;
 }
 static id<ApxPictureFilter> filterOf(id e) {
   return [e respondsToSelector:@selector(_apxFilter:width:height:row:matrix:bounds:)] ? e : nil;
@@ -694,8 +784,266 @@ static int compositingOperator(id filter) {
 BOOL ApxCAKnowsCompositing(id filter) {
   return compositingOperator(filter) >= 0;
 }
-// What is there already, blurred, within the outline of the layer.
+// Fitted iOS system material tables (blur radius pt, chroma factor, 9-point luminance curve). Light, then dark.
+typedef struct {
+  double blur;
+  float chroma;
+  float curve[9];
+} ApxMaterialSpec;
+
+static const ApxMaterialSpec *materialSpec(int kind, int dark) {
+  static const ApxMaterialSpec table[5][2] = {
+      // 0: ultraThin
+      {{22.5, 0.551f, {0.3449f, 0.4282f, 0.5070f, 0.5879f, 0.6665f, 0.7440f, 0.8175f, 0.8913f, 0.9621f}},
+       {22.5, 0.550f, {0.1224f, 0.1840f, 0.2510f, 0.3188f, 0.3919f, 0.4648f, 0.5395f, 0.6159f, 0.6961f}}},
+      // 1: thin
+      {{29.5, 0.541f, {0.5549f, 0.6223f, 0.6837f, 0.7382f, 0.7846f, 0.8325f, 0.8732f, 0.9135f, 0.9593f}},
+       {29.5, 0.540f, {0.1230f, 0.1689f, 0.2131f, 0.2554f, 0.2962f, 0.3372f, 0.3834f, 0.4323f, 0.4881f}}},
+      // 2: regular
+      {{29.5, 0.375f, {0.7726f, 0.7895f, 0.8166f, 0.8471f, 0.8782f, 0.9099f, 0.9367f, 0.9540f, 0.9619f}},
+       {29.5, 0.374f, {0.1229f, 0.1734f, 0.2077f, 0.2349f, 0.2505f, 0.2663f, 0.2802f, 0.2988f, 0.3259f}}},
+      // 3: thick / ultraThick
+      {{45.0, 0.178f, {0.9142f, 0.9176f, 0.9287f, 0.9374f, 0.9501f, 0.9569f, 0.9650f, 0.9661f, 0.9591f}},
+       {45.0, 0.180f, {0.1190f, 0.1437f, 0.1553f, 0.1620f, 0.1656f, 0.1639f, 0.1614f, 0.1538f, 0.1474f}}},
+      // 4: chrome / bar
+      {{22.5, 0.275f, {0.6984f, 0.7628f, 0.8267f, 0.8879f, 0.9417f, 0.9816f, 1.0018f, 1.0008f, 0.9724f}},
+       {22.5, 0.500f, {0.0762f, 0.1713f, 0.2339f, 0.2727f, 0.2939f, 0.3042f, 0.3111f, 0.3203f, 0.3425f}}},
+  };
+  int k = kind < 0 || kind > 4 ? 2 : kind;
+  return &table[k][dark ? 1 : 0];
+}
+
+static void applyMaterialRemap(cairo_surface_t *s, const ApxMaterialSpec *m) {
+  int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s);
+  int stride = cairo_image_surface_get_stride(s);
+  uint8_t *data = cairo_image_surface_get_data(s);
+  if (!data) return;
+  float lut[257];
+  for (int i = 0; i <= 256; i++) {
+    float x = (float)i / 256.0f * 8.0f;
+    int n = (int)x;
+    if (n > 7) n = 7;
+    lut[i] = 255.0f * (m->curve[n] + (x - n) * (m->curve[n + 1] - m->curve[n]));
+  }
+  float chroma = m->chroma;
+  cairo_surface_flush(s);
+  for (int y = 0; y < h; y++) {
+    uint32_t *row = (uint32_t *)(void *)(data + (size_t)y * stride);
+    for (int x = 0; x < w; x++) {
+      uint32_t v = row[x];
+      float r = (float)(v >> 16 & 255), g = (float)(v >> 8 & 255), b = (float)(v & 255);
+      float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+      int idx = (int)(lum + 0.5f);
+      if (idx < 0) idx = 0; else if (idx > 256) idx = 256;
+      float base = lut[idx] - chroma * lum;
+      int or_ = (int)(fminf(255.0f, fmaxf(0.0f, base + chroma * r)) + 0.5f);
+      int og_ = (int)(fminf(255.0f, fmaxf(0.0f, base + chroma * g)) + 0.5f);
+      int ob_ = (int)(fminf(255.0f, fmaxf(0.0f, base + chroma * b)) + 0.5f);
+      row[x] = 0xFF000000u | ((uint32_t)or_ << 16) | ((uint32_t)og_ << 8) | (uint32_t)ob_;
+    }
+  }
+  cairo_surface_mark_dirty(s);
+}
+
+static inline void sampleBilinear(const uint8_t *data, int w, int h, int stride, float fx, float fy, float out[3]) {
+  if (fx < 0) fx = 0; else if (fx > w - 1) fx = (float)(w - 1);
+  if (fy < 0) fy = 0; else if (fy > h - 1) fy = (float)(h - 1);
+  int x0 = (int)fx, y0 = (int)fy;
+  int x1 = x0 + 1 < w ? x0 + 1 : x0, y1 = y0 + 1 < h ? y0 + 1 : y0;
+  float tx = fx - x0, ty = fy - y0;
+  const uint32_t *r0 = (const uint32_t *)(const void *)(data + (size_t)y0 * stride);
+  const uint32_t *r1 = (const uint32_t *)(const void *)(data + (size_t)y1 * stride);
+  uint32_t p00 = r0[x0], p10 = r0[x1], p01 = r1[x0], p11 = r1[x1];
+  float w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+  out[0] = ((p00 >> 16 & 255) * w00 + (p10 >> 16 & 255) * w10 + (p01 >> 16 & 255) * w01 + (p11 >> 16 & 255) * w11) / 255.0f;
+  out[1] = ((p00 >> 8 & 255) * w00 + (p10 >> 8 & 255) * w10 + (p01 >> 8 & 255) * w01 + (p11 >> 8 & 255) * w11) / 255.0f;
+  out[2] = ((p00 & 255) * w00 + (p10 & 255) * w10 + (p01 & 255) * w01 + (p11 & 255) * w11) / 255.0f;
+}
+
+// CPU Liquid Glass: bevel lens refraction + wide backdrop blur + Apple colour response + directional rim light.
+static void drawGlassBackdrop(Pen *pen, CALayer *p, NSArray<NSNumber *> *glass, double alpha) {
+  cairo_t *cr = pen->cr;
+  cairo_surface_t *under = cairo_get_group_target(cr);
+  if (cairo_surface_get_type(under) != CAIRO_SURFACE_TYPE_IMAGE) return;
+  int style = glass[1].intValue;  // 0 = regular, 1 = clear
+  int dark = glass[2].intValue;
+  float tint[4] = {glass[3].floatValue, glass[4].floatValue, glass[5].floatValue, glass[6].floatValue};
+  cairo_matrix_t m;
+  cairo_get_matrix(cr, &m);
+  double scale = sqrt(fabs(m.xx * m.yy - m.xy * m.yx));
+  if (scale <= 0) return;
+  CGRect b = p->_v.bounds;
+  if (b.size.width <= 0 || b.size.height <= 0) return;
+  cairo_save(cr);
+  if ([p isKindOfClass:[CAShapeLayer class]] && ((CAShapeLayer *)p).path) {
+    cairo_new_path(cr);
+    ApxCairoAddPath(cr, ((CAShapeLayer *)p).path);
+  } else {
+    addOutline(cr, b, &p->_v, 0);
+  }
+  cairo_clip(cr);
+  cairo_identity_matrix(cr);
+  double x0, y0, x1, y1;
+  cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
+  int ix0 = (int)floor(x0), iy0 = (int)floor(y0);
+  int w = (int)(ceil(x1) - ix0), h = (int)(ceil(y1) - iy0);
+  if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+    cairo_restore(cr);
+    return;
+  }
+  cairo_surface_flush(under);
+  int uw = cairo_image_surface_get_width(under), uh = cairo_image_surface_get_height(under);
+  int ustride = cairo_image_surface_get_stride(under);
+  const uint8_t *udata = cairo_image_surface_get_data(under);
+
+  // Build 4x-downsampled wide blur W for regular glass (sigma = 15 pt).
+  cairo_surface_t *wide = NULL;
+  int wk = 4, wpad = 0, ww = 0, wh = 0, wstride = 0;
+  const uint8_t *wdata = NULL;
+  if (style == 0) {
+    double reach = 3.0 * 15.0 * scale;
+    wpad = (int)ceil(fmin(reach, 240.0) / wk);
+    ww = (w + wk - 1) / wk + 2 * wpad;
+    wh = (h + wk - 1) / wk + 2 * wpad;
+    wide = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cairo_t *wc = cairo_create(wide);
+    cairo_scale(wc, 1.0 / wk, 1.0 / wk);
+    cairo_set_source_surface(wc, under, wpad * wk - ix0, wpad * wk - iy0);
+    cairo_pattern_set_extend(cairo_get_source(wc), CAIRO_EXTEND_PAD);
+    cairo_paint(wc);
+    cairo_destroy(wc);
+    ApxBlurColors(wide, 15.0 * scale / wk);
+    cairo_surface_flush(wide);
+    wdata = cairo_image_surface_get_data(wide);
+    wstride = cairo_image_surface_get_stride(wide);
+  }
+
+  cairo_matrix_t inv = m;
+  BOOL hasInv = cairo_matrix_invert(&inv) == CAIRO_STATUS_SUCCESS;
+  float hw = (float)(b.size.width * 0.5), hh = (float)(b.size.height * 0.5);
+  float cx = (float)(b.origin.x + hw), cy = (float)(b.origin.y + hh);
+  float rad = (float)fmin(fmin(hw, hh), p->_v.cornerRadius > 0 ? p->_v.cornerRadius : 0);
+  float qx = fmaxf(0.0f, hw - rad), qy = fmaxf(0.0f, hh - rad);
+  float bevel = fminf(14.0f, fminf(hw, hh) * 0.55f);
+  float minSide = (float)fmin(b.size.width, b.size.height);
+  float largeT = fminf(1.0f, fmaxf(0.0f, (minSide - 62.0f) / (160.0f - 62.0f)));
+  // Fitted colour response coefficients (regular small/medium/large, light & dark).
+  static const float kResp[2][11] = {
+      {0.5227f, -0.0884f, -0.3692f, -0.0543f, -0.0398f, 0.1054f, 0.1375f, 0.8236f, 0.3763f, 0.1946f, -0.6184f},
+      {0.1299f, -0.2971f, -0.0163f, 0.0864f, -0.3156f, 0.0300f, 0.6095f, 0.7015f, -0.4521f, -0.1819f, 0.4321f}};
+  static const float kRim[3][12] = {
+      {29, 32, 22, 10, 8, 7, 5.5f, 4.6f, 3.8f, 2.6f, 1.4f, 0},  // regular light
+      {37, 38, 25, 11, 9, 8, 5.5f, 4.5f, 3.6f, 2.4f, 1.2f, 0},  // regular dark
+      {53, 74, 50, 20, 16, 13, 9, 7, 5.5f, 3.5f, 1.8f, 0}};     // clear
+  const float *rc = kResp[dark ? 1 : 0];
+  const float *rimTab = kRim[style == 1 ? 2 : (dark ? 1 : 0)];
+
+  cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+  uint8_t *odata = cairo_image_surface_get_data(out);
+  int ostride = cairo_image_surface_get_stride(out);
+  float strength = style == 1 ? 0.30f : 0.22f;
+  float dispScale = (float)scale;
+
+  for (int py = 0; py < h; py++) {
+    uint32_t *orow = (uint32_t *)(void *)(odata + (size_t)py * ostride);
+    float devY = (float)(iy0 + py) + 0.5f;
+    for (int px = 0; px < w; px++) {
+      float devX = (float)(ix0 + px) + 0.5f;
+      double lx = devX, ly = devY;
+      if (hasInv) cairo_matrix_transform_point(&inv, &lx, &ly);
+      // Signed distance inward from rounded rect boundary & inward unit normal.
+      float dx = (float)lx - cx, dy = (float)ly - cy;
+      float ax = fabsf(dx) - qx, ay = fabsf(dy) - qy;
+      float distIn = 0.0f, nx = 0.0f, ny = 0.0f;
+      if (ax > 0 && ay > 0) {
+        float rlen = hypotf(ax, ay);
+        distIn = rad - rlen;
+        if (rlen > 1e-4f) {
+          nx = (dx > 0 ? -ax : ax) / rlen;
+          ny = (dy > 0 ? -ay : ay) / rlen;
+        }
+      } else if (ax > ay) {
+        distIn = rad - ax;
+        nx = dx > 0 ? -1.0f : 1.0f;
+      } else {
+        distIn = rad - ay;
+        ny = dy > 0 ? -1.0f : 1.0f;
+      }
+      if (distIn < 0) distIn = 0;
+
+      // Lens refraction & subtle chromatic dispersion inside bevel.
+      float S[3];
+      if (distIn < bevel && bevel > 0.5f) {
+        float u = 1.0f - distIn / bevel;
+        float disp = bevel * strength * u * u * dispScale;
+        float split = 0.45f * u * dispScale;
+        float sr[3], sg[3], sb[3];
+        sampleBilinear(udata, uw, uh, ustride, devX + nx * (disp + split), devY + ny * (disp + split), sr);
+        sampleBilinear(udata, uw, uh, ustride, devX + nx * disp, devY + ny * disp, sg);
+        sampleBilinear(udata, uw, uh, ustride, devX + nx * (disp - split), devY + ny * (disp - split), sb);
+        S[0] = sr[0]; S[1] = sg[1]; S[2] = sb[2];
+      } else {
+        sampleBilinear(udata, uw, uh, ustride, devX, devY, S);
+      }
+
+      float res[3];
+      if (style == 1) {
+        float aLum = 0.2126f * S[0] + 0.7152f * S[1] + 0.0722f * S[2];
+        for (int c = 0; c < 3; c++) res[c] = 0.1248f + 0.9561f * aLum + 1.0605f * (S[c] - aLum);
+      } else {
+        float W[3];
+        sampleBilinear(wdata, ww, wh, wstride, (float)px / wk + wpad, (float)py / wk + wpad, W);
+        float aLum = 0.2126f * S[0] + 0.7152f * S[1] + 0.0722f * S[2];
+        float bLum = 0.2126f * W[0] + 0.7152f * W[1] + 0.0722f * W[2];
+        float sBlend = 1.0f - 0.65f * largeT;
+        for (int c = 0; c < 3; c++) {
+          float sv = W[c] + fminf(0.5f, fmaxf(-0.5f, (S[c] - W[c]) * sBlend));
+          float wv = W[c];
+          res[c] = rc[0] + rc[1] * aLum + rc[2] * bLum + rc[3] * aLum * aLum + rc[4] * bLum * bLum +
+                   rc[5] * aLum * bLum + rc[6] * sv + rc[7] * wv + rc[8] * sv * sv + rc[9] * wv * wv + rc[10] * sv * wv;
+        }
+      }
+
+      // Optional tint blend.
+      if (tint[3] > 0.001f) {
+        float ta = tint[3] * (style == 1 ? 0.35f : 0.45f);
+        for (int c = 0; c < 3; c++) res[c] = res[c] * (1.0f - ta) + tint[c] * ta;
+      }
+
+      // Directional specular rim light (brightest along top/bottom bevel facing).
+      float depthSteps = distIn * 2.0f;
+      if (depthSteps < 11.0f) {
+        int ri = (int)depthSteps;
+        float rf = depthSteps - ri;
+        float rim = (rimTab[ri] + (rimTab[ri + 1] - rimTab[ri]) * rf) / 255.0f;
+        float facing = 0.30f + 0.70f * fabsf(ny) + (ny > 0 ? 0.15f * ny : 0.0f);
+        float add = rim * facing;
+        for (int c = 0; c < 3; c++) res[c] += add;
+      }
+
+      uint32_t or_ = (uint32_t)(fminf(1.0f, fmaxf(0.0f, res[0])) * 255.0f + 0.5f);
+      uint32_t og_ = (uint32_t)(fminf(1.0f, fmaxf(0.0f, res[1])) * 255.0f + 0.5f);
+      uint32_t ob_ = (uint32_t)(fminf(1.0f, fmaxf(0.0f, res[2])) * 255.0f + 0.5f);
+      orow[px] = 0xFF000000u | (or_ << 16) | (og_ << 8) | ob_;
+    }
+  }
+  cairo_surface_mark_dirty(out);
+  cairo_set_source_surface(cr, out, ix0, iy0);
+  cairo_paint_with_alpha(cr, alpha);
+  cairo_surface_destroy(out);
+  if (wide) cairo_surface_destroy(wide);
+  cairo_restore(cr);
+}
+
+// What is there already, blurred or remapped as a system material / Liquid Glass, within the outline of the layer.
 static void drawBackdrop(Pen *pen, CALayer *p, double alpha) {
+  for (id each in p->_backgroundFilters) {
+    NSArray<NSNumber *> *e = effectOf(each);
+    if (e && e[0].intValue == 5) {
+      drawGlassBackdrop(pen, p, e, alpha);
+      return;
+    }
+  }
   cairo_t *cr = pen->cr;
   cairo_surface_t *under = cairo_get_group_target(cr);
   if (cairo_surface_get_type(under) != CAIRO_SURFACE_TYPE_IMAGE) return;
@@ -715,12 +1063,16 @@ static void drawBackdrop(Pen *pen, CALayer *p, double alpha) {
   int w = (int)(ceil(x1) - floor(x0)), h = (int)(ceil(y1) - floor(y0));
   if (w > 0 && h > 0) {
     cairo_surface_flush(under);
-    // In a quarter of the size: nobody sees that in a blur, and it is what makes one of a whole screen affordable.
-    // With as much of what is around as the blur reaches; at the end of the surface its last pixels go on.
     double reach = 0;
+    const ApxMaterialSpec *mat = NULL;
     for (id each in p->_backgroundFilters) {
       NSArray<NSNumber *> *e = effectOf(each);
+      if (!e) continue;
       if (e[0].intValue == 1) reach += 3 * e[1].doubleValue * scale;
+      else if (e[0].intValue == 4) {
+        mat = materialSpec(e[1].intValue, e[2].intValue);
+        reach += 3 * mat->blur * scale;
+      }
     }
     int k = 4, more = (int)ceil(fmin(reach, 400) / k), sw = (w + k - 1) / k + 2 * more, sh = (h + k - 1) / k + 2 * more;
     cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw, sh);
@@ -730,7 +1082,12 @@ static void drawBackdrop(Pen *pen, CALayer *p, double alpha) {
     cairo_pattern_set_extend(cairo_get_source(c), CAIRO_EXTEND_PAD);
     cairo_paint(c);
     cairo_destroy(c);
-    applyEffects(copy, p->_backgroundFilters, scale / k, NULL, CGRectZero);
+    if (mat) {
+      applyMaterialRemap(copy, mat);
+      ApxBlurColors(copy, mat->blur * scale / k);
+    } else {
+      applyEffects(copy, p->_backgroundFilters, scale / k, NULL, CGRectZero);
+    }
     cairo_translate(cr, floor(x0) - more * k, floor(y0) - more * k);
     cairo_scale(cr, k, k);
     cairo_set_source_surface(cr, copy, 0, 0);

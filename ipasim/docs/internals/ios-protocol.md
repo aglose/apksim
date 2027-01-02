@@ -149,7 +149,8 @@ All coordinates are in full device pixels (`deviceW x deviceH`, origin top-left)
 | Command | Reply | Notes |
 |---|---|---|
 | `ping` | `pong` | Liveness check |
-| `stats` | `frames=<N> heapUsedMb=<N> footprintMb=<N> cpuMs=<N> pid=<PID> data=<DIR> width=<W> height=<H> platform=ios backend=<NAME> bundleId=<ID>` | `Session.onStats` parses `pid=` and `heapUsedMb=` from space-separated `key=value` pairs |
+| `stats` | `frames=<N> heapUsedMb=<N> footprintMb=<N> cpuMs=<N> [renderMs=<MS> p50Ms=<MS> p95Ms=<MS> maxMs=<MS>] pid=<PID> data=<DIR> width=<W> height=<H> platform=ios backend=<NAME> bundleId=<ID>` | `Session.onStats` parses `pid=` and `heapUsedMb=` from space-separated `key=value` pairs; `linux` includes recent frame-time percentiles |
+| `frametimes [reset]` | `count=<N> p50Ms=<MS> p95Ms=<MS> maxMs=<MS> meanMs=<MS> fps=<N>` (or `ok` on `reset`) | Rolling window (up to 256 frames) of CPU frame render durations; `linux` only (`APKSIM_FRAME_TRACE=<ms>` logs slow frames to stderr) |
 | `display` | `<W>x<H> @<SCALE>x` | Current screen pixel dimensions and scale factor |
 | `redraw` | `ok` | Forces immediate capture/send for active `stream` subscribers |
 | `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]` | `settled` or `error: not settled ...` | Waits for animations and the run loop to settle. Linux waits for graphics work for half of `MAX_MS`, up to five seconds. After that, identical frames count as quiet. If work stays queued, each probe must confirm identical pixels for five times `QUIET_MS`, with no one-shot timer due within `HORIZON_MS`. A resize or a changed pixel resets the wait. |

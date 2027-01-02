@@ -4,10 +4,16 @@
 @interface UIVisualEffect (ApxDress)
 - (void)_apxDress:(UIView *)shade;  // the look of its material
 - (double)_apxBlur;  // the radius, 0: none
+- (NSArray *)_apxBackdropForTraits:(UITraitCollection *)traits;
 @end
 @implementation UIVisualEffect
 - (void)_apxDress:(UIView *)shade {}
 - (double)_apxBlur { return 0; }
+- (NSArray *)_apxBackdropForTraits:(UITraitCollection *)traits {
+  (void)traits;
+  double blur = self._apxBlur;
+  return blur > 0 ? @[ @[ @1, @(blur) ] ] : nil;
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (instancetype)initWithCoder:(NSCoder *)coder { return [super init]; }
 - (void)encodeWithCoder:(NSCoder *)coder {}
@@ -28,8 +34,37 @@
   return self;
 }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeInteger:_style forKey:@"UIBlurEffectStyle"]; }
-- (void)_apxDress:(UIView *)shade { shade.backgroundColor = [self _apxColor]; }
-- (double)_apxBlur { return 20; }  // UNDOCUMENTED, and the same for every style
+- (void)_apxDress:(UIView *)shade {
+  shade.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled() ? [self _apxColor] : nil;
+}
+- (double)_apxBlur { return 29.5; }
+- (NSArray *)_apxBackdropForTraits:(UITraitCollection *)traits {
+  UIBlurEffectStyle s = _style;
+  int kind = 2;  // regular material
+  int dark = (traits ?: UITraitCollection.currentTraitCollection).userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0;
+  switch (s) {
+    case UIBlurEffectStyleExtraLight: kind = 3; dark = 0; break;
+    case UIBlurEffectStyleLight: kind = 1; dark = 0; break;
+    case UIBlurEffectStyleDark: kind = 1; dark = 1; break;
+    case UIBlurEffectStyleSystemUltraThinMaterial: kind = 0; break;
+    case UIBlurEffectStyleSystemUltraThinMaterialLight: kind = 0; dark = 0; break;
+    case UIBlurEffectStyleSystemUltraThinMaterialDark: kind = 0; dark = 1; break;
+    case UIBlurEffectStyleSystemThinMaterial: kind = 1; break;
+    case UIBlurEffectStyleSystemThinMaterialLight: kind = 1; dark = 0; break;
+    case UIBlurEffectStyleSystemThinMaterialDark: kind = 1; dark = 1; break;
+    case UIBlurEffectStyleSystemMaterial: kind = 2; break;
+    case UIBlurEffectStyleSystemMaterialLight: kind = 2; dark = 0; break;
+    case UIBlurEffectStyleSystemMaterialDark: kind = 2; dark = 1; break;
+    case UIBlurEffectStyleSystemThickMaterial: kind = 3; break;
+    case UIBlurEffectStyleSystemThickMaterialLight: kind = 3; dark = 0; break;
+    case UIBlurEffectStyleSystemThickMaterialDark: kind = 3; dark = 1; break;
+    case UIBlurEffectStyleSystemChromeMaterial: kind = 4; break;
+    case UIBlurEffectStyleSystemChromeMaterialLight: kind = 4; dark = 0; break;
+    case UIBlurEffectStyleSystemChromeMaterialDark: kind = 4; dark = 1; break;
+    default: break;
+  }
+  return @[ @[ @4, @(kind), @(dark) ] ];
+}
 - (BOOL)isEqual:(id)other { return [other isMemberOfClass:[self class]] && ((UIBlurEffect *)other)->_style == _style; }
 - (NSUInteger)hash { return _style + 7; }
 - (UIColor *)_apxColor {
@@ -104,13 +139,24 @@
   if (_effect) [c encodeObject:_effect forKey:@"UIVisualEffectViewEffect"];
 }
 + (BOOL)supportsSecureCoding { return YES; }
-- (void)setEffect:(UIVisualEffect *)effect {
-  _effect = [effect copy];
+- (void)_apxRefreshEffect {
   _shade.backgroundColor = nil;
   _shade.layer.borderWidth = 0;
-  double blur = _effect._apxBlur;
-  _shade.layer.backgroundFilters = blur > 0 && !UIAccessibilityIsReduceTransparencyEnabled() ? @[ @[ @1, @(blur) ] ] : nil;
+  _shade.layer.backgroundFilters =
+      _effect && !UIAccessibilityIsReduceTransparencyEnabled() ? [_effect _apxBackdropForTraits:self.traitCollection] : nil;
   [_effect _apxDress:_shade];
+}
+- (void)setEffect:(UIVisualEffect *)effect {
+  _effect = [effect copy];
+  [self _apxRefreshEffect];
+}
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  if (_effect) [self _apxRefreshEffect];
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+  [super traitCollectionDidChange:previousTraitCollection];
+  if (_effect) [self _apxRefreshEffect];
 }
 - (void)layoutSubviews {
   [super layoutSubviews];

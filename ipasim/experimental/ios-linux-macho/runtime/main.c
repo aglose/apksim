@@ -515,9 +515,29 @@ static long frames;
 static const char *shot_path;
 static bool exit_after_first;
 static double max_fps = 60, frame_cost;
+enum { FRAME_HIST_CAP = 256 };
+static double frame_ms_ring[FRAME_HIST_CAP];
+static int frame_ms_count, frame_ms_head;
+static double frame_trace_limit = -1;
 static ApxTimer *ticker;
 static bool streaming;
 static bool current;  // `frame` is what the screen shows, but for what `needs_render` tells
+
+static int cmp_double(const void *a, const void *b) {
+  double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+static void frame_stats(double *p50, double *p95, double *mx, double *mean) {
+  int n = frame_ms_count < FRAME_HIST_CAP ? frame_ms_count : FRAME_HIST_CAP;
+  if (!n) { *p50 = *p95 = *mx = *mean = 0; return; }
+  double tmp[FRAME_HIST_CAP], sum = 0;
+  for (int i = 0; i < n; i++) { tmp[i] = frame_ms_ring[i]; sum += tmp[i]; }
+  qsort(tmp, (size_t)n, sizeof *tmp, cmp_double);
+  *p50 = tmp[n / 2];
+  *p95 = tmp[(int)((n - 1) * 0.95)];
+  *mx = tmp[n - 1];
+  *mean = sum / n;
+}
 
 static bool patient;
 double apx_render_patience(void) { return patient ? 10 : 0; }
@@ -538,6 +558,18 @@ static bool draw(void) {
   double t = apx_now();
   ui.render(frame, w, h, frame_stride);
   frame_cost = apx_now() - t;
+  double ms = frame_cost * 1000.0;
+  frame_ms_ring[frame_ms_head] = ms;
+  frame_ms_head = (frame_ms_head + 1) % FRAME_HIST_CAP;
+  if (frame_ms_count < FRAME_HIST_CAP) frame_ms_count++;
+  if (frame_trace_limit < 0) {
+    const char *env = getenv("APKSIM_FRAME_TRACE");
+    frame_trace_limit = env && *env ? atof(env) : 0;
+  }
+  if (frame_trace_limit > 0 && ms >= frame_trace_limit)
+    fprintf(stderr, "[apksim] slow frame #%ld %.1f ms (blurs=%ld displays=%ld texts=%ld)\n",
+            frames + 1, ms, atomic_load(&counts[APX_COUNT_blurs]),
+            atomic_load(&counts[APX_COUNT_displays]), atomic_load(&counts[APX_COUNT_texts]));
   current = true;
   apx_count(APX_COUNT_frames);
   if (!frames++) fprintf(stderr, "[apksim] first frame %.0f ms\n", (apx_now() - started) * 1000);
@@ -655,9 +687,23 @@ static char *cmd_stats(char *raw, int argc, char **argv) {
   if (have_ui) ui.screen_size(&w, &h, &scale);
   struct timespec cpu;
   clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
-  return say("frames=%ld heapUsedMb=%zu footprintMb=%ld cpuMs=%ld renderMs=%.1f pid=%d data=%s width=%d height=%d platform=ios backend=linux bundleId=%s",
+  double p50, p95, mx, mean;
+  frame_stats(&p50, &p95, &mx, &mean);
+  return say("frames=%ld heapUsedMb=%zu footprintMb=%ld cpuMs=%ld renderMs=%.1f p50Ms=%.1f p95Ms=%.1f maxMs=%.1f pid=%d data=%s width=%d height=%d platform=ios backend=linux bundleId=%s",
              frames, mallinfo2().uordblks >> 20, proc_kb("/proc/self/smaps_rollup", "Pss_Anon:") / 1024,
-             cpu.tv_sec * 1000 + cpu.tv_nsec / 1000000, frame_cost * 1000, getpid(), apx_param("dataDir"), w, h, apx_param("bundleId"));
+             cpu.tv_sec * 1000 + cpu.tv_nsec / 1000000, frame_cost * 1000, p50, p95, mx, getpid(), apx_param("dataDir"), w, h, apx_param("bundleId"));
+}
+static char *cmd_frametimes(char *raw, int argc, char **argv) {
+  (void)raw;
+  if (argc > 1 && !strcmp(argv[1], "reset")) {
+    frame_ms_count = frame_ms_head = 0;
+    return strdup("ok");
+  }
+  double p50, p95, mx, mean;
+  frame_stats(&p50, &p95, &mx, &mean);
+  double fps = mean > 0 ? 1000.0 / mean : 0;
+  return say("count=%d p50Ms=%.2f p95Ms=%.2f maxMs=%.2f meanMs=%.2f fps=%.1f",
+             frame_ms_count, p50, p95, mx, mean, fps);
 }
 // What `frame` shows is still right: a screen that nobody touched is not painted again for each picture of it.
 static bool still(void) {
@@ -930,7 +976,7 @@ static int handle_command(void *ctx, const char *raw, int argc, char **argv, cha
     return 0;
   }
   static const struct { const char *verb; char *(*fn)(char *, int, char **); } own[] = {
-      {"display", cmd_display}, {"stats", cmd_stats}, {"shot", cmd_shot}, {"export-data", cmd_export}, {"import-data", cmd_import}, {"clock", cmd_clock}};
+      {"display", cmd_display}, {"stats", cmd_stats}, {"frametimes", cmd_frametimes}, {"shot", cmd_shot}, {"export-data", cmd_export}, {"import-data", cmd_import}, {"clock", cmd_clock}};
   char *(*fn)(char *, int, char **) = cmd_ui;
   for (size_t i = 0; i < sizeof own / sizeof *own; i++) if (!strcmp(verb, own[i].verb)) fn = own[i].fn;
   *heap = on_main(fn, raw, argc, argv, fn == cmd_export || fn == cmd_import ? 60 : until - apx_now());
