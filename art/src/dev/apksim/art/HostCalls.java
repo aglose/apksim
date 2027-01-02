@@ -57,6 +57,7 @@ final class HostCalls {
     // One name can stand for different app classes in different VMs. What matters of them is their library superclass.
     DexClass guest = link.vm.definition(owner);
     String boot = guest == null ? owner : guest.platformParent == null ? "" : guest.platformParent;
+    if (link.vm.framework.guestPlugins != null && link.vm.framework.guestPlugins.hear(boot, link.key)) return null; // dispatch tells them
     if (guest != null) id = "guest " + boot + "." + link.key.text() + link.kind;
     Class<?> made = CLASSES.get(id);
     if (made == null) CLASSES.put(id, made = define(boot, guest != null, link)); // racing threads may both define it

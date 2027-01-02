@@ -148,6 +148,7 @@ final class GuestDex {
       return type.substring(0, n) + descriptor(vm, parent, type.substring(n));
     }
     if (!type.startsWith("L") || HostApi.boot(type) || Kit.has(type) || GuestLoaders.handles(type)) return type;
+    if (vm.framework.guestPlugins != null && vm.framework.guestPlugins.shared(type)) return type;
     boolean own = classes.contains(type);
     // Dexmaker puts the class it derives from one of the platform's in the same package.
     if (Vm.platform(type) && !(own && !Hierarchy.known(type))) return type;

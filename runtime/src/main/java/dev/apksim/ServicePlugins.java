@@ -8,11 +8,13 @@ import android.app.Instrumentation;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.StrictMode;
 import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
@@ -41,18 +43,21 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.jar.JarFile;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowContentResolver;
 import org.robolectric.shadows.ShadowServiceManager;
 import org.robolectric.util.ReflectionHelpers;
 
 /** Explicit local service JARs. No class path changes, scanning or plugin code on an ordinary launch. */
 final class ServicePlugins {
   private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
-  private record Spec(String id, String entry, URL jar, boolean lasting) {}
+  /** SHARES: the packages whose classes the app has too. */
+  private record Spec(String id, String entry, URL jar, boolean lasting, List<String> shares) {}
   private static final List<Spec> specs = new ArrayList<>();
   private static final List<AutoCloseable> active = new ArrayList<>();
   /** The loaders of the plugins with lasting=true, by id. Open until the process ends, as the app may call into them at any time. */
@@ -120,7 +125,8 @@ final class ServicePlugins {
         if (entry.isEmpty() || jar.getJarEntry(entry.replace('.', '/') + ".class") == null) {
           throw new IOException("missing plugin class: " + entry);
         }
-        specs.add(new Spec(id, entry, path.toUri().toURL(), lasts.equals("true")));
+        specs.add(new Spec(id, entry, path.toUri().toURL(), lasts.equals("true"), PluginShares.read(p)));
+        PluginCalls.add(id, PluginCalls.read(p));
       } catch (IOException | IllegalArgumentException e) {
         throw new IOException("--plugin " + file + ": " + e.getMessage(), e);
       }
@@ -131,12 +137,15 @@ final class ServicePlugins {
   // Share Android and the API by identity. Resolve private dependencies inside this JAR, never from
   // the app's DEX or a sibling. This is dependency isolation, not a security boundary.
   private static final class Loader extends URLClassLoader {
-    Loader(URL jar) {
-      super(new URL[] {jar}, ClassLoader.getPlatformClassLoader());
+    private final List<String> shares;
+
+    Loader(Spec spec) {
+      super(new URL[] {spec.jar}, ClassLoader.getPlatformClassLoader());
+      shares = spec.shares;
     }
 
     @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-      if (name.startsWith("dev.apksim.plugin.") || platform(name)) {
+      if (name.startsWith("dev.apksim.plugin.") || platform(name) || PluginShares.has(shares, name)) {
         return ApksimPlugin.class.getClassLoader().loadClass(name);
       }
       return super.loadClass(name, resolve);
@@ -157,25 +166,91 @@ final class ServicePlugins {
         "org.xmlpull.v1.XmlPullParserFactory", "org.xmlpull.v1.XmlSerializer", "org.xmlpull.v1.sax2.Driver");
   }
 
+  /**
+   * The class NAME ("a/b/C") that a plugin shares with the app, or null. AppClasses asks for one that the app does not have, so it is the app's
+   * class as any other, and the plugin's loader gets it from there.
+   */
+  static byte[] shared(String name) throws IOException {
+    for (Spec spec : specs) {
+      if (!PluginShares.has(spec.shares, name.replace('/', '.'))) continue;
+      try (JarFile jar = new JarFile(Path.of(java.net.URI.create(spec.jar.toString())).toFile())) {
+        var entry = jar.getJarEntry(name + ".class");
+        if (entry == null) continue;
+        try (var in = jar.getInputStream(entry)) {
+          return in.readAllBytes();
+        }
+      }
+    }
+    return null;
+  }
+
+  /** The loaders of the plugins that added each package, by its name. */
+  private static final Map<String, List<ClassLoader>> packages = new ConcurrentHashMap<>();
+  private static final Map<String, Joined> joined = new ConcurrentHashMap<>();
+
+  /** What a context of the package NAME loads classes with, or null if no plugin has added it. */
+  static ClassLoader loader(String name) {
+    List<ClassLoader> all = name == null ? null : packages.get(name);
+    return all == null ? null : all.size() == 1 ? all.get(0) : joined.computeIfAbsent(name, n -> new Joined(all));
+  }
+
+  /** Of a package that several plugins added: the classes of each, the first one's before the next one's. As artguest.Plugins has it. */
+  private static final class Joined extends ClassLoader {
+    private final List<ClassLoader> all;
+
+    Joined(List<ClassLoader> all) {
+      super(ClassLoader.getPlatformClassLoader());
+      this.all = all;
+    }
+
+    @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
+      for (ClassLoader one : all) {
+        try {
+          return one.loadClass(name);
+        } catch (ClassNotFoundException e) {
+          // the next one may have it
+        }
+      }
+      throw new ClassNotFoundException(name);
+    }
+
+    @Override protected URL findResource(String name) {
+      for (ClassLoader one : all) {
+        URL found = ((URLClassLoader) one).findResource(name);
+        if (found != null) return found;
+      }
+      return null;
+    }
+
+    // ServiceLoader asks for these.
+    @Override protected java.util.Enumeration<URL> findResources(String name) throws IOException {
+      List<URL> found = new ArrayList<>();
+      for (ClassLoader one : all) found.addAll(java.util.Collections.list(((URLClassLoader) one).findResources(name)));
+      return java.util.Collections.enumeration(found);
+    }
+  }
+
   static synchronized void install(Application app) {
     if (!active.isEmpty()) throw new IllegalStateException("service plugins already installed");
     Set<ComponentName> components = new HashSet<>();
+    PluginCalls.installing();
     for (Spec spec : specs) {
       try {
         Loader loader;
         if (spec.lasting) {
-          loader = lasting.computeIfAbsent(spec.id, id -> new Loader(spec.jar));
+          loader = lasting.computeIfAbsent(spec.id, id -> new Loader(spec));
         } else {
-          loader = new Loader(spec.jar);
+          loader = new Loader(spec);
           active.add(loader);
         }
         Class<?> type = loader.loadClass(spec.entry);
         if (type.getClassLoader() != loader) throw new IllegalArgumentException("reserved plugin class");
         ApksimPlugin plugin = type.asSubclass(ApksimPlugin.class).getConstructor().newInstance();
         active.add(plugin);
-        Context context = new Context(spec.id, app, components, spec.lasting, active);
+        Context context = new Context(spec.id, loader, app, components, spec.lasting, active);
         try {
           plugin.onInstall(context);
+          PluginCalls.add(spec.id, plugin::onCall);
         } finally {
           context.installing = false;
           if (spec.lasting) {  // after a failed install too: what it had registered must not wait for the next test
@@ -191,6 +266,7 @@ final class ServicePlugins {
         throw new IllegalStateException("cannot install service plugin " + spec.id, e);
       }
     }
+    PluginCalls.installed();
   }
 
   // Called by the shared desktop's plugin as it is installed.
@@ -381,6 +457,10 @@ final class ServicePlugins {
     forwarding.clear();
     rebuilt.clear();
     commands.clear();
+    WearManagers.clear();
+    PluginCalls.clear();
+    packages.clear();
+    joined.clear();
     systemServices.clear();
     if (!replaced.isEmpty()) replaced.forEach(binders()::putIfAbsent);
     replaced.clear();
@@ -395,6 +475,7 @@ final class ServicePlugins {
 
   static final class Context implements PluginContext {
     private final String id;
+    private final ClassLoader loader;
     private final Application app;
     private final Set<ComponentName> components;
     private final Set<ComponentName> own = new HashSet<>();
@@ -404,8 +485,9 @@ final class ServicePlugins {
     private boolean installing = true;
     private PortableRuntimeRegistry portable;
 
-    Context(String id, Application app, Set<ComponentName> components, boolean lasting, List<AutoCloseable> cleanup) {
+    Context(String id, ClassLoader loader, Application app, Set<ComponentName> components, boolean lasting, List<AutoCloseable> cleanup) {
       this.id = id;
+      this.loader = loader;
       this.app = app;
       this.components = components;
       this.lasting = lasting;
@@ -439,10 +521,19 @@ final class ServicePlugins {
       }
     }
 
-    @Override public void addPackage(PackageInfo info, List<ResolveInfo> services) {
+    @Override public void addPackage(PackageInfo info, List<ResolveInfo> components) {
       checkInstall();
       Objects.requireNonNull(info.packageName);
-      ExternalBinders.registerPackage(app, info, List.of(), services);
+      ExternalBinders.registerPackage(app, info, components, components);
+      // Known by its authority, without a provider behind it: Robolectric would look for its class among the system's.
+      if (info.providers != null) {
+        for (ProviderInfo provider : info.providers) {
+          if (provider.authority == null) continue;
+          for (String authority : provider.authority.split(";")) ShadowContentResolver.registerProviderInternal(authority, null);
+        }
+      }
+      List<ClassLoader> all = packages.computeIfAbsent(info.packageName, n -> new CopyOnWriteArrayList<>());
+      if (!all.contains(loader)) all.add(loader);
     }
 
     @Override public void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler) {
@@ -475,6 +566,34 @@ final class ServicePlugins {
     @Override public void addCommand(CommandHandler handler) {
       checkInstall();
       if (commands.putIfAbsent(id, Objects.requireNonNull(handler)) != null) throw new IllegalStateException("one command per plugin");
+    }
+
+    @Override public <T> void addWearManager(Class<T> type, Function<android.content.Context, T> manager) {
+      checkInstall();
+      if (type.getClassLoader() == loader) throw new IllegalArgumentException("the app has no " + type.getName() + ": name its package in shares");
+      if (!WearManagers.add(type, Objects.requireNonNull(manager))) {
+        throw new IllegalArgumentException("duplicate plugin Wear SDK manager " + type.getName());
+      }
+    }
+
+    @Override public String command(String... args) {
+      if (args.length == 0) throw new IllegalArgumentException("no command");
+      if (!Looper.getMainLooper().isCurrentThread()) throw new IllegalStateException("command: only on the main thread");
+      // It may run inside a call of the app's, whose StrictMode policy is not for what apksim reads and writes.
+      StrictMode.ThreadPolicy policy = StrictMode.getThreadPolicy();
+      StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX);
+      try {
+        String answer = TestActivities.testRun() ? AdbShell.testRunControl(args) : Host.runForPlugin(args);
+        if (answer == null) throw new IllegalStateException("error: " + args[0] + ": the app is still starting");
+        if (Answers.isFailed(answer)) throw new IllegalStateException(answer);
+        return answer;
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException("error: " + args[0] + ": " + e, e);
+      } finally {
+        StrictMode.setThreadPolicy(policy);
+      }
     }
 
     @Override public void addSystemService(String name, IBinder service) {

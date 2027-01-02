@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A watch app that calls a manager of the Wear SDK's which only a plugin has. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="example.watch">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
+    <uses-feature android:name="android.hardware.type.watch" />
+    <application android:name=".Main$App" android:label="guest plugin watch app" android:hasCode="true">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

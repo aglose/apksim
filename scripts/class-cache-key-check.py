@@ -38,6 +38,7 @@ TRANSLATOR = "dev/apksim/dex/"
 # translation or whether a kept one is used.
 ALLOWED = {
     "dev/apksim/AppClasses": {
+        "dev/apksim/Main": "whether the launch has plugins (HAS_PLUGINS), for ServicePlugins below",
         "dev/apksim/MappedClass": "hands a kept translation's bytes to the JDK as they are; what is translated stays the same",
         "dev/apksim/AppLoader": "files the app put on its own path: whose classes answer, each file translated under its"
                                 " own key with what it asked about the others recorded (AppClasses.answer)",
@@ -50,6 +51,7 @@ ALLOWED = {
         "dev/apksim/MockMakers": "rewrites a resource the app's class loader serves, not a class",
         "dev/apksim/Prepare": "cache filling keeps its load-ahead policy even when it requests no activity",
         "dev/apksim/ReplacedClasses": "names of classes not to load ahead",
+        "dev/apksim/ServicePlugins": "a class that a plugin shares (shares=) and the APK lacks: a class file, never translated or kept",
         "dev/apksim/Splits": "which APKs' DEX files there are (a set of splits): each is keyed by its own CRC",
         "dev/apksim/Storage": "names temporary files",
         "dev/apksim/TestAot": "notes which classes a test process asked for, for the pair's startup cache",

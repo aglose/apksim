@@ -352,6 +352,31 @@ public final class CallSiteCheck {
     ServiceReport.reset();
     expect("off again", ServiceReport.report(true).contains("off"), true);
 
+    // A plugin's calls= (PluginCalls): told before the method runs, and still told once the site is bound anew.
+    List<String> heard = new java.util.ArrayList<>();
+    PluginCalls.add("listener", List.of(Target.class.getName() + ".hello", Target.class.getName() + ".hello", Target.class.getName() + ".nat"));
+    CallSite watched = instanceSite(Target.class);
+    CallSite unnamed = instanceSite(Other.class);
+    CallSite withArgument = InvokeDynamicSupport.bootstrap(in, "nat", natType, natOriginal, 0);
+    PluginCalls.starting();
+    expect("a call from before the plugins are there", (String) watched.dynamicInvoker().invokeExact(t), "A-hello");
+    PluginCalls.add("listener", (className, method, with, at) -> {
+      heard.add(className.substring(className.lastIndexOf('$') + 1) + "." + method + java.util.Arrays.toString(with));
+      java.util.Arrays.fill(with, null);
+      if (method.equals("nat")) throw new IllegalStateException("the plugin's own trouble");
+    });
+    PluginCalls.installed();
+    expect("is told once they are", heard, List.of("Target.hello[]"));
+    handler.config = "B";
+    invalidator.invalidateClasses(List.of(Target.class.getName()));
+    expect("a method that a plugin named, bound anew", (String) watched.dynamicInvoker().invokeExact(t), "B-hello");
+    expect("one that nobody named", (String) unnamed.dynamicInvoker().invokeExact(o), "A-other");
+    expect("one whose listener throws", (String) withArgument.dynamicInvoker().invokeExact(t, 5) == null, true);
+    expect("each told once, with its arguments", heard, List.of("Target.hello[]", "Target.hello[]", "Target.nat[5]"));
+    PluginCalls.clear();
+    ignored = (String) watched.dynamicInvoker().invokeExact(t);
+    expect("and nobody between two tests", heard.size(), 3);
+
     System.out.println(failures == 0 ? "call sites: all checks pass" : "call sites: " + failures + " failed");
     System.exit(failures == 0 ? 0 : 1);
   }

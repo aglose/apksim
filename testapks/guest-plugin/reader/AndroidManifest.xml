@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An app that calls the methods which guest-listener.jar listens for. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="example.reader">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
+    <application android:name=".Main$App" android:label="guest plugin reader" android:hasCode="true">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

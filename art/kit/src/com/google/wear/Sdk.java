@@ -56,8 +56,11 @@ public final class Sdk {
       T manager = context.getSystemService(type);
       return manager != null ? manager : type.cast(TilesManager.INSTANCE);
     }
-    return null;
+    return type.cast(plugin(context, type));
   }
+
+  /** What a plugin's manager of TYPE is for CONTEXT (PluginContext.addWearManager), or null without one. */
+  private static native Object plugin(Context context, Class<?> type);
 
   public static <T> T getWearManager(Class<T> type) {
     return getWearManager(ActivityThread.currentApplication(), type);

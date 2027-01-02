@@ -2923,7 +2923,7 @@ final class AdbShell {
   }
 
   /** Control commands in a test run, where there is no Host or device controls: what a test's shell calls reach. */
-  private static String testRunControl(String[] a) throws Exception {
+  static String testRunControl(String[] a) throws Exception {
     switch (a[0]) {
       case "animscale" -> {
         DeviceControls.setAnimatorScale(app(), a.length < 2 ? 1f : Float.parseFloat(a[1]));

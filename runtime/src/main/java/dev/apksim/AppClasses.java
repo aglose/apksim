@@ -1547,6 +1547,7 @@ final class AppClasses {
         b = (byte[]) own;
       }
       if (b == null && added != null && !installedHas(name)) b = added.last(name);
+      if (b == null && Main.HAS_PLUGINS && "/app/".equals(root)) b = ServicePlugins.shared(name);
       if (b != null) return new ByteArrayInputStream(b);
     } else {
       ZipFile zip = zipFile();
