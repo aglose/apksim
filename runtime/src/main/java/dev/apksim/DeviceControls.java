@@ -26,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -51,6 +52,17 @@ final class DeviceControls {
     void resize(int w, int h, boolean actualSize);
   }
   private volatile String hiddenBy;  // read from any thread (Host.processState)
+  /** From `lock` to `unlock`, also while activities of the app are over the lock screen: {@link #hiddenBy} is null then. */
+  private volatile boolean locked;
+  /** On the locked phone the home screen is over the app. Read from any thread, too. */
+  private volatile boolean homeOver;
+  /** The phone is being locked: nothing is over the lock screen yet. */
+  private boolean locking;
+  /** Who is over the lock screen, top first, as the stack was last arranged. */
+  private List<Activity> overLock = List.of();
+  /** Who waits for the unlocking they have asked for. */
+  private record Dismissing(Activity by, android.app.KeyguardManager.KeyguardDismissCallback callback) {}
+  private final List<Dismissing> dismissing = new ArrayList<>();
   /** The device's own screens while they are in front of the app (--launcher), else null. */
   private SystemHome home;
   /** The tile the app in front was started from, which Back leads to, or null. */
@@ -239,15 +251,21 @@ final class DeviceControls {
     hide("home", false);
   }
 
-  /** Home, unlocked, and from the list of apps. */
+  /** Home, and from the list of apps. Behind the lock screen on a locked phone. */
   void toHome() {
-    if (hiddenBy != null && home == null) show();
     if (home == null) hide("home", false);
     else if (!home.screen().equals(home.first())) home.home();
   }
 
+  /** The device's own screens come to the front, where they are not yet. False on a locked phone, which stays as it is. */
+  private boolean goHome() {
+    if (hiddenBy == null && !locked) hide("home");
+    return home != null;
+  }
+
   /** An activity is being started: the device's own screens go, if one is shown, and the caller arranges the stack. */
   boolean leaveHome() {
+    homeLeft();
     if (home == null) return false;
     startedFrom = tileShown();
     home.leave();
@@ -281,8 +299,7 @@ final class DeviceControls {
     String now = home != null ? home.screen() : hiddenBy != null ? hiddenBy : "app";
     if (to.equals("status")) return now;
     if (to.equals("info")) return PhoneHome.info(app, now, home instanceof PhoneHome phone ? phone : null);
-    if (hiddenBy == null) hide("home");
-    if (home == null) return Answers.failed("error: behind the " + hiddenBy + " screen");
+    if (!goHome()) return Answers.failed("error: behind the lock screen");
     cancelForHome();
     if (to.equals(PhoneHome.HOME)) home.home();
     else if (!home.screen().equals(to)) home.show(to);
@@ -294,8 +311,7 @@ final class DeviceControls {
   private String openFromLauncher(String which) {
     Intent intent = SystemHome.find(app, which);
     if (intent == null) return Answers.failed("error: no such app in the list (launcher list)");
-    if (hiddenBy == null) hide("home");
-    if (home == null) return Answers.failed("error: behind the " + hiddenBy + " screen");
+    if (!goHome()) return Answers.failed("error: behind the lock screen");
     if (home instanceof WearHome && !home.screen().equals(WearHome.APPS)) home.show(WearHome.APPS);  // not from a tile, which Back would lead to
     startFromLauncher(intent);
     return "ok";
@@ -309,8 +325,7 @@ final class DeviceControls {
   /** {@code launcher shortcut}: as a tap on that shortcut of the app's, wherever the phone is now. */
   private String openShortcut(String id) {
     if (Shortcuts.find(app, id) == null) return Answers.failed("error: no shortcut " + id + " (launcher info)");
-    if (hiddenBy == null) hide("home");
-    if (home == null) return Answers.failed("error: behind the " + hiddenBy + " screen");
+    if (!goHome()) return Answers.failed("error: behind the lock screen");
     cancelForHome();
     String failed = Shortcuts.start(app, id);
     return failed == null ? "ok" : Answers.failed("error: " + failed);
@@ -673,6 +688,7 @@ final class DeviceControls {
 
   void tick() {
     applyWindowResize();
+    if (locked) lockChanged();
     boolean hasActivity = desktop != null ? desktop.hasLiveActivity() : !stack.isEmpty();
     if (hiddenBy == null && hasActivity) permissions.tick();
     Biometrics.tick();
@@ -1123,8 +1139,7 @@ final class DeviceControls {
         // tile [status | list | show COMPONENT [CONTAINER] | refresh | add COMPONENT | remove [COMPONENT]]: a Wear OS tile or widget of the app's, drawn as a watch draws it (WearTiles).
         // With --launcher it is beside the watch face; behind the lock screen, and without, an activity of its own.
         return WearTiles.command(app, (tile, container) -> {
-          if (watchLauncher() && (hiddenBy == null || home != null)) {
-            if (hiddenBy == null) hide("home");
+          if (watchLauncher() && goHome()) {
             wearHome().show(tile, container);
             return;
           }
@@ -1135,8 +1150,7 @@ final class DeviceControls {
         // watchface [status | list | show COMPONENT | set SLOT [SOURCE [TYPE]] | style [SETTING=OPTION] | remove]: a watch face of the
         // app's, on a screen of its own (WearWatchFaces). With --launcher it is the watch's, as if picked on it.
         return WearWatchFaces.command(app, face -> {
-          if (watchLauncher() && (hiddenBy == null || home != null)) {
-            if (hiddenBy == null) hide("home");
+          if (watchLauncher() && goHome()) {
             wearHome().choose(face);
           } else {
             startScreen(WearWatchFaces.intent(app, face));
@@ -1152,7 +1166,7 @@ final class DeviceControls {
         // complication [status | list | show COMPONENT [TYPE] | refresh | tap | remove]: a Wear OS complication of the app's, asked for its
         // data as a watch face's slot asks (WearComplications). The source runs from the main looper, so a crash there is that looper's.
         return WearComplications.command(app, () -> {
-          if (hiddenBy != null) show();
+          show();
         }, a);
       }
       case "car" -> {
@@ -1470,6 +1484,9 @@ final class DeviceControls {
   }
 
   private String hide(String why, boolean leaving) {
+    boolean goesHome = why.equals("home"), under = locked ? homeOver || goesHome : hiddenBy != null;
+    if (!goesHome) answer(android.app.KeyguardManager.KeyguardDismissCallback::onDismissCancelled);  // also of a locked phone
+    if (locked) why = "lock";  // the home screen comes behind it
     boolean own = why.equals("home") && launcher();
     if (own && home != null) {
       cancelForHome();
@@ -1477,24 +1494,26 @@ final class DeviceControls {
       home.home();
       return there ? "already home" : "ok";
     }
-    if (hiddenBy != null && home == null) return "already " + hiddenBy;
+    boolean lock = why.equals("lock");
+    if (hiddenBy != null && home == null && (locked || !lock)) return "already " + hiddenBy;
     ActivityController<? extends Activity> top = focusedStack().peek();
     if (top == null && !launcher()) return Answers.failed("no activity");
     Crashes.app(() -> Host.leaving(!own));
     if (home != null) home.leave();  // the lock screen, over the device's own
     home = null;
+    if (lock) {
+      locked = locking = true;
+      homeOver = under;
+    }
     Crashes.app(() -> {
-      if (why.equals("home") && leaving && top != null) top.userLeaving();
+      if (goesHome && leaving && top != null) top.userLeaving();
       if (own && leaving) results.cancelForHome(List.copyOf(stack));
       if (desktop != null) desktop.arrange(true);
       else Host.arrange(new java.util.ArrayList<>(stack), true);  // every visible one stopped and hidden
       Host.dropGuideRequest();
-      if (why.equals("home")) app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+      if (goesHome) app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     });
-    hiddenBy = why;
-    AppProcesses.processStateChanged();
-    keyboard.covered(true);
-    AgentEvents.note("screen", why);
+    behind(why);
     if (own) {
       WearHome wear = Device.current().watch() ? new WearHome(app, this::startFromLauncher, this::notifications) : null;
       home = wear != null ? wear : new PhoneHome(app, this::startFromLauncher);
@@ -1503,16 +1522,108 @@ final class DeviceControls {
       startedFrom = null;
       return "ok";
     }
+    still(why);
+    if (lock) {
+      locking = false;
+      overLock = List.of();
+      lockChanged();
+    }
+    return "ok";
+  }
+
+  private void behind(String why) {
+    hiddenBy = why;
+    AppProcesses.processStateChanged();
+    keyboard.covered(true);
+    AgentEvents.note("screen", why);
+  }
+
+  /** A still picture of the home or lock screen takes the place of the app's. */
+  private void still(String why) {
     FrameStream.hidden(true);
     SharedFrames.hidden(true);
     // The Mac shell draws its own Home. Its headless instances have no use for a second screen
     // (a bitmap and a direct buffer per switch). A stream or raw-frame watcher joining later asks streamHidden() for it.
-    if (SimWindow.isHeadless() && !MjpegRecorder.recording() && !SimWindow.screenMp4 && !FrameStream.active() && !SharedFrames.active()) return "ok";
+    if (SimWindow.isHeadless() && !MjpegRecorder.recording() && !SimWindow.screenMp4 && !FrameStream.active() && !SharedFrames.active()) return;
     ByteBuffer screen = placeholder(why);
     // A stream shows where the app went (a touch there brings it back, as in the window).
     streamHidden(screen);
     SimWindow.present(screen);
-    return "ok";
+  }
+
+  private void inFront() {
+    hiddenBy = null;
+    AppProcesses.processStateChanged();
+    keyboard.covered(false);
+    FrameStream.hidden(false);
+    SharedFrames.hidden(false);
+    AgentEvents.note("screen", "resume");
+  }
+
+  /** Whether the phone is locked, be it with an activity over the lock screen. Any thread. */
+  boolean locked() {
+    return locked;
+  }
+
+  /** Whether the home screen is over the app on the locked phone. Any thread. */
+  boolean homeOver() {
+    return homeOver;
+  }
+
+  /** The app's task comes to the front, on a locked phone behind the lock screen. */
+  private void homeLeft() {
+    if (!homeOver) return;
+    homeOver = false;
+    AppProcesses.processStateChanged();
+  }
+
+  /** Whether {@link #overLock} says who of the app is visible. */
+  boolean arrangesLock() {
+    return locked && !locking && desktop == null;
+  }
+
+  /** The activities over the lock screen now, top first. The lock screen leaves the front for the first of them, and comes back after the last. */
+  List<Activity> overLock() {
+    overLock = homeOver ? List.of() : LockScreen.over(stack);
+    if (overLock.isEmpty() && hiddenBy == null) {
+      Host.leaving(true);
+      behind("lock");
+      still("lock");
+    } else if (!overLock.isEmpty() && hiddenBy != null) {
+      Host.returning();
+      inFront();
+      overLock.get(0).getWindow().getDecorView().invalidate();
+    }
+    return overLock;
+  }
+
+  /** On every turn of a locked phone: an activity may have said since that it shows there, or no longer, and the last one may be gone. */
+  private void lockChanged() {
+    if (!stack.isEmpty() && stack.peek().get().isFinishing()) return;  // Host.finishActivities comes first: it pauses it, and the one below gets its result
+    if (!arrangesLock() || (homeOver ? List.of() : LockScreen.over(stack)).equals(overLock) && overLock.isEmpty() == (hiddenBy != null)) return;
+    if (stack.isEmpty()) overLock();
+    else Host.arrange(new ArrayList<>(stack), false);
+  }
+
+  /** KeyguardManager.requestDismissKeyguard, as AOSP 16's KeyguardController.dismissKeyguard: at once without a PIN, else once the user unlocks the phone. */
+  boolean dismissLock(Activity a, android.app.KeyguardManager.KeyguardDismissCallback callback) {
+    boolean seen = false;  // by the user of an unlocked phone
+    if (locked && !homeOver) {
+      for (ActivityController<? extends Activity> c : stack) {
+        if (c.get().isFinishing()) continue;
+        seen = c.get() == a;
+        if (seen || !Host.seeThrough(c.get())) break;
+      }
+    }
+    if (!seen) return false;
+    dismissing.add(new Dismissing(a, callback));
+    if (!Biometrics.enrolled) show();
+    return true;
+  }
+
+  private void answer(java.util.function.Consumer<android.app.KeyguardManager.KeyguardDismissCallback> how) {
+    for (Dismissing d : dismissing) LockScreen.answer(d.by, d.callback, how);
+    dismissing.clear();
   }
 
   /**
@@ -1520,6 +1631,7 @@ final class DeviceControls {
    * Under `apksim os` it is the shell that says which app is in front, and it is not told (docs/multi-app.md).
    */
   void taskToFront() {
+    homeLeft();
     if (!"home".equals(hiddenBy)) return;
     if (SystemLink.linked()) System.err.println("[apksim] bringing the app's own task to the front: not done under apksim os");
     else {
@@ -1536,16 +1648,21 @@ final class DeviceControls {
 
   /** Starts a screen of apksim's own (a tile, a watch face, a car's) over the app's. */
   private void startScreen(Intent intent) {
-    if (hiddenBy != null) show();
+    show();
     ActivityController<? extends Activity> top = stack.peek();
     if (top != null) top.get().startActivity(intent);
     else app.startActivity(intent);
   }
 
-  /** Brings the app back from the home or lock screen. */
+  /** Brings the app back from the home or lock screen, and unlocks the phone. */
   String show() {
-    if (hiddenBy == null) return "not hidden";
-    if (home == null) Host.returning();
+    if (hiddenBy == null && !locked) return "not hidden";
+    if (locked) {
+      locked = homeOver = false;
+      overLock = List.of();
+      answer(android.app.KeyguardManager.KeyguardDismissCallback::onDismissSucceeded);
+    }
+    if (home == null && hiddenBy != null) Host.returning();
     if (stack.isEmpty() && launcher()) {
       if (home != null) return Answers.failed("no activity");
       hiddenBy = null;
@@ -1556,16 +1673,11 @@ final class DeviceControls {
     }
     if (home != null) home.leave();
     home = null;
-    hiddenBy = null;
-    AppProcesses.processStateChanged();
-    keyboard.covered(false);
-    FrameStream.hidden(false);
-    SharedFrames.hidden(false);
-    AgentEvents.note("screen", "resume");
+    if (hiddenBy != null) inFront();
     ActivityController<? extends Activity> top = focusedStack().peek();
     if (top != null) {
       if (desktop != null) desktop.arrange(false);
-      else Host.arrange(new java.util.ArrayList<>(stack), false);
+      else Host.arrange(new ArrayList<>(stack), false);
       top.get().getWindow().getDecorView().invalidate();
     }
     return "ok";
@@ -1689,7 +1801,7 @@ final class DeviceControls {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         RemoteProviders.received(intent);  // the URIs it grants this app (an app it cannot see otherwise)
-        if (hiddenBy != null) show();
+        show();
         ActivityController<? extends Activity> top = stack.peek();
         if (top != null) top.get().startActivity(intent);
         else app.startActivity(intent);
@@ -1769,7 +1881,7 @@ final class DeviceControls {
     if (intent == null) return Answers.failed("no activity in " + app.getPackageName() + " handles " + url);
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     ActivityController<? extends Activity> top = stack.peek();
-    if (hiddenBy != null) show();
+    show();
     if (top != null) top.get().startActivity(intent);
     else app.startActivity(intent);
     return "opening in " + intent.getComponent().getClassName();

@@ -256,7 +256,13 @@ final class Framework {
 
   /** An activity that was stopped is shown again. */
   void restart(Screen s) {
-    if (s.started || s.finishing || s.remote != null) return;
+    if (s.started || s.finishing) return;
+    if (s.remote != null) {
+      if (s.remoteEnded) return;
+      vm.processes.screen(s, "start", null, 0, 0);
+      s.started = true;
+      return;
+    }
     s.lifecycle.call("Restart", null);
     if (s.finishing) return; // as ActivityThread.handleStartActivity: one that has finished is not started
     s.lifecycle.run("Start", null);
@@ -371,6 +377,8 @@ final class Framework {
     }
     next.noHistory = old.noHistory;
     next.peerToken = old.peerToken;
+    next.showWhenLocked = old.showWhenLocked;
+    next.inheritShowWhenLocked = old.inheritShowWhenLocked;
     if (peers != null) peers.replace(old, next);
     prompts.replace(old, next);
   }
@@ -484,7 +492,8 @@ final class Framework {
       Screen next = stack.peek();
       if (next != null && next.finishing) next.recreate = false; // its configuration changed while it was covered, and it does not come back
       // A child waits for the hub to deliver the result and choose the next activity.
-      if (next != null && !next.finishing && !behind.away && (vm.processes == null || !vm.processes.isOther())) {
+      if (behind.locked) behind.cover();
+      else if (next != null && !next.finishing && !behind.away && (vm.processes == null || !vm.processes.isOther())) {
         if (next.recreate) recreate(next); // its configuration changed while it was covered
         else {
           // A stopped activity uncovered under a floating one returns to paused through
@@ -664,6 +673,7 @@ final class Framework {
       else if (!loopers.dispatchNanos(nowNanos(), frames == 0 && dirty && !stack.isEmpty())) break;
       AppRestarts.check(vm);
     }
+    behind.cover();
     nowNs = nowNanos();
     if (!finished()) dirty |= animators.animateNanos(nowNs);
     // Callbacks have their own vsync: nextFrameNs is past it when the last draw came late.

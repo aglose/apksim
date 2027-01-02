@@ -43,7 +43,7 @@ final class WidgetSystem {
 
     @Override
     public boolean locked() {
-      return "lock".equals(Host.hiddenBy());
+      return Host.locked();
     }
 
     @Override

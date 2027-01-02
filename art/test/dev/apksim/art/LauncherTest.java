@@ -688,6 +688,83 @@ public final class LauncherTest {
     }
   }
 
+  /** The top activity says whether the app is over the lock screen, and each below it whether it is there too. */
+  private static void testOverTheLockScreen() throws Exception {
+    Apk apk = Apk.read(VIEW_APK);
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      Framework fw = vm.framework;
+      fw.manifest = apk.manifest();
+      vm.resources.configure(VIEW_APK, apk.index(), "en-US");
+      DisplayControls.device(fw, "phone");
+      fw.launcher.enable();
+      fw.application(apk.manifest().application());
+      fw.launch(apk.launchTarget(null));
+      waitUntil(fw, 5000, () -> !fw.stack.isEmpty() && fw.stack.peek().resumed, "the first screen");
+      Screen first = fw.stack.peek();
+      Obj guard = (Obj) vm.call(first.activity, "getSystemService", "(" + S + ")Ljava/lang/Object;", "keyguard");
+
+      vm.call(first.activity, "setShowWhenLocked", "(Z)V", 1);
+      expect("ok", fw.command("lock"));
+      expect("app", fw.command("launcher"));
+      check(first.resumed && fw.behind.locked, "over the lock screen: " + fw.command("stack"));
+      expect(1, vm.call(guard, "isKeyguardLocked", "()Z"));
+      expect(100, Processes.localImportance(vm));
+      first.recreate = true;
+      waitUntil(fw, 5000, () -> fw.stack.peek() != first && fw.stack.peek().resumed, "made again");
+      Screen again = fw.stack.peek();
+      expect("app", fw.command("launcher"));
+
+      Obj intent = vm.construct(INTENT);
+      Intents.of(intent).component = new Component(apk.manifest().packageName(), "dev.apksim.viewfixture.PickerFacts");
+      Launches.start(vm, again.activity, intent, -1);
+      waitUntil(fw, 5000, () -> fw.stack.size() == 2, "a plain one above it");
+      expect("lock", fw.command("launcher"));
+      Screen second = fw.stack.peek();
+      check(!second.started && !again.started, "both stopped: " + fw.command("stack"));
+      second.window.params.flags |= 0x00080000; // FLAG_SHOW_WHEN_LOCKED
+      fw.tick();
+      check(second.resumed && !again.started, "its window's flag: " + fw.command("stack"));
+      second.window.params.flags &= ~0x00080000;
+      fw.tick();
+      check(!second.started && fw.behind.away, "without it: " + fw.command("stack"));
+      second.window.params.flags |= 0x00400000; // FLAG_DISMISS_KEYGUARD
+      fw.tick();
+      check(second.resumed && fw.behind.locked, "on a phone without a PIN: " + fw.command("stack"));
+      expect("ok", fw.command("biometrics enroll"));
+      fw.tick();
+      check(!second.started, "and with one: " + fw.command("stack"));
+      second.finish();
+      waitUntil(fw, 5000, () -> fw.stack.peek() == again && again.resumed, "the one below, once it is gone");
+
+      // One that covers it there: the unlocking does not start the covered one, and an intent starts that one again first.
+      fw.manifest.startTag("activity", Map.of("android:name", "android.app.Activity", "android:showWhenLocked", "true"));
+      fw.manifest.endTag("activity");
+      Intents.of(intent).component = new Component(apk.manifest().packageName(), "android.app.Activity");
+      Launches.start(vm, again.activity, intent, -1);
+      waitUntil(fw, 5000, () -> fw.stack.size() == 2, "another above it");
+      check(fw.stack.peek().resumed && !again.started && !fw.behind.away, "only that one: " + fw.command("stack"));
+      expect("ok", fw.command("unlock"));
+      check(fw.stack.peek().resumed && !again.started, "the same unlocked: " + fw.command("stack"));
+      expect("ok", fw.command("lock"));
+      Intents.of(intent).component = new Component(apk.manifest().packageName(), again.name());
+      Intents.of(intent).flags = 0x24000000; // CLEAR_TOP, SINGLE_TOP
+      List<String> had = heard(again);
+      Launches.start(vm, fw.stack.peek().activity, intent, -1);
+      waitUntil(fw, 5000, () -> fw.stack.size() == 1, "back to it");
+      expect(List.of("Restart", "Start", "NewIntent", "Resume", "PostResume"), had);
+
+      expect("ok", fw.command("home"));
+      expect("lock", fw.command("launcher"));
+      fw.tick();
+      check(!again.started, "behind the home screen, too: " + fw.command("stack"));
+      expect(400, Processes.localImportance(vm));
+      expect("ok", fw.command("unlock"));
+      check(again.resumed && !fw.behind.locked, "unlocked: " + fw.command("stack"));
+      expect(0, vm.call(guard, "isKeyguardLocked", "()Z"));
+    }
+  }
+
   private interface Cond { boolean ok() throws Exception; }
 
   private static void waitUntil(Framework fw, long timeoutMs, Cond cond, String what) throws Exception {
@@ -986,6 +1063,7 @@ public final class LauncherTest {
     testIntentOfTheIcon();
     testStartForAnotherAppOverWidgets();
     testStartBehindTheLockScreen();
+    testOverTheLockScreen();
     testPlainFaceCanvasPixels();
     testNativeGlanceWearWidgets();
     testWffFormatFacePixels();

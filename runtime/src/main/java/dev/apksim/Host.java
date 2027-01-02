@@ -1643,7 +1643,7 @@ public class Host {
       if (intent == null) return Answers.failed("error: no activity in " + pkg + " handles " + url);
     }
     String name = intent.getComponent().getClassName();
-    if (controls.away()) controls.show();
+    controls.show();
     while (nextStart() != null) {
       // Starts not yet acted on belong to the activities being dropped.
     }
@@ -2900,7 +2900,11 @@ public class Host {
   }
 
   private static void arrangeNow(List<? extends ActivityController<?>> topFirst, boolean backgrounded, boolean onlyUp) {
-    boolean shown = !backgrounded;
+    Host h = current;
+    // On a locked phone each activity says whether it is over the lock screen. (Not for a list of the glasses', whose display has none.)
+    List<Activity> over = h != null && h.controls != null && h.controls.arrangesLock() && !topFirst.isEmpty() && h.stack.contains(topFirst.get(0))
+        ? h.controls.overLock() : null;
+    boolean shown = over == null ? !backgrounded : !over.isEmpty();
     boolean first = true;
     boolean away = AppProcesses.other();  // each is as its stand-in in the default process (AwayActivity)
     List<Activity> order = new ArrayList<>();
@@ -2911,7 +2915,7 @@ public class Host {
           && sim.guide(order.size() == 1 && order.get(0) instanceof SpecialAccessActivity);
       order.add(guide ? order.size() : 0, a);
       if (away) shown = AwayActivities.state(c) != 0;
-      boolean visible = shown || (guide && !backgrounded);
+      boolean visible = shown && (over == null || over.contains(a)) || (guide && !backgrounded);
       int target = away ? AwayActivities.state(c) : !visible ? 0 : first ? 2 : 1;
       first = false;
       int now = state(a);
@@ -2930,7 +2934,7 @@ public class Host {
           setWindowVisible(a, false);
         }
       });
-      if (visible && shown) shown = seeThrough(a) || a instanceof AwayActivity stand && !stand.ready();
+      if (shown) shown = seeThrough(a) || a instanceof AwayActivity stand && !stand.ready();
     }
     windowsInOrder(order);
     if (AppProcesses.on && !away) AwayActivity.arranged(order);
@@ -3140,6 +3144,8 @@ public class Host {
         } else {
           running.newIntent(delivered);
         }
+        // Also one that the lock screen covers now: a device resumes it, and stops it then (AOSP 16's TaskFragment.resumeTopActivity).
+        if (controls.arrangesLock() && !controls.away()) moveTo(running, 2);
       });
       arrange(new ArrayList<>(stack), controls.away());
       return null;
@@ -3755,7 +3761,8 @@ public class Host {
       if (forwards) answerPaused(results, done);
       String donePkg = done.get().getPackageName();
       ActivityController<? extends Activity> below = stack.peek();
-      if (below != null && !leadsHome && !controls.away() && results.returnsTo(done, below.get())) {
+      boolean behind = controls.away() || controls.arrangesLock() && LockScreen.over(stack).isEmpty();  // the one below hears of it once it is back
+      if (below != null && !leadsHome && !behind && results.returnsTo(done, below.get())) {
         // Android delivers between the caller's onStart and onResume. Its result can depend on resources
         // the child releases in onStop or onDestroy. A translucent child has left the caller started.
         try {
@@ -3841,7 +3848,7 @@ public class Host {
 
   /**
    * The state a device's activity manager has this process in: TOP in front (being started for an activity, too),
-   * TOP_SLEEPING behind the lock screen, CACHED_ACTIVITY behind the home screen and CACHED_EMPTY while it has no
+   * TOP_SLEEPING behind the lock screen, CACHED_ACTIVITY behind the home screen, also of a locked phone, and CACHED_EMPTY while it has no
    * activity yet (--no-activity, after `am force-stop`). Another of the app's processes is SERVICE without one. Any thread. Running services do not count (a foreground
    * service's process is FOREGROUND_SERVICE on a device).
    */
@@ -3852,7 +3859,7 @@ public class Host {
       return AwayActivities.front == 0 ? ActivityManager.PROCESS_STATE_CACHED_ACTIVITY : ActivityManager.PROCESS_STATE_TOP;
     }
     String by = hiddenBy();
-    if (by != null) return by.equals("lock") ? ActivityManager.PROCESS_STATE_TOP_SLEEPING : ActivityManager.PROCESS_STATE_CACHED_ACTIVITY;
+    if (by != null) return by.equals("lock") && !current.controls.homeOver() ? ActivityManager.PROCESS_STATE_TOP_SLEEPING : ActivityManager.PROCESS_STATE_CACHED_ACTIVITY;
     Host h = current;
     if (AppProcesses.on && AwayActivity.alone) return ActivityManager.PROCESS_STATE_CACHED_ACTIVITY;
     return (h == null || h.stack.isEmpty()) && startsWithoutActivity()
@@ -3876,9 +3883,10 @@ public class Host {
     ShadowSimWindowManagerImpl.focusTop();
   }
 
-  /** The phone's home screen, from wherever it is ({@link WidgetSystem}). A widget's settings that are open are left, as with Home. */
+  /** The phone's home screen, unlocked, from wherever it is ({@link WidgetSystem}). A widget's settings that are open are left, as with Home. */
   static void showHome() {
     current.controls.results().cancelForHome(List.copyOf(current.stack));
+    if (locked()) current.controls.show();
     current.controls.toHome();
   }
 
@@ -3901,6 +3909,17 @@ public class Host {
     if (editor == null || !editor.setText("")) return null;
     FlightRecorder.editorCleared();
     return editor;
+  }
+
+  /** Whether the phone is locked, also with an activity over the lock screen. Any thread. */
+  static boolean locked() {
+    Host h = current;
+    return h != null && h.controls != null && h.controls.locked();
+  }
+
+  /** {@link DeviceControls#dismissLock}: false when nothing waits for the unlocking. Main thread. */
+  static boolean dismissLock(Activity a, android.app.KeyguardManager.KeyguardDismissCallback callback) {
+    return locked() && current.controls.dismissLock(a, callback);
   }
 
   /** "home" or "lock" while that screen is in front of the app, else null. */
@@ -6034,7 +6053,7 @@ public class Host {
     // Home icon or Recents. Decide and start on the activity thread in one turn: two taps must not both
     // queue a launcher, and returning to a task opened by another app must leave its top activity alone.
     if (a.length == 2 && a[0].equals("system") && a[1].equals("activate")) {
-      if (controls.away()) controls.show();
+      controls.show();
       if (focusedStack().isEmpty()) updateActivityStack();  // a preceding system deliver may have just posted its start
       if (focusedStack().isEmpty()) {
         String name = System.getProperty(AppInfo.noActivity() ? "apksim.deferredActivity" : "apksim.startActivity");

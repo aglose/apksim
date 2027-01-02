@@ -534,7 +534,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   `memory` command sends trim callbacks and does not change these figures. `getDeviceConfigurationInfo`: touch screen, keyboard and navigation from
   the system's Configuration (`Device.configuration`; a TV's follow), GLES 3.0, the newest a context here has (`ShadowSimGLES30`; nothing of GLES loads for the question).
   In a running instance `getRunningAppProcesses` and `getMyMemoryState` follow the app (`Host.processState`, issue 1358;
-  Robolectric says FOREGROUND for good): 100 (TOP) in front, 325 (TOP_SLEEPING) behind the lock screen, 400
+  Robolectric says FOREGROUND for good): 100 (TOP) in front, 325 (TOP_SLEEPING) behind the lock screen (100 for an activity over it, 400 with the home screen over the app), 400
   (CACHED_ACTIVITY) behind the home screen, 400 (CACHED_EMPTY) while there is no activity yet (`--no-activity`, after
   `am force-stop`). Firebase Messaging asks this from its own thread and, behind home, shows a notification message itself instead of
   calling the app's service. Not done: a running service or receiver does not raise it (125, 300 on a device), and

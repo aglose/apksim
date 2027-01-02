@@ -12,7 +12,7 @@
                 <action android:name="com.google.android.wearable.action.WATCH_FACE_CONTROL" />
             </intent-filter>
         </service>
-        <activity android:name=".FrontActivity" android:exported="true" android:label="Front" android:theme="@android:style/Theme.DeviceDefault">
+        <activity android:name=".FrontActivity" android:exported="true" android:showWhenLocked="true" android:label="Front" android:theme="@android:style/Theme.DeviceDefault">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

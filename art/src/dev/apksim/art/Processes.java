@@ -47,7 +47,7 @@ final class Processes {
       if (vm.processes.isOther()) return top == null ? 300 : top.started && top.resumed ? 100 : 400;
       if (top != null && top.remote != null) return 400;
     }
-    if (vm.framework.behind.locked) return 325; // IMPORTANCE_TOP_SLEEPING
+    if (vm.framework.behind.locked && vm.framework.behind.away && !vm.framework.behind.home) return 325; // IMPORTANCE_TOP_SLEEPING
     if (vm.framework.behind.away || vm.framework.stack.isEmpty()) return 400; // IMPORTANCE_CACHED
     return 100; // IMPORTANCE_FOREGROUND
   }

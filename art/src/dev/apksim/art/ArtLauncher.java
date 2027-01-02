@@ -230,7 +230,7 @@ final class ArtLauncher {
     String to = trimmed.isEmpty() ? "status" : trimmed;
     if (!enabled) return "error: no launcher (start with --launcher)";
     if (to.equals("status")) {
-      if (fw.behind.locked) return "lock";
+      if (fw.behind.locked && fw.behind.away) return "lock";
       if (!shown) return fw.behind.away ? "home" : "app";
       return screen;
     }
@@ -316,7 +316,7 @@ final class ArtLauncher {
     boolean here = isShown();
     if (here) layout();
     Json j = new Json(512);
-    j.obj().key("screen").str(fw.behind.locked ? "lock" : here ? screen : fw.behind.away ? HOME : "app").key("apps").arr();
+    j.obj().key("screen").str(fw.behind.locked && fw.behind.away ? "lock" : here ? screen : fw.behind.away ? HOME : "app").key("apps").arr();
     for (LauncherApp app : launcherActivities()) {
       j.obj().key("component").str(component(app.name)).key("label").str(app.label);
       bounds(j, here && HOME.equals(screen) ? app.name : null);
@@ -345,7 +345,7 @@ final class ArtLauncher {
 
   /** Handles {@code key HOME} and {@code key STEM_PRIMARY} when {@code --launcher} is enabled. */
   boolean handleSystemKey(int code) {
-    if (!enabled || fw.behind.locked) return false;
+    if (!enabled || fw.behind.locked && fw.behind.away) return false;
     if (code == 3) { // KEYCODE_HOME
       if (!fw.behind.away) fw.behind.leave(true);
       else show(defaultScreen());

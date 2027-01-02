@@ -293,6 +293,14 @@ expect 'no, and the user is still there' 'launcher -> home' 'widget pin reject' 
 expect 'leaving that screen, which asks again' ok 'launcher open 1' 'settle 10000 300' back
 shown 'Add to home screen?'
 expect 'no again' 'launcher -> app' 'widget pin reject' 'settle 10000 300' launcher
+expect 'a screen for the locked phone' 'pin-widget?when=lock -> o' 'open apksim://pin-widget?when=lock' 'settle 10000 300'
+expect 'which asks there and stays' 'launcher -> app' lock 'settle 10000 300' launcher
+expect 'its question to come' 'asks to pin' widget
+expect 'the launcher, still locked' 'launcher -> app' 'launcher apps' 'settle 10000 300' launcher
+expect 'the widgets, which unlock the phone' ok 'widget show'
+shown 'Add to home screen?'
+expect 'no to that one' 'launcher -> app' 'widget pin reject' 'settle 10000 300' launcher
+expect 'back from it' 'PinWidgetActivity=resumed; dev.apksim.composeapp.MainActivity' back 'settle 10000 300' stack
 # Nor does a widget that the app deletes while its settings are open behind the lock screen: they stay, and lead home.
 expect 'settings that delete it' ok home 'settle 10000 300' 'widget add CounterWidget'
 shown 'Delete the widget'

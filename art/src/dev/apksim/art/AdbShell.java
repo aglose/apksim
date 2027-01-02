@@ -886,7 +886,7 @@ final class AdbShell {
       app.tick();
       return "ok";
     }
-    if (app.behind.away) {
+    if (app.behind.away || app.behind.locked) {
       app.behind.back();
       if (!packages.enabled(info)) return "error: activity unavailable";
     }

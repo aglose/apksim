@@ -338,7 +338,7 @@ final class Notifications {
     }
     PendingIntent intent = n.contentIntent;
     if (intent == null) return Answers.failed("the notification has no action: " + title(n));
-    if ("lock".equals(Host.hiddenBy())) toFront.run();  // whatever it starts; a button only for an activity of the app
+    if (Host.locked()) toFront.run();  // whatever it starts; a button only for an activity of the app
     try {
       send(intent, null);
     } catch (PendingIntent.CanceledException e) {

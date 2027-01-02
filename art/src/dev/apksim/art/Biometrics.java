@@ -24,6 +24,9 @@ final class Biometrics {
   private Biometrics(Vm vm) { this.vm = vm; }
   static Biometrics of(Vm vm) { return vm.state(Biometrics.class, Biometrics::new); }
 
+  /** Whether the lock screen has a PIN. */
+  synchronized boolean secure() { return enrolled; }
+
   private boolean hardware() { return Packages.hasFeature(vm, FEATURE); }
 
   private void permission(boolean legacy) {
@@ -84,6 +87,10 @@ final class Biometrics {
       case "isDeviceSecure()Z", "isKeyguardSecure()Z" -> { return enrolled ? 1 : 0; }
       case "isKeyguardLocked()Z", "inKeyguardRestrictedInputMode()Z" -> { return vm.framework.behind.locked ? 1 : 0; }
       case "isDeviceLocked()Z" -> { return enrolled && vm.framework.behind.locked ? 1 : 0; }
+      case "requestDismissKeyguard(Landroid/app/Activity;Landroid/app/KeyguardManager$KeyguardDismissCallback;)V" -> {
+        vm.framework.behind.dismiss((Obj) a[0], (Obj) a[1]);
+        return null;
+      }
       case "createConfirmDeviceCredentialIntent(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)" + Intents.TYPE -> {
         if (!enrolled) return null;
         Intents intent = new Intents();
