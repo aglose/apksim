@@ -267,7 +267,7 @@ public final class AppLoader {
     }
   }
 
-  /** {@code LoadedApk.getClassLoader()}: the app's own package gets this loader, any other Robolectric's answer. */
+  /** {@code LoadedApk.getClassLoader()}: the app's own package gets this loader, a plugin's its own, any other Robolectric's answer. */
   @Implements(value = android.app.LoadedApk.class, isInAndroidSdk = false)
   public static class ShadowSimLoadedApk extends org.robolectric.shadows.ShadowLoadedApk {
     @RealObject private android.app.LoadedApk self;
@@ -281,7 +281,11 @@ public final class AppLoader {
       ClassLoader system = super.getClassLoader();  // also makes the app's AppComponentFactory, the first time
       android.content.pm.ApplicationInfo app = self.getApplicationInfo();
       String pkg = System.getProperty("apksim.package");
-      if (pkg == null || app == null || app.sourceDir == null || !pkg.equals(self.getPackageName())) return system;
+      if (pkg == null || app == null || app.sourceDir == null || !pkg.equals(self.getPackageName())) {
+        // createPackageContext of a package that a plugin added: how Google's clients load what they get from Play services.
+        ClassLoader plugin = Main.HAS_PLUGINS ? ServicePlugins.loader(self.getPackageName()) : null;
+        return plugin != null ? plugin : system;
+      }
       synchronized (this) {
         if (made == null) {
           try {

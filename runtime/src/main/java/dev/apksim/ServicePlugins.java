@@ -8,6 +8,7 @@ import android.app.Instrumentation;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.os.Handler;
 import android.os.IBinder;
@@ -46,6 +47,7 @@ import java.util.function.Supplier;
 import java.util.jar.JarFile;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowContentResolver;
 import org.robolectric.shadows.ShadowServiceManager;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -157,6 +159,52 @@ final class ServicePlugins {
         "org.xmlpull.v1.XmlPullParserFactory", "org.xmlpull.v1.XmlSerializer", "org.xmlpull.v1.sax2.Driver");
   }
 
+  /** The loaders of the plugins that added each package, by its name. */
+  private static final Map<String, List<ClassLoader>> packages = new ConcurrentHashMap<>();
+  private static final Map<String, Joined> joined = new ConcurrentHashMap<>();
+
+  /** What a context of the package NAME loads classes with, or null if no plugin has added it. */
+  static ClassLoader loader(String name) {
+    List<ClassLoader> all = name == null ? null : packages.get(name);
+    return all == null ? null : all.size() == 1 ? all.get(0) : joined.computeIfAbsent(name, n -> new Joined(all));
+  }
+
+  /** Of a package that several plugins added: the classes of each, the first one's before the next one's. As artguest.Plugins has it. */
+  private static final class Joined extends ClassLoader {
+    private final List<ClassLoader> all;
+
+    Joined(List<ClassLoader> all) {
+      super(ClassLoader.getPlatformClassLoader());
+      this.all = all;
+    }
+
+    @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
+      for (ClassLoader one : all) {
+        try {
+          return one.loadClass(name);
+        } catch (ClassNotFoundException e) {
+          // the next one may have it
+        }
+      }
+      throw new ClassNotFoundException(name);
+    }
+
+    @Override protected URL findResource(String name) {
+      for (ClassLoader one : all) {
+        URL found = ((URLClassLoader) one).findResource(name);
+        if (found != null) return found;
+      }
+      return null;
+    }
+
+    // ServiceLoader asks for these.
+    @Override protected java.util.Enumeration<URL> findResources(String name) throws IOException {
+      List<URL> found = new ArrayList<>();
+      for (ClassLoader one : all) found.addAll(java.util.Collections.list(((URLClassLoader) one).findResources(name)));
+      return java.util.Collections.enumeration(found);
+    }
+  }
+
   static synchronized void install(Application app) {
     if (!active.isEmpty()) throw new IllegalStateException("service plugins already installed");
     Set<ComponentName> components = new HashSet<>();
@@ -173,7 +221,7 @@ final class ServicePlugins {
         if (type.getClassLoader() != loader) throw new IllegalArgumentException("reserved plugin class");
         ApksimPlugin plugin = type.asSubclass(ApksimPlugin.class).getConstructor().newInstance();
         active.add(plugin);
-        Context context = new Context(spec.id, app, components, spec.lasting, active);
+        Context context = new Context(spec.id, loader, app, components, spec.lasting, active);
         try {
           plugin.onInstall(context);
         } finally {
@@ -381,6 +429,8 @@ final class ServicePlugins {
     forwarding.clear();
     rebuilt.clear();
     commands.clear();
+    packages.clear();
+    joined.clear();
     systemServices.clear();
     if (!replaced.isEmpty()) replaced.forEach(binders()::putIfAbsent);
     replaced.clear();
@@ -395,6 +445,7 @@ final class ServicePlugins {
 
   static final class Context implements PluginContext {
     private final String id;
+    private final ClassLoader loader;
     private final Application app;
     private final Set<ComponentName> components;
     private final Set<ComponentName> own = new HashSet<>();
@@ -404,8 +455,9 @@ final class ServicePlugins {
     private boolean installing = true;
     private PortableRuntimeRegistry portable;
 
-    Context(String id, Application app, Set<ComponentName> components, boolean lasting, List<AutoCloseable> cleanup) {
+    Context(String id, ClassLoader loader, Application app, Set<ComponentName> components, boolean lasting, List<AutoCloseable> cleanup) {
       this.id = id;
+      this.loader = loader;
       this.app = app;
       this.components = components;
       this.lasting = lasting;
@@ -439,10 +491,19 @@ final class ServicePlugins {
       }
     }
 
-    @Override public void addPackage(PackageInfo info, List<ResolveInfo> services) {
+    @Override public void addPackage(PackageInfo info, List<ResolveInfo> components) {
       checkInstall();
       Objects.requireNonNull(info.packageName);
-      ExternalBinders.registerPackage(app, info, List.of(), services);
+      ExternalBinders.registerPackage(app, info, components, components);
+      // Known by its authority, without a provider behind it: Robolectric would look for its class among the system's.
+      if (info.providers != null) {
+        for (ProviderInfo provider : info.providers) {
+          if (provider.authority == null) continue;
+          for (String authority : provider.authority.split(";")) ShadowContentResolver.registerProviderInternal(authority, null);
+        }
+      }
+      List<ClassLoader> all = packages.computeIfAbsent(info.packageName, n -> new CopyOnWriteArrayList<>());
+      if (!all.contains(loader)) all.add(loader);
     }
 
     @Override public void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler) {

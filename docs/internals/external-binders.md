@@ -184,7 +184,9 @@ interface, reads the `META-INF/services` of its JAR. Not done: renderers, other 
 (it keeps the sender's), a uid of the plugin's own, the plugin in an app's other processes
 (`--processes declared`). `testapks/guest-plugin` has two committed plugins, one JAR each for both engines, which
 `scripts/art_plugin_check.py` runs on both, and an app with a copy of their class for ART. They also run in
-`scripts/art-check.py`. On the default engine `createPackageContext` finds the package but not its classes.
+`scripts/art-check.py`. On the default engine
+`AppLoader.ShadowSimLoadedApk` gives a plugin's package the plugin's loader (`ServicePlugins.loader`), and `addPackage` registers its providers'
+authorities with no provider behind them, as Robolectric would look for the class among the system's and throw.
 
 `PortableRuntimeRegistry` and `PortableArtRegistry` translate the same `PortablePlugin` API.
 A portable plugin receives one registry for the duration of installation. ART closes

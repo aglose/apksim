@@ -181,9 +181,9 @@ final class GuestPlugins {
       return (Obj) ask("provider", "(" + S + ")Landroid/content/pm/ProviderInfo;", authority);
     }
 
-    void resolve(Obj intent, Kind kind, List<Object> out) {
+    void resolve(Obj intent, Kind kind, int flags, List<Object> out) {
       if (kind != Kind.SERVICE && kind != Kind.ACTIVITY) return;
-      Object[] found = (Object[]) ask("resolve", "(" + INTENT + "Z)[Landroid/content/pm/ResolveInfo;", intent, kind == Kind.SERVICE ? 1 : 0);
+      Object[] found = (Object[]) ask("resolve", "(" + INTENT + "ZJ)[Landroid/content/pm/ResolveInfo;", intent, kind == Kind.SERVICE ? 1 : 0, (long) flags);
       if (found == null) return;
       for (Object one : found) {
         if (kind == Kind.SERVICE && vm.framework.plugins != null) { // a service of both kinds of plugin is the host's

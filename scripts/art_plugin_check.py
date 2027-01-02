@@ -246,9 +246,9 @@ def check_guest_plugins(tmp, launchers):
         art = "art" in command
         for mode, count in [(["--exit-after-first-frame"], 1), (["--instrument", tests, "-e", "fixture", "given"], 5)]:
             code, log = run(command, jars, mode)
-            said = ["guest client: greeted, Hello from a guest plugin", "guest screen shown", "guest client closed", "guest service closed"]
-            if art:
-                said += ["guest client: a plugin's view", "guest client: package contexts passed"]
+            said = ["guest client: greeted, Hello from a guest plugin", "guest screen shown", "guest client closed", "guest service closed",
+                    "guest client: a plugin's view", "guest client: package contexts passed",
+                    "guest client: permissions example.ONE example.BOTH example.TWO [2, 2, 0]"]
             if code or any(log.count(line) != count for line in said) or "cleanup failed" in log:
                 raise AssertionError((command, "guest plugins", mode, log[-2500:]))
         ask(command, Path("testapks/view-fixture/view-fixture.apk"), jars, art)
