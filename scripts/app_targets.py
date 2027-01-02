@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import urllib.parse
 
 ANDROID_EXTS = (".apk", ".apks", ".xapk", ".apkm")
 IOS_EXTS = (".ipa", ".app", ".app.zip")
@@ -76,9 +77,14 @@ BOTH_ANDROID_VALUES = {
 }
 
 
-def classify_target(path: str, *, inspect_dir: bool = False) -> str | None:
-    """Return 'android', 'ios', or None based on target extension (and optionally bundle directory contents)."""
+def classify_target(path: str, *, inspect_dir: bool = False, allow_url: bool = False) -> str | None:
+    """Return 'android', 'ios', or None based on target extension (and optionally bundle directory or URL)."""
     low = path.rstrip("/").lower()
+    if allow_url and (low.startswith("http://") or low.startswith("https://")):
+        url_path = urllib.parse.urlsplit(path).path.rstrip("/").lower()
+        if any(url_path.endswith(ext) for ext in IOS_EXTS):
+            return "ios"
+        return "android"
     if any(low.endswith(ext) for ext in IOS_EXTS):
         return "ios"
     if any(low.endswith(ext) for ext in ANDROID_EXTS):

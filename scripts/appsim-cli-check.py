@@ -97,6 +97,42 @@ def main() -> int:
     kind, cmd = appsim.plan_dispatch(["--headless", "--engine", "art", "demo.apk"], repo_root=ROOT, env=env)
     check("apk with --engine art -> android", kind == "android" and cmd[0] == "/fake/apksim", repr((kind, cmd)))
 
+    # Pair and value options whose argument ends in .app (e.g. Android package names or filenames) must not misclassify as iOS.
+    for label, argv in (
+        ("-e package com.example.app", ["--instrument", "t.apk", "-e", "package", "com.example.app", "a.apk"]),
+        ("--es flavor com.example.app", ["--es", "flavor", "com.example.app", "--engine", "art", "a.apk"]),
+        ("--ez flag com.example.app", ["--ez", "flag", "com.example.app", "a.apk"]),
+        ("--broadcast com.example.app", ["--broadcast", "com.example.app", "a.apk"]),
+        ("--network replay rec.app", ["--network", "replay", "rec.app", "a.apk"]),
+        ("--fold / --skin / --trace / --launcher / --glasses", ["--fold", "open", "--skin", "pixel", "--trace", "out.app", "--launcher", "--glasses", "a.apk"]),
+    ):
+        kind, cmd = appsim.plan_dispatch(argv, repo_root=ROOT, env=env)
+        check(f"android arity: {label}", kind == "android" and cmd == ["/fake/apksim", *argv], repr((kind, cmd)))
+
+    # Verify launch-options.tsv arities are loaded completely and accurately.
+    tsv_path = os.path.join(ROOT, "apksim", "scripts", "launch-options.tsv")
+    arities = appsim.android_option_arities(ROOT)
+    expected_map = {"flag": 0, "value": 1, "pair": 2}
+    tsv_missing = []
+    with open(tsv_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line or line.startswith("#") or line.startswith("option\t"):
+                continue
+            opt, opt_kind = line.split("\t")[:2]
+            if opt in appsim.COMMON_FLAGS or opt in appsim.COMMON_VALUES:
+                continue
+            if arities.get(opt) != expected_map[opt_kind]:
+                tsv_missing.append(f"{opt}({opt_kind} -> {arities.get(opt)})")
+    check("launch-options.tsv arities loaded", not tsv_missing, repr(tsv_missing))
+
+    # HTTP(S) URL launches route to Android unless the URL path ends in an iOS extension.
+    for url in ("https://example.com/app.apk?x=1", "https://example.com/download/123", "http://127.0.0.1:8080/build"):
+        kind, cmd = appsim.plan_dispatch(["--headless", url], repo_root=ROOT, env=env)
+        check(f"url -> android: {url}", kind == "android" and cmd == ["/fake/apksim", "--headless", url], repr((kind, cmd)))
+    kind, cmd = appsim.plan_dispatch(["--headless", "https://example.com/demo.ipa?sig=1"], repo_root=ROOT, env=env)
+    check("ipa url not misrouted to android", kind == "ios" and cmd[0] == "/fake/ipasim", repr((kind, cmd)))
+
     kind, cmd = appsim.plan_dispatch(["both", "--headless", "a.apk", "b.ipa"], repo_root=ROOT, env=env)
     check("both -> launch-both.py", kind == "both" and cmd[1].endswith(os.path.join("scripts", "launch-both.py")) and cmd[2:] == ["--headless", "a.apk", "b.ipa"], repr((kind, cmd)))
 
@@ -178,7 +214,15 @@ def main() -> int:
         check("exec bin/appsim --version", r.returncode == 0 and "android stub 0.0.0" in r.stdout and "ipasim (available)" in r.stdout, r.stdout + r.stderr)
 
         r = subprocess.run([bin_appsim, "--help"], capture_output=True, text=True, env=run_env)
-        check("exec bin/appsim --help", r.returncode == 0 and "bin/appsim both" in r.stdout and "bin/ipasim" in r.stdout, r.stdout + r.stderr)
+        check("exec bin/appsim --help", r.returncode == 0 and "bin/appsim both" in r.stdout and "bin/ipasim" in r.stdout and "must come first" in r.stdout, r.stdout + r.stderr)
+
+        # Invoking bin/appsim via a symlink outside the repository must still resolve the checkout root.
+        ext_link = os.path.join(tmp, "appsim")
+        os.symlink(bin_appsim, ext_link)
+        r = subprocess.run([ext_link, "--version"], capture_output=True, text=True)
+        check("external symlink --version resolves repo root", r.returncode == 0 and "apksim (source checkout" in r.stdout and "ipasim (available)" in r.stdout, r.stdout + r.stderr)
+        r = subprocess.run([ext_link, "compat", "--json", "demo.apk"], capture_output=True, text=True, env=run_env)
+        check("external symlink compat dispatches", r.returncode == 0 and json.loads(r.stdout) == {"engine": "android", "argv": ["compat", "--json", "demo.apk"]}, r.stdout + r.stderr)
 
         bad_env = {**os.environ, "APKSIM_IOS_LAUNCHER": os.path.join(tmp, "nonexistent")}
         r = subprocess.run([bin_appsim, "demo.ipa"], capture_output=True, text=True, env=bad_env)

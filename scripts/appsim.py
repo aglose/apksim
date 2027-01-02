@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if os.path.join(ROOT, "scripts") not in sys.path:
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
@@ -52,43 +52,48 @@ ANDROID_TOP_FLAGS = {
 COMMON_FLAGS = set(app_targets.SHARED_FLAGS) | {"-h", "--help"}
 COMMON_VALUES = set(app_targets.SHARED_VALUES) | {"--control", "--shot"}
 
-# Options specific to Android (apksim) so we reject obvious cross-platform mismatches before exec.
-ANDROID_ONLY_FLAGS = set(app_targets.BOTH_ANDROID_FLAGS) | {
-    "--allow-native",
-    "--glasses",
-    "--no-defaults",
-    "--no-native",
-    "--translate-arm64",
+# Android-only launcher options not listed in apksim/scripts/launch-options.tsv (e.g. saved-options pre-pass).
+EXTRA_ANDROID_OPTIONS: dict[str, int] = {
+    "--config": 1,
+    "--config-file": 1,
+    "--no-defaults": 0,
 }
-ANDROID_ONLY_VALUES = set(app_targets.BOTH_ANDROID_VALUES) | {
-    "--anr-timeout",
-    "--ble",
-    "--config",
-    "--config-file",
-    "--cutout",
-    "--device-profile",
-    "--gles",
-    "--header",
-    "--health",
-    "--instrument",
-    "--mic",
-    "--network",
-    "--plugin",
-    "--processes",
-    "--profile-hot",
-    "--record-profile",
-    "--record-startup-profile",
-    "--renderer",
-    "--restore-state",
-    "--save-state",
-    "--sensor",
-    "--shot-on-exit",
-    "--skip-library",
-    "--xr",
+
+# Fallback Android-only arities used only when apksim/scripts/launch-options.tsv is absent.
+FALLBACK_ANDROID_OPTIONS: dict[str, int] = {
+    **{opt: 0 for opt in app_targets.BOTH_ANDROID_FLAGS},
+    **{opt: 1 for opt in app_targets.BOTH_ANDROID_VALUES},
+    "-e": 2,
+    "--es": 2,
+    "--ez": 2,
+    "--network": 2,
+    "--broadcast": 1,
+    "--instrument": 1,
+    "--plugin": 1,
+    "--gles": 1,
+    "--ble": 1,
+    "--health": 1,
+    "--sensor": 1,
+    "--mic": 1,
+    "--device-profile": 1,
+    "--header": 1,
+    "--processes": 1,
+    "--renderer": 1,
+    "--no-native": 0,
+    "--translate-arm64": 0,
+    "--allow-native": 0,
+    "--glasses": 0,
+    "--launcher": 0,
+    "--fold": 1,
+    "--skin": 1,
+    "--trace": 1,
+    **EXTRA_ANDROID_OPTIONS,
 }
 
 IOS_ONLY_VALUES = set(app_targets.IOS_VALUES)
 COMPAT_VALUE_FLAGS = {"--cache"}
+_TSV_ARITY = {"flag": 0, "value": 1, "pair": 2}
+_TSV_CACHE: dict[str, dict[str, int]] = {}
 
 
 class DispatchError(Exception):
@@ -97,11 +102,38 @@ class DispatchError(Exception):
         self.code = code
 
 
+def android_option_arities(repo_root: str = ROOT) -> dict[str, int]:
+    """Return {option: arg_count} for Android-only options, loaded from apksim/scripts/launch-options.tsv."""
+    cached = _TSV_CACHE.get(repo_root)
+    if cached is not None:
+        return cached
+    tsv = os.path.join(repo_root, "apksim", "scripts", "launch-options.tsv")
+    if not os.path.isfile(tsv):
+        return dict(FALLBACK_ANDROID_OPTIONS)
+    arities: dict[str, int] = dict(EXTRA_ANDROID_OPTIONS)
+    with open(tsv, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line or line.startswith("#") or line.startswith("option\t"):
+                continue
+            parts = line.split("\t")
+            if len(parts) < 2:
+                continue
+            opt, kind = parts[0], parts[1]
+            if opt in COMMON_FLAGS or opt in COMMON_VALUES:
+                continue
+            arity = _TSV_ARITY.get(kind)
+            if arity is not None:
+                arities[opt] = arity
+    _TSV_CACHE[repo_root] = arities
+    return arities
+
+
 def usage() -> str:
     return (
         "Usage:\n"
-        "  bin/appsim [options] APP.apk               Run an Android APK (dispatches to apksim/apksim)\n"
-        "  bin/appsim [options] APP.ipa|APP.app       Run an iOS build (dispatches to ipasim/ipasim)\n"
+        "  bin/appsim [options] APP.apk               Run an Android APK or http(s):// APK URL (apksim/apksim)\n"
+        "  bin/appsim [options] APP.ipa|APP.app       Run an iOS build (ipasim/ipasim)\n"
         "  bin/appsim both [options] APP.apk APP.ipa  Run Android and iOS together (scripts/launch-both.py)\n"
         "  bin/appsim mcp [options]                   Start the dual-platform MCP server\n"
         "  bin/appsim compat [options] APP            Check APK or IPA/APP compatibility without launching\n"
@@ -109,6 +141,7 @@ def usage() -> str:
         "  bin/appsim xctest [options]                Run iOS Xcode tests via ipasim\n"
         "  bin/appsim <android-cmd> ...               Forward Android subcommands (serve, beam, instrument, smoke, ...)\n"
         "  bin/appsim --version | --help\n\n"
+        "Subcommands (both, mcp, compat, drive, xctest, serve, ...) must come first, before options.\n"
         "Both simulators stay independent under apksim/ (bin/apksim) and ipasim/ (bin/ipasim).\n"
     )
 
@@ -177,6 +210,7 @@ def plan_dispatch(
     if first in ANDROID_SUBCOMMANDS or first in ANDROID_TOP_FLAGS:
         return "android", [android_launcher, *argv]
 
+    android_arities = android_option_arities(repo_root)
     ios_opts: list[str] = []
     android_opts: list[str] = []
     targets: list[tuple[str, str | None]] = []
@@ -195,13 +229,10 @@ def plan_dispatch(
                 ios_opts.append(opt)
                 i += 1 if has_eq else 2
                 continue
-            if opt in ANDROID_ONLY_FLAGS:
+            if opt in android_arities:
                 android_opts.append(opt)
-                i += 1
-                continue
-            if opt in ANDROID_ONLY_VALUES:
-                android_opts.append(opt)
-                i += 1 if has_eq else 2
+                arity = android_arities[opt]
+                i += 1 + (max(0, arity - 1) if has_eq else arity)
                 continue
             if opt in COMMON_FLAGS:
                 i += 1
@@ -210,15 +241,19 @@ def plan_dispatch(
                 i += 1 if has_eq else 2
                 continue
             # Unknown option: preserve it and skip an obvious non-target value if present.
-            if not has_eq and i + 1 < len(argv) and not argv[i + 1].startswith("-") and app_targets.classify_target(argv[i + 1], inspect_dir=True) is None:
-                # Only treat as a positional if it is the sole remaining argument (e.g. an unknown flag before a target).
+            if (
+                not has_eq
+                and i + 1 < len(argv)
+                and not argv[i + 1].startswith("-")
+                and app_targets.classify_target(argv[i + 1], inspect_dir=True, allow_url=True) is None
+            ):
                 if i + 2 < len(argv):
                     i += 2
                     continue
             i += 1
             continue
 
-        targets.append((a, app_targets.classify_target(a, inspect_dir=True)))
+        targets.append((a, app_targets.classify_target(a, inspect_dir=True, allow_url=True)))
         i += 1
 
     detected_kinds = {kind for _, kind in targets if kind is not None}
@@ -247,7 +282,7 @@ def plan_dispatch(
     if targets:
         names = ", ".join(path for path, _ in targets)
         raise DispatchError(
-            f"unrecognized app target: {names} (expected Android .apk/.apks/.xapk/.apkm or iOS .ipa/.app/.app.zip, or run `bin/appsim --help`)"
+            f"unrecognized app target: {names} (expected Android .apk/.apks/.xapk/.apkm or http(s):// URL, iOS .ipa/.app/.app.zip, or run `bin/appsim --help`)"
         )
     raise DispatchError("no app target or subcommand given (run `bin/appsim --help`)")
 
