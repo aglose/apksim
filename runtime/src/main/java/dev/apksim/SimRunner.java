@@ -598,6 +598,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.SlotDevice")) SlotDevice.close();
       if (isLoaded(loader, "dev.apksim.RealTimeClock")) RealTimeClock.endTest();
       if (isLoaded(loader, "dev.apksim.Thermal")) Thermal.reset();
+      if (isLoaded(loader, "dev.apksim.SystemBroadcasts")) SystemBroadcasts.resetBattery();
       if (isLoaded(loader, "dev.apksim.ShadowSimNotificationManager")) ShadowSimNotificationManager.resetSim();
       if (isLoaded(loader, "dev.apksim.TimeZones$ShadowSimAlarmManager")) TimeZones.ShadowSimAlarmManager.resetSim();
       if (isLoaded(loader, "dev.apksim.SimServices")) SimServices.reset();

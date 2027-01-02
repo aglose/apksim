@@ -60,6 +60,19 @@ final class SystemBroadcasts {
   /** The last Wi-Fi state broadcast, for the next one's EXTRA_PREVIOUS_WIFI_STATE. */
   private static int lastWifiState = WIFI_STATE_UNKNOWN;
 
+  /** The battery as the `battery` command ({@link Battery}) left it; a BATTERY_PLUGGED_* value, 0 for none. Main thread. */
+  static int batteryLevel = 100;
+  static int batteryPlugged;
+  static boolean batteryLow;
+  static boolean batteryLowSent;  // and no ACTION_BATTERY_OKAY since
+
+  /** Between tests (SimRunner's resetState): full and unplugged again. */
+  static void resetBattery() {
+    batteryLevel = 100;
+    batteryPlugged = 0;
+    batteryLow = batteryLowSent = false;
+  }
+
   static void beforeApplicationOnCreate(Context app) {
     lastWifiState = WIFI_STATE_UNKNOWN;
     battery(app);
@@ -88,22 +101,24 @@ final class SystemBroadcasts {
   }
 
   /**
-   * A full battery, not charging: what the iOS Simulator shows, and what Robolectric's BatteryManager says
+   * At launch a full battery, not charging: what the iOS Simulator shows, and what Robolectric's BatteryManager says
    * (isCharging false).
    */
-  private static void battery(Context app) {
+  static void battery(Context app) {
+    int status = batteryPlugged == 0 ? BatteryManager.BATTERY_STATUS_DISCHARGING
+        : batteryLevel == 100 ? BatteryManager.BATTERY_STATUS_FULL : BatteryManager.BATTERY_STATUS_CHARGING;
     Intent i = new Intent(Intent.ACTION_BATTERY_CHANGED)
         .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_REPLACE_PENDING)
-        .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+        .putExtra(BatteryManager.EXTRA_STATUS, status)
         .putExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_GOOD)
         .putExtra(BatteryManager.EXTRA_PRESENT, true)
-        .putExtra(BatteryManager.EXTRA_LEVEL, 100)
+        .putExtra(BatteryManager.EXTRA_LEVEL, batteryLevel)
         .putExtra(BatteryManager.EXTRA_SCALE, 100)
-        .putExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        .putExtra(BatteryManager.EXTRA_PLUGGED, batteryPlugged)
         .putExtra(BatteryManager.EXTRA_VOLTAGE, 4300)
         .putExtra(BatteryManager.EXTRA_TEMPERATURE, 250)
         .putExtra(BatteryManager.EXTRA_TECHNOLOGY, "Li-ion")
-        .putExtra(BatteryManager.EXTRA_BATTERY_LOW, false)
+        .putExtra(BatteryManager.EXTRA_BATTERY_LOW, batteryLow)
         .putExtra(BatteryManager.EXTRA_ICON_SMALL, STAT_SYS_BATTERY)
         .putExtra(BatteryManager.EXTRA_CYCLE_COUNT, 10)
         .putExtra(BatteryManager.EXTRA_CHARGING_STATUS, 0);

@@ -71,6 +71,7 @@ final class AdbShell {
       }
       if (line.equals("timezone") || line.startsWith("timezone ")) return Commands.timezone(app.vm, line.substring(8).trim());
       if (line.equals("thermal") || line.startsWith("thermal ")) return Commands.device(app.vm, "thermal", line.substring(7).trim());
+      if (line.equals("battery") || line.startsWith("battery ")) return Commands.device(app.vm, "battery", line.substring(7).trim());
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
       if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
       if (line.equals("fold") || line.startsWith("fold ")) return ArtFold.of(app.vm).command(app.vm, line.substring(4).trim());
@@ -524,7 +525,7 @@ final class AdbShell {
             return command("rec" + (trimmed.isEmpty() ? "" : " " + trimmed)) + "\n";
           }
           case "ping", "quit", "device", "fold", "bars", "sysfs", "skin", "touchmode", "window", "ambient",
-              "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "timezone", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "renderer", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
+              "sensor", "thermal", "battery", "debug", "bluetooth", "biometrics", "ble", "health", "location", "locale", "timezone", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "renderer", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat", "clipboard", "memory", "windows", "tasks", "a11y", "alarms", "clear-text", "paste" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }

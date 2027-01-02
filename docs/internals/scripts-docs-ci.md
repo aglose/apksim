@@ -832,6 +832,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Guava `Joiner` and Bouncy Castle provider are the ones its code gets, statically through `link-check.java` and by
   launching it; `bouncy-castle-check.java`, its static half's second step: the runtime's relocated Bouncy Castle loads all
   it registers by name, and no app's security provider is asked to hash classes),
+  `device-conditions-check.py [LAUNCHER APP.apk]` (CI, beside the plugin check; starts its own instances of both engines: `battery`, a frozen `clock` and
+  `debug rtl` on the test app; `FrozenClockTest` and `BatteryTest` are the app's side),
   `focus-check.py` (by hand, starts its own instances: an arrow or Tab moves the focus between Views as a TV and as a
   phone, and not when a view takes the key, on `testapks/focus-fixture`; control-commands.md, `touchmode`),
   `navbar-check.py` (on a Mac only, by hand, starts its own instances: the scrim behind the navigation bar with buttons and none with

@@ -145,7 +145,14 @@ final class Framework {
   int targetSdk() { return manifest != null && manifest.targetSdk() > 0 ? manifest.targetSdk() : 37; }
   /** Without android:supportsRtl an app stays left to right, and start and end only stand in for a left or right that is not given. */
   boolean relative() { return manifest == null || manifest.targetSdk() >= 17 && (manifest.appFlags() & 0x400000) != 0; }
-  boolean rtl() { return Table.rtl(vm.resources.locale()); }
+  boolean rtl() { return forcedRtl || Table.rtl(vm.resources.locale()); }
+  /** `debug rtl on`: every language is laid out right to left. */
+  private volatile boolean forcedRtl;
+  boolean forcedRtl() { return forcedRtl; }
+  void forceRtl(boolean on) {
+    forcedRtl = on;
+    ArtProps.of(vm).put("debug.force_rtl", String.valueOf(on));
+  }
   int nextViewId() { return nextViewId.getAndUpdate(id -> id == 0xffffff ? 1 : id + 1); }
 
   /** The on-screen keyboard is asked for or dismissed. It needs a field to type into. */

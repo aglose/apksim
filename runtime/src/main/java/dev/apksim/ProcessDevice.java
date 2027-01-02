@@ -81,9 +81,11 @@ final class ProcessDevice {
     if (a.length < 2) return null;
     return switch (a[0]) {
       case "fontscale" -> new String[] {"fontscale", String.valueOf(config.fontScale)};
-      case "clock" -> new String[] {"clock", String.valueOf(SimClock.offset())};  // an instant would be a little later there
+      case "clock" -> SimClock.frozen() != null ? new String[] {"clock", SimClock.frozen()}
+          : new String[] {"clock", String.valueOf(SimClock.offset())};  // an instant would be a little later there
       case "bluetooth" -> a[1].matches("connect|pair|disconnect|forget|battery") ? a
           : a[1].matches("devices|rfcomm") ? null : new String[] {"bluetooth", r.contains("(on)") ? "on" : "off"};
+      case "battery" -> r.replaceAll("[:%,]", "").split(" ");  // the answer names all of it: "battery: 50%, ac, saver off"
       case "biometrics" -> a[1].equals("auto") ? a : a[1].matches("toggle|enroll|unenroll") ? new String[] {"biometrics", Biometrics.enrolled ? "enroll" : "unenroll"} : null;
       case "network" -> network(a, r);
       case "sensor" -> a.length > 2 && a[1].matches("steps|step-counter") && a[2].startsWith("+") ? ("sensor " + r).split(" ")  // steps +N answers "steps TOTAL"
@@ -93,6 +95,8 @@ final class ProcessDevice {
       // Another process's working directory can be a standby's.
       case "camera" -> a[1].equals("image") ? new String[] {"camera", "image", Storage.absolute(rest(a, 2)).toString()} : a;
       case "location" -> a[1].equals("gpx") ? new String[] {"location", "gpx", Storage.absolute(a[2]).toString()} : a;
+      case "debug" -> a[1].equals("rtl") && a.length == 3
+          ? new String[] {"debug", "rtl", DeviceControls.forcedRtl() ? "on" : "off"} : null;
       case "locale", "timezone", "thermal" -> a;
       case "autofill" -> a[1].matches("on|off") ? a : null;  // each looks at its own activities
       default -> null;
@@ -206,7 +210,7 @@ final class ProcessDevice {
 
   /** What the default process told: done as a control command here, in order, once the main loop runs. */
   static void apply(String[] c) {
-    if (c[0].equals("clock")) SimClock.setOffset(Long.parseLong(c[1]));
+    if (c[0].equals("clock")) SimClock.follow(c[1]);
     else Control.submit(new Control.Pending(c));
   }
 

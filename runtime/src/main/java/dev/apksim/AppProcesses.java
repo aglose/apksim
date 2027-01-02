@@ -129,6 +129,7 @@ final class AppProcesses {
     }
     if (p.containsKey("splits")) System.setProperty("apksim.splits", p.getProperty("splits"));
     System.setProperty("apksim.clockOffset", p.getProperty("clock"));
+    if (p.containsKey("frozen")) System.setProperty("apksim.clock", p.getProperty("frozen"));
     ProcessDevice.take(p);
     String permissions = p.getProperty("permissions");
     told = new Told(p.getProperty("name"), Path.of(p.getProperty("data")), p.getProperty("slot"),
@@ -374,6 +375,7 @@ final class AppProcesses {
     p.setProperty("endpoint", RemoteBinders.endpoint());
     p.setProperty("handle", String.valueOf(RemoteBinders.export(node())));
     p.setProperty("clock", String.valueOf(SimClock.offset()));  // as it runs now, not --clock's instant again
+    if (SimClock.frozen() != null) p.setProperty("frozen", SimClock.frozen());
     p.setProperty("permissions", String.join(",", granted(app)));
     o.changes = ProcessDevice.startsWith(p);
     if (System.getProperty("apksim.splits") != null) p.setProperty("splits", System.getProperty("apksim.splits"));

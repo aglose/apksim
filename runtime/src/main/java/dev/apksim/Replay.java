@@ -339,6 +339,7 @@ final class Replay {
       Skinning.restoreShape(m);
       SkinShape.changed();
     }
+    if (device != null && Boolean.TRUE.equals(device.get("forceRtl"))) controls.run(new String[] {"debug", "rtl", "on"});
     for (int i = 0; i < rotation; i++) controls.run(new String[] {"rotate", "right"});
     // The app's wall clock as the checkpoint had it. ReplayPlan launched with it (--clock, so the Application and its
     // providers saw that date); set again now, after the start, unless the replay was given a --clock of its own.

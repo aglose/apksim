@@ -9,8 +9,8 @@ import java.util.TimeZone;
 
 /**
  * The wall clock the app sees. Real time unless set (`clock ISO|epoch-ms|real`, `--clock ISO` at launch): then it
- * starts at that instant and runs on from it at real speed, so screenshots of a screen showing the date or the time
- * of day come out the same on every run. The translator routes app and library calls here (System.currentTimeMillis,
+ * starts at that instant and runs on from it at real speed, or with `frozen` stays there, so screenshots of a screen
+ * showing the date or the time of day come out the same on every run. The translator routes app and library calls here (System.currentTimeMillis,
  * java.time's no-argument now(), Clock.systemUTC/systemDefaultZone/system, new Date(), Calendar.getInstance), and the
  * framework reads it through SimRunner.WallClock. JDK code that reads the clock itself (a SimpleDateFormat's default
  * date, a file's time) still sees real time. The uptime clock (SystemClock, loopers) is not touched.
@@ -21,31 +21,60 @@ public final class SimClock {
   /** Added to the real wall clock; 0 when real. */
   private static volatile long offsetMs;
 
+  private static final long RUNS = Long.MIN_VALUE;
+  /** The instant a frozen clock stays at. */
+  private static volatile long frozenAt = RUNS;
+
   /** Applies -Dapksim.clock at launch; in another process of the app, what the clock was set to when that one started. */
   static void applyLaunchOption() {
+    frozenAt = RUNS;
     offsetMs = Long.getLong("apksim.clockOffset", 0);
     String c = System.getProperty("apksim.clock");
     if (c != null && !c.isEmpty()) set(c);
   }
 
-  /** `clock [ISO|epoch-ms|real]`: sets the app's wall clock, or reports it. */
+  /** `clock [ISO|epoch-ms [frozen]|real]`: sets the app's wall clock, or reports it. */
   static String command(String[] a) {
-    if (a.length > 1) set(a[1]);
-    return Instant.ofEpochMilli(currentTimeMillis()) + (offsetMs == 0 ? " (real)" : " (set)");
+    if (a.length > 1) {
+      try {
+        set(a.length == 3 && a[2].equals("frozen") ? a[1] + FROZEN : a.length == 2 ? a[1] : "");
+      } catch (java.time.DateTimeException | NumberFormatException e) {
+        return Answers.failed("error: usage: clock [ISO|epoch-ms [frozen]|real]");
+      }
+    }
+    return Instant.ofEpochMilli(currentTimeMillis()) + (frozenAt != RUNS ? " (frozen)" : offsetMs == 0 ? " (real)" : " (set)");
   }
+
+  static final String FROZEN = ",frozen";
 
   static void set(String value) {
     if (value.equals("real")) {
+      frozenAt = RUNS;
       offsetMs = 0;
       return;
     }
-    long at = value.chars().allMatch(Character::isDigit) ? Long.parseLong(value) : Instant.parse(value).toEpochMilli();
+    boolean frozen = value.endsWith(FROZEN);
+    if (frozen) value = value.substring(0, value.length() - FROZEN.length());
+    long at = value.matches("-?\\d+") ? Long.parseLong(value) : Instant.parse(value).toEpochMilli();
     // Never exactly 0: that means "real" (an offset of 0 ms is real time anyway).
     offsetMs = at - System.currentTimeMillis();
+    frozenAt = frozen ? at : RUNS;
   }
 
-  static void setOffset(long ms) {
-    offsetMs = ms;
+  /** `set`'s value for this clock as it runs now, or null when it is real or only shifted (`offset`). */
+  static String frozen() {
+    long at = frozenAt;
+    return at == RUNS ? null : at + FROZEN;
+  }
+
+  /** In another process of the app: the default one's {@link #frozen}, or else its {@link #offset}. */
+  static void follow(String clock) {
+    if (clock.endsWith(FROZEN)) {
+      set(clock);
+    } else {
+      frozenAt = RUNS;
+      offsetMs = Long.parseLong(clock);
+    }
   }
 
   static long offset() {
@@ -53,7 +82,8 @@ public final class SimClock {
   }
 
   public static long currentTimeMillis() {
-    return System.currentTimeMillis() + offsetMs;
+    long at = frozenAt;
+    return at != RUNS ? at : System.currentTimeMillis() + offsetMs;
   }
 
   /**
@@ -84,7 +114,8 @@ public final class SimClock {
 
     @Override
     public Instant instant() {
-      long o = offsetMs;
+      long o = offsetMs, at = frozenAt;
+      if (at != RUNS) return Instant.ofEpochMilli(at);
       Instant now = Instant.now();
       return o == 0 ? now : now.plusMillis(o);
     }
@@ -128,7 +159,7 @@ public final class SimClock {
   }
 
   private static Calendar at(Calendar c) {
-    if (offsetMs != 0) c.setTimeInMillis(currentTimeMillis());
+    if (offsetMs != 0 || frozenAt != RUNS) c.setTimeInMillis(currentTimeMillis());
     return c;
   }
 

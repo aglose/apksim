@@ -60,7 +60,7 @@ prints):
 4. Launches with the checkpoint's device: `--device` (the preset it names, or its size), `--appearance` and `--locale`
    from Robolectric's qualifiers, `--font-scale`, `--timezone`, `--anim-scale`, the launch's `--feature` flags (new in
    the checkpoint's device); `--clock` at the app's wall clock then (the simulated one, new in the checkpoint, so a
-   recording made with `--clock` keeps its date; the checkpoint's real time for older bundles), so the Application
+   recording made with `--clock` keeps its date, and stands still if it was frozen; the checkpoint's real time for older bundles), so the Application
    and its providers already see that date; `--network replay network.har --network-replay-timing recorded
    --network-replay-mark off`; `--data-slots rp<hex>`; `--no-autofill`.
 

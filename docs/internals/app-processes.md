@@ -8,7 +8,7 @@ of a flag of `AppProcesses`, and it starts no thread, process or connection. The
 with `--process FILE`, the options that say what the device is (`SHARED`; a new option of that kind goes there) and the
 APK it runs itself. Saved options and the default device profile are left out (`--no-defaults`): a saved `--fresh` would
 empty the data under the running app, and what they say of the device is in `SHARED` already. FILE, in its scratch
-folder and deleted once read, holds the process's name, the data slot, the clock's offset, the app's uid, its splits, the permissions it holds and the
+folder and deleted once read, holds the process's name, the data slot, the clock's offset (or the instant it is frozen at), the app's uid, its splits, the permissions it holds and the
 default process's binder endpoint, whose key must not be on a command line. On a Mac the launch is taken by a standby when
 there is one. Its output is printed with the process's name in front (`[:remote] ...`).
 
