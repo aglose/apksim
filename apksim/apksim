@@ -47,7 +47,7 @@ elif [[ -f "$ROOT/work/release" ]]; then
 else
   STATE="$ROOT/work"
   if [[ -z "${APKSIM_SANDBOXED:-}" && ! -d "$STATE/cache/data" && ! -d "$STATE/autofill" && ( -d "$ROOT/../work/cache/data" || -d "$ROOT/../work/autofill" ) ]]; then
-    echo "[apksim] note: found state in $ROOT/../work from the old layout; move it to $STATE (or set APKSIM_HOME) to keep saved app data and autofill." >&2
+    echo "[apksim] note: found saved state in $ROOT/../work from the old layout; move what $STATE lacks (such as cache/data and autofill) into $STATE, or set APKSIM_HOME." >&2
   fi
 fi
 # A packaged release on Linux may run on a desktop or a bare host, not in the image. WebView's windows go to an X server of

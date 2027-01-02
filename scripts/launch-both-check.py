@@ -173,6 +173,7 @@ def main() -> int:
             (layout / folder).mkdir(parents=True)
         paired = layout / "scripts/launch-both.py"
         shutil.copyfile(BOTH, paired)
+        shutil.copyfile(ROOT / "scripts/app_targets.py", layout / "scripts/app_targets.py")
         make_stub_launcher(layout / "apksim/apksim")
         (layout / "bin/apksim").symlink_to("../apksim/apksim")
         make_stub_launcher(layout / "ipasim/ipasim")
