@@ -98,6 +98,8 @@
                 <data android:mimeGroup="${applicationId}.documents" />
             </intent-filter>
         </activity>
+        <!-- Gives the names of its tests over a socket: OwnTestsActivityTest. -->
+        <activity android:name=".OwnTestsActivity" android:exported="false" />
         <!-- apksim://network: an HTTPS fetch with OkHttp and with HttpURLConnection (docs/network.md "Checks"). -->
         <activity android:name=".NetworkActivity" android:exported="true">
             <intent-filter>

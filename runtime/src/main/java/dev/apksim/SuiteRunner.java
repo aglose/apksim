@@ -102,6 +102,18 @@ public final class SuiteRunner {
     }
   }
 
+  /**
+   * A test class starts an activity (null: waits for the app) while its tests are listed, as Patrol's @Parameters does to ask
+   * the app for them (issue 1886). No app runs here yet, and the test thread is the app's main thread, so a wait for the
+   * activity's answer would never end. A start that nothing waits for fails as well: the two look the same here.
+   */
+  public static void noAppYet(Intent intent) {
+    if (!makingRunners) return;
+    throw new UnsupportedOperationException("The test class " + (intent == null ? "waits for the app" : "starts an activity ("
+        + intent + ")") + " to list its tests, in its @Parameters method or its runner. On apksim's default engine no app "
+        + "runs while the tests are listed. Run these tests with --engine art, which starts the app for the list.");
+  }
+
   private static void make() {
     made = true;
     try {

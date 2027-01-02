@@ -764,6 +764,27 @@ public final class GuestNetworkParityTest {
     }
   }
 
+  /** What a guest left open holds no port once the guest is gone, as after the end of a process. */
+  private static void checkPortsEndWithTheGuest() throws Exception {
+    Vm vm = new Vm(List.of(), "dev.apksim.test");
+    Connectivity.Profile.ONLINE.initialize(vm);
+    String server = "Ljava/net/ServerSocket;", channel = "Ljava/nio/channels/ServerSocketChannel;", datagrams = "Ljava/net/DatagramSocket;";
+    String at = "(Ljava/net/SocketAddress;)";
+    Object made = vm.construct(server, "(I)V", 0), bound = vm.construct(server);
+    vm.call(bound, "bind", at + "V", new InetSocketAddress(0));
+    Object factory = vm.callStatic("Ljavax/net/ServerSocketFactory;", "getDefault", "()Ljavax/net/ServerSocketFactory;");
+    Object byFactory = vm.call(factory, "createServerSocket", "(I)" + server, 0);
+    Object open = vm.callStatic(channel, "open", "()" + channel);
+    vm.call(open, "bind", at + channel, new InetSocketAddress(0));
+    Object udp = vm.construct(datagrams, "(I)V", 0);
+    List<Integer> ports = new ArrayList<>();
+    for (Object o : List.of(made, bound, byFactory, vm.call(open, "socket", "()" + server))) ports.add((int) vm.call(o, "getLocalPort", "()I"));
+    int datagram = (int) vm.call(udp, "getLocalPort", "()I");
+    vm.threads.close();
+    for (int port : ports) new ServerSocket(port).close();
+    new DatagramSocket(datagram).close();
+  }
+
   /** Answers every request with a line that has no colon, and sends the first to /end. */
   private static ServerSocket oddServer(int port, List<String> asked) throws IOException {
     ServerSocket srv = new ServerSocket(port, 10, InetAddress.getByName("127.0.0.1"));
@@ -1255,6 +1276,7 @@ public final class GuestNetworkParityTest {
   public static void main(String[] args) throws Exception {
     Path dir = Files.createTempDirectory("art-net-parity-");
     try {
+      checkPortsEndWithTheGuest();
       checkPostOnce();
       checkHostMapAndTrust(dir);
       checkHeadersNetrcAndDownload(dir);

@@ -236,14 +236,22 @@ final class GuestNet {
     // A socket layered over another one, and an unconnected or unbound one, sends nothing itself.
     if (name.equals("createSocket") && (params.length == 0 || params[0].equals(SOCKET))) sends = false;
     boolean listens = LISTENS.getOrDefault(owner, Set.of()).contains(name) && !(params.length == 0 && !name.equals("bind"));
-    if (!sends && !listens) return null;
+    // A DatagramSocket made with a port has it at once.
+    boolean holds = listens || name.equals("<init>") && params.length != 0
+        && (owner.equals("Ljava/net/DatagramSocket;") || owner.equals("Ljava/net/MulticastSocket;"));
+    if (!sends && !holds) return null;
     Class<?> c = HostApi.type(owner);
     Core.Op library = Core.find(c, owner, name, desc, params);
     if (library == null) return null;
-    boolean bind = listens;
+    boolean listening = listens;
     return (vm, self, a) -> {
+      if (holds && (vm.network || !listening)) {
+        Object made = library.call(vm, self, a), port = name.startsWith("create") ? made : self;
+        if ((port instanceof Obj o ? o.data : port) instanceof Closeable open) vm.threads.track(open);
+        return made;
+      }
       if (vm.network || owner.equals(SOCKET) && name.equals("connect") && (self instanceof Obj o ? o.data : self) instanceof GuestSocket) return library.call(vm, self, a);
-      if (bind) throw new BindException("bind failed: EACCES (Permission denied)");
+      if (listening) throw new BindException("bind failed: EACCES (Permission denied)");
       if (a.length != 0 && a[0] instanceof String host && !literal(host)) throw unknown(host);
       Object to = a.length == 0 ? null : a[0] instanceof Obj o ? Bridge.value(o) : a[0];
       if (to instanceof InetSocketAddress address && address.isUnresolved()) {

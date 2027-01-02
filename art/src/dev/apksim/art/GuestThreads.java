@@ -1,6 +1,9 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import java.io.Closeable;
+import java.io.IOException;
+import java.net.SocketException;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -46,6 +49,8 @@ final class GuestThreads implements AutoCloseable {
   private final Set<Timer> timers = new HashSet<>();
   private final Set<Thread> timerCalls = new HashSet<>();
   private final Set<ExecutorService> pools = Collections.newSetFromMap(new WeakHashMap<>());
+  /** What holds a port of the host, guarded by pools. It closes with this guest, as a process's does, or the next could not have the port. */
+  private final Set<Closeable> ports = Collections.newSetFromMap(new WeakHashMap<>());
   private final AtomicReference<Throwable> failure = new AtomicReference<>();
   private final AtomicInteger sequence = new AtomicInteger();
   private final AtomicLong ids = new AtomicLong();
@@ -183,13 +188,28 @@ final class GuestThreads implements AutoCloseable {
     }
   }
 
+  void track(Closeable port) throws IOException {
+    synchronized (pools) {
+      if (!closed) { ports.add(port); return; }
+    }
+    port.close();
+    throw new SocketException("guest VM has closed");
+  }
+
   @Override public void close() {
     closed = true;
     ArmRuntime arm = vm.natives.started();
     if (arm != null) arm.mem.closed = true;
     vm.jit.close();
     List<ExecutorService> snapshot;
-    synchronized (pools) { snapshot = List.copyOf(pools); }
+    List<Closeable> held;
+    synchronized (pools) {
+      snapshot = List.copyOf(pools);
+      held = List.copyOf(ports);
+    }
+    for (Closeable port : held) {
+      try { port.close(); } catch (IOException ignored) {}
+    }
     for (var pool : snapshot) {
       pool.shutdownNow();
       // The JDK's cleaner has one of a single thread, and by its thread factory this guest, until shutdown() itself is called.

@@ -1,6 +1,8 @@
 package androidx.test.runner;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import androidx.test.internal.runner.hidden.ExposedInstrumentationApi;
@@ -9,6 +11,7 @@ import androidx.test.runner.intercepting.InterceptingActivityFactory;
 import dev.apksim.SuiteRunner;
 import dev.apksim.TestRunnerSetup;
 import java.lang.reflect.InvocationTargetException;
+import org.robolectric.android.controller.ActivityController;
 
 /**
  * androidx.test's MonitoringInstrumentation (monitor 1.8) for a test run on apksim: what AndroidJUnitRunner and a suite's
@@ -45,6 +48,19 @@ public class MonitoringInstrumentation extends ExposedInstrumentationApi {
   public Context getContext() {
     Class<?> caller = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass();
     return caller.getName().startsWith("org.robolectric.") ? super.getContext() : SuiteRunner.context(super.getContext());
+  }
+
+  /** Also the first thing that ActivityScenario.launch does. */
+  @Override
+  public void waitForIdleSync() {
+    SuiteRunner.noAppYet(null);
+    super.waitForIdleSync();
+  }
+
+  @Override
+  public ActivityController<? extends Activity> startActivitySyncInternal(Intent intent, Bundle options, String name) {
+    SuiteRunner.noAppYet(intent);
+    return super.startActivitySyncInternal(intent, options, name);
   }
 
   protected void installMultidex() {}
