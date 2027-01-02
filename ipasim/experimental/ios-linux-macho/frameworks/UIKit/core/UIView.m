@@ -1228,7 +1228,7 @@ static void releaseFirstResponder(UIView *v) {
   CGContextTranslateCTM(ctx, -_layer->_v.bounds.origin.x, -_layer->_v.bounds.origin.y);
   cairo_t *cr = ApxCGContextGetCairo(ctx);
   cairo_save(cr);
-  ApxCARenderLayer(_layer, cr, 1, !afterUpdates);
+  ApxCARenderLayer(_layer, cr, !afterUpdates, YES);
   cairo_restore(cr);
   CGContextRestoreGState(ctx);
   return YES;

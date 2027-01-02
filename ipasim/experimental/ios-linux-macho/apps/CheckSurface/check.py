@@ -35,6 +35,12 @@ def check(app):
     for name in ("tilted material", "material snapshot"):
         sample = at(name)
         app.expect(all(190 <= c <= 220 for c in sample), f"{name}: {sample}")
+    # Reflections blur several downsampled tiles. The material must brighten
+    # the black source in the reflection, with no white gap beside the source.
+    center = at("reflected material")
+    reflected = at("reflected material", x=.08)
+    app.expect(all(190 <= c <= 230 for c in center) and all(100 <= c <= 225 for c in reflected),
+               f"material and its reflection: {center}, {reflected}")
     x, y = ((p + q) // 2 for p, q in zip(app.find("Next").rect[:2], app.find("Next").rect[2:]))
     for want in ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 0)):
         expect("own", want)

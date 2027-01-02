@@ -184,7 +184,7 @@ void ApxCARenderRoots(cairo_t *cr, double scale);
 // not premultiplied) multiplies it, NULL leaves it; `add` adds the light instead of covering.
 void ApxCAPaintThrough(cairo_surface_t *from, cairo_surface_t *to, CATransform3D m, const double *color, BOOL add);
 // Draws one layer's tree in its own coordinates (bounds origin at bounds.origin).
-void ApxCARenderLayer(CALayer *layer, cairo_t *cr, double scale, BOOL presentation);
+void ApxCARenderLayer(CALayer *layer, cairo_t *cr, BOOL presentation, BOOL snapshot);
 void ApxCARenderInContext(CALayer *layer, cairo_t *cr);
 // The same as it is at `time` of a film that is put together: what is animated begins at its beginTime, not when the layer comes on the screen.
 void ApxCARenderFilmLayer(CALayer *layer, cairo_t *cr, double time);

@@ -113,6 +113,12 @@ def check(app):
         "from a file": {(20, 10): R, (60, 10): B},
         "from nowhere": {mid: R},
     })
+    # Each 33 pt image takes about 29.5 pt of layout. The right and left
+    # alignment insets face each other, so the two image frames overlap.
+    left, right = (app.wait_text(name).rect for name in ("rotate left", "rotate right"))
+    for rect in (left, right):
+        app.expect(abs((rect[2] - rect[0]) / s - 33) < 1, f"full symbol width: {rect}")
+    app.expect(abs((left[2] - right[0]) / s - 7) < 1, f"symbol overhang: {left}, {right}")
     texts(app, s)
     more(app, s)
     calm(app, look, red)

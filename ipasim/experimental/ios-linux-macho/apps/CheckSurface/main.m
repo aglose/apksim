@@ -269,6 +269,15 @@ static void textures(void) {
   turn.layer.transform = t;
   [tilted addSubview:turn];
   add(10, @"material snapshot", [blur snapshotViewAfterScreenUpdates:YES]);
+  UIBackgroundExtensionView *echo = [UIBackgroundExtensionView new];
+  add(11, @"reflected material", echo);
+  echo.automaticallyPlacesContentView = NO;
+  UIView *picture = [[UIView alloc] initWithFrame:CGRectInset(echo.bounds, 15, 15)];
+  picture.backgroundColor = UIColor.blackColor;
+  UIVisualEffectView *reflected = [[UIVisualEffectView alloc] initWithEffect:blur.effect];
+  reflected.frame = picture.bounds;
+  [picture addSubview:reflected];
+  echo.contentView = picture;
   UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
   [b setTitle:@"Next" forState:UIControlStateNormal];
   b.frame = CGRectMake(20, 100, 80, 40);

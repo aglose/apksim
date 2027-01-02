@@ -180,6 +180,9 @@ struct Images: View {
       Row("tiled") { Image(uiImage: corner).resizable(resizingMode: .tile) }
       Row("template") { Image(uiImage: corner).renderingMode(.template).resizable().foregroundColor(.green) }
       Row("symbol") { Image(systemName: "square.fill").font(.system(size: 34)).foregroundColor(.red) }
+      Row("overhang") {
+        HStack(spacing: 0) { Image(systemName: "rotate.left"); Image(systemName: "rotate.right") }.font(.system(size: 30))
+      }
       Row("large symbol") { Image(systemName: "square.fill").resizable().foregroundColor(.red) }
       Row("variant") { Image(systemName: "square").symbolVariant(.fill).font(.system(size: 34)).foregroundColor(.red) }
       Row("painted") { Image(systemName: "square.fill").resizable().foregroundStyle(LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)) }
