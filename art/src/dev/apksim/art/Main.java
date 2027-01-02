@@ -1025,18 +1025,7 @@ public final class Main {
           anr.turn(false);
           threads.checkFailure();
           boolean handoff = control.processHandoffs(app, script);
-          if (handoff) {
-            if (held != null && control.stale(held)) {
-              boolean heldChecked = held.line().startsWith("checked ");
-              held.answer().complete((heldChecked ? "failed " : "") + "error: dropped by an input handoff");
-              held = null;
-            }
-            settling.removeIf(s -> {
-              if (!control.stale(s.request())) return false;
-              s.fail("error: dropped by an input handoff");
-              return true;
-            });
-          }
+          if (handoff) held = failStaleWaits(control, held, settling);
           if (window != null) window.updateInputControl(control.menuState(), handoff);
           if (!control.hasHandoff()) script.step(app, this::answer);
           app.turn();
@@ -1066,15 +1055,13 @@ public final class Main {
           anr.turn(false); // cancelling a gesture during a handoff can call the app
           if (control.processHandoffs(app, script)) {
             if (window != null) window.updateInputControl(control.menuState(), true);
-            if (held != null && control.stale(held)) {
-              boolean heldChecked = held.line().startsWith("checked ");
-              held.answer().complete((heldChecked ? "failed " : "") + "error: dropped by an input handoff");
-              held = null;
-              continue;
-            }
+            boolean droppedHeld = held != null && control.stale(held);
+            held = failStaleWaits(control, held, settling);
+            if (droppedHeld) continue;
           }
           if (control.handled(r, app)) {
             if (held == r) held = null;
+            held = failStaleWaits(control, held, settling);
             if (window != null) window.updateInputControl(control.menuState(), false);
             continue;
           }
@@ -1135,6 +1122,20 @@ public final class Main {
       if (Boolean.getBoolean("apksim.art.exitStats"))
         System.err.println("[apksim] exit-stats " + answer(vm, "stats"));
     }
+  }
+
+  static Control.Request failStaleWaits(Control control, Control.Request held, java.util.List<Settle> settling) {
+    if (held != null && control.stale(held)) {
+      boolean heldChecked = held.line().startsWith("checked ");
+      held.answer().complete((heldChecked ? "failed " : "") + "error: dropped by an input handoff");
+      held = null;
+    }
+    settling.removeIf(s -> {
+      if (!control.stale(s.request())) return false;
+      s.fail("error: dropped by an input handoff");
+      return true;
+    });
+    return held;
   }
 
   private static Thread.UncaughtExceptionHandler threads(Vm vm) {

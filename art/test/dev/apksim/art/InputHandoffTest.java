@@ -101,14 +101,23 @@ public final class InputHandoffTest {
         check(midNodes.contains("xxxx") && !midNodes.contains("x".repeat(200)), midNodes);
         check(midNodes.contains("ime: not checked"), "queued tap has not fired yet");
 
-        // Queue a stale adb write and an adb read before window takeover.
+        // Queue a stale adb write, an adb read, a held write, and a stale settle before window takeover.
         Control.Request adbWrite = control.adbRequest("tap 411 177");
         Control.Request adbRead = control.adbRequest("ping");
+        Control.Request heldWrite = control.adbRequest("checked tap-text Check keyboard");
+        Control.Request staleSettleReq = control.adbRequest("checked settle 5000");
+        var settling = new ArrayList<Settle>();
+        settling.add(new Settle(staleSettleReq, true, "settle 5000", fw.frames()));
 
         // Window clicks Take Control (bypasses normal queue).
         control.requestWindowControl(true);
         check(control.hasHandoff(), "window request visible");
         check(control.processHandoffs(fw, script), "window handoff processed");
+        check(Main.failStaleWaits(control, heldWrite, settling) == null, "stale held dropped");
+        check("failed error: dropped by an input handoff".equals(heldWrite.answer().getNow(null)),
+            heldWrite.answer().getNow(null));
+        check(settling.isEmpty() && "failed error: dropped by an input handoff".equals(staleSettleReq.answer().getNow(null)),
+            staleSettleReq.answer().getNow(null));
         check(control.menuState() == 3, "menu shows window owner");
         check(!script.busy(), "handoff cleared scripted input");
         check("failed error: dropped by an input handoff".equals(clearReq.answer().getNow(null)),
@@ -134,9 +143,11 @@ public final class InputHandoffTest {
         check(send(outA, inA, "claim --force").startsWith("error: write lease"), "force refused under window hold");
         check(send(outB, inB, "claim human").startsWith("error: write lease"), "human refused under window hold");
         check(send(outA, inA, "checked tap 10 10").startsWith("failed error: write lease"), "write refused under window hold");
+        check(send(outA, inA, "a11y show").startsWith("error: write lease"), "a11y show refused under window hold");
+        check(send(outA, inA, "frames").startsWith("error: write lease"), "frames refused under window hold");
 
         // Reads pass admission even while window holds control (verify via socket queue).
-        for (String readCmd : List.of("ping", "nodes", "package", "frames", "sysbars", "keyboard status")) {
+        for (String readCmd : List.of("ping", "nodes", "package", "sysbars", "renderer", "a11y", "keyboard status")) {
           outB.println(readCmd);
           Control.Request req = null;
           long readEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);

@@ -127,7 +127,7 @@ public final class WriteLease {
     return switch (a[0]) {
       case "ping", "nodes", "shot", "wshot", "activity", "stack", "windows", "viewtree", "ui-tree",
           "stats", "config", "info", "display", "insets", "slop", "shaders", "services", "alarms",
-          "package", "frames", "sysbars", "renderer", "a11y" -> true;
+          "package", "sysbars", "renderer" -> true;
       case "ui" -> switch (sub) {
         case "", "rev", "stats", "tree", "at", "node", "find" -> true;
         default -> false;
@@ -139,7 +139,7 @@ public final class WriteLease {
       case "launcher" -> a.length == 1 || sub.equals("status") || sub.equals("list") || sub.equals("info");
       case "keyboard" -> a.length == 1 || a.length == 2 && sub.equals("status");
       case "device", "window", "permission", "jobs", "rec", "skin", "audio",
-          "video", "maxfps", "touchmode", "gaps" -> a.length == 1;
+          "video", "maxfps", "touchmode", "gaps", "a11y" -> a.length == 1;
       default -> false;
     };
   }
