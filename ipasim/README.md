@@ -60,7 +60,7 @@ with either port. Press Ctrl+C in the launch terminal to stop both. If one app f
 the launcher stops the other.
 
 You can also drive both `.apk` and `.ipa`/`.app`/`.app.zip` builds through the MCP server
-(`./apksim mcp --apps DIR`, see [docs/mcp.md](../docs/mcp.md)).
+(`./bin/apksim mcp --apps DIR`, see [docs/mcp.md](../docs/mcp.md)).
 
 ## Try it in a Linux container
 

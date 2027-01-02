@@ -343,6 +343,23 @@ class StateCheck(unittest.TestCase):
         with self.assertRaisesRegex(mcp.Fail, "not allowed"):
             self.server.t_launch({"apk": str(ipa), "options": ["--activity", "Main"]})
 
+    def test_find_ios_launcher_sibling_checkout_and_release_guard(self):
+        repo = self.root / "repo"
+        android_dir = repo / "apksim"
+        ios_dir = repo / "ipasim"
+        android_dir.mkdir(parents=True)
+        ios_dir.mkdir(parents=True)
+        ios_launcher = ios_dir / "ipasim"
+        ios_launcher.write_text("#!/bin/sh\nexit 0\n")
+        ios_launcher.chmod(0o755)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("APKSIM_IOS_LAUNCHER", None)
+            self.assertEqual(mcp.find_ios_launcher(str(android_dir)), str(ios_launcher))
+            # Installed release marker blocks looking outside the install root.
+            (android_dir / "work").mkdir()
+            (android_dir / "work" / "release").write_text("1\n")
+            self.assertIsNone(mcp.find_ios_launcher(str(android_dir)))
+
 
 if __name__ == "__main__":
     unittest.main()

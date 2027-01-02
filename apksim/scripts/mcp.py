@@ -184,9 +184,14 @@ def find_ios_launcher(root):
     override = os.environ.get("APKSIM_IOS_LAUNCHER")
     if override:
         return override
-    candidate = os.path.join(root, "ipasim", "ipasim")
-    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-        return candidate
+    candidates = [os.path.join(root, "ipasim", "ipasim")]
+    # In a monorepo source checkout (apksim/ beside ipasim/), check the sibling directory.
+    # Installed releases ship work/release and must never execute files outside their install root.
+    if os.path.basename(root) == "apksim" and not os.path.exists(os.path.join(root, "work", "release")):
+        candidates.append(os.path.join(os.path.dirname(root), "ipasim", "ipasim"))
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
     return None
 
 
