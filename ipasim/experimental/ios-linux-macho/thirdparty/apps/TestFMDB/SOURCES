@@ -1,0 +1,3 @@
+FMDB/Tests/*.m
+FMDB/src/fmdb
+FMDB/src/extra/fts3

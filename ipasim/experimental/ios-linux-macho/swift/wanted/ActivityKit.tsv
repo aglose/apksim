@@ -1,0 +1,30 @@
+apps	weak_in	kind	symbol	demangled
+3	0	swift	_$s11ActivityKit0A0C3end_15dismissalPolicyyAA0A7ContentVy0F5StateQzGSg_AA0a11UIDismissalE0VtYaFTjTu	async function pointer to dispatch thunk of ActivityKit.Activity.end(_: ActivityKit.ActivityContent<A.ContentState>?, dismissalPolicy: ActivityKit.ActivityUIDismissalPolicy) async -> ()
+3	0	swift	_$s11ActivityKit0A0C6updateyyAA0A7ContentVy0D5StateQzGYaFTjTu	async function pointer to dispatch thunk of ActivityKit.Activity.update(ActivityKit.ActivityContent<A.ContentState>) async -> ()
+3	0	swift	_$s11ActivityKit0A0C7request10attributes7content8pushTypeACyxGx_AA0A7ContentVy0H5StateQzGAA04PushG0VSgtKFZ	static ActivityKit.Activity.request(attributes: A, content: ActivityKit.ActivityContent<A.ContentState>, pushType: ActivityKit.PushType?) throws -> ActivityKit.Activity<A>
+3	0	swift	_$s11ActivityKit0A0CMn	nominal type descriptor for ActivityKit.Activity
+3	0	swift	_$s11ActivityKit0A10AttributesMp	protocol descriptor for ActivityKit.ActivityAttributes
+3	0	swift	_$s11ActivityKit0A10AttributesP12ContentStateAC_SETn	associated conformance descriptor for ActivityKit.ActivityAttributes.ActivityKit.ActivityAttributes.ContentState: Swift.Encodable
+3	0	swift	_$s11ActivityKit0A10AttributesP12ContentStateAC_SHTn	associated conformance descriptor for ActivityKit.ActivityAttributes.ActivityKit.ActivityAttributes.ContentState: Swift.Hashable
+3	0	swift	_$s11ActivityKit0A10AttributesP12ContentStateAC_SeTn	associated conformance descriptor for ActivityKit.ActivityAttributes.ActivityKit.ActivityAttributes.ContentState: Swift.Decodable
+3	0	swift	_$s11ActivityKit0A10AttributesPSETb	base conformance descriptor for ActivityKit.ActivityAttributes: Swift.Encodable
+3	0	swift	_$s11ActivityKit0A10AttributesPSeTb	base conformance descriptor for ActivityKit.ActivityAttributes: Swift.Decodable
+3	0	swift	_$s11ActivityKit0A17AuthorizationInfoC20areActivitiesEnabledSbvg	ActivityKit.ActivityAuthorizationInfo.areActivitiesEnabled.getter : Swift.Bool
+3	0	swift	_$s11ActivityKit0A17AuthorizationInfoCACycfc	ActivityKit.ActivityAuthorizationInfo.init() -> ActivityKit.ActivityAuthorizationInfo
+3	0	swift	_$s11ActivityKit0A17AuthorizationInfoCMa	type metadata accessor for ActivityKit.ActivityAuthorizationInfo
+3	0	swift	_$s11ActivityKit0A17UIDismissalPolicyV9immediateACvgZ	static ActivityKit.ActivityUIDismissalPolicy.immediate.getter : ActivityKit.ActivityUIDismissalPolicy
+3	0	swift	_$s11ActivityKit0A17UIDismissalPolicyVMa	type metadata accessor for ActivityKit.ActivityUIDismissalPolicy
+3	0	swift	_$s11ActivityKit0A7ContentV5state9staleDate14relevanceScoreACyxGx_10Foundation0F0VSgSdtcfC	ActivityKit.ActivityContent.init(state: A, staleDate: Foundation.Date?, relevanceScore: Swift.Double) -> ActivityKit.ActivityContent<A>
+3	0	swift	_$s11ActivityKit0A7ContentVMn	nominal type descriptor for ActivityKit.ActivityContent
+3	0	swift	_$s11ActivityKit8PushTypeVMa	type metadata accessor for ActivityKit.PushType
+3	0	swift	_$s11ActivityKit8PushTypeVMn	nominal type descriptor for ActivityKit.PushType
+3	0	swift	_$s12ContentState11ActivityKit0C10AttributesPTl	associated type descriptor for ActivityKit.ActivityAttributes.ContentState
+2	0	swift	_$s11ActivityKit0A0C10activitiesSayACyxGGvgZ	static ActivityKit.Activity.activities.getter : [ActivityKit.Activity<A>]
+1	0	swift	_$s11ActivityKit0A0C13activityStateAA0aD0OvgTj	dispatch thunk of ActivityKit.Activity.activityState.getter : ActivityKit.ActivityState
+1	0	swift	_$s11ActivityKit0A0C2idSSvg	ActivityKit.Activity.id.getter : Swift.String
+1	0	swift	_$s11ActivityKit0A0C7contentAA0A7ContentVy0D5StateQzGvgTj	dispatch thunk of ActivityKit.Activity.content.getter : ActivityKit.ActivityContent<A.ContentState>
+1	0	swift	_$s11ActivityKit0A17UIDismissalPolicyV5afteryAC10Foundation4DateVFZ	static ActivityKit.ActivityUIDismissalPolicy.after(Foundation.Date) -> ActivityKit.ActivityUIDismissalPolicy
+1	0	swift	_$s11ActivityKit0A5StateO2eeoiySbAC_ACtFZ	static ActivityKit.ActivityState.== infix(ActivityKit.ActivityState, ActivityKit.ActivityState) -> Swift.Bool
+1	0	swift	_$s11ActivityKit0A5StateO6activeyA2CmFWC	enum case for ActivityKit.ActivityState.active(ActivityKit.ActivityState.Type) -> ActivityKit.ActivityState
+1	0	swift	_$s11ActivityKit0A5StateOMa	type metadata accessor for ActivityKit.ActivityState
+1	0	swift	_$s11ActivityKit0A7ContentV5statexvg	ActivityKit.ActivityContent.state.getter : A

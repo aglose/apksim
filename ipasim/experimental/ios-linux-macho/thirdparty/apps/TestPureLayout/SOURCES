@@ -1,0 +1,4 @@
+PureLayout/PureLayout/PureLayoutTests/*.m
+PureLayout/PureLayout/PureLayoutTests/PureLayoutTests-iOS/*.m
+PureLayout/PureLayout/PureLayoutTests/PureLayoutTests-iOS/*.pch
+PureLayout/PureLayout/PureLayout/PureLayout+Internal.h

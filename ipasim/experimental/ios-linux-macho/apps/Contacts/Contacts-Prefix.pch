@@ -1,0 +1,6 @@
+#ifdef __OBJC__
+#import <UIKit/UIKit.h>
+#endif
+
+#define PBWeakify(object) __weak __typeof__(object) weak_##object = object
+#define PBStrongify(object) __strong __typeof__(object) object = weak_##object

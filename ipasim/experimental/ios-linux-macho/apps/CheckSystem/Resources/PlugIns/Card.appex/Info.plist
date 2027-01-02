@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.apksim.checksystem.card</string>
+  <key>CFBundleName</key><string>Card</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.usernotifications.content-extension</string>
+    <key>NSExtensionPrincipalClass</key><string>CardController</string>
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <key>UNNotificationExtensionCategory</key><array><string>OTHER</string><string>CARD</string></array>
+      <key>UNNotificationExtensionInitialContentSizeRatio</key><real>0.5</real>
+      <key>UNNotificationExtensionDefaultContentHidden</key><true/>
+      <key>UNNotificationExtensionOverridesDefaultTitle</key><true/>
+      <key>UNNotificationExtensionUserInteractionEnabled</key><true/>
+    </dict>
+  </dict>
+</dict>
+</plist>

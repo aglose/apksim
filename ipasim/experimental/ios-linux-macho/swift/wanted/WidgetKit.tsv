@@ -1,0 +1,143 @@
+apps	weak_in	kind	symbol	demangled
+4	0	swift	_$s5Entry9WidgetKit16TimelineProviderPTl	associated type descriptor for WidgetKit.TimelineProvider.Entry
+4	0	swift	_$s7SwiftUI12WidgetBundleP0C3KitE4mainyyFZ	static (extension in WidgetKit):SwiftUI.WidgetBundle.main() -> ()
+4	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE11descriptionyQrAA18LocalizedStringKeyVF	(extension in WidgetKit):SwiftUI.WidgetConfiguration.description(SwiftUI.LocalizedStringKey) -> some
+4	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE11descriptionyQrAA18LocalizedStringKeyVFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.WidgetConfiguration.description(SwiftUI.LocalizedStringKey) -> some>>
+4	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE17supportedFamiliesyQrSayAD0C6FamilyOGF	(extension in WidgetKit):SwiftUI.WidgetConfiguration.supportedFamilies([WidgetKit.WidgetFamily]) -> some
+4	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE17supportedFamiliesyQrSayAD0C6FamilyOGFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.WidgetConfiguration.supportedFamilies([WidgetKit.WidgetFamily]) -> some>>
+4	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE24configurationDisplayNameyQrAA18LocalizedStringKeyVF	(extension in WidgetKit):SwiftUI.WidgetConfiguration.configurationDisplayName(SwiftUI.LocalizedStringKey) -> some
+4	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE24configurationDisplayNameyQrAA18LocalizedStringKeyVFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.WidgetConfiguration.configurationDisplayName(SwiftUI.LocalizedStringKey) -> some>>
+4	1	swift	_$s7SwiftUI28ContainerBackgroundPlacementV9WidgetKitE6widgetACvgZ	static (extension in WidgetKit):SwiftUI.ContainerBackgroundPlacement.widget.getter : SwiftUI.ContainerBackgroundPlacement
+4	0	swift	_$s9WidgetKit0A6FamilyO17accessoryCircularyA2CmFWC	enum case for WidgetKit.WidgetFamily.accessoryCircular(WidgetKit.WidgetFamily.Type) -> WidgetKit.WidgetFamily
+4	0	swift	_$s9WidgetKit0A6FamilyOMa	type metadata accessor for WidgetKit.WidgetFamily
+4	0	swift	_$s9WidgetKit0A6FamilyOMn	nominal type descriptor for WidgetKit.WidgetFamily
+4	0	swift	_$s9WidgetKit13TimelineEntryMp	protocol descriptor for WidgetKit.TimelineEntry
+4	0	swift	_$s9WidgetKit13TimelineEntryP4date10Foundation4DateVvgTq	method descriptor for WidgetKit.TimelineEntry.date.getter : Foundation.Date
+4	0	swift	_$s9WidgetKit13TimelineEntryP9relevanceAA0cD9RelevanceVSgvgTq	method descriptor for WidgetKit.TimelineEntry.relevance.getter : WidgetKit.TimelineEntryRelevance?
+4	0	swift	_$s9WidgetKit16TimelineProviderMp	protocol descriptor for WidgetKit.TimelineProvider
+4	0	swift	_$s9WidgetKit16TimelineProviderP03getC02in10completionyAA0cD7ContextV_yAA0C0Vy5EntryQzGctFTq	method descriptor for WidgetKit.TimelineProvider.getTimeline(in: WidgetKit.TimelineProviderContext, completion: (WidgetKit.Timeline<A.Entry>) -> ()) -> ()
+4	0	swift	_$s9WidgetKit16TimelineProviderP11getSnapshot2in10completionyAA0cD7ContextV_y5EntryQzctFTq	method descriptor for WidgetKit.TimelineProvider.getSnapshot(in: WidgetKit.TimelineProviderContext, completion: (A.Entry) -> ()) -> ()
+4	0	swift	_$s9WidgetKit16TimelineProviderP11placeholder2in5EntryQzAA0cD7ContextV_tFTq	method descriptor for WidgetKit.TimelineProvider.placeholder(in: WidgetKit.TimelineProviderContext) -> A.Entry
+4	0	swift	_$s9WidgetKit16TimelineProviderP5EntryAC_AA0cE0Tn	associated conformance descriptor for WidgetKit.TimelineProvider.WidgetKit.TimelineProvider.Entry: WidgetKit.TimelineEntry
+4	3	swift	_$s9WidgetKit16TimelineProviderP9relevanceAA0A9RelevanceVyytGyYaFTq	method descriptor for WidgetKit.TimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<()>
+4	3	swift	_$s9WidgetKit16TimelineProviderPAAE9relevanceAA0A9RelevanceVyytGyYaF	(extension in WidgetKit):WidgetKit.TimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<()>
+4	3	swift	_$s9WidgetKit16TimelineProviderPAAE9relevanceAA0A9RelevanceVyytGyYaFTu	async function pointer to (extension in WidgetKit):WidgetKit.TimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<()>
+4	0	swift	_$s9WidgetKit19StaticConfigurationV4kind8provider7contentACyxGSS_qd__x5EntryQyd__ctcAA16TimelineProviderRd__lufC	WidgetKit.StaticConfiguration.init<A where A1: WidgetKit.TimelineProvider>(kind: Swift.String, provider: A1, content: (A1.Entry) -> A) -> WidgetKit.StaticConfiguration<A>
+4	0	swift	_$s9WidgetKit19StaticConfigurationVMn	nominal type descriptor for WidgetKit.StaticConfiguration
+4	0	swift	_$s9WidgetKit19StaticConfigurationVyxG7SwiftUI0aD0AAMc	protocol conformance descriptor for WidgetKit.StaticConfiguration<A> : SwiftUI.WidgetConfiguration in WidgetKit
+4	0	swift	_$s9WidgetKit20TimelineReloadPolicyV5neverACvgZ	static WidgetKit.TimelineReloadPolicy.never.getter : WidgetKit.TimelineReloadPolicy
+4	0	swift	_$s9WidgetKit20TimelineReloadPolicyVMa	type metadata accessor for WidgetKit.TimelineReloadPolicy
+4	0	swift	_$s9WidgetKit8TimelineV7entries6policyACyxGSayxG_AA0C12ReloadPolicyVtcfC	WidgetKit.Timeline.init(entries: [A], policy: WidgetKit.TimelineReloadPolicy) -> WidgetKit.Timeline<A>
+4	0	swift	_$s9WidgetKit8TimelineVMn	nominal type descriptor for WidgetKit.Timeline
+3	0	swift	_$s7SwiftUI4ViewP9WidgetKitE22activityBackgroundTintyQrAA5ColorVSgF	(extension in WidgetKit):SwiftUI.View.activityBackgroundTint(SwiftUI.Color?) -> some
+3	0	swift	_$s7SwiftUI4ViewP9WidgetKitE22activityBackgroundTintyQrAA5ColorVSgFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.View.activityBackgroundTint(SwiftUI.Color?) -> some>>
+3	0	swift	_$s7SwiftUI4ViewP9WidgetKitE35activitySystemActionForegroundColoryQrAA0J0VSgF	(extension in WidgetKit):SwiftUI.View.activitySystemActionForegroundColor(SwiftUI.Color?) -> some
+3	0	swift	_$s7SwiftUI4ViewP9WidgetKitE35activitySystemActionForegroundColoryQrAA0J0VSgFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.View.activitySystemActionForegroundColor(SwiftUI.Color?) -> some>>
+3	0	swift	_$s9WidgetKit09AccessoryA10BackgroundVACycfC	WidgetKit.AccessoryWidgetBackground.init() -> WidgetKit.AccessoryWidgetBackground
+3	0	swift	_$s9WidgetKit09AccessoryA10BackgroundVMa	type metadata accessor for WidgetKit.AccessoryWidgetBackground
+3	0	swift	_$s9WidgetKit09AccessoryA10BackgroundVMn	nominal type descriptor for WidgetKit.AccessoryWidgetBackground
+3	0	swift	_$s9WidgetKit0A6CenterC18reloadAllTimelinesyyFTj	dispatch thunk of WidgetKit.WidgetCenter.reloadAllTimelines() -> ()
+3	0	swift	_$s9WidgetKit0A6CenterC6sharedACvgZ	static WidgetKit.WidgetCenter.shared.getter : WidgetKit.WidgetCenter
+3	0	swift	_$s9WidgetKit0A6CenterCMa	type metadata accessor for WidgetKit.WidgetCenter
+3	0	swift	_$s9WidgetKit0A6FamilyO11systemSmallyA2CmFWC	enum case for WidgetKit.WidgetFamily.systemSmall(WidgetKit.WidgetFamily.Type) -> WidgetKit.WidgetFamily
+3	0	swift	_$s9WidgetKit0A6FamilyO12systemMediumyA2CmFWC	enum case for WidgetKit.WidgetFamily.systemMedium(WidgetKit.WidgetFamily.Type) -> WidgetKit.WidgetFamily
+3	0	swift	_$s9WidgetKit13DynamicIslandV8expanded14compactLeading0F8Trailing7minimalAcA0cD15ExpandedContentVyxGyc_q_ycq0_ycq1_yctc7SwiftUI4ViewRzAkLR_AkLR0_AkLR1_r2_lufC	WidgetKit.DynamicIsland.init<A, B, C, D where A: SwiftUI.View, B: SwiftUI.View, C: SwiftUI.View, D: SwiftUI.View>(expanded: () -> WidgetKit.DynamicIslandExpandedContent<A>, compactLeading: () -> B, compactTrailing: () -> C, minimal: () -> D) -> WidgetKit.DynamicIsland
+3	0	swift	_$s9WidgetKit13TimelineEntryPAAE9relevanceAA0cD9RelevanceVSgvg	(extension in WidgetKit):WidgetKit.TimelineEntry.relevance.getter : WidgetKit.TimelineEntryRelevance?
+3	0	swift	_$s9WidgetKit19ActivityViewContextV5state12ContentStateQzvg	WidgetKit.ActivityViewContext.state.getter : A.ContentState
+3	0	swift	_$s9WidgetKit19ActivityViewContextVMn	nominal type descriptor for WidgetKit.ActivityViewContext
+3	0	swift	_$s9WidgetKit21ActivityConfigurationV3for7content13dynamicIslandACyxGxm_qd__AA0C11ViewContextVyxGcAA07DynamicH0VAJctc7SwiftUI0I0Rd__lufC	WidgetKit.ActivityConfiguration.init<A where A1: SwiftUI.View>(for: A.Type, content: (WidgetKit.ActivityViewContext<A>) -> A1, dynamicIsland: (WidgetKit.ActivityViewContext<A>) -> WidgetKit.DynamicIsland) -> WidgetKit.ActivityConfiguration<A>
+3	0	swift	_$s9WidgetKit21ActivityConfigurationVMn	nominal type descriptor for WidgetKit.ActivityConfiguration
+3	0	swift	_$s9WidgetKit21ActivityConfigurationVyxG7SwiftUI0aD0AAMc	protocol conformance descriptor for WidgetKit.ActivityConfiguration<A> : SwiftUI.WidgetConfiguration in WidgetKit
+3	0	swift	_$s9WidgetKit27DynamicIslandExpandedRegionV19_viewRepresentationQrvg	WidgetKit.DynamicIslandExpandedRegion._viewRepresentation.getter : some
+3	0	swift	_$s9WidgetKit27DynamicIslandExpandedRegionV19_viewRepresentationQrvpQOMQ	opaque type descriptor for <<opaque return type of WidgetKit.DynamicIslandExpandedRegion._viewRepresentation : some>>
+3	0	swift	_$s9WidgetKit27DynamicIslandExpandedRegionVMn	nominal type descriptor for WidgetKit.DynamicIslandExpandedRegion
+3	0	swift	_$s9WidgetKit27DynamicIslandExpandedRegionV_8priority7contentACyxGAA0cdeF8PositionV_SdxyXEtcfC	WidgetKit.DynamicIslandExpandedRegion.init(_: WidgetKit.DynamicIslandExpandedRegionPosition, priority: Swift.Double, content: () -> A) -> WidgetKit.DynamicIslandExpandedRegion<A>
+3	0	swift	_$s9WidgetKit28DynamicIslandExpandedContentV7contentACyxGxyXE_tcfC	WidgetKit.DynamicIslandExpandedContent.init(content: () -> A) -> WidgetKit.DynamicIslandExpandedContent<A>
+3	0	swift	_$s9WidgetKit35DynamicIslandExpandedRegionPositionV6bottomACvgZ	static WidgetKit.DynamicIslandExpandedRegionPosition.bottom.getter : WidgetKit.DynamicIslandExpandedRegionPosition
+3	0	swift	_$s9WidgetKit35DynamicIslandExpandedRegionPositionVMa	type metadata accessor for WidgetKit.DynamicIslandExpandedRegionPosition
+2	0	swift	_$s7SwiftUI17EnvironmentValuesV9WidgetKitE12widgetFamilyAD0eH0Ovg	(extension in WidgetKit):SwiftUI.EnvironmentValues.widgetFamily.getter : WidgetKit.WidgetFamily
+2	0	swift	_$s7SwiftUI17EnvironmentValuesV9WidgetKitE12widgetFamilyAD0eH0OvpMV	property descriptor for (extension in WidgetKit):SwiftUI.EnvironmentValues.widgetFamily : WidgetKit.WidgetFamily
+2	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE23_contentMarginsDisabledQryF	(extension in WidgetKit):SwiftUI.WidgetConfiguration._contentMarginsDisabled() -> some
+2	0	swift	_$s7SwiftUI19WidgetConfigurationP0C3KitE23_contentMarginsDisabledQryFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.WidgetConfiguration._contentMarginsDisabled() -> some>>
+2	0	swift	_$s7SwiftUI6WidgetP0C3KitE4mainyyFZ	static (extension in WidgetKit):SwiftUI.Widget.main() -> ()
+2	0	swift	_$s9WidgetKit0A6CenterC15reloadTimelines6ofKindySS_tFTj	dispatch thunk of WidgetKit.WidgetCenter.reloadTimelines(ofKind: Swift.String) -> ()
+2	0	swift	_$s9WidgetKit0A6FamilyO11systemLargeyA2CmFWC	enum case for WidgetKit.WidgetFamily.systemLarge(WidgetKit.WidgetFamily.Type) -> WidgetKit.WidgetFamily
+2	0	swift	_$s9WidgetKit0A6FamilyO15accessoryInlineyA2CmFWC	enum case for WidgetKit.WidgetFamily.accessoryInline(WidgetKit.WidgetFamily.Type) -> WidgetKit.WidgetFamily
+2	0	swift	_$s9WidgetKit0A6FamilyO20accessoryRectangularyA2CmFWC	enum case for WidgetKit.WidgetFamily.accessoryRectangular(WidgetKit.WidgetFamily.Type) -> WidgetKit.WidgetFamily
+2	0	swift	_$s9WidgetKit0A6FamilyOSQAAMc	protocol conformance descriptor for WidgetKit.WidgetFamily : Swift.Equatable in WidgetKit
+2	0	swift	_$s9WidgetKit13DynamicIslandV11keylineTintyAC7SwiftUI5ColorVSgF	WidgetKit.DynamicIsland.keylineTint(SwiftUI.Color?) -> WidgetKit.DynamicIsland
+2	0	swift	_$s9WidgetKit13DynamicIslandVMa	type metadata accessor for WidgetKit.DynamicIsland
+2	0	swift	_$s9WidgetKit19ActivityViewContextV10attributesxvg	WidgetKit.ActivityViewContext.attributes.getter : A
+2	0	swift	_$s9WidgetKit28DynamicIslandExpandedContentV7contentxvg	WidgetKit.DynamicIslandExpandedContent.content.getter : A
+2	0	swift	_$s9WidgetKit28DynamicIslandExpandedContentVMn	nominal type descriptor for WidgetKit.DynamicIslandExpandedContent
+2	0	swift	_$s9WidgetKit35DynamicIslandExpandedRegionPositionV7leadingACvgZ	static WidgetKit.DynamicIslandExpandedRegionPosition.leading.getter : WidgetKit.DynamicIslandExpandedRegionPosition
+2	0	swift	_$s9WidgetKit35DynamicIslandExpandedRegionPositionV8trailingACvgZ	static WidgetKit.DynamicIslandExpandedRegionPosition.trailing.getter : WidgetKit.DynamicIslandExpandedRegionPosition
+1	0	swift	_$s5Entry9WidgetKit22IntentTimelineProviderPTl	associated type descriptor for WidgetKit.IntentTimelineProvider.Entry
+1	0	swift	_$s5Entry9WidgetKit25AppIntentTimelineProviderPTl	associated type descriptor for WidgetKit.AppIntentTimelineProvider.Entry
+1	0	swift	_$s6Intent9WidgetKit03AppA16TimelineProviderPTl	associated type descriptor for WidgetKit.AppIntentTimelineProvider.Intent
+1	0	swift	_$s6Intent9WidgetKit0A16TimelineProviderPTl	associated type descriptor for WidgetKit.IntentTimelineProvider.Intent
+1	0	swift	_$s7SwiftUI26ControlWidgetConfigurationP0D3KitE014promptsForUserE0QryF	(extension in WidgetKit):SwiftUI.ControlWidgetConfiguration.promptsForUserConfiguration() -> some
+1	0	swift	_$s7SwiftUI26ControlWidgetConfigurationP0D3KitE014promptsForUserE0QryFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.ControlWidgetConfiguration.promptsForUserConfiguration() -> some>>
+1	0	swift	_$s7SwiftUI26ControlWidgetConfigurationP0D3KitE11descriptionyQr10Foundation23LocalizedStringResourceVF	(extension in WidgetKit):SwiftUI.ControlWidgetConfiguration.description(Foundation.LocalizedStringResource) -> some
+1	0	swift	_$s7SwiftUI26ControlWidgetConfigurationP0D3KitE11descriptionyQr10Foundation23LocalizedStringResourceVFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.ControlWidgetConfiguration.description(Foundation.LocalizedStringResource) -> some>>
+1	0	swift	_$s7SwiftUI26ControlWidgetConfigurationP0D3KitE11displayNameyQr10Foundation23LocalizedStringResourceVF	(extension in WidgetKit):SwiftUI.ControlWidgetConfiguration.displayName(Foundation.LocalizedStringResource) -> some
+1	0	swift	_$s7SwiftUI26ControlWidgetConfigurationP0D3KitE11displayNameyQr10Foundation23LocalizedStringResourceVFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.ControlWidgetConfiguration.displayName(Foundation.LocalizedStringResource) -> some>>
+1	0	swift	_$s7SwiftUI4ViewP9WidgetKitE11widgetLabelyQrAA18LocalizedStringKeyVF	(extension in WidgetKit):SwiftUI.View.widgetLabel(SwiftUI.LocalizedStringKey) -> some
+1	0	swift	_$s7SwiftUI4ViewP9WidgetKitE11widgetLabelyQrAA18LocalizedStringKeyVFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.View.widgetLabel(SwiftUI.LocalizedStringKey) -> some>>
+1	0	swift	_$s7SwiftUI4ViewP9WidgetKitE16widgetAccentableyQrSbF	(extension in WidgetKit):SwiftUI.View.widgetAccentable(Swift.Bool) -> some
+1	0	swift	_$s7SwiftUI4ViewP9WidgetKitE16widgetAccentableyQrSbFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.View.widgetAccentable(Swift.Bool) -> some>>
+1	0	swift	_$s7SwiftUI4ViewP9WidgetKitE9widgetURLyQr10Foundation0G0VSgF	(extension in WidgetKit):SwiftUI.View.widgetURL(Foundation.URL?) -> some
+1	0	swift	_$s7SwiftUI4ViewP9WidgetKitE9widgetURLyQr10Foundation0G0VSgFQOMQ	opaque type descriptor for <<opaque return type of (extension in WidgetKit):SwiftUI.View.widgetURL(Foundation.URL?) -> some>>
+1	0	swift	_$s9WidgetKit07ControlA24ButtonDefaultActionLabelVMn	nominal type descriptor for WidgetKit.ControlWidgetButtonDefaultActionLabel
+1	0	swift	_$s9WidgetKit07ControlA6ButtonV6action5labelACyxAA0caD18DefaultActionLabelVq0_Gq0__xyctcAGRs_10AppIntents0J6IntentR0_rlufC	WidgetKit.ControlWidgetButton.init< where B == WidgetKit.ControlWidgetButtonDefaultActionLabel, C: AppIntents.AppIntent>(action: C, label: () -> A) -> WidgetKit.ControlWidgetButton<A, WidgetKit.ControlWidgetButtonDefaultActionLabel, C>
+1	0	swift	_$s9WidgetKit07ControlA6ButtonVMn	nominal type descriptor for WidgetKit.ControlWidgetButton
+1	0	swift	_$s9WidgetKit07ControlA6ButtonVyxq_q0_G7SwiftUI0cA8TemplateAAMc	protocol conformance descriptor for WidgetKit.ControlWidgetButton<A, B, C> : SwiftUI.ControlWidgetTemplate in WidgetKit
+1	0	swift	_$s9WidgetKit09AccessoryA10BackgroundV7SwiftUI4ViewAAMc	protocol conformance descriptor for WidgetKit.AccessoryWidgetBackground : SwiftUI.View in WidgetKit
+1	0	swift	_$s9WidgetKit0A6FamilyO15accessoryCorneryA2CmFWC	enum case for WidgetKit.WidgetFamily.accessoryCorner(WidgetKit.WidgetFamily.Type) -> WidgetKit.WidgetFamily
+1	0	swift	_$s9WidgetKit13ControlCenterC17reloadAllControlsyyFTj	dispatch thunk of WidgetKit.ControlCenter.reloadAllControls() -> ()
+1	0	swift	_$s9WidgetKit13ControlCenterC6sharedACvgZ	static WidgetKit.ControlCenter.shared.getter : WidgetKit.ControlCenter
+1	0	swift	_$s9WidgetKit13ControlCenterCMa	type metadata accessor for WidgetKit.ControlCenter
+1	0	swift	_$s9WidgetKit19ActivityViewContextVMa	type metadata accessor for WidgetKit.ActivityViewContext
+1	0	swift	_$s9WidgetKit19IntentConfigurationV4kind6intent8provider7contentACyxq_GSS_xmqd__q_5EntryQyd__ctc0C0Qyd__RszAA0C16TimelineProviderRd__lufC	WidgetKit.IntentConfiguration.init<A where A == A1.Intent, A1: WidgetKit.IntentTimelineProvider>(kind: Swift.String, intent: A.Type, provider: A1, content: (A1.Entry) -> B) -> WidgetKit.IntentConfiguration<A, B>
+1	0	swift	_$s9WidgetKit19IntentConfigurationVMn	nominal type descriptor for WidgetKit.IntentConfiguration
+1	0	swift	_$s9WidgetKit19IntentConfigurationVyxq_G7SwiftUI0aD0AAMc	protocol conformance descriptor for WidgetKit.IntentConfiguration<A, B> : SwiftUI.WidgetConfiguration in WidgetKit
+1	0	swift	_$s9WidgetKit20TimelineReloadPolicyV5afteryAC10Foundation4DateVFZ	static WidgetKit.TimelineReloadPolicy.after(Foundation.Date) -> WidgetKit.TimelineReloadPolicy
+1	0	swift	_$s9WidgetKit20TimelineReloadPolicyV5atEndACvgZ	static WidgetKit.TimelineReloadPolicy.atEnd.getter : WidgetKit.TimelineReloadPolicy
+1	0	swift	_$s9WidgetKit22AppIntentConfigurationV4kind6intent8provider7contentACyxq_GSS_xmqd__q_5EntryQyd__ctc0D0Qyd__RszAA0cD16TimelineProviderRd__lufC	WidgetKit.AppIntentConfiguration.init<A where A == A1.Intent, A1: WidgetKit.AppIntentTimelineProvider>(kind: Swift.String, intent: A.Type, provider: A1, content: (A1.Entry) -> B) -> WidgetKit.AppIntentConfiguration<A, B>
+1	0	swift	_$s9WidgetKit22AppIntentConfigurationVMn	nominal type descriptor for WidgetKit.AppIntentConfiguration
+1	0	swift	_$s9WidgetKit22AppIntentConfigurationVyxq_G7SwiftUI0aE0AAMc	protocol conformance descriptor for WidgetKit.AppIntentConfiguration<A, B> : SwiftUI.WidgetConfiguration in WidgetKit
+1	0	swift	_$s9WidgetKit22IntentTimelineProviderMp	protocol descriptor for WidgetKit.IntentTimelineProvider
+1	0	swift	_$s9WidgetKit22IntentTimelineProviderP03getD03for2in10completiony0C0Qz_AA0dE7ContextVyAA0D0Vy5EntryQzGctFTq	method descriptor for WidgetKit.IntentTimelineProvider.getTimeline(for: A.Intent, in: WidgetKit.TimelineProviderContext, completion: (WidgetKit.Timeline<A.Entry>) -> ()) -> ()
+1	0	swift	_$s9WidgetKit22IntentTimelineProviderP11getSnapshot3for2in10completiony0C0Qz_AA0dE7ContextVy5EntryQzctFTq	method descriptor for WidgetKit.IntentTimelineProvider.getSnapshot(for: A.Intent, in: WidgetKit.TimelineProviderContext, completion: (A.Entry) -> ()) -> ()
+1	0	swift	_$s9WidgetKit22IntentTimelineProviderP11placeholder2in5EntryQzAA0dE7ContextV_tFTq	method descriptor for WidgetKit.IntentTimelineProvider.placeholder(in: WidgetKit.TimelineProviderContext) -> A.Entry
+1	0	swift	_$s9WidgetKit22IntentTimelineProviderP15recommendationsSayAA0C14RecommendationVy0C0QzGGyFTq	method descriptor for WidgetKit.IntentTimelineProvider.recommendations() -> [WidgetKit.IntentRecommendation<A.Intent>]
+1	0	swift	_$s9WidgetKit22IntentTimelineProviderP5EntryAC_AA0dF0Tn	associated conformance descriptor for WidgetKit.IntentTimelineProvider.WidgetKit.IntentTimelineProvider.Entry: WidgetKit.TimelineEntry
+1	1	swift	_$s9WidgetKit22IntentTimelineProviderP9relevanceAA0A9RelevanceVy0C0QzGyYaFTq	method descriptor for WidgetKit.IntentTimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<A.Intent>
+1	0	swift	_$s9WidgetKit22IntentTimelineProviderPAAE15recommendationsSayAA0C14RecommendationVy0C0QzGGyF	(extension in WidgetKit):WidgetKit.IntentTimelineProvider.recommendations() -> [WidgetKit.IntentRecommendation<A.Intent>]
+1	1	swift	_$s9WidgetKit22IntentTimelineProviderPAAE9relevanceAA0A9RelevanceVy0C0QzGyYaF	(extension in WidgetKit):WidgetKit.IntentTimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<A.Intent>
+1	1	swift	_$s9WidgetKit22IntentTimelineProviderPAAE9relevanceAA0A9RelevanceVy0C0QzGyYaFTu	async function pointer to (extension in WidgetKit):WidgetKit.IntentTimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<A.Intent>
+1	0	swift	_$s9WidgetKit22TimelineEntryRelevanceV5score8durationACSf_SdtcfC	WidgetKit.TimelineEntryRelevance.init(score: Swift.Float, duration: Swift.Double) -> WidgetKit.TimelineEntryRelevance
+1	0	swift	_$s9WidgetKit22TimelineEntryRelevanceVMa	type metadata accessor for WidgetKit.TimelineEntryRelevance
+1	0	swift	_$s9WidgetKit22TimelineEntryRelevanceVMn	nominal type descriptor for WidgetKit.TimelineEntryRelevance
+1	0	swift	_$s9WidgetKit23TimelineProviderContextV6familyAA0A6FamilyOvg	WidgetKit.TimelineProviderContext.family.getter : WidgetKit.WidgetFamily
+1	0	swift	_$s9WidgetKit23TimelineProviderContextV9isPreviewSbvg	WidgetKit.TimelineProviderContext.isPreview.getter : Swift.Bool
+1	0	swift	_$s9WidgetKit23TimelineProviderContextVMa	type metadata accessor for WidgetKit.TimelineProviderContext
+1	0	swift	_$s9WidgetKit23TimelineProviderContextVMn	nominal type descriptor for WidgetKit.TimelineProviderContext
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderMp	protocol descriptor for WidgetKit.AppIntentTimelineProvider
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderP0D0AC_0C7Intents0a13ConfigurationD0Tn	associated conformance descriptor for WidgetKit.AppIntentTimelineProvider.WidgetKit.AppIntentTimelineProvider.Intent: AppIntents.WidgetConfigurationIntent
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderP11placeholder2in5EntryQzAA0eF7ContextV_tFTq	method descriptor for WidgetKit.AppIntentTimelineProvider.placeholder(in: WidgetKit.TimelineProviderContext) -> A.Entry
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderP15recommendationsSayAA0cD14RecommendationVy0D0QzGGyFTq	method descriptor for WidgetKit.AppIntentTimelineProvider.recommendations() -> [WidgetKit.AppIntentRecommendation<A.Intent>]
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderP5EntryAC_AA0eG0Tn	associated conformance descriptor for WidgetKit.AppIntentTimelineProvider.WidgetKit.AppIntentTimelineProvider.Entry: WidgetKit.TimelineEntry
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderP8snapshot3for2in5EntryQz0D0Qz_AA0eF7ContextVtYaFTq	method descriptor for WidgetKit.AppIntentTimelineProvider.snapshot(for: A.Intent, in: WidgetKit.TimelineProviderContext) async -> A.Entry
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderP8timeline3for2inAA0E0Vy5EntryQzG0D0Qz_AA0eF7ContextVtYaFTq	method descriptor for WidgetKit.AppIntentTimelineProvider.timeline(for: A.Intent, in: WidgetKit.TimelineProviderContext) async -> WidgetKit.Timeline<A.Entry>
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderP9relevanceAA0A9RelevanceVy0D0QzGyYaFTq	method descriptor for WidgetKit.AppIntentTimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<A.Intent>
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderPAAE15recommendationsSayAA0cD14RecommendationVy0D0QzGGyF	(extension in WidgetKit):WidgetKit.AppIntentTimelineProvider.recommendations() -> [WidgetKit.AppIntentRecommendation<A.Intent>]
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderPAAE9relevanceAA0A9RelevanceVy0D0QzGyYaF	(extension in WidgetKit):WidgetKit.AppIntentTimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<A.Intent>
+1	0	swift	_$s9WidgetKit25AppIntentTimelineProviderPAAE9relevanceAA0A9RelevanceVy0D0QzGyYaFTu	async function pointer to (extension in WidgetKit):WidgetKit.AppIntentTimelineProvider.relevance() async -> WidgetKit.WidgetRelevance<A.Intent>
+1	0	swift	_$s9WidgetKit26StaticControlConfigurationV4kind7contentACyxGSS_xyctcfC	WidgetKit.StaticControlConfiguration.init(kind: Swift.String, content: () -> A) -> WidgetKit.StaticControlConfiguration<A>
+1	0	swift	_$s9WidgetKit26StaticControlConfigurationVMn	nominal type descriptor for WidgetKit.StaticControlConfiguration
+1	0	swift	_$s9WidgetKit26StaticControlConfigurationVyxG7SwiftUI0daE0AAMc	protocol conformance descriptor for WidgetKit.StaticControlConfiguration<A> : SwiftUI.ControlWidgetConfiguration in WidgetKit
+1	0	swift	_$s9WidgetKit29AppIntentControlConfigurationV4kind6intent7contentACyxq_GSS_xmq_xctcfC	WidgetKit.AppIntentControlConfiguration.init(kind: Swift.String, intent: A.Type, content: (A) -> B) -> WidgetKit.AppIntentControlConfiguration<A, B>
+1	0	swift	_$s9WidgetKit29AppIntentControlConfigurationVMn	nominal type descriptor for WidgetKit.AppIntentControlConfiguration
+1	0	swift	_$s9WidgetKit29AppIntentControlConfigurationVyxq_G7SwiftUI0eaF0AAMc	protocol conformance descriptor for WidgetKit.AppIntentControlConfiguration<A, B> : SwiftUI.ControlWidgetConfiguration in WidgetKit
+1	0	swift	_$s9WidgetKit35DynamicIslandExpandedRegionPositionV6centerACvgZ	static WidgetKit.DynamicIslandExpandedRegionPosition.center.getter : WidgetKit.DynamicIslandExpandedRegionPosition

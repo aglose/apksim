@@ -1,0 +1,16 @@
+apps	weak_in	kind	symbol	demangled
+2	1	swift	_$sSo17INPlayMediaIntentC7IntentsE12playShuffledSbSgvg	(extension in Intents):__C.INPlayMediaIntent.playShuffled.getter : Swift.Bool?
+1	0	swift	_$s7Intents10INShortcutO19_bridgeToObjectiveCSoABCyF	Intents.INShortcut._bridgeToObjectiveC() -> __C.INShortcut
+1	0	swift	_$s7Intents10INShortcutO6intentACSgSo8INIntentC_tcfC	Intents.INShortcut.init(intent: __C.INIntent) -> Intents.INShortcut?
+1	0	swift	_$s7Intents10INShortcutOMa	type metadata accessor for Intents.INShortcut
+1	0	swift	_$s7Intents10INShortcutOMn	nominal type descriptor for Intents.INShortcut
+1	1	swift	_$s7Intents18INMediaDestinationO12playlistNameSSSgvg	Intents.INMediaDestination.playlistName.getter : Swift.String?
+1	1	swift	_$s7Intents18INMediaDestinationO36_unconditionallyBridgeFromObjectiveCyACSoABCSgFZ	static Intents.INMediaDestination._unconditionallyBridgeFromObjectiveC(__C.INMediaDestination?) -> Intents.INMediaDestination
+1	1	swift	_$s7Intents18INMediaDestinationOMa	type metadata accessor for Intents.INMediaDestination
+1	1	swift	_$s7Intents18INMediaDestinationOMn	nominal type descriptor for Intents.INMediaDestination
+1	0	swift	_$s7Intents24_INIntentSetImageKeyPathPAAE03setD0_17forParameterNamedySo7INImageCSg_s0eF0Cyxqd__GtlF	(extension in Intents):Intents._INIntentSetImageKeyPath.setImage<A>(_: __C.INImage?, forParameterNamed: Swift.KeyPath<A, A1>) -> ()
+1	1	swift	_$sSo17INPlayMediaIntentC7IntentsE13playbackSpeedSdSgvg	(extension in Intents):__C.INPlayMediaIntent.playbackSpeed.getter : Swift.Double?
+1	0	swift	_$sSo18INMediaUserContextC7IntentsE20numberOfLibraryItemsSiSgvs	(extension in Intents):__C.INMediaUserContext.numberOfLibraryItems.setter : Swift.Int?
+1	0	swift	_$sSo8INIntentC7Intents01_A15SetImageKeyPathACWP	protocol witness table for __C.INIntent : Intents._INIntentSetImageKeyPath in Intents
+1	0	swift	_$sSo8NSStringC7IntentsE017deferredLocalizedB6String4with_ABSS_s7CVarArg_pdtFZ	static (extension in Intents):__C.NSString.deferredLocalizedIntentsString(with: Swift.String, _: Swift.CVarArg...) -> __C.NSString
+1	1	c	__swift_FORCE_LOAD_$_swiftIntents	

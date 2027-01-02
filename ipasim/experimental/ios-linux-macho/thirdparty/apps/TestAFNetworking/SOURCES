@@ -1,0 +1,4 @@
+AFNetworking/Tests/Tests/*.m
+AFNetworking/AFNetworking
+AFNetworking/UIKit+AFNetworking
+!AFNetworking/Tests/Tests/AFXMLDocumentResponseSerializerTests.m

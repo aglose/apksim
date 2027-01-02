@@ -879,6 +879,17 @@ control token and a private output directory. ART takes the remainder of a `shot
 as its path, so screenshots also work under `Library/Application Support`. The default
 engine still requires a path without whitespace.
 
+## Local MCP with iOS
+
+From a source checkout on macOS, `scripts/mcp.py` dispatches `.ipa`, `.app` directory bundles, and `.app.zip` targets
+to `ipasim/ipasim` (or `APKSIM_IOS_LAUNCHER`). `IOS_LAUNCH_OPTIONS` is kept separate from Android's `LAUNCH_OPTIONS`
+so `check-launch-options.py` continues checking Android independently. When `--ios-udid` is set, `fresh` defaults to
+`false` to avoid wiping app data on an external simulator unless explicitly requested. iOS instances skip Android's
+`claim`/`events`/`ui rev` handshake, parse flat `nodes` output (with `UIButton` + child label deduplication and
+client-side `match_flat_selector`), use plain `type`/`key` input, accept `biometrics` and iOS device presets on
+`device`, and return tool errors for Android-only operations (`clear: true`, `inspect`, `record`, `checkpoint`).
+`scripts/mcp-state-check.py` covers iOS dispatch, flat selectors, fallbacks, and error handling without a simulator.
+
 ## `apksim serve --engine art`
 
 A session's instance is the same for `Session` on both engines: one control port, the same commands, the same watch

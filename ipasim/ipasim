@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Run an iOS bundle from this checkout without building Android."""
+import argparse
+import os
+import uuid
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parent
+SCRIPTS = ROOT / "scripts"
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("compat", "xctest"):
+        helper = "ios_archive.py" if args[0] == "compat" else "ios-xctest.py"
+        os.execv(sys.executable, [sys.executable, "-I", str(SCRIPTS / helper), *args[1:]])
+    parser = argparse.ArgumentParser(
+        description="Run a trusted iOS build headlessly. Use compat APP to inspect one, or xctest --help for Xcode tests.",
+        allow_abbrev=False)
+    parser.add_argument("--ios-backend", choices=("auto", "coresim", "uikitmac"), default="auto")
+    # The native runner defaults to diet for its own devices. Passing an explicit
+    # profile here would override the existing services on an external simulator.
+    parser.add_argument("--ios-profile", choices=("diet", "full"))
+    parser.add_argument("--ios-udid", help="reuse a CoreSimulator device and preserve its service settings by default")
+    parser.add_argument("--ios-device-set", help="CoreSimulator device set directory")
+    parser.add_argument("--window", choices=("hide", "background", "minimize", "front"))
+    parser.add_argument("--control-bind")
+    parser.add_argument("--headless", action="store_true", help="run without a window (default)")
+    parser.add_argument("--appearance", choices=("light", "dark"))
+    parser.add_argument("--fresh", action="store_true")
+    parser.add_argument("--exit-after-first-frame", action="store_true")
+    parser.add_argument("--no-network", action="store_true")
+    for name in ("ios-net-proxy", "ios-ca-cert", "ios-device", "ios-keep", "control", "control-token-file", "timeout", "shot",
+                 "locale", "timezone", "location", "permissions", "biometrics", "max-fps"):
+        parser.add_argument("--" + name)
+    parser.add_argument("app", type=Path, metavar="APP")
+    # argparse treats a negative latitude like "-33.87,151.21" as an option flag unless joined with "=".
+    norm_args = []
+    idx = 0
+    while idx < len(args):
+        if args[idx] == "--location" and idx + 1 < len(args) and args[idx + 1].startswith("-") and not args[idx + 1].startswith("--"):
+            norm_args.append("--location=" + args[idx + 1])
+            idx += 2
+        else:
+            norm_args.append(args[idx])
+            idx += 1
+    options = parser.parse_args(norm_args)
+    app = options.app.absolute()
+    if not app.exists():
+        parser.error(f"cannot find {app}")
+    if options.control and options.control != "auto":
+        if not options.control.isascii() or not options.control.isdigit() or not 1 <= int(options.control) <= 65535:
+            parser.error("--control takes auto or a TCP port from 1 to 65535")
+    if sys.platform != "darwin":
+        parser.error("For Linux, use experimental/ios-linux-macho/Dockerfile. See README.md.")
+    backend = options.ios_backend
+    if options.ios_udid is not None or options.ios_device_set is not None:
+        if backend == "uikitmac":
+            parser.error("--ios-udid and --ios-device-set require coresim")
+        backend = "coresim"
+        if options.ios_udid is not None:
+            try:
+                options.ios_udid = str(uuid.UUID(options.ios_udid)).upper()
+            except ValueError:
+                parser.error("--ios-udid takes a simulator UUID")
+        if options.ios_device_set is not None:
+            if os.environ.get("APKSIM_BEAM_SANDBOX"):
+                parser.error("--ios-device-set is for local launches only")
+            if not options.ios_device_set or any(c in options.ios_device_set for c in "\r\n"):
+                parser.error("--ios-device-set takes a directory path")
+            options.ios_device_set = str(Path(options.ios_device_set).absolute())
+    if backend == "auto":
+        sys.path.insert(0, str(SCRIPTS))
+        import ios_archive
+        import struct
+        import zipfile
+        try:
+            info = ios_archive.inspect_archive(str(app))
+        except (OSError, ValueError, zipfile.BadZipFile, struct.error) as exc:
+            parser.error(str(exc))
+        if not info["supported"]:
+            parser.error(info["reason"])
+        backend = info["recommendedBackend"]
+    runner = ROOT / "work" / "runtime" / ("apksim-ios-" + backend)
+    if not os.access(runner, os.X_OK):
+        parser.error("build the macOS runners first with scripts/build-native.sh")
+    state = Path(os.environ.get("APKSIM_HOME") or ROOT / "work" / "state").absolute()
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.environ.update(APKSIM_ROOT=str(ROOT), APKSIM_STATE=str(state))
+    command = [str(runner), "--state", str(state), "--ios-backend", backend]
+    if options.headless or not options.window:
+        command.append("--headless")
+    for name, value in vars(options).items():
+        if name in ("app", "ios_backend", "headless") or value is None or value is False:
+            continue
+        command.append("--" + name.replace("_", "-"))
+        if value is not True:
+            command.append(value)
+    os.execv(runner, [*command, str(app)])
+
+
+if __name__ == "__main__":
+    main()

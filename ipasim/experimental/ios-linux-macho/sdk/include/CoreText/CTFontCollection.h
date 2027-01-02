@@ -1,0 +1,13 @@
+#ifndef CTFONTCOLLECTION_H
+#define CTFONTCOLLECTION_H
+#include <CoreText/CTFontDescriptor.h>
+typedef const struct __CTFontCollection *CTFontCollectionRef;
+CG_BEGIN_AUDITED
+CG_EXTERN const CFStringRef kCTFontCollectionRemoveDuplicatesOption;
+CG_EXTERN CFTypeID CTFontCollectionGetTypeID(void);
+CG_EXTERN CTFontCollectionRef CTFontCollectionCreateFromAvailableFonts(CFDictionaryRef _Nullable options);
+CG_EXTERN CTFontCollectionRef CTFontCollectionCreateWithFontDescriptors(CFArrayRef _Nullable queryDescriptors, CFDictionaryRef _Nullable options);
+CG_EXTERN CTFontCollectionRef CTFontCollectionCreateCopyWithFontDescriptors(CTFontCollectionRef original, CFArrayRef _Nullable queryDescriptors, CFDictionaryRef _Nullable options);
+CG_EXTERN CFArrayRef _Nullable CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef collection);
+CG_END_AUDITED
+#endif

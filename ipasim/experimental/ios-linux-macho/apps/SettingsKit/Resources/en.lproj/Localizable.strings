@@ -1,0 +1,56 @@
+/* Screens */
+"settings.title" = "Settings";
+"display.title" = "Display";
+"about.title" = "About";
+
+/* Sections */
+"section.account" = "Account";
+"section.sound" = "Sound";
+"section.appearance" = "Appearance";
+"section.quiet" = "Quiet Hours";
+"section.devices" = "Devices";
+"section.quiet.footer" = "Calls and messages are silent from %@ on.";
+"section.quiet.footer.off" = "Calls and messages always ring.";
+
+/* Rows */
+"row.name" = "Name";
+"row.passcode" = "Passcode";
+"row.passcode.set" = "Set";
+"row.passcode.unset" = "Not set";
+"row.sounds" = "Sounds";
+"row.volume" = "Volume";
+"row.theme" = "Theme";
+"row.accent" = "Accent colour";
+"row.display" = "Text Size";
+"row.quiet" = "Scheduled";
+"row.quiet.start" = "From";
+"row.reset" = "Reset All Settings";
+"row.about" = "About SettingsKit";
+
+"theme.system" = "System";
+"theme.light" = "Light";
+"theme.dark" = "Dark";
+"accent.blue" = "Blue";
+"accent.green" = "Green";
+"accent.orange" = "Orange";
+"accent.purple" = "Purple";
+
+/* Alerts */
+"alert.name.title" = "Your Name";
+"alert.passcode.title" = "New Passcode";
+"alert.passcode.message" = "At least four digits, entered twice.";
+"alert.passcode.first" = "Passcode";
+"alert.passcode.second" = "Repeat";
+"alert.reset.message" = "Your name, passcode and choices are removed.";
+"alert.reset.action" = "Reset";
+"alert.save" = "Save";
+"alert.cancel" = "Cancel";
+
+/* Display */
+"display.preview.title" = "Preview";
+"display.preview.body" = "The quick brown fox jumps over the lazy dog.";
+"display.size" = "Text size";
+
+/* About */
+"about.version" = "Version %1$@ (%2$@)";
+"about.changes" = "Changes since launch: %ld";

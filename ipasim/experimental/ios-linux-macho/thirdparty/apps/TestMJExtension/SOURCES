@@ -1,0 +1,4 @@
+MJExtension/MJExtensionTests/*.m
+MJExtension/MJExtensionTests/Model/*.m
+MJExtension/MJExtensionTests/Model
+MJExtension/MJExtensionTests/PrefixHeader.pch

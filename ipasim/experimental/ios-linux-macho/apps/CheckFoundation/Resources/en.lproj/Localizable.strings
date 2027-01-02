@@ -1,0 +1,6 @@
+/* A comment */
+"hello" = "Hello";
+"named" = "Hi %@, you are %d";
+"quoted" = "a \"b\"\n\U00e9";
+// another
+"swap" = "%2$@ of %1$@";

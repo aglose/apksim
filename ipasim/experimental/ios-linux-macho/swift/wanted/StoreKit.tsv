@@ -1,0 +1,329 @@
+apps	weak_in	kind	symbol	demangled
+2	1	swift	_$s8StoreKit10StorefrontV11countryCodeSSvg	StoreKit.Storefront.countryCode.getter : Swift.String
+2	1	swift	_$s8StoreKit10StorefrontVMa	type metadata accessor for StoreKit.Storefront
+2	2	swift	_$s8StoreKit11TransactionV10storefrontAA10StorefrontVvg	StoreKit.Transaction.storefront.getter : StoreKit.Storefront
+2	1	swift	_$s8StoreKit11TransactionV11productTypeAA7ProductV0fE0Vvg	StoreKit.Transaction.productType.getter : StoreKit.Product.ProductType
+2	1	swift	_$s8StoreKit11TransactionV12TransactionsV13AsyncIteratorV4nextAA18VerificationResultOyACGSgyYaF	StoreKit.Transaction.Transactions.AsyncIterator.next() async -> StoreKit.VerificationResult<StoreKit.Transaction>?
+2	1	swift	_$s8StoreKit11TransactionV12TransactionsV13AsyncIteratorV4nextAA18VerificationResultOyACGSgyYaFTu	async function pointer to StoreKit.Transaction.Transactions.AsyncIterator.next() async -> StoreKit.VerificationResult<StoreKit.Transaction>?
+2	1	swift	_$s8StoreKit11TransactionV12TransactionsV13AsyncIteratorVMa	type metadata accessor for StoreKit.Transaction.Transactions.AsyncIterator
+2	1	swift	_$s8StoreKit11TransactionV12TransactionsV17makeAsyncIteratorAE0fG0VyF	StoreKit.Transaction.Transactions.makeAsyncIterator() -> StoreKit.Transaction.Transactions.AsyncIterator
+2	1	swift	_$s8StoreKit11TransactionV12TransactionsVMa	type metadata accessor for StoreKit.Transaction.Transactions
+2	2	swift	_$s8StoreKit11TransactionV12priceStorageSo9NSDecimalaSgvg	StoreKit.Transaction.priceStorage.getter : __C.NSDecimal?
+2	1	swift	_$s8StoreKit11TransactionV14expirationDate10Foundation0E0VSgvg	StoreKit.Transaction.expirationDate.getter : Foundation.Date?
+2	1	swift	_$s8StoreKit11TransactionV14revocationDate10Foundation0E0VSgvg	StoreKit.Transaction.revocationDate.getter : Foundation.Date?
+2	2	swift	_$s8StoreKit11TransactionV15currencyStorage10Foundation6LocaleV8CurrencyVSgvg	StoreKit.Transaction.currencyStorage.getter : Foundation.Locale.Currency?
+2	1	swift	_$s8StoreKit11TransactionV19subscriptionGroupIDSSSgvg	StoreKit.Transaction.subscriptionGroupID.getter : Swift.String?
+2	2	swift	_$s8StoreKit11TransactionV5priceSo9NSDecimalaSgvg	StoreKit.Transaction.price.getter : __C.NSDecimal?
+2	1	swift	_$s8StoreKit11TransactionV7backingAA12BackingValueOvg	StoreKit.Transaction.backing.getter : StoreKit.BackingValue
+2	1	swift	_$s8StoreKit11TransactionV7updatesAC12TransactionsVvgZ	static StoreKit.Transaction.updates.getter : StoreKit.Transaction.Transactions
+2	2	swift	_$s8StoreKit11TransactionV8currency10Foundation6LocaleV8CurrencyVSgvg	StoreKit.Transaction.currency.getter : Foundation.Locale.Currency?
+2	1	swift	_$s8StoreKit11TransactionV9OfferTypeV12introductoryAEvgZ	static StoreKit.Transaction.OfferType.introductory.getter : StoreKit.Transaction.OfferType
+2	1	swift	_$s8StoreKit11TransactionV9OfferTypeVMa	type metadata accessor for StoreKit.Transaction.OfferType
+2	1	swift	_$s8StoreKit11TransactionV9OfferTypeVMn	nominal type descriptor for StoreKit.Transaction.OfferType
+2	1	swift	_$s8StoreKit11TransactionV9OfferTypeVSQAAMc	protocol conformance descriptor for StoreKit.Transaction.OfferType : Swift.Equatable in StoreKit
+2	1	swift	_$s8StoreKit11TransactionV9offerTypeAC05OfferE0VSgvg	StoreKit.Transaction.offerType.getter : StoreKit.Transaction.OfferType?
+2	1	swift	_$s8StoreKit11TransactionV9productIDSSvg	StoreKit.Transaction.productID.getter : Swift.String
+2	1	swift	_$s8StoreKit11TransactionVMa	type metadata accessor for StoreKit.Transaction
+2	1	swift	_$s8StoreKit11TransactionVMn	nominal type descriptor for StoreKit.Transaction
+2	1	swift	_$s8StoreKit12BackingValueO3nilyA2CmFWC	enum case for StoreKit.BackingValue.nil(StoreKit.BackingValue.Type) -> StoreKit.BackingValue
+2	2	swift	_$s8StoreKit12BackingValueO5value9atKeyPath8sentinel9transformxSSd_xyXKxSgACXEtlF	StoreKit.BackingValue.value<A>(atKeyPath: Swift.String..., sentinel: @autoclosure () -> A, transform: (StoreKit.BackingValue) -> A?) -> A
+2	1	swift	_$s8StoreKit12BackingValueOMa	type metadata accessor for StoreKit.BackingValue
+2	1	swift	_$s8StoreKit12BackingValueOyACSScig	StoreKit.BackingValue.subscript.getter : (Swift.String) -> StoreKit.BackingValue
+2	1	swift	_$s8StoreKit18VerificationResultOMn	nominal type descriptor for StoreKit.VerificationResult
+2	1	swift	_$s8StoreKit7ProductV0C4TypeV13autoRenewableAEvgZ	static StoreKit.Product.ProductType.autoRenewable.getter : StoreKit.Product.ProductType
+2	1	swift	_$s8StoreKit7ProductV0C4TypeVMa	type metadata accessor for StoreKit.Product.ProductType
+2	1	swift	_$sSS8StoreKitEySSSgAA12BackingValueOcfC	(extension in StoreKit):Swift.String.init(StoreKit.BackingValue) -> Swift.String?
+2	1	swift	_$sSo9NSDecimala8StoreKitEyABSgAC12BackingValueOcfC	(extension in StoreKit):__C.NSDecimal.init(StoreKit.BackingValue) -> __C.NSDecimal?
+1	1	swift	_$s8StoreKit03AppA0O11EnvironmentV10productionAEvgZ	static StoreKit.AppStore.Environment.production.getter : StoreKit.AppStore.Environment
+1	1	swift	_$s8StoreKit03AppA0O11EnvironmentV5xcodeAEvgZ	static StoreKit.AppStore.Environment.xcode.getter : StoreKit.AppStore.Environment
+1	1	swift	_$s8StoreKit03AppA0O11EnvironmentV7sandboxAEvgZ	static StoreKit.AppStore.Environment.sandbox.getter : StoreKit.AppStore.Environment
+1	1	swift	_$s8StoreKit03AppA0O11EnvironmentV8rawValueSSvg	StoreKit.AppStore.Environment.rawValue.getter : Swift.String
+1	1	swift	_$s8StoreKit03AppA0O11EnvironmentVMa	type metadata accessor for StoreKit.AppStore.Environment
+1	1	swift	_$s8StoreKit03AppA0O11EnvironmentVSQAAMc	protocol conformance descriptor for StoreKit.AppStore.Environment : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit03AppA0O15canMakePaymentsSbvgZ	static StoreKit.AppStore.canMakePayments.getter : Swift.Bool
+1	0	swift	_$s8StoreKit03AppA0O23showManageSubscriptions2inySo13UIWindowSceneC_tYaKFZ	static StoreKit.AppStore.showManageSubscriptions(in: __C.UIWindowScene) async throws -> ()
+1	0	swift	_$s8StoreKit03AppA0O23showManageSubscriptions2inySo13UIWindowSceneC_tYaKFZTu	async function pointer to static StoreKit.AppStore.showManageSubscriptions(in: __C.UIWindowScene) async throws -> ()
+1	0	swift	_$s8StoreKit0aB5ErrorO06systemC0yACs0C0_pcACmFWC	enum case for StoreKit.StoreKitError.systemError(StoreKit.StoreKitError.Type) -> (Swift.Error) -> StoreKit.StoreKitError
+1	0	swift	_$s8StoreKit0aB5ErrorO07networkC0yAC10Foundation8URLErrorVcACmFWC	enum case for StoreKit.StoreKitError.networkError(StoreKit.StoreKitError.Type) -> (Foundation.URLError) -> StoreKit.StoreKitError
+1	1	swift	_$s8StoreKit0aB5ErrorO11notEntitledyA2CmFWC	enum case for StoreKit.StoreKitError.notEntitled(StoreKit.StoreKitError.Type) -> StoreKit.StoreKitError
+1	1	swift	_$s8StoreKit0aB5ErrorO11unsupportedyA2CmFWC	enum case for StoreKit.StoreKitError.unsupported(StoreKit.StoreKitError.Type) -> StoreKit.StoreKitError
+1	0	swift	_$s8StoreKit0aB5ErrorO13userCancelledyA2CmFWC	enum case for StoreKit.StoreKitError.userCancelled(StoreKit.StoreKitError.Type) -> StoreKit.StoreKitError
+1	0	swift	_$s8StoreKit0aB5ErrorO24notAvailableInStorefrontyA2CmFWC	enum case for StoreKit.StoreKitError.notAvailableInStorefront(StoreKit.StoreKitError.Type) -> StoreKit.StoreKitError
+1	1	swift	_$s8StoreKit0aB5ErrorO26invalidPresentationContextyA2CmFWC	enum case for StoreKit.StoreKitError.invalidPresentationContext(StoreKit.StoreKitError.Type) -> StoreKit.StoreKitError
+1	0	swift	_$s8StoreKit0aB5ErrorO7unknownyA2CmFWC	enum case for StoreKit.StoreKitError.unknown(StoreKit.StoreKitError.Type) -> StoreKit.StoreKitError
+1	0	swift	_$s8StoreKit0aB5ErrorOMa	type metadata accessor for StoreKit.StoreKitError
+1	0	swift	_$s8StoreKit0aB5ErrorOMn	nominal type descriptor for StoreKit.StoreKitError
+1	0	swift	_$s8StoreKit0aB5ErrorOs0C0AAMc	protocol conformance descriptor for StoreKit.StoreKitError : Swift.Error in StoreKit
+1	0	swift	_$s8StoreKit10StorefrontV11StorefrontsVMa	type metadata accessor for StoreKit.Storefront.Storefronts
+1	0	swift	_$s8StoreKit10StorefrontV11StorefrontsVMn	nominal type descriptor for StoreKit.Storefront.Storefronts
+1	0	swift	_$s8StoreKit10StorefrontV11StorefrontsVSciAAMc	protocol conformance descriptor for StoreKit.Storefront.Storefronts : Swift.AsyncSequence in StoreKit
+1	0	swift	_$s8StoreKit10StorefrontV2idSSvg	StoreKit.Storefront.id.getter : Swift.String
+1	0	swift	_$s8StoreKit10StorefrontV7currentACSgvgZ	static StoreKit.Storefront.current.getter : StoreKit.Storefront?
+1	0	swift	_$s8StoreKit10StorefrontV7currentACSgvgZTu	async function pointer to static StoreKit.Storefront.current.getter : StoreKit.Storefront?
+1	0	swift	_$s8StoreKit10StorefrontV7updatesAC11StorefrontsVvgZ	static StoreKit.Storefront.updates.getter : StoreKit.Storefront.Storefronts
+1	0	swift	_$s8StoreKit10StorefrontVMn	nominal type descriptor for StoreKit.Storefront
+1	1	swift	_$s8StoreKit11TransactionV10isUpgradedSbvg	StoreKit.Transaction.isUpgraded.getter : Swift.Bool
+1	1	swift	_$s8StoreKit11TransactionV10originalIDs6UInt64Vvg	StoreKit.Transaction.originalID.getter : Swift.UInt64
+1	0	swift	_$s8StoreKit11TransactionV10unfinishedAC12TransactionsVvgZ	static StoreKit.Transaction.unfinished.getter : StoreKit.Transaction.Transactions
+1	1	swift	_$s8StoreKit11TransactionV11environmentAA03AppA0O11EnvironmentVvg	StoreKit.Transaction.environment.getter : StoreKit.AppStore.Environment
+1	0	swift	_$s8StoreKit11TransactionV12TransactionsV13AsyncIteratorVScIAAMc	protocol conformance descriptor for StoreKit.Transaction.Transactions.AsyncIterator : Swift.AsyncIteratorProtocol in StoreKit
+1	0	swift	_$s8StoreKit11TransactionV12TransactionsVMn	nominal type descriptor for StoreKit.Transaction.Transactions
+1	0	swift	_$s8StoreKit11TransactionV12TransactionsVSciAAMc	protocol conformance descriptor for StoreKit.Transaction.Transactions : Swift.AsyncSequence in StoreKit
+1	0	swift	_$s8StoreKit11TransactionV12purchaseDate10Foundation0E0Vvg	StoreKit.Transaction.purchaseDate.getter : Foundation.Date
+1	0	swift	_$s8StoreKit11TransactionV13OwnershipTypeV12familySharedAEvgZ	static StoreKit.Transaction.OwnershipType.familyShared.getter : StoreKit.Transaction.OwnershipType
+1	0	swift	_$s8StoreKit11TransactionV13OwnershipTypeV9purchasedAEvgZ	static StoreKit.Transaction.OwnershipType.purchased.getter : StoreKit.Transaction.OwnershipType
+1	0	swift	_$s8StoreKit11TransactionV13OwnershipTypeVMa	type metadata accessor for StoreKit.Transaction.OwnershipType
+1	0	swift	_$s8StoreKit11TransactionV13OwnershipTypeVSQAAMc	protocol conformance descriptor for StoreKit.Transaction.OwnershipType : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit11TransactionV13ownershipTypeAC09OwnershipE0Vvg	StoreKit.Transaction.ownershipType.getter : StoreKit.Transaction.OwnershipType
+1	1	swift	_$s8StoreKit11TransactionV15billingPlanTypeAA7ProductV16SubscriptionInfoV07BillingeF0VSgvg	StoreKit.Transaction.billingPlanType.getter : StoreKit.Product.SubscriptionInfo.BillingPlanType?
+1	0	swift	_$s8StoreKit11TransactionV16RevocationReasonV14developerIssueAEvgZ	static StoreKit.Transaction.RevocationReason.developerIssue.getter : StoreKit.Transaction.RevocationReason
+1	0	swift	_$s8StoreKit11TransactionV16RevocationReasonV5otherAEvgZ	static StoreKit.Transaction.RevocationReason.other.getter : StoreKit.Transaction.RevocationReason
+1	0	swift	_$s8StoreKit11TransactionV16RevocationReasonVMa	type metadata accessor for StoreKit.Transaction.RevocationReason
+1	0	swift	_$s8StoreKit11TransactionV16RevocationReasonVMn	nominal type descriptor for StoreKit.Transaction.RevocationReason
+1	0	swift	_$s8StoreKit11TransactionV16RevocationReasonVSQAAMc	protocol conformance descriptor for StoreKit.Transaction.RevocationReason : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit11TransactionV16revocationReasonAC010RevocationE0VSgvg	StoreKit.Transaction.revocationReason.getter : StoreKit.Transaction.RevocationReason?
+1	0	swift	_$s8StoreKit11TransactionV17purchasedQuantitySivg	StoreKit.Transaction.purchasedQuantity.getter : Swift.Int
+1	0	swift	_$s8StoreKit11TransactionV18RefundRequestErrorO09duplicateE0yA2EmFWC	enum case for StoreKit.Transaction.RefundRequestError.duplicateRequest(StoreKit.Transaction.RefundRequestError.Type) -> StoreKit.Transaction.RefundRequestError
+1	1	swift	_$s8StoreKit11TransactionV18RefundRequestErrorO10ineligibleyA2EmFWC	enum case for StoreKit.Transaction.RefundRequestError.ineligible(StoreKit.Transaction.RefundRequestError.Type) -> StoreKit.Transaction.RefundRequestError
+1	0	swift	_$s8StoreKit11TransactionV18RefundRequestErrorO6failedyA2EmFWC	enum case for StoreKit.Transaction.RefundRequestError.failed(StoreKit.Transaction.RefundRequestError.Type) -> StoreKit.Transaction.RefundRequestError
+1	0	swift	_$s8StoreKit11TransactionV18RefundRequestErrorOMa	type metadata accessor for StoreKit.Transaction.RefundRequestError
+1	0	swift	_$s8StoreKit11TransactionV18RefundRequestErrorOMn	nominal type descriptor for StoreKit.Transaction.RefundRequestError
+1	0	swift	_$s8StoreKit11TransactionV18beginRefundRequest3for2inAC0eF6StatusOs6UInt64V_So13UIWindowSceneCtYaKFZ	static StoreKit.Transaction.beginRefundRequest(for: Swift.UInt64, in: __C.UIWindowScene) async throws -> StoreKit.Transaction.RefundRequestStatus
+1	0	swift	_$s8StoreKit11TransactionV18beginRefundRequest3for2inAC0eF6StatusOs6UInt64V_So13UIWindowSceneCtYaKFZTu	async function pointer to static StoreKit.Transaction.beginRefundRequest(for: Swift.UInt64, in: __C.UIWindowScene) async throws -> StoreKit.Transaction.RefundRequestStatus
+1	0	swift	_$s8StoreKit11TransactionV18jsonRepresentation10Foundation4DataVvg	StoreKit.Transaction.jsonRepresentation.getter : Foundation.Data
+1	0	swift	_$s8StoreKit11TransactionV19RefundRequestStatusO13userCancelledyA2EmFWC	enum case for StoreKit.Transaction.RefundRequestStatus.userCancelled(StoreKit.Transaction.RefundRequestStatus.Type) -> StoreKit.Transaction.RefundRequestStatus
+1	0	swift	_$s8StoreKit11TransactionV19RefundRequestStatusO7successyA2EmFWC	enum case for StoreKit.Transaction.RefundRequestStatus.success(StoreKit.Transaction.RefundRequestStatus.Type) -> StoreKit.Transaction.RefundRequestStatus
+1	0	swift	_$s8StoreKit11TransactionV19RefundRequestStatusOMa	type metadata accessor for StoreKit.Transaction.RefundRequestStatus
+1	0	swift	_$s8StoreKit11TransactionV19RefundRequestStatusOMn	nominal type descriptor for StoreKit.Transaction.RefundRequestStatus
+1	0	swift	_$s8StoreKit11TransactionV19currentEntitlementsAC12TransactionsVvgZ	static StoreKit.Transaction.currentEntitlements.getter : StoreKit.Transaction.Transactions
+1	0	swift	_$s8StoreKit11TransactionV2ids6UInt64Vvg	StoreKit.Transaction.id.getter : Swift.UInt64
+1	0	swift	_$s8StoreKit11TransactionV3allAC12TransactionsVvgZ	static StoreKit.Transaction.all.getter : StoreKit.Transaction.Transactions
+1	1	swift	_$s8StoreKit11TransactionV5OfferV11PaymentModeV8rawValueSSvg	StoreKit.Transaction.Offer.PaymentMode.rawValue.getter : Swift.String
+1	1	swift	_$s8StoreKit11TransactionV5OfferV11PaymentModeV9freeTrialAGvgZ	static StoreKit.Transaction.Offer.PaymentMode.freeTrial.getter : StoreKit.Transaction.Offer.PaymentMode
+1	1	swift	_$s8StoreKit11TransactionV5OfferV11PaymentModeVMa	type metadata accessor for StoreKit.Transaction.Offer.PaymentMode
+1	1	swift	_$s8StoreKit11TransactionV5OfferV11PaymentModeVMn	nominal type descriptor for StoreKit.Transaction.Offer.PaymentMode
+1	1	swift	_$s8StoreKit11TransactionV5OfferV11PaymentModeVSQAAMc	protocol conformance descriptor for StoreKit.Transaction.Offer.PaymentMode : Swift.Equatable in StoreKit
+1	1	swift	_$s8StoreKit11TransactionV5OfferV11paymentModeAE07PaymentF0VSgvg	StoreKit.Transaction.Offer.paymentMode.getter : StoreKit.Transaction.Offer.PaymentMode?
+1	1	swift	_$s8StoreKit11TransactionV5OfferV4typeAC0D4TypeVvg	StoreKit.Transaction.Offer.type.getter : StoreKit.Transaction.OfferType
+1	1	swift	_$s8StoreKit11TransactionV5OfferVMa	type metadata accessor for StoreKit.Transaction.Offer
+1	1	swift	_$s8StoreKit11TransactionV5OfferVMn	nominal type descriptor for StoreKit.Transaction.Offer
+1	1	swift	_$s8StoreKit11TransactionV5offerAC5OfferVSgvg	StoreKit.Transaction.offer.getter : StoreKit.Transaction.Offer?
+1	1	swift	_$s8StoreKit11TransactionV6ReasonV7renewalAEvgZ	static StoreKit.Transaction.Reason.renewal.getter : StoreKit.Transaction.Reason
+1	1	swift	_$s8StoreKit11TransactionV6ReasonV8purchaseAEvgZ	static StoreKit.Transaction.Reason.purchase.getter : StoreKit.Transaction.Reason
+1	1	swift	_$s8StoreKit11TransactionV6ReasonV8rawValueSSvg	StoreKit.Transaction.Reason.rawValue.getter : Swift.String
+1	1	swift	_$s8StoreKit11TransactionV6ReasonVMa	type metadata accessor for StoreKit.Transaction.Reason
+1	1	swift	_$s8StoreKit11TransactionV6ReasonVSQAAMc	protocol conformance descriptor for StoreKit.Transaction.Reason : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit11TransactionV6finishyyYaF	StoreKit.Transaction.finish() async -> ()
+1	0	swift	_$s8StoreKit11TransactionV6finishyyYaFTu	async function pointer to StoreKit.Transaction.finish() async -> ()
+1	0	swift	_$s8StoreKit11TransactionV6latest3forAA18VerificationResultOyACGSgSS_tYaFZ	static StoreKit.Transaction.latest(for: Swift.String) async -> StoreKit.VerificationResult<StoreKit.Transaction>?
+1	0	swift	_$s8StoreKit11TransactionV6latest3forAA18VerificationResultOyACGSgSS_tYaFZTu	async function pointer to static StoreKit.Transaction.latest(for: Swift.String) async -> StoreKit.VerificationResult<StoreKit.Transaction>?
+1	1	swift	_$s8StoreKit11TransactionV6reasonAC6ReasonVvg	StoreKit.Transaction.reason.getter : StoreKit.Transaction.Reason
+1	0	swift	_$s8StoreKit11TransactionV9OfferTypeV11promotionalAEvgZ	static StoreKit.Transaction.OfferType.promotional.getter : StoreKit.Transaction.OfferType
+1	0	swift	_$s8StoreKit11TransactionV9OfferTypeV4codeAEvgZ	static StoreKit.Transaction.OfferType.code.getter : StoreKit.Transaction.OfferType
+1	0	swift	_$s8StoreKit11TransactionVSQAAMc	protocol conformance descriptor for StoreKit.Transaction : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit12BackingValueO2eeoiySbAC_ACtFZ	static StoreKit.BackingValue.== infix(StoreKit.BackingValue, StoreKit.BackingValue) -> Swift.Bool
+1	1	swift	_$s8StoreKit14AppTransactionV08originalC7VersionSSvg	StoreKit.AppTransaction.originalAppVersion.getter : Swift.String
+1	1	swift	_$s8StoreKit14AppTransactionV11environmentAA0cA0O11EnvironmentVvg	StoreKit.AppTransaction.environment.getter : StoreKit.AppStore.Environment
+1	1	swift	_$s8StoreKit14AppTransactionV20originalPurchaseDate10Foundation0G0Vvg	StoreKit.AppTransaction.originalPurchaseDate.getter : Foundation.Date
+1	1	swift	_$s8StoreKit14AppTransactionV6sharedAA18VerificationResultOyACGvgZ	static StoreKit.AppTransaction.shared.getter : StoreKit.VerificationResult<StoreKit.AppTransaction>
+1	1	swift	_$s8StoreKit14AppTransactionV6sharedAA18VerificationResultOyACGvgZTu	async function pointer to static StoreKit.AppTransaction.shared.getter : StoreKit.VerificationResult<StoreKit.AppTransaction>
+1	1	swift	_$s8StoreKit14AppTransactionV8bundleIDSSvg	StoreKit.AppTransaction.bundleID.getter : Swift.String
+1	1	swift	_$s8StoreKit14AppTransactionVMn	nominal type descriptor for StoreKit.AppTransaction
+1	0	swift	_$s8StoreKit14PurchaseIntentV0C7IntentsV13AsyncIteratorV4nextACSgyYaF	StoreKit.PurchaseIntent.PurchaseIntents.AsyncIterator.next() async -> StoreKit.PurchaseIntent?
+1	0	swift	_$s8StoreKit14PurchaseIntentV0C7IntentsV13AsyncIteratorV4nextACSgyYaFTu	async function pointer to StoreKit.PurchaseIntent.PurchaseIntents.AsyncIterator.next() async -> StoreKit.PurchaseIntent?
+1	0	swift	_$s8StoreKit14PurchaseIntentV0C7IntentsV13AsyncIteratorVMa	type metadata accessor for StoreKit.PurchaseIntent.PurchaseIntents.AsyncIterator
+1	0	swift	_$s8StoreKit14PurchaseIntentV0C7IntentsV17makeAsyncIteratorAE0gH0VyF	StoreKit.PurchaseIntent.PurchaseIntents.makeAsyncIterator() -> StoreKit.PurchaseIntent.PurchaseIntents.AsyncIterator
+1	0	swift	_$s8StoreKit14PurchaseIntentV0C7IntentsVMa	type metadata accessor for StoreKit.PurchaseIntent.PurchaseIntents
+1	1	swift	_$s8StoreKit14PurchaseIntentV0C7IntentsVMn	nominal type descriptor for StoreKit.PurchaseIntent.PurchaseIntents
+1	1	swift	_$s8StoreKit14PurchaseIntentV0C7IntentsVSciAAMc	protocol conformance descriptor for StoreKit.PurchaseIntent.PurchaseIntents : Swift.AsyncSequence in StoreKit
+1	1	swift	_$s8StoreKit14PurchaseIntentV2idSSvg	StoreKit.PurchaseIntent.id.getter : Swift.String
+1	1	swift	_$s8StoreKit14PurchaseIntentV5offerAA7ProductV17SubscriptionOfferVSgvg	StoreKit.PurchaseIntent.offer.getter : StoreKit.Product.SubscriptionOffer?
+1	0	swift	_$s8StoreKit14PurchaseIntentV7intentsAC0C7IntentsVvgZ	static StoreKit.PurchaseIntent.intents.getter : StoreKit.PurchaseIntent.PurchaseIntents
+1	0	swift	_$s8StoreKit14PurchaseIntentV7productAA7ProductVvg	StoreKit.PurchaseIntent.product.getter : StoreKit.Product
+1	0	swift	_$s8StoreKit14PurchaseIntentVMa	type metadata accessor for StoreKit.PurchaseIntent
+1	0	swift	_$s8StoreKit14PurchaseIntentVMn	nominal type descriptor for StoreKit.PurchaseIntent
+1	1	swift	_$s8StoreKit14PurchaseIntentVSQAAMc	protocol conformance descriptor for StoreKit.PurchaseIntent : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit18VerificationResultO0C5ErrorOMn	nominal type descriptor for StoreKit.VerificationResult.VerificationError
+1	0	swift	_$s8StoreKit18VerificationResultO0C5ErrorOyx_Gs0E0AAMc	protocol conformance descriptor for StoreKit.VerificationResult<A>.VerificationError : Swift.Error in StoreKit
+1	0	swift	_$s8StoreKit18VerificationResultO18unsafePayloadValuexvg	StoreKit.VerificationResult.unsafePayloadValue.getter : A
+1	0	swift	_$s8StoreKit18VerificationResultOA2A11TransactionVRszlE17jwsRepresentationSSvg	(extension in StoreKit):StoreKit.VerificationResult<A where A == StoreKit.Transaction>.jwsRepresentation.getter : Swift.String
+1	1	swift	_$s8StoreKit18VerificationResultOA2A14AppTransactionVRszlE17jwsRepresentationSSvg	(extension in StoreKit):StoreKit.VerificationResult<A where A == StoreKit.AppTransaction>.jwsRepresentation.getter : Swift.String
+1	0	swift	_$s8StoreKit18VerificationResultOA2A7ProductV16SubscriptionInfoV07RenewalG0VRszlE17jwsRepresentationSSvg	(extension in StoreKit):StoreKit.VerificationResult<A where A == StoreKit.Product.SubscriptionInfo.RenewalInfo>.jwsRepresentation.getter : Swift.String
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO10NoticeTypeO7browseryA2EmFWC	enum case for StoreKit.ExternalPurchaseCustomLink.NoticeType.browser(StoreKit.ExternalPurchaseCustomLink.NoticeType.Type) -> StoreKit.ExternalPurchaseCustomLink.NoticeType
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO10NoticeTypeO9withinAppyA2EmFWC	enum case for StoreKit.ExternalPurchaseCustomLink.NoticeType.withinApp(StoreKit.ExternalPurchaseCustomLink.NoticeType.Type) -> StoreKit.ExternalPurchaseCustomLink.NoticeType
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO10NoticeTypeOMa	type metadata accessor for StoreKit.ExternalPurchaseCustomLink.NoticeType
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO10isEligibleSbvgZ	static StoreKit.ExternalPurchaseCustomLink.isEligible.getter : Swift.Bool
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO10isEligibleSbvgZTu	async function pointer to static StoreKit.ExternalPurchaseCustomLink.isEligible.getter : Swift.Bool
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO10showNotice4typeAC0H6ResultOAC0H4TypeO_tYaKFZ	static StoreKit.ExternalPurchaseCustomLink.showNotice(type: StoreKit.ExternalPurchaseCustomLink.NoticeType) async throws -> StoreKit.ExternalPurchaseCustomLink.NoticeResult
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO10showNotice4typeAC0H6ResultOAC0H4TypeO_tYaKFZTu	async function pointer to static StoreKit.ExternalPurchaseCustomLink.showNotice(type: StoreKit.ExternalPurchaseCustomLink.NoticeType) async throws -> StoreKit.ExternalPurchaseCustomLink.NoticeResult
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO12NoticeResultO2eeoiySbAE_AEtFZ	static StoreKit.ExternalPurchaseCustomLink.NoticeResult.== infix(StoreKit.ExternalPurchaseCustomLink.NoticeResult, StoreKit.ExternalPurchaseCustomLink.NoticeResult) -> Swift.Bool
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO12NoticeResultO9cancelledyA2EmFWC	enum case for StoreKit.ExternalPurchaseCustomLink.NoticeResult.cancelled(StoreKit.ExternalPurchaseCustomLink.NoticeResult.Type) -> StoreKit.ExternalPurchaseCustomLink.NoticeResult
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO12NoticeResultO9continuedyA2EmFWC	enum case for StoreKit.ExternalPurchaseCustomLink.NoticeResult.continued(StoreKit.ExternalPurchaseCustomLink.NoticeResult.Type) -> StoreKit.ExternalPurchaseCustomLink.NoticeResult
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO12NoticeResultOMa	type metadata accessor for StoreKit.ExternalPurchaseCustomLink.NoticeResult
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO5TokenV5valueSSvg	StoreKit.ExternalPurchaseCustomLink.Token.value.getter : Swift.String
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO5TokenVMa	type metadata accessor for StoreKit.ExternalPurchaseCustomLink.Token
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO5TokenVMn	nominal type descriptor for StoreKit.ExternalPurchaseCustomLink.Token
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO5token3forAC5TokenVSgSS_tYaKFZ	static StoreKit.ExternalPurchaseCustomLink.token(for: Swift.String) async throws -> StoreKit.ExternalPurchaseCustomLink.Token?
+1	1	swift	_$s8StoreKit26ExternalPurchaseCustomLinkO5token3forAC5TokenVSgSS_tYaKFZTu	async function pointer to static StoreKit.ExternalPurchaseCustomLink.token(for: Swift.String) async throws -> StoreKit.ExternalPurchaseCustomLink.Token?
+1	1	swift	_$s8StoreKit7MessageV6ReasonV12billingIssueAEvgZ	static StoreKit.Message.Reason.billingIssue.getter : StoreKit.Message.Reason
+1	1	swift	_$s8StoreKit7MessageV6ReasonV12winBackOfferAEvgZ	static StoreKit.Message.Reason.winBackOffer.getter : StoreKit.Message.Reason
+1	1	swift	_$s8StoreKit7MessageV6ReasonV20priceIncreaseConsentAEvgZ	static StoreKit.Message.Reason.priceIncreaseConsent.getter : StoreKit.Message.Reason
+1	1	swift	_$s8StoreKit7MessageV6ReasonV7genericAEvgZ	static StoreKit.Message.Reason.generic.getter : StoreKit.Message.Reason
+1	1	swift	_$s8StoreKit7MessageV6ReasonVMa	type metadata accessor for StoreKit.Message.Reason
+1	1	swift	_$s8StoreKit7MessageV6ReasonVSQAAMc	protocol conformance descriptor for StoreKit.Message.Reason : Swift.Equatable in StoreKit
+1	1	swift	_$s8StoreKit7MessageV6reasonAC6ReasonVvg	StoreKit.Message.reason.getter : StoreKit.Message.Reason
+1	1	swift	_$s8StoreKit7MessageV7display2inySo13UIWindowSceneC_tKF	StoreKit.Message.display(in: __C.UIWindowScene) throws -> ()
+1	1	swift	_$s8StoreKit7MessageV8MessagesVMa	type metadata accessor for StoreKit.Message.Messages
+1	1	swift	_$s8StoreKit7MessageV8MessagesVMn	nominal type descriptor for StoreKit.Message.Messages
+1	1	swift	_$s8StoreKit7MessageV8MessagesVSciAAMc	protocol conformance descriptor for StoreKit.Message.Messages : Swift.AsyncSequence in StoreKit
+1	1	swift	_$s8StoreKit7MessageV8messagesAC8MessagesVvgZ	static StoreKit.Message.messages.getter : StoreKit.Message.Messages
+1	1	swift	_$s8StoreKit7MessageV9hashValueSivg	StoreKit.Message.hashValue.getter : Swift.Int
+1	1	swift	_$s8StoreKit7MessageVMa	type metadata accessor for StoreKit.Message
+1	1	swift	_$s8StoreKit7MessageVMn	nominal type descriptor for StoreKit.Message
+1	0	swift	_$s8StoreKit7ProductV0C4TypeV10consumableAEvgZ	static StoreKit.Product.ProductType.consumable.getter : StoreKit.Product.ProductType
+1	0	swift	_$s8StoreKit7ProductV0C4TypeV12nonRenewableAEvgZ	static StoreKit.Product.ProductType.nonRenewable.getter : StoreKit.Product.ProductType
+1	0	swift	_$s8StoreKit7ProductV0C4TypeV13nonConsumableAEvgZ	static StoreKit.Product.ProductType.nonConsumable.getter : StoreKit.Product.ProductType
+1	0	swift	_$s8StoreKit7ProductV0C4TypeVMn	nominal type descriptor for StoreKit.Product.ProductType
+1	0	swift	_$s8StoreKit7ProductV0C4TypeVSQAAMc	protocol conformance descriptor for StoreKit.Product.ProductType : Swift.Equatable in StoreKit
+1	1	swift	_$s8StoreKit7ProductV0C4TypeVSYAAMc	protocol conformance descriptor for StoreKit.Product.ProductType : Swift.RawRepresentable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV11descriptionSSvg	StoreKit.Product.description.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV11displayNameSSvg	StoreKit.Product.displayName.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV12displayPriceSSvg	StoreKit.Product.displayPrice.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV12subscriptionAC16SubscriptionInfoVSgvg	StoreKit.Product.subscription.getter : StoreKit.Product.SubscriptionInfo?
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO15invalidQuantityyA2EmFWC	enum case for StoreKit.Product.PurchaseError.invalidQuantity(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO17invalidOfferPriceyA2EmFWC	enum case for StoreKit.Product.PurchaseError.invalidOfferPrice(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO18ineligibleForOfferyA2EmFWC	enum case for StoreKit.Product.PurchaseError.ineligibleForOffer(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO18productUnavailableyA2EmFWC	enum case for StoreKit.Product.PurchaseError.productUnavailable(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO18purchaseNotAllowedyA2EmFWC	enum case for StoreKit.Product.PurchaseError.purchaseNotAllowed(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO21invalidOfferSignatureyA2EmFWC	enum case for StoreKit.Product.PurchaseError.invalidOfferSignature(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO22invalidOfferIdentifieryA2EmFWC	enum case for StoreKit.Product.PurchaseError.invalidOfferIdentifier(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorO22missingOfferParametersyA2EmFWC	enum case for StoreKit.Product.PurchaseError.missingOfferParameters(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	1	swift	_$s8StoreKit7ProductV13PurchaseErrorO41paymentMethodBindingConfigurationRequiredyA2EmFWC	enum case for StoreKit.Product.PurchaseError.paymentMethodBindingConfigurationRequired(StoreKit.Product.PurchaseError.Type) -> StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorOMa	type metadata accessor for StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorOMn	nominal type descriptor for StoreKit.Product.PurchaseError
+1	0	swift	_$s8StoreKit7ProductV13PurchaseErrorOs0E0AAMc	protocol conformance descriptor for StoreKit.Product.PurchaseError : Swift.Error in StoreKit
+1	1	swift	_$s8StoreKit7ProductV14PurchaseOptionV12winBackOfferyAeC012SubscriptionH0VFZ	static StoreKit.Product.PurchaseOption.winBackOffer(StoreKit.Product.SubscriptionOffer) -> StoreKit.Product.PurchaseOption
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionV15appAccountTokenyAE10Foundation4UUIDVFZ	static StoreKit.Product.PurchaseOption.appAccountToken(Foundation.UUID) -> StoreKit.Product.PurchaseOption
+1	1	swift	_$s8StoreKit7ProductV14PurchaseOptionV15billingPlanTypeyAeC16SubscriptionInfoV07BillinggH0VFZ	static StoreKit.Product.PurchaseOption.billingPlanType(StoreKit.Product.SubscriptionInfo.BillingPlanType) -> StoreKit.Product.PurchaseOption
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionV16promotionalOffer7offerID03keyI05nonce9signature9timestampAESS_SS10Foundation4UUIDVAL4DataVSitFZ	static StoreKit.Product.PurchaseOption.promotionalOffer(offerID: Swift.String, keyID: Swift.String, nonce: Foundation.UUID, signature: Foundation.Data, timestamp: Swift.Int) -> StoreKit.Product.PurchaseOption
+1	1	swift	_$s8StoreKit7ProductV14PurchaseOptionV16promotionalOffer_10compactJWSSayAEGSS_SStFZ	static StoreKit.Product.PurchaseOption.promotionalOffer(_: Swift.String, compactJWS: Swift.String) -> [StoreKit.Product.PurchaseOption]
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionV26simulatesAskToBuyInSandboxyAESbFZ	static StoreKit.Product.PurchaseOption.simulatesAskToBuyInSandbox(Swift.Bool) -> StoreKit.Product.PurchaseOption
+1	1	swift	_$s8StoreKit7ProductV14PurchaseOptionV28introductoryOfferEligibility10compactJWSAESS_tFZ	static StoreKit.Product.PurchaseOption.introductoryOfferEligibility(compactJWS: Swift.String) -> StoreKit.Product.PurchaseOption
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionV6custom3key5valueAESS_SStFZ	static StoreKit.Product.PurchaseOption.custom(key: Swift.String, value: Swift.String) -> StoreKit.Product.PurchaseOption
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionV8quantityyAESiFZ	static StoreKit.Product.PurchaseOption.quantity(Swift.Int) -> StoreKit.Product.PurchaseOption
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionVMa	type metadata accessor for StoreKit.Product.PurchaseOption
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionVMn	nominal type descriptor for StoreKit.Product.PurchaseOption
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionVSHAAMc	protocol conformance descriptor for StoreKit.Product.PurchaseOption : Swift.Hashable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV14PurchaseOptionVSQAAMc	protocol conformance descriptor for StoreKit.Product.PurchaseOption : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV14PurchaseResultO13userCancelledyA2EmFWC	enum case for StoreKit.Product.PurchaseResult.userCancelled(StoreKit.Product.PurchaseResult.Type) -> StoreKit.Product.PurchaseResult
+1	0	swift	_$s8StoreKit7ProductV14PurchaseResultO7pendingyA2EmFWC	enum case for StoreKit.Product.PurchaseResult.pending(StoreKit.Product.PurchaseResult.Type) -> StoreKit.Product.PurchaseResult
+1	0	swift	_$s8StoreKit7ProductV14PurchaseResultO7successyAeA012VerificationE0OyAA11TransactionVGcAEmFWC	enum case for StoreKit.Product.PurchaseResult.success(StoreKit.Product.PurchaseResult.Type) -> (StoreKit.VerificationResult<StoreKit.Transaction>) -> StoreKit.Product.PurchaseResult
+1	0	swift	_$s8StoreKit7ProductV14PurchaseResultOMa	type metadata accessor for StoreKit.Product.PurchaseResult
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV010CommitmentE0V6periodAC0D6PeriodVvg	StoreKit.Product.SubscriptionInfo.CommitmentInfo.period.getter : StoreKit.Product.SubscriptionPeriod
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV010CommitmentE0VMa	type metadata accessor for StoreKit.Product.SubscriptionInfo.CommitmentInfo
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV07RenewalE0V23eligibleWinBackOfferIDsSaySSGvg	StoreKit.Product.SubscriptionInfo.RenewalInfo.eligibleWinBackOfferIDs.getter : [Swift.String]
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV07RenewalE0VMa	type metadata accessor for StoreKit.Product.SubscriptionInfo.RenewalInfo
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV07RenewalE0VMn	nominal type descriptor for StoreKit.Product.SubscriptionInfo.RenewalInfo
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12PricingTermsV010commitmentE0AE010CommitmentE0Vvg	StoreKit.Product.SubscriptionInfo.PricingTerms.commitmentInfo.getter : StoreKit.Product.SubscriptionInfo.CommitmentInfo
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12PricingTermsV12billingPriceSo9NSDecimalavg	StoreKit.Product.SubscriptionInfo.PricingTerms.billingPrice.getter : __C.NSDecimal
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12PricingTermsV15billingPlanTypeAE07BillingiJ0Vvg	StoreKit.Product.SubscriptionInfo.PricingTerms.billingPlanType.getter : StoreKit.Product.SubscriptionInfo.BillingPlanType
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12PricingTermsV18subscriptionOffersSayAC0D5OfferVGvg	StoreKit.Product.SubscriptionInfo.PricingTerms.subscriptionOffers.getter : [StoreKit.Product.SubscriptionOffer]
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12PricingTermsV19billingDisplayPriceSSvg	StoreKit.Product.SubscriptionInfo.PricingTerms.billingDisplayPrice.getter : Swift.String
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12PricingTermsVMa	type metadata accessor for StoreKit.Product.SubscriptionInfo.PricingTerms
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12PricingTermsVMn	nominal type descriptor for StoreKit.Product.SubscriptionInfo.PricingTerms
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateV10subscribedAGvgZ	static StoreKit.Product.SubscriptionInfo.RenewalState.subscribed.getter : StoreKit.Product.SubscriptionInfo.RenewalState
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateV13inGracePeriodAGvgZ	static StoreKit.Product.SubscriptionInfo.RenewalState.inGracePeriod.getter : StoreKit.Product.SubscriptionInfo.RenewalState
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateV20inBillingRetryPeriodAGvgZ	static StoreKit.Product.SubscriptionInfo.RenewalState.inBillingRetryPeriod.getter : StoreKit.Product.SubscriptionInfo.RenewalState
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateV7expiredAGvgZ	static StoreKit.Product.SubscriptionInfo.RenewalState.expired.getter : StoreKit.Product.SubscriptionInfo.RenewalState
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateV7revokedAGvgZ	static StoreKit.Product.SubscriptionInfo.RenewalState.revoked.getter : StoreKit.Product.SubscriptionInfo.RenewalState
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateV8rawValueSivg	StoreKit.Product.SubscriptionInfo.RenewalState.rawValue.getter : Swift.Int
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateVMa	type metadata accessor for StoreKit.Product.SubscriptionInfo.RenewalState
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12RenewalStateVSQAAMc	protocol conformance descriptor for StoreKit.Product.SubscriptionInfo.RenewalState : Swift.Equatable in StoreKit
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV12pricingTermsSayAE07PricingG0VGvg	StoreKit.Product.SubscriptionInfo.pricingTerms.getter : [StoreKit.Product.SubscriptionInfo.PricingTerms]
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV13winBackOffersSayAC0D5OfferVGvg	StoreKit.Product.SubscriptionInfo.winBackOffers.getter : [StoreKit.Product.SubscriptionOffer]
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV15BillingPlanTypeV7monthlyAGvgZ	static StoreKit.Product.SubscriptionInfo.BillingPlanType.monthly.getter : StoreKit.Product.SubscriptionInfo.BillingPlanType
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV15BillingPlanTypeV7upFrontAGvgZ	static StoreKit.Product.SubscriptionInfo.BillingPlanType.upFront.getter : StoreKit.Product.SubscriptionInfo.BillingPlanType
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV15BillingPlanTypeVMa	type metadata accessor for StoreKit.Product.SubscriptionInfo.BillingPlanType
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV15BillingPlanTypeVMn	nominal type descriptor for StoreKit.Product.SubscriptionInfo.BillingPlanType
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV15BillingPlanTypeVSHAAMc	protocol conformance descriptor for StoreKit.Product.SubscriptionInfo.BillingPlanType : Swift.Hashable in StoreKit
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV15BillingPlanTypeVSQAAMc	protocol conformance descriptor for StoreKit.Product.SubscriptionInfo.BillingPlanType : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV17introductoryOfferAC0dG0VSgvg	StoreKit.Product.SubscriptionInfo.introductoryOffer.getter : StoreKit.Product.SubscriptionOffer?
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV17promotionalOffersSayAC0D5OfferVGvg	StoreKit.Product.SubscriptionInfo.promotionalOffers.getter : [StoreKit.Product.SubscriptionOffer]
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV18subscriptionPeriodAC0dG0Vvg	StoreKit.Product.SubscriptionInfo.subscriptionPeriod.getter : StoreKit.Product.SubscriptionPeriod
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV19subscriptionGroupIDSSvg	StoreKit.Product.SubscriptionInfo.subscriptionGroupID.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV23isEligibleForIntroOffer3forSbSS_tYaFZ	static StoreKit.Product.SubscriptionInfo.isEligibleForIntroOffer(for: Swift.String) async -> Swift.Bool
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV23isEligibleForIntroOffer3forSbSS_tYaFZTu	async function pointer to static StoreKit.Product.SubscriptionInfo.isEligibleForIntroOffer(for: Swift.String) async -> Swift.Bool
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6StatusV07renewalE0AA18VerificationResultOyAE07RenewalE0VGvg	StoreKit.Product.SubscriptionInfo.Status.renewalInfo.getter : StoreKit.VerificationResult<StoreKit.Product.SubscriptionInfo.RenewalInfo>
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6StatusV11transactionAA18VerificationResultOyAA11TransactionVGvg	StoreKit.Product.SubscriptionInfo.Status.transaction.getter : StoreKit.VerificationResult<StoreKit.Transaction>
+1	1	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6StatusV3allScSySS7groupID_SayAGG8statusestGvgZ	static StoreKit.Product.SubscriptionInfo.Status.all.getter : Swift.AsyncStream<(groupID: Swift.String, statuses: [StoreKit.Product.SubscriptionInfo.Status])>
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6StatusV5stateAE12RenewalStateVvg	StoreKit.Product.SubscriptionInfo.Status.state.getter : StoreKit.Product.SubscriptionInfo.RenewalState
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6StatusVMa	type metadata accessor for StoreKit.Product.SubscriptionInfo.Status
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6StatusVMn	nominal type descriptor for StoreKit.Product.SubscriptionInfo.Status
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6status3forSayAE6StatusVGSS_tYaKFZ	static StoreKit.Product.SubscriptionInfo.status(for: Swift.String) async throws -> [StoreKit.Product.SubscriptionInfo.Status]
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoV6status3forSayAE6StatusVGSS_tYaKFZTu	async function pointer to static StoreKit.Product.SubscriptionInfo.status(for: Swift.String) async throws -> [StoreKit.Product.SubscriptionInfo.Status]
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoVMa	type metadata accessor for StoreKit.Product.SubscriptionInfo
+1	0	swift	_$s8StoreKit7ProductV16SubscriptionInfoVMn	nominal type descriptor for StoreKit.Product.SubscriptionInfo
+1	1	swift	_$s8StoreKit7ProductV16priceFormatStyleSo9NSDecimala10FoundationE0eF0V8CurrencyVvg	StoreKit.Product.priceFormatStyle.getter : (extension in Foundation):__C.NSDecimal.FormatStyle.Currency
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV0E4TypeV11promotionalAGvgZ	static StoreKit.Product.SubscriptionOffer.OfferType.promotional.getter : StoreKit.Product.SubscriptionOffer.OfferType
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV0E4TypeV12introductoryAGvgZ	static StoreKit.Product.SubscriptionOffer.OfferType.introductory.getter : StoreKit.Product.SubscriptionOffer.OfferType
+1	1	swift	_$s8StoreKit7ProductV17SubscriptionOfferV0E4TypeV7winBackAGvgZ	static StoreKit.Product.SubscriptionOffer.OfferType.winBack.getter : StoreKit.Product.SubscriptionOffer.OfferType
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV0E4TypeV8rawValueSSvg	StoreKit.Product.SubscriptionOffer.OfferType.rawValue.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV0E4TypeVMa	type metadata accessor for StoreKit.Product.SubscriptionOffer.OfferType
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV0E4TypeVSQAAMc	protocol conformance descriptor for StoreKit.Product.SubscriptionOffer.OfferType : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11PaymentModeV10payAsYouGoAGvgZ	static StoreKit.Product.SubscriptionOffer.PaymentMode.payAsYouGo.getter : StoreKit.Product.SubscriptionOffer.PaymentMode
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11PaymentModeV10payUpFrontAGvgZ	static StoreKit.Product.SubscriptionOffer.PaymentMode.payUpFront.getter : StoreKit.Product.SubscriptionOffer.PaymentMode
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11PaymentModeV8rawValueSSvg	StoreKit.Product.SubscriptionOffer.PaymentMode.rawValue.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11PaymentModeV9freeTrialAGvgZ	static StoreKit.Product.SubscriptionOffer.PaymentMode.freeTrial.getter : StoreKit.Product.SubscriptionOffer.PaymentMode
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11PaymentModeVMa	type metadata accessor for StoreKit.Product.SubscriptionOffer.PaymentMode
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11PaymentModeVSQAAMc	protocol conformance descriptor for StoreKit.Product.SubscriptionOffer.PaymentMode : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11paymentModeAE07PaymentG0Vvg	StoreKit.Product.SubscriptionOffer.paymentMode.getter : StoreKit.Product.SubscriptionOffer.PaymentMode
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV11periodCountSivg	StoreKit.Product.SubscriptionOffer.periodCount.getter : Swift.Int
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV12displayPriceSSvg	StoreKit.Product.SubscriptionOffer.displayPrice.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV2idSSSgvg	StoreKit.Product.SubscriptionOffer.id.getter : Swift.String?
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV4typeAE0E4TypeVvg	StoreKit.Product.SubscriptionOffer.type.getter : StoreKit.Product.SubscriptionOffer.OfferType
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV5priceSo9NSDecimalavg	StoreKit.Product.SubscriptionOffer.price.getter : __C.NSDecimal
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferV6periodAC0D6PeriodVvg	StoreKit.Product.SubscriptionOffer.period.getter : StoreKit.Product.SubscriptionPeriod
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferVMa	type metadata accessor for StoreKit.Product.SubscriptionOffer
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferVMn	nominal type descriptor for StoreKit.Product.SubscriptionOffer
+1	0	swift	_$s8StoreKit7ProductV17SubscriptionOfferVSQAAMc	protocol conformance descriptor for StoreKit.Product.SubscriptionOffer : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV17isFamilyShareableSbvg	StoreKit.Product.isFamilyShareable.getter : Swift.Bool
+1	1	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV14everySixMonthsAEvgZ	static StoreKit.Product.SubscriptionPeriod.everySixMonths.getter : StoreKit.Product.SubscriptionPeriod
+1	1	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV14everyTwoMonthsAEvgZ	static StoreKit.Product.SubscriptionPeriod.everyTwoMonths.getter : StoreKit.Product.SubscriptionPeriod
+1	1	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV16everyThreeMonthsAEvgZ	static StoreKit.Product.SubscriptionPeriod.everyThreeMonths.getter : StoreKit.Product.SubscriptionPeriod
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV4UnitO3dayyA2GmFWC	enum case for StoreKit.Product.SubscriptionPeriod.Unit.day(StoreKit.Product.SubscriptionPeriod.Unit.Type) -> StoreKit.Product.SubscriptionPeriod.Unit
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV4UnitO4weekyA2GmFWC	enum case for StoreKit.Product.SubscriptionPeriod.Unit.week(StoreKit.Product.SubscriptionPeriod.Unit.Type) -> StoreKit.Product.SubscriptionPeriod.Unit
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV4UnitO4yearyA2GmFWC	enum case for StoreKit.Product.SubscriptionPeriod.Unit.year(StoreKit.Product.SubscriptionPeriod.Unit.Type) -> StoreKit.Product.SubscriptionPeriod.Unit
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV4UnitO5monthyA2GmFWC	enum case for StoreKit.Product.SubscriptionPeriod.Unit.month(StoreKit.Product.SubscriptionPeriod.Unit.Type) -> StoreKit.Product.SubscriptionPeriod.Unit
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV4UnitOMa	type metadata accessor for StoreKit.Product.SubscriptionPeriod.Unit
+1	1	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV4unit5valueA2E4UnitO_SitcfC	StoreKit.Product.SubscriptionPeriod.init(unit: StoreKit.Product.SubscriptionPeriod.Unit, value: Swift.Int) -> StoreKit.Product.SubscriptionPeriod
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV4unitAE4UnitOvg	StoreKit.Product.SubscriptionPeriod.unit.getter : StoreKit.Product.SubscriptionPeriod.Unit
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV5valueSivg	StoreKit.Product.SubscriptionPeriod.value.getter : Swift.Int
+1	1	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV6yearlyAEvgZ	static StoreKit.Product.SubscriptionPeriod.yearly.getter : StoreKit.Product.SubscriptionPeriod
+1	1	swift	_$s8StoreKit7ProductV18SubscriptionPeriodV7monthlyAEvgZ	static StoreKit.Product.SubscriptionPeriod.monthly.getter : StoreKit.Product.SubscriptionPeriod
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodVMa	type metadata accessor for StoreKit.Product.SubscriptionPeriod
+1	0	swift	_$s8StoreKit7ProductV18SubscriptionPeriodVSQAAMc	protocol conformance descriptor for StoreKit.Product.SubscriptionPeriod : Swift.Equatable in StoreKit
+1	0	swift	_$s8StoreKit7ProductV18jsonRepresentation10Foundation4DataVvg	StoreKit.Product.jsonRepresentation.getter : Foundation.Data
+1	1	swift	_$s8StoreKit7ProductV18priceLocaleStorage10Foundation0E0Vvg	StoreKit.Product.priceLocaleStorage.getter : Foundation.Locale
+1	0	swift	_$s8StoreKit7ProductV2idSSvg	StoreKit.Product.id.getter : Swift.String
+1	0	swift	_$s8StoreKit7ProductV4typeAC0C4TypeVvg	StoreKit.Product.type.getter : StoreKit.Product.ProductType
+1	0	swift	_$s8StoreKit7ProductV5priceSo9NSDecimalavg	StoreKit.Product.price.getter : __C.NSDecimal
+1	0	swift	_$s8StoreKit7ProductV7backingAA12BackingValueOvg	StoreKit.Product.backing.getter : StoreKit.BackingValue
+1	0	swift	_$s8StoreKit7ProductV8products3forSayACGx_tYaKSlRzSS7ElementRtzlFZ	static StoreKit.Product.products<A where A: Swift.Collection, A.Element == Swift.String>(for: A) async throws -> [StoreKit.Product]
+1	0	swift	_$s8StoreKit7ProductV8products3forSayACGx_tYaKSlRzSS7ElementRtzlFZTu	async function pointer to static StoreKit.Product.products<A where A: Swift.Collection, A.Element == Swift.String>(for: A) async throws -> [StoreKit.Product]
+1	0	swift	_$s8StoreKit7ProductV8purchase7optionsAC14PurchaseResultOShyAC0F6OptionVG_tYaKF	StoreKit.Product.purchase(options: Swift.Set<StoreKit.Product.PurchaseOption>) async throws -> StoreKit.Product.PurchaseResult
+1	0	swift	_$s8StoreKit7ProductV8purchase7optionsAC14PurchaseResultOShyAC0F6OptionVG_tYaKFTu	async function pointer to StoreKit.Product.purchase(options: Swift.Set<StoreKit.Product.PurchaseOption>) async throws -> StoreKit.Product.PurchaseResult
+1	1	swift	_$s8StoreKit7ProductV8purchase9confirmIn7optionsAC14PurchaseResultOx_ShyAC0H6OptionVGtYaKSo7UISceneCRbzlF	StoreKit.Product.purchase<A where A: __C.UIScene>(confirmIn: A, options: Swift.Set<StoreKit.Product.PurchaseOption>) async throws -> StoreKit.Product.PurchaseResult
+1	1	swift	_$s8StoreKit7ProductV8purchase9confirmIn7optionsAC14PurchaseResultOx_ShyAC0H6OptionVGtYaKSo7UISceneCRbzlFTu	async function pointer to StoreKit.Product.purchase<A where A: __C.UIScene>(confirmIn: A, options: Swift.Set<StoreKit.Product.PurchaseOption>) async throws -> StoreKit.Product.PurchaseResult
+1	0	swift	_$s8StoreKit7ProductVMa	type metadata accessor for StoreKit.Product
+1	0	swift	_$s8StoreKit7ProductVMn	nominal type descriptor for StoreKit.Product
+1	0	swift	_$s8StoreKit7ProductVSHAAMc	protocol conformance descriptor for StoreKit.Product : Swift.Hashable in StoreKit
+1	0	objc	_OBJC_CLASS_$_SKMutablePayment	
+1	0	objc	_OBJC_CLASS_$_SKPaymentDiscount	
+1	0	objc	_OBJC_CLASS_$_SKPaymentQueue	
+1	0	objc	_OBJC_CLASS_$_SKPaymentTransaction	
+1	0	objc	_OBJC_CLASS_$_SKProduct	
+1	0	objc	_OBJC_CLASS_$_SKProductDiscount	
+1	0	objc	_OBJC_CLASS_$_SKProductsRequest	
+1	0	objc	_OBJC_CLASS_$_SKReceiptRefreshRequest	
+1	0	objc	_OBJC_CLASS_$_SKRequest	
+1	0	c	_SKErrorDomain	

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<model type="com.apple.IDECoreDataModeler.DataModel" documentVersion="1.0" sourceLanguage="Objective-C">
+    <entity name="Item" representedClassName="NSManagedObject" syncable="YES">
+        <attribute name="draft" optional="YES" transient="YES" attributeType="String"/>
+        <attribute name="title" optional="YES" attributeType="String"/>
+        <attribute name="quantity" attributeType="Integer 64" defaultValueString="3" usesScalarValueType="YES"/>
+        <relationship name="featuredIn" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="Group" inverseName="featured" inverseEntity="Group"/>
+        <relationship name="group" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="Group" inverseName="items" inverseEntity="Group"/>
+    </entity>
+    <entity name="Group" representedClassName="InventoryGroup" syncable="YES">
+        <relationship name="featured" optional="YES" toMany="YES" deletionRule="Nullify" ordered="YES" destinationEntity="Item" inverseName="featuredIn" inverseEntity="Item"/>
+        <relationship name="items" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="Item" inverseName="group" inverseEntity="Item"/>
+    </entity>
+</model>

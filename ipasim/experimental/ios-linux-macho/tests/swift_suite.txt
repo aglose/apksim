@@ -1,0 +1,44 @@
+# Tests of the Swift project that fail in the runner or cannot be built (`unbuilt`), with the reason: tests/swift_suite.py. One that passes
+# has to go from here.
+# Foundation.
+test/stdlib/NSSetAPI.swift expects the order in which Apple's NSSet happens to have four strings
+test/stdlib/CodableTests.swift expects that the two tests of Measurement crash, as they do with Apple's NSDimension; here they do not
+# The runner.
+test/stdlib/InputStream.swift.gyb writes to the standard input of a second process, which an app cannot start
+# The compiler.
+validation-test/stdlib/ArrayTrapsObjC.swift expects a crash for a wrong element also with -O; the library's variant for classes, which the compiler then calls, does not look
+# Not built: what the compiler or the linker says.
+unbuilt test/Interpreter/NewtypeLeak.swift use of '@import' when modules are disabled
+unbuilt test/Interpreter/SDK/GLKit.swift no such module 'GLKit'
+unbuilt test/Interpreter/SDK/archiving_generic_swift_class.swift cannot find type 'posix_spawn_file_actions_t' in scope
+unbuilt test/Interpreter/SDK/convenience_init_peer_delegation.swift use of '@import' when modules are disabled
+unbuilt test/Interpreter/SDK/glob.swift cannot find 'glob_b' in scope
+unbuilt test/Interpreter/SDK/libc.swift cannot find 'UINT32_MAX' in scope
+unbuilt test/Interpreter/SDK/objc_bridge.swift link: undefined symbol: _OBJC_CLASS_$_APPRefrigerator
+unbuilt test/Interpreter/enum_resilience.swift link: undefined symbol: _$s14resilient_enum32ResilientEnumWithUnavailableCaseO11unavailableyA2CmFWC
+unbuilt test/Interpreter/keypath.swift experimental feature 'KeyPathWithMethodMembers' cannot be enabled in production compiler
+unbuilt test/Interpreter/objc_class_resilience.swift link: undefined symbol: _OBJC_METACLASS_$_HasHiddenIvars
+unbuilt test/Interpreter/vtables_multifile_testable.swift no such module 'vtables_multifile_testable_helper'
+unbuilt test/stdlib/BridgeStorage.swift cannot find type '_BridgeStorage' in scope
+unbuilt test/stdlib/Character.swift '_isSmall' is inaccessible due to 'internal' protection level
+unbuilt test/stdlib/OSLogExecutionTest.swift no such module 'OSLogTestHelper'
+unbuilt test/stdlib/Reflection_objc.swift no such module 'simd'
+unbuilt test/stdlib/RuntimeObjC.swift only classes that inherit from NSObject can be declared '@objc'
+unbuilt test/stdlib/UTF8EncodingErrorTests.swift '_checkAllErrors' is inaccessible due to 'internal' protection level
+unbuilt test/stdlib/move_function.swift cannot find '_isUnique' in scope
+unbuilt test/stdlib/run_inline.swift generic parameter 'Success' could not be inferred
+unbuilt test/Concurrency/Runtime/actor_counters_freestanding.swift generic parameter 'Success' could not be inferred
+unbuilt validation-test/Runtime/ExclusivityTest.swift no such module 'RuntimeUnittest'
+unbuilt validation-test/stdlib/Bitset.swift cannot find '_UnsafeBitset' in scope
+unbuilt validation-test/stdlib/Hashing.swift '_isDeterministic' is inaccessible due to 'internal' protection level
+unbuilt validation-test/stdlib/SipHash.swift argument passed to call that takes no arguments
+unbuilt validation-test/stdlib/Sort-ABI.swift cannot find '_merge' in scope
+# Not built: what tests/swift_suite.py does not do as the driver does.
+unbuilt test/stdlib/TypeNameInterpolation.swift does not know -emit-sil
+unbuilt test/stdlib/UnicodeMetadata.swift does not read files of options (@)
+unbuilt test/stdlib/builtin-ifdef.swift writes the object where the module is to be, for -emit-module with a file after -o
+unbuilt test/Casting/ObjCClassConstants.swift compiles its main file, which is built with -c, as that of a library
+unbuilt test/Casting/ParameterizedExistentials.swift compiles its main file, which is built with -c, as that of a library
+unbuilt test/Casting/fast_class_casts.swift does not know -emit-module-path=FILE
+unbuilt validation-test/Runtime/enum-multipayload-emptycase-storetag.swift compiles its main file, which is built with -c, as that of a library
+unbuilt validation-test/Runtime/rdar87914343.swift compiles its main file, which is built with -c, as that of a library

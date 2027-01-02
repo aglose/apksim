@@ -1,0 +1,3 @@
+Lottie/Example/lottie-ios/*.m
+!Lottie/Example/lottie-ios/main.m
+!Lottie/Example/lottie-ios/LAAppDelegate.m

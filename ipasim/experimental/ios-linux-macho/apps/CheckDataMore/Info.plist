@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>CheckDataMore</string>
+  <key>CFBundleIdentifier</key><string>dev.apksim.checkdatamore</string>
+  <key>CFBundleName</key><string>Data</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>en</string><string>ru</string><string>ko</string><string>ja</string><string>el</string><string>th</string><string>zh</string></array>
+  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>MinimumOSVersion</key><string>15.0</string>
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array><string>refresh</string><string>clean</string><string>export.*</string></array>
+  <key>NSFaceIDUsageDescription</key><string>To check</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>To find you</string>
+  <key>NSCameraUsageDescription</key><string>To see</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>To look at them</string>
+  <key>NSContactsUsageDescription</key><string>To call them</string>
+  <key>NSCalendarsUsageDescription</key><string>To plan</string>
+  <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>To add to it</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>To see it all</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>To remind you</string>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>To keep one</string>
+  <key>NSUserTrackingUsageDescription</key><string>For better ads</string>
+</dict>
+</plist>

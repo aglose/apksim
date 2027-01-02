@@ -1,0 +1,37 @@
+"""Values that an app from Xcode hands over in registers, by way of the reader's cursor, shapes, a mesh and Core Location."""
+SECONDS = 60
+
+
+def check(app):
+    app.wait_text("there no, place 0")
+    app.wait_text("roles fill stroke")
+    app.cmd("voiceover on")
+    app.cmd("voiceover focus target")
+    app.wait_text("there yes, place 0")
+    app.cmd("voiceover focus To three")
+    app.cmd("voiceover activate")
+    app.wait_text("there no, place 3")
+    app.expect(app.cmd("voiceover focused") == "three", "moved by the app")
+    app.cmd("voiceover focus content")
+    app.expect(app.cmd("voiceover focused") == "Speed", app.cmd("voiceover focused"))  # the content has the words of its label
+    app.cmd("voiceover focus map")
+    app.cmd("voiceover zoom in")
+    app.wait_text("scale 2")
+    app.cmd("voiceover zoom out")
+    app.wait_text("scale 1")
+    app.cmd("voiceover off")
+    app.cmd("location 11 20")
+    app.tap_text("Go")
+    app.tap_text("Allow While Using App")
+    app.wait_text("at 11")
+    app.tap_text("Watch")
+    app.wait_text("home out")
+    app.cmd("home")
+    app.cmd("location 10 20")
+    app.cmd("resume")
+    app.wait_text("at 10")
+    app.wait_text("home in")
+    app.tap_text("Members")
+    app.wait_text("members 21 c1 5 2.0 100000000 true true true")
+    app.tap_text("Session")
+    app.wait_text("session " + "0" * 15)

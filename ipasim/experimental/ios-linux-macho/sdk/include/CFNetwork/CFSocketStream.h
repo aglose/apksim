@@ -1,0 +1,15 @@
+#ifndef APX_CFSOCKETSTREAM_H
+#define APX_CFSOCKETSTREAM_H
+#include <CoreFoundation/CoreFoundation.h>
+CF_ASSUME_NONNULL_BEGIN
+CF_EXTERN_C_BEGIN
+extern const CFStringRef kCFStreamPropertySSLContext, kCFStreamPropertySSLPeerTrust, kCFStreamPropertySSLSettings, kCFStreamSSLLevel, kCFStreamSSLCertificates,
+    kCFStreamSSLIsServer, kCFStreamSSLPeerName, kCFStreamSSLValidatesCertificateChain;
+extern const CFStringRef kCFStreamSSLAllowsAnyRoot, kCFStreamSSLAllowsExpiredCertificates, kCFStreamSSLAllowsExpiredRoots, kCFStreamPropertySSLPeerCertificates;
+extern const CFStringRef kCFStreamPropertySocketSecurityLevel, kCFStreamSocketSecurityLevelNone, kCFStreamSocketSecurityLevelTLSv1, kCFStreamSocketSecurityLevelNegotiatedSSL;
+extern const CFStringRef kCFStreamPropertyShouldCloseNativeSocket, kCFStreamPropertySocketRemoteHost;
+extern const CFStringRef kCFStreamNetworkServiceType, kCFStreamNetworkServiceTypeVoIP, kCFStreamNetworkServiceTypeVideo, kCFStreamNetworkServiceTypeBackground,
+    kCFStreamNetworkServiceTypeVoice;
+CF_EXTERN_C_END
+CF_ASSUME_NONNULL_END
+#endif

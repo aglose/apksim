@@ -1,0 +1,12 @@
+/* Titel */
+"FuelLog" = "Tankbuch";
+"Fill-up" = "Tankfüllung";
+"Sort.Date" = "Datum";
+"Sort.Economy" = "Verbrauch";
+
+/* Export */
+"Export.never" = "Noch nie exportiert";
+"Export.progress" = "Export … %d %%";
+"Export.done" = "%d Zeilen exportiert";
+
+"Empty.\"title\"" = "Noch keine Tankfüllungen.\nMit + eine anlegen.";

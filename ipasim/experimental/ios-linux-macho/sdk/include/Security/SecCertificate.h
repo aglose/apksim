@@ -1,0 +1,20 @@
+#ifndef APX_SECCERTIFICATE_H
+#define APX_SECCERTIFICATE_H
+#include <Security/SecBase.h>
+CF_ASSUME_NONNULL_BEGIN
+CF_IMPLICIT_BRIDGING_ENABLED
+CF_EXTERN_C_BEGIN
+CFTypeID SecCertificateGetTypeID(void);
+SecCertificateRef _Nullable SecCertificateCreateWithData(CFAllocatorRef _Nullable allocator, CFDataRef data);
+CFDataRef SecCertificateCopyData(SecCertificateRef certificate);
+CFStringRef _Nullable SecCertificateCopySubjectSummary(SecCertificateRef certificate);
+OSStatus SecCertificateCopyCommonName(SecCertificateRef certificate, CFStringRef _Nullable *_Nullable CF_RETURNS_RETAINED commonName);
+OSStatus SecCertificateCopyEmailAddresses(SecCertificateRef certificate, CFArrayRef _Nullable *_Nonnull CF_RETURNS_RETAINED emailAddresses);
+CFDataRef _Nullable SecCertificateCopySerialNumberData(SecCertificateRef certificate, CFErrorRef *error);
+CFDataRef _Nullable SecCertificateCopySerialNumber(SecCertificateRef certificate);
+SecKeyRef _Nullable SecCertificateCopyKey(SecCertificateRef certificate);
+SecKeyRef _Nullable SecCertificateCopyPublicKey(SecCertificateRef certificate);
+CF_EXTERN_C_END
+CF_IMPLICIT_BRIDGING_DISABLED
+CF_ASSUME_NONNULL_END
+#endif

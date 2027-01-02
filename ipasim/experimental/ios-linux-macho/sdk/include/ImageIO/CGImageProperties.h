@@ -1,0 +1,55 @@
+#ifndef CGIMAGEPROPERTIES_H
+#define CGIMAGEPROPERTIES_H
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+typedef CF_ENUM(uint32_t, CGImagePropertyOrientation) {
+  kCGImagePropertyOrientationUp = 1,
+  kCGImagePropertyOrientationUpMirrored,
+  kCGImagePropertyOrientationDown,
+  kCGImagePropertyOrientationDownMirrored,
+  kCGImagePropertyOrientationLeftMirrored,
+  kCGImagePropertyOrientationRight,
+  kCGImagePropertyOrientationRightMirrored,
+  kCGImagePropertyOrientationLeft,
+};
+CG_BEGIN_AUDITED
+CG_EXTERN const CFStringRef kCGImagePropertyFileSize;
+CG_EXTERN const CFStringRef kCGImagePropertyPixelWidth;
+CG_EXTERN const CFStringRef kCGImagePropertyPixelHeight;
+CG_EXTERN const CFStringRef kCGImagePropertyDPIWidth;
+CG_EXTERN const CFStringRef kCGImagePropertyDPIHeight;
+CG_EXTERN const CFStringRef kCGImagePropertyDepth;
+CG_EXTERN const CFStringRef kCGImagePropertyOrientation;
+CG_EXTERN const CFStringRef kCGImagePropertyHasAlpha;
+CG_EXTERN const CFStringRef kCGImagePropertyColorModel;
+CG_EXTERN const CFStringRef kCGImagePropertyColorModelRGB;
+CG_EXTERN const CFStringRef kCGImagePropertyColorModelGray;
+CG_EXTERN const CFStringRef kCGImagePropertyProfileName;
+CG_EXTERN const CFStringRef kCGImagePropertyExifDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyTIFFDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyGPSDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyJFIFDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyJFIFIsProgressive;
+CG_EXTERN const CFStringRef kCGImagePropertyPNGDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyPNGInterlaceType;
+CG_EXTERN const CFStringRef kCGImagePropertyGIFDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyGIFLoopCount;
+CG_EXTERN const CFStringRef kCGImagePropertyGIFDelayTime;
+CG_EXTERN const CFStringRef kCGImagePropertyGIFUnclampedDelayTime;
+CG_EXTERN const CFStringRef kCGImagePropertyGIFHasGlobalColorMap;
+CG_EXTERN const CFStringRef kCGImagePropertyTIFFOrientation;
+CG_EXTERN const CFStringRef kCGImagePropertyTIFFMake;
+CG_EXTERN const CFStringRef kCGImagePropertyTIFFModel;
+CG_EXTERN const CFStringRef kCGImagePropertyAPNGLoopCount;
+CG_EXTERN const CFStringRef kCGImagePropertyAPNGDelayTime;
+CG_EXTERN const CFStringRef kCGImagePropertyAPNGUnclampedDelayTime;
+CG_EXTERN const CFStringRef kCGImagePropertyHEICSDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyHEICSLoopCount;
+CG_EXTERN const CFStringRef kCGImagePropertyHEICSDelayTime;
+CG_EXTERN const CFStringRef kCGImagePropertyHEICSUnclampedDelayTime;
+CG_EXTERN const CFStringRef kCGImagePropertyWebPDictionary;
+CG_EXTERN const CFStringRef kCGImagePropertyWebPLoopCount;
+CG_EXTERN const CFStringRef kCGImagePropertyWebPDelayTime;
+CG_EXTERN const CFStringRef kCGImagePropertyWebPUnclampedDelayTime;
+CG_END_AUDITED
+#endif

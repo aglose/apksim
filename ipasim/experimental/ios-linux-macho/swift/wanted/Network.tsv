@@ -1,0 +1,194 @@
+apps	weak_in	kind	symbol	demangled
+6	0	swift	_$s7Network12NWConnectionC14ContentContextCMa	type metadata accessor for Network.NWConnection.ContentContext
+6	0	swift	_$s7Network12NWConnectionC14SendCompletionOMa	type metadata accessor for Network.NWConnection.SendCompletion
+6	0	swift	_$s7Network12NWConnectionC4send7content0D7Context10isComplete10completiony10Foundation4DataVSg_AC07ContentE0CSbAC14SendCompletionOtF	Network.NWConnection.send(content: Foundation.Data?, contentContext: Network.NWConnection.ContentContext, isComplete: Swift.Bool, completion: Network.NWConnection.SendCompletion) -> ()
+6	0	swift	_$s7Network12NWConnectionC5start5queueySo012OS_dispatch_D0C_tF	Network.NWConnection.start(queue: __C.OS_dispatch_queue) -> ()
+6	0	swift	_$s7Network12NWConnectionC6cancelyyF	Network.NWConnection.cancel() -> ()
+6	0	swift	_$s7Network12NWConnectionCMn	nominal type descriptor for Network.NWConnection
+6	0	swift	_$s7Network12NWParametersCMa	type metadata accessor for Network.NWParameters
+6	0	swift	_$s7Network7NWErrorOMa	type metadata accessor for Network.NWError
+5	0	swift	_$s7Network10NWEndpointO4PortVMa	type metadata accessor for Network.NWEndpoint.Port
+5	0	swift	_$s7Network10NWEndpointOMa	type metadata accessor for Network.NWEndpoint
+5	0	swift	_$s7Network11NWInterfaceVMa	type metadata accessor for Network.NWInterface
+5	0	swift	_$s7Network11NWInterfaceVMn	nominal type descriptor for Network.NWInterface
+5	0	swift	_$s7Network12NWConnectionC14ContentContextC14defaultMessageAEvgZ	static Network.NWConnection.ContentContext.defaultMessage.getter : Network.NWConnection.ContentContext
+5	0	swift	_$s7Network12NWConnectionC14SendCompletionO16contentProcessedyAEyAA7NWErrorOSgccAEmFWC	enum case for Network.NWConnection.SendCompletion.contentProcessed(Network.NWConnection.SendCompletion.Type) -> ((Network.NWError?) -> ()) -> Network.NWConnection.SendCompletion
+5	0	swift	_$s7Network12NWConnectionC18stateUpdateHandleryAC5StateOcSgvs	Network.NWConnection.stateUpdateHandler.setter : ((Network.NWConnection.State) -> ())?
+5	0	swift	_$s7Network12NWConnectionC2to5usingAcA10NWEndpointO_AA12NWParametersCtcfc	Network.NWConnection.init(to: Network.NWEndpoint, using: Network.NWParameters) -> Network.NWConnection
+5	0	swift	_$s7Network12NWConnectionC5StateO6failedyAeA7NWErrorOcAEmFWC	enum case for Network.NWConnection.State.failed(Network.NWConnection.State.Type) -> (Network.NWError) -> Network.NWConnection.State
+5	0	swift	_$s7Network12NWConnectionC5StateOMa	type metadata accessor for Network.NWConnection.State
+5	0	swift	_$s7Network12NWConnectionCMa	type metadata accessor for Network.NWConnection
+5	0	swift	_$s7Network12NWParametersC3tcpACvgZ	static Network.NWParameters.tcp.getter : Network.NWParameters
+5	0	swift	_$s7Network7NWErrorOMn	nominal type descriptor for Network.NWError
+4	0	swift	_$s7Network10NWEndpointO4PortV3anyAEvgZ	static Network.NWEndpoint.Port.any.getter : Network.NWEndpoint.Port
+4	0	swift	_$s7Network10NWEndpointO4PortVMn	nominal type descriptor for Network.NWEndpoint.Port
+4	0	swift	_$s7Network10NWEndpointO7serviceyACSS_S2SAA11NWInterfaceVSgtcACmFWC	enum case for Network.NWEndpoint.service(Network.NWEndpoint.Type) -> (Swift.String, Swift.String, Swift.String, Network.NWInterface?) -> Network.NWEndpoint
+4	0	swift	_$s7Network10NWListenerC18stateUpdateHandleryAC5StateOcSgvs	Network.NWListener.stateUpdateHandler.setter : ((Network.NWListener.State) -> ())?
+4	0	swift	_$s7Network10NWListenerC20newConnectionHandleryAA12NWConnectionCcSgvs	Network.NWListener.newConnectionHandler.setter : ((Network.NWConnection) -> ())?
+4	0	swift	_$s7Network10NWListenerC5StateO6failedyAeA7NWErrorOcAEmFWC	enum case for Network.NWListener.State.failed(Network.NWListener.State.Type) -> (Network.NWError) -> Network.NWListener.State
+4	0	swift	_$s7Network10NWListenerC5StateO9cancelledyA2EmFWC	enum case for Network.NWListener.State.cancelled(Network.NWListener.State.Type) -> Network.NWListener.State
+4	0	swift	_$s7Network10NWListenerC5StateOMa	type metadata accessor for Network.NWListener.State
+4	0	swift	_$s7Network10NWListenerC5start5queueySo012OS_dispatch_D0C_tF	Network.NWListener.start(queue: __C.OS_dispatch_queue) -> ()
+4	0	swift	_$s7Network10NWListenerC5using2onAcA12NWParametersC_AA10NWEndpointO4PortVtKcfc	Network.NWListener.init(using: Network.NWParameters, on: Network.NWEndpoint.Port) throws -> Network.NWListener
+4	0	swift	_$s7Network10NWListenerC6cancelyyF	Network.NWListener.cancel() -> ()
+4	0	swift	_$s7Network10NWListenerCMa	type metadata accessor for Network.NWListener
+4	0	swift	_$s7Network10NWListenerCMn	nominal type descriptor for Network.NWListener
+4	0	swift	_$s7Network12NWConnectionC5StateO5readyyA2EmFWC	enum case for Network.NWConnection.State.ready(Network.NWConnection.State.Type) -> Network.NWConnection.State
+4	0	swift	_$s7Network12NWConnectionC5StateO7waitingyAeA7NWErrorOcAEmFWC	enum case for Network.NWConnection.State.waiting(Network.NWConnection.State.Type) -> (Network.NWError) -> Network.NWConnection.State
+4	0	swift	_$s7Network12NWConnectionC5StateO9cancelledyA2EmFWC	enum case for Network.NWConnection.State.cancelled(Network.NWConnection.State.Type) -> Network.NWConnection.State
+4	0	swift	_$s7Network12NWConnectionC7receive23minimumIncompleteLength07maximumF010completionySi_Siy10Foundation4DataVSg_AC14ContentContextCSgSbAA7NWErrorOSgtctF	Network.NWConnection.receive(minimumIncompleteLength: Swift.Int, maximumLength: Swift.Int, completion: (Foundation.Data?, Network.NWConnection.ContentContext?, Swift.Bool, Network.NWError?) -> ()) -> ()
+4	0	swift	_$s7Network7NWErrorOs5ErrorAAMc	protocol conformance descriptor for Network.NWError : Swift.Error in Network
+3	0	swift	_$s7Network10NWEndpointO4HostOyAESScfC	Network.NWEndpoint.Host.init(Swift.String) -> Network.NWEndpoint.Host
+3	0	swift	_$s7Network10NWListenerC5StateO5readyyA2EmFWC	enum case for Network.NWListener.State.ready(Network.NWListener.State.Type) -> Network.NWListener.State
+3	0	swift	_$s7Network12NWConnectionC5StateO5setupyA2EmFWC	enum case for Network.NWConnection.State.setup(Network.NWConnection.State.Type) -> Network.NWConnection.State
+3	0	swift	_$s7Network12NWConnectionC5StateO9preparingyA2EmFWC	enum case for Network.NWConnection.State.preparing(Network.NWConnection.State.Type) -> Network.NWConnection.State
+3	0	swift	_$s7Network12NWConnectionC5stateAC5StateOvg	Network.NWConnection.state.getter : Network.NWConnection.State
+3	0	swift	_$s7Network12NWParametersC23allowLocalEndpointReuseSbvs	Network.NWParameters.allowLocalEndpointReuse.setter : Swift.Bool
+3	0	swift	_$s7Network13NWPathMonitorC17pathUpdateHandleryAA0B0VcSgvs	Network.NWPathMonitor.pathUpdateHandler.setter : ((Network.NWPath) -> ())?
+3	0	swift	_$s7Network13NWPathMonitorC5start5queueySo012OS_dispatch_E0C_tF	Network.NWPathMonitor.start(queue: __C.OS_dispatch_queue) -> ()
+3	0	swift	_$s7Network13NWPathMonitorCACycfc	Network.NWPathMonitor.init() -> Network.NWPathMonitor
+3	0	swift	_$s7Network13NWPathMonitorCMa	type metadata accessor for Network.NWPathMonitor
+3	0	swift	_$s7Network13NWPathMonitorCMn	nominal type descriptor for Network.NWPathMonitor
+3	0	swift	_$s7Network6NWPathV6StatusO2eeoiySbAE_AEtFZ	static Network.NWPath.Status.== infix(Network.NWPath.Status, Network.NWPath.Status) -> Swift.Bool
+3	0	swift	_$s7Network6NWPathV6StatusO9satisfiedyA2EmFWC	enum case for Network.NWPath.Status.satisfied(Network.NWPath.Status.Type) -> Network.NWPath.Status
+3	0	swift	_$s7Network6NWPathV6StatusOMa	type metadata accessor for Network.NWPath.Status
+3	0	swift	_$s7Network6NWPathV6statusAC6StatusOvg	Network.NWPath.status.getter : Network.NWPath.Status
+3	0	swift	_$s7Network7NWErrorOSQAAMc	protocol conformance descriptor for Network.NWError : Swift.Equatable in Network
+2	0	swift	_$s7Network10NWEndpointO4HostOMa	type metadata accessor for Network.NWEndpoint.Host
+2	0	swift	_$s7Network10NWEndpointO4HostOMn	nominal type descriptor for Network.NWEndpoint.Host
+2	0	swift	_$s7Network10NWEndpointO4PortV14integerLiteralAEs6UInt16V_tcfC	Network.NWEndpoint.Port.init(integerLiteral: Swift.UInt16) -> Network.NWEndpoint.Port
+2	0	swift	_$s7Network10NWEndpointO4PortV8rawValueAESgs6UInt16V_tcfC	Network.NWEndpoint.Port.init(rawValue: Swift.UInt16) -> Network.NWEndpoint.Port?
+2	0	swift	_$s7Network10NWEndpointO4PortV8rawValues6UInt16Vvg	Network.NWEndpoint.Port.rawValue.getter : Swift.UInt16
+2	0	swift	_$s7Network10NWEndpointO8hostPortyA2C4HostO_AC0D0VtcACmFWC	enum case for Network.NWEndpoint.hostPort(Network.NWEndpoint.Type) -> (Network.NWEndpoint.Host, Network.NWEndpoint.Port) -> Network.NWEndpoint
+2	0	swift	_$s7Network10NWEndpointOMn	nominal type descriptor for Network.NWEndpoint
+2	0	swift	_$s7Network10NWListenerC4portAA10NWEndpointO4PortVSgvg	Network.NWListener.port.getter : Network.NWEndpoint.Port?
+2	0	swift	_$s7Network10NWListenerC5StateO2eeoiySbAE_AEtFZ	static Network.NWListener.State.== infix(Network.NWListener.State, Network.NWListener.State) -> Swift.Bool
+2	0	swift	_$s7Network10NWListenerC5stateAC5StateOvg	Network.NWListener.state.getter : Network.NWListener.State
+2	0	swift	_$s7Network11NWInterfaceV13InterfaceTypeO8cellularyA2EmFWC	enum case for Network.NWInterface.InterfaceType.cellular(Network.NWInterface.InterfaceType.Type) -> Network.NWInterface.InterfaceType
+2	0	swift	_$s7Network11NWInterfaceV13InterfaceTypeOMa	type metadata accessor for Network.NWInterface.InterfaceType
+2	0	swift	_$s7Network11NWInterfaceV13InterfaceTypeOMn	nominal type descriptor for Network.NWInterface.InterfaceType
+2	0	swift	_$s7Network11NWInterfaceV4typeAC13InterfaceTypeOvg	Network.NWInterface.type.getter : Network.NWInterface.InterfaceType
+2	0	swift	_$s7Network12NWConnectionC14receiveMessage10completionyy10Foundation4DataVSg_AC14ContentContextCSgSbAA7NWErrorOSgtc_tF	Network.NWConnection.receiveMessage(completion: (Foundation.Data?, Network.NWConnection.ContentContext?, Swift.Bool, Network.NWError?) -> ()) -> ()
+2	0	swift	_$s7Network12NWConnectionC4host4port5usingAcA10NWEndpointO4HostO_AH4PortVAA12NWParametersCtcfC	Network.NWConnection.__allocating_init(host: Network.NWEndpoint.Host, port: Network.NWEndpoint.Port, using: Network.NWParameters) -> Network.NWConnection
+2	0	swift	_$s7Network12NWConnectionC8endpointAA10NWEndpointOvg	Network.NWConnection.endpoint.getter : Network.NWEndpoint
+2	0	swift	_$s7Network12NWParametersC20defaultProtocolStackAC0dE0Cvg	Network.NWParameters.defaultProtocolStack.getter : Network.NWParameters.ProtocolStack
+2	0	swift	_$s7Network12NWParametersC3tls3tcpAcA13NWProtocolTLSC7OptionsCSg_AA0E3TCPCAHCtcfC	Network.NWParameters.__allocating_init(tls: Network.NWProtocolTLS.Options?, tcp: Network.NWProtocolTCP.Options) -> Network.NWParameters
+2	0	swift	_$s7Network13NWProtocolTCPC7OptionsC17connectionTimeoutSivsTj	dispatch thunk of Network.NWProtocolTCP.Options.connectionTimeout.setter : Swift.Int
+2	0	swift	_$s7Network13NWProtocolTCPC7OptionsCAEycfc	Network.NWProtocolTCP.Options.init() -> Network.NWProtocolTCP.Options
+2	0	swift	_$s7Network13NWProtocolTCPC7OptionsCMa	type metadata accessor for Network.NWProtocolTCP.Options
+2	0	swift	_$s7Network6NWPathV19availableInterfacesSayAA11NWInterfaceVGvg	Network.NWPath.availableInterfaces.getter : [Network.NWInterface]
+2	0	swift	_$s7Network6NWPathVMa	type metadata accessor for Network.NWPath
+2	0	swift	_$s7Network6NWPathVMn	nominal type descriptor for Network.NWPath
+1	0	swift	_$s7Network10NWEndpointO2eeoiySbAC_ACtFZ	static Network.NWEndpoint.== infix(Network.NWEndpoint, Network.NWEndpoint) -> Swift.Bool
+1	0	swift	_$s7Network10NWEndpointO4HostO4ipv4yAeA11IPv4AddressVcAEmFWC	enum case for Network.NWEndpoint.Host.ipv4(Network.NWEndpoint.Host.Type) -> (Network.IPv4Address) -> Network.NWEndpoint.Host
+1	0	swift	_$s7Network10NWEndpointO4HostO4ipv6yAeA11IPv6AddressVcAEmFWC	enum case for Network.NWEndpoint.Host.ipv6(Network.NWEndpoint.Host.Type) -> (Network.IPv6Address) -> Network.NWEndpoint.Host
+1	0	swift	_$s7Network10NWEndpointO4HostO4nameyAESS_AA11NWInterfaceVSgtcAEmFWC	enum case for Network.NWEndpoint.Host.name(Network.NWEndpoint.Host.Type) -> (Swift.String, Network.NWInterface?) -> Network.NWEndpoint.Host
+1	0	swift	_$s7Network10NWEndpointO4unixyACSS_tcACmFWC	enum case for Network.NWEndpoint.unix(Network.NWEndpoint.Type) -> (Swift.String) -> Network.NWEndpoint
+1	0	swift	_$s7Network10NWEndpointOSHAAMc	protocol conformance descriptor for Network.NWEndpoint : Swift.Hashable in Network
+1	0	swift	_$s7Network10NWListenerC5StateO5setupyA2EmFWC	enum case for Network.NWListener.State.setup(Network.NWListener.State.Type) -> Network.NWListener.State
+1	0	swift	_$s7Network10NWListenerC5StateO7waitingyAeA7NWErrorOcAEmFWC	enum case for Network.NWListener.State.waiting(Network.NWListener.State.Type) -> (Network.NWError) -> Network.NWListener.State
+1	0	swift	_$s7Network10NWListenerC7ServiceV4name4type6domain9txtRecordAESSSg_SSAjA11NWTXTRecordVtcfC	Network.NWListener.Service.init(name: Swift.String?, type: Swift.String, domain: Swift.String?, txtRecord: Network.NWTXTRecord) -> Network.NWListener.Service
+1	0	swift	_$s7Network10NWListenerC7ServiceVMa	type metadata accessor for Network.NWListener.Service
+1	0	swift	_$s7Network10NWListenerC7ServiceVMn	nominal type descriptor for Network.NWListener.Service
+1	0	swift	_$s7Network10NWListenerC7serviceAC7ServiceVSgvs	Network.NWListener.service.setter : Network.NWListener.Service?
+1	0	swift	_$s7Network11IPv4AddressVMa	type metadata accessor for Network.IPv4Address
+1	0	swift	_$s7Network11IPv6AddressVMa	type metadata accessor for Network.IPv6Address
+1	0	swift	_$s7Network11NWInterfaceV13InterfaceTypeO13wiredEthernetyA2EmFWC	enum case for Network.NWInterface.InterfaceType.wiredEthernet(Network.NWInterface.InterfaceType.Type) -> Network.NWInterface.InterfaceType
+1	0	swift	_$s7Network11NWInterfaceV13InterfaceTypeO4wifiyA2EmFWC	enum case for Network.NWInterface.InterfaceType.wifi(Network.NWInterface.InterfaceType.Type) -> Network.NWInterface.InterfaceType
+1	0	swift	_$s7Network11NWInterfaceV13InterfaceTypeOSQAAMc	protocol conformance descriptor for Network.NWInterface.InterfaceType : Swift.Equatable in Network
+1	0	swift	_$s7Network11NWInterfaceV4nameSSvg	Network.NWInterface.name.getter : Swift.String
+1	0	swift	_$s7Network11NWInterfaceV5indexSivg	Network.NWInterface.index.getter : Swift.Int
+1	0	swift	_$s7Network11NWInterfaceVSQAAMc	protocol conformance descriptor for Network.NWInterface : Swift.Equatable in Network
+1	0	swift	_$s7Network11NWTXTRecordV10dictionarySDyS2SGvg	Network.NWTXTRecord.dictionary.getter : [Swift.String : Swift.String]
+1	0	swift	_$s7Network11NWTXTRecordVMa	type metadata accessor for Network.NWTXTRecord
+1	0	swift	_$s7Network11NWTXTRecordVyACSDyS2SGcfC	Network.NWTXTRecord.init([Swift.String : Swift.String]) -> Network.NWTXTRecord
+1	0	swift	_$s7Network11NWTXTRecordVySSSgSScig	Network.NWTXTRecord.subscript.getter : (Swift.String) -> Swift.String?
+1	0	swift	_$s7Network12NWConnectionC11currentPathAA6NWPathVSgvg	Network.NWConnection.currentPath.getter : Network.NWPath?
+1	0	swift	_$s7Network12NWConnectionC14ContentContextC10identifier10expiration8priority7isFinal10antecedent8metadataAESS_s6UInt64VSdSbAESgSayAA18NWProtocolMetadataCGSgtcfc	Network.NWConnection.ContentContext.init(identifier: Swift.String, expiration: Swift.UInt64, priority: Swift.Double, isFinal: Swift.Bool, antecedent: Network.NWConnection.ContentContext?, metadata: [Network.NWProtocolMetadata]?) -> Network.NWConnection.ContentContext
+1	0	swift	_$s7Network12NWConnectionC14ContentContextC12finalMessageAEvgZ	static Network.NWConnection.ContentContext.finalMessage.getter : Network.NWConnection.ContentContext
+1	0	swift	_$s7Network12NWConnectionC14ContentContextC16protocolMetadata10definitionAA010NWProtocolF0CSgAA0H10DefinitionC_tFTj	dispatch thunk of Network.NWConnection.ContentContext.protocolMetadata(definition: Network.NWProtocolDefinition) -> Network.NWProtocolMetadata?
+1	0	swift	_$s7Network12NWConnectionC14ContentContextCMn	nominal type descriptor for Network.NWConnection.ContentContext
+1	0	swift	_$s7Network12NWConnectionC14SendCompletionO10idempotentyA2EmFWC	enum case for Network.NWConnection.SendCompletion.idempotent(Network.NWConnection.SendCompletion.Type) -> Network.NWConnection.SendCompletion
+1	0	swift	_$s7Network12NWConnectionC5StateOMn	nominal type descriptor for Network.NWConnection.State
+1	0	swift	_$s7Network12NWConnectionC5StateOSQAAMc	protocol conformance descriptor for Network.NWConnection.State : Swift.Equatable in Network
+1	0	swift	_$s7Network12NWConnectionC7restartyyF	Network.NWConnection.restart() -> ()
+1	0	swift	_$s7Network12NWParametersC013includePeerToD0Sbvs	Network.NWParameters.includePeerToPeer.setter : Swift.Bool
+1	0	swift	_$s7Network12NWParametersC13ProtocolStackC08internetC0AA17NWProtocolOptionsCSgvgTj	dispatch thunk of Network.NWParameters.ProtocolStack.internetProtocol.getter : Network.NWProtocolOptions?
+1	0	swift	_$s7Network12NWParametersC13ProtocolStackC20applicationProtocolsSayAA17NWProtocolOptionsCGvMTj	dispatch thunk of Network.NWParameters.ProtocolStack.applicationProtocols.modify : [Network.NWProtocolOptions]
+1	0	swift	_$s7Network12NWParametersC21requiredLocalEndpointAA10NWEndpointOSgvs	Network.NWParameters.requiredLocalEndpoint.setter : Network.NWEndpoint?
+1	0	swift	_$s7Network12NWParametersC3udpACvgZ	static Network.NWParameters.udp.getter : Network.NWParameters
+1	0	swift	_$s7Network12NWParametersC4copyACyF	Network.NWParameters.copy() -> Network.NWParameters
+1	0	swift	_$s7Network12NWParametersCACycfc	Network.NWParameters.init() -> Network.NWParameters
+1	0	swift	_$s7Network12NWProtocolIPC7OptionsC7VersionO2v4yA2GmFWC	enum case for Network.NWProtocolIP.Options.Version.v4(Network.NWProtocolIP.Options.Version.Type) -> Network.NWProtocolIP.Options.Version
+1	0	swift	_$s7Network12NWProtocolIPC7OptionsC7VersionOMa	type metadata accessor for Network.NWProtocolIP.Options.Version
+1	0	swift	_$s7Network12NWProtocolIPC7OptionsC7versionAE7VersionOvsTj	dispatch thunk of Network.NWProtocolIP.Options.version.setter : Network.NWProtocolIP.Options.Version
+1	0	swift	_$s7Network12NWProtocolIPC7OptionsCMa	type metadata accessor for Network.NWProtocolIP.Options
+1	0	swift	_$s7Network13NWPathMonitorC11currentPathAA0B0Vvg	Network.NWPathMonitor.currentPath.getter : Network.NWPath
+1	0	swift	_$s7Network13NWPathMonitorC5queueSo012OS_dispatch_D0CSgvg	Network.NWPathMonitor.queue.getter : __C.OS_dispatch_queue?
+1	0	swift	_$s7Network13NWProtocolTLSC7OptionsC016securityProtocolD0So23OS_sec_protocol_options_pvgTj	dispatch thunk of Network.NWProtocolTLS.Options.securityProtocolOptions.getter : __C.OS_sec_protocol_options
+1	0	swift	_$s7Network13NWProtocolTLSC7OptionsCAEycfc	Network.NWProtocolTLS.Options.init() -> Network.NWProtocolTLS.Options
+1	0	swift	_$s7Network13NWProtocolTLSC7OptionsCMa	type metadata accessor for Network.NWProtocolTLS.Options
+1	0	swift	_$s7Network16NWProtocolFramerC10DefinitionC14implementationAeA0bC14Implementation_pXp_tcfc	Network.NWProtocolFramer.Definition.init(implementation: Network.NWProtocolFramerImplementation.Type) -> Network.NWProtocolFramer.Definition
+1	0	swift	_$s7Network16NWProtocolFramerC10DefinitionCMa	type metadata accessor for Network.NWProtocolFramer.Definition
+1	0	swift	_$s7Network16NWProtocolFramerC11StartResultO5readyyA2EmFWC	enum case for Network.NWProtocolFramer.StartResult.ready(Network.NWProtocolFramer.StartResult.Type) -> Network.NWProtocolFramer.StartResult
+1	0	swift	_$s7Network16NWProtocolFramerC11StartResultOMa	type metadata accessor for Network.NWProtocolFramer.StartResult
+1	0	swift	_$s7Network16NWProtocolFramerC7MessageC10definitionAeC10DefinitionC_tcfCTj	dispatch thunk of Network.NWProtocolFramer.Message.__allocating_init(definition: Network.NWProtocolFramer.Definition) -> Network.NWProtocolFramer.Message
+1	0	swift	_$s7Network16NWProtocolFramerC7MessageCMa	type metadata accessor for Network.NWProtocolFramer.Message
+1	0	swift	_$s7Network16NWProtocolFramerC7MessageCyypSgSScigTj	dispatch thunk of Network.NWProtocolFramer.Message.subscript.getter : (Swift.String) -> Any?
+1	0	swift	_$s7Network16NWProtocolFramerC7MessageCyypSgSScisTj	dispatch thunk of Network.NWProtocolFramer.Message.subscript.setter : (Swift.String) -> Any?
+1	0	swift	_$s7Network16NWProtocolFramerC7OptionsC10definitionAeC10DefinitionC_tcfc	Network.NWProtocolFramer.Options.init(definition: Network.NWProtocolFramer.Definition) -> Network.NWProtocolFramer.Options
+1	0	swift	_$s7Network16NWProtocolFramerC7OptionsCMa	type metadata accessor for Network.NWProtocolFramer.Options
+1	0	swift	_$s7Network16NWProtocolFramerC8InstanceC10parseInput23minimumIncompleteLength07maximumI00E0SbSi_S2iSwSg_SbtXEtF	Network.NWProtocolFramer.Instance.parseInput(minimumIncompleteLength: Swift.Int, maximumLength: Swift.Int, parse: (Swift.UnsafeMutableRawBufferPointer?, Swift.Bool) -> Swift.Int) -> Swift.Bool
+1	0	swift	_$s7Network16NWProtocolFramerC8InstanceC11writeOutput4datay10Foundation4DataV_tF	Network.NWProtocolFramer.Instance.writeOutput(data: Foundation.Data) -> ()
+1	0	swift	_$s7Network16NWProtocolFramerC8InstanceC17writeOutputNoCopy6lengthySi_tKF	Network.NWProtocolFramer.Instance.writeOutputNoCopy(length: Swift.Int) throws -> ()
+1	0	swift	_$s7Network16NWProtocolFramerC8InstanceC18deliverInputNoCopy6length7message10isCompleteSbSi_AC7MessageCSbtF	Network.NWProtocolFramer.Instance.deliverInputNoCopy(length: Swift.Int, message: Network.NWProtocolFramer.Message, isComplete: Swift.Bool) -> Swift.Bool
+1	0	swift	_$s7Network17NWProtocolOptionsCMa	type metadata accessor for Network.NWProtocolOptions
+1	0	swift	_$s7Network17NWProtocolOptionsCMn	nominal type descriptor for Network.NWProtocolOptions
+1	0	swift	_$s7Network18NWProtocolMetadataCMa	type metadata accessor for Network.NWProtocolMetadata
+1	0	swift	_$s7Network18NWProtocolMetadataCMn	nominal type descriptor for Network.NWProtocolMetadata
+1	0	swift	_$s7Network30NWProtocolFramerImplementationMp	protocol descriptor for Network.NWProtocolFramerImplementation
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP11handleInput6framerSiAA0bC0C8InstanceC_tFTq	method descriptor for Network.NWProtocolFramerImplementation.handleInput(framer: Network.NWProtocolFramer.Instance) -> Swift.Int
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP12handleOutput6framer7message0H6Length10isCompleteyAA0bC0C8InstanceC_AJ7MessageCSiSbtFTq	method descriptor for Network.NWProtocolFramerImplementation.handleOutput(framer: Network.NWProtocolFramer.Instance, message: Network.NWProtocolFramer.Message, messageLength: Swift.Int, isComplete: Swift.Bool) -> ()
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP4stop6framerSbAA0bC0C8InstanceC_tFTq	method descriptor for Network.NWProtocolFramerImplementation.stop(framer: Network.NWProtocolFramer.Instance) -> Swift.Bool
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP5labelSSvgZTq	method descriptor for static Network.NWProtocolFramerImplementation.label.getter : Swift.String
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP5start6framerAA0bC0C11StartResultOAG8InstanceC_tFTq	method descriptor for Network.NWProtocolFramerImplementation.start(framer: Network.NWProtocolFramer.Instance) -> Network.NWProtocolFramer.StartResult
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP6framerxAA0bC0C8InstanceC_tcfCTq	method descriptor for Network.NWProtocolFramerImplementation.init(framer: Network.NWProtocolFramer.Instance) -> A
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP6wakeup6frameryAA0bC0C8InstanceC_tFTq	method descriptor for Network.NWProtocolFramerImplementation.wakeup(framer: Network.NWProtocolFramer.Instance) -> ()
+1	0	swift	_$s7Network30NWProtocolFramerImplementationP7cleanup6frameryAA0bC0C8InstanceC_tFTq	method descriptor for Network.NWProtocolFramerImplementation.cleanup(framer: Network.NWProtocolFramer.Instance) -> ()
+1	0	swift	_$s7Network6NWPathV11isExpensiveSbvg	Network.NWPath.isExpensive.getter : Swift.Bool
+1	0	swift	_$s7Network6NWPathV14remoteEndpointAA10NWEndpointOSgvg	Network.NWPath.remoteEndpoint.getter : Network.NWEndpoint?
+1	0	swift	_$s7Network6NWPathV17usesInterfaceTypeySbAA11NWInterfaceV0dE0OF	Network.NWPath.usesInterfaceType(Network.NWInterface.InterfaceType) -> Swift.Bool
+1	0	swift	_$s7Network6NWPathV8gatewaysSayAA10NWEndpointOGvg	Network.NWPath.gateways.getter : [Network.NWEndpoint]
+1	0	swift	_$s7Network6NWPathVSQAAMc	protocol conformance descriptor for Network.NWPath : Swift.Equatable in Network
+1	0	swift	_$s7Network9NWBrowserC10DescriptorO20bonjourWithTXTRecordyAESS_SSSgtcAEmFWC	enum case for Network.NWBrowser.Descriptor.bonjourWithTXTRecord(Network.NWBrowser.Descriptor.Type) -> (Swift.String, Swift.String?) -> Network.NWBrowser.Descriptor
+1	0	swift	_$s7Network9NWBrowserC10DescriptorOMa	type metadata accessor for Network.NWBrowser.Descriptor
+1	0	swift	_$s7Network9NWBrowserC18stateUpdateHandleryAC5StateOcSgvs	Network.NWBrowser.stateUpdateHandler.setter : ((Network.NWBrowser.State) -> ())?
+1	0	swift	_$s7Network9NWBrowserC27browseResultsChangedHandleryShyAC6ResultVG_ShyAF6ChangeOGtcSgvs	Network.NWBrowser.browseResultsChangedHandler.setter : ((Swift.Set<Network.NWBrowser.Result>, Swift.Set<Network.NWBrowser.Result.Change>) -> ())?
+1	0	swift	_$s7Network9NWBrowserC3for5usingA2C10DescriptorO_AA12NWParametersCtcfc	Network.NWBrowser.init(for: Network.NWBrowser.Descriptor, using: Network.NWParameters) -> Network.NWBrowser
+1	0	swift	_$s7Network9NWBrowserC5StateO6failedyAeA7NWErrorOcAEmFWC	enum case for Network.NWBrowser.State.failed(Network.NWBrowser.State.Type) -> (Network.NWError) -> Network.NWBrowser.State
+1	0	swift	_$s7Network9NWBrowserC5StateOMa	type metadata accessor for Network.NWBrowser.State
+1	0	swift	_$s7Network9NWBrowserC5start5queueySo012OS_dispatch_D0C_tF	Network.NWBrowser.start(queue: __C.OS_dispatch_queue) -> ()
+1	0	swift	_$s7Network9NWBrowserC6ResultV6ChangeO5FlagsVMa	type metadata accessor for Network.NWBrowser.Result.Change.Flags
+1	0	swift	_$s7Network9NWBrowserC6ResultV6ChangeO5FlagsVMn	nominal type descriptor for Network.NWBrowser.Result.Change.Flags
+1	0	swift	_$s7Network9NWBrowserC6ResultV6ChangeO5addedyAgEcAGmFWC	enum case for Network.NWBrowser.Result.Change.added(Network.NWBrowser.Result.Change.Type) -> (Network.NWBrowser.Result) -> Network.NWBrowser.Result.Change
+1	0	swift	_$s7Network9NWBrowserC6ResultV6ChangeO7changedyAgE_AeG5FlagsVtcAGmFWC	enum case for Network.NWBrowser.Result.Change.changed(Network.NWBrowser.Result.Change.Type) -> (Network.NWBrowser.Result, Network.NWBrowser.Result, Network.NWBrowser.Result.Change.Flags) -> Network.NWBrowser.Result.Change
+1	0	swift	_$s7Network9NWBrowserC6ResultV6ChangeO7removedyAgEcAGmFWC	enum case for Network.NWBrowser.Result.Change.removed(Network.NWBrowser.Result.Change.Type) -> (Network.NWBrowser.Result) -> Network.NWBrowser.Result.Change
+1	0	swift	_$s7Network9NWBrowserC6ResultV6ChangeOMa	type metadata accessor for Network.NWBrowser.Result.Change
+1	0	swift	_$s7Network9NWBrowserC6ResultV8MetadataO7bonjouryAgA11NWTXTRecordVcAGmFWC	enum case for Network.NWBrowser.Result.Metadata.bonjour(Network.NWBrowser.Result.Metadata.Type) -> (Network.NWTXTRecord) -> Network.NWBrowser.Result.Metadata
+1	0	swift	_$s7Network9NWBrowserC6ResultV8MetadataOMa	type metadata accessor for Network.NWBrowser.Result.Metadata
+1	0	swift	_$s7Network9NWBrowserC6ResultV8endpointAA10NWEndpointOvg	Network.NWBrowser.Result.endpoint.getter : Network.NWEndpoint
+1	0	swift	_$s7Network9NWBrowserC6ResultV8metadataAE8MetadataOvg	Network.NWBrowser.Result.metadata.getter : Network.NWBrowser.Result.Metadata
+1	0	swift	_$s7Network9NWBrowserC6ResultVMa	type metadata accessor for Network.NWBrowser.Result
+1	0	swift	_$s7Network9NWBrowserC6ResultVMn	nominal type descriptor for Network.NWBrowser.Result
+1	0	swift	_$s7Network9NWBrowserC6cancelyyF	Network.NWBrowser.cancel() -> ()
+1	0	swift	_$s7Network9NWBrowserCMa	type metadata accessor for Network.NWBrowser
+1	0	swift	_$s7Network9NWBrowserCMn	nominal type descriptor for Network.NWBrowser
+1	0	c	_nw_interface_get_name	
+1	0	c	_nw_interface_get_type	
+1	0	c	_nw_path_enumerate_interfaces	
+1	0	c	_nw_path_get_status	
+1	0	c	_nw_path_monitor_cancel	
+1	0	c	_nw_path_monitor_create	
+1	0	c	_nw_path_monitor_set_queue	
+1	0	c	_nw_path_monitor_set_update_handler	
+1	0	c	_nw_path_monitor_start	

@@ -1,0 +1,10 @@
+apps	weak_in	kind	symbol	demangled
+1	0	swift	_$s11Compression11InputFilterC8readData8ofLength10Foundation0E0VSgSi_tKFTj	dispatch thunk of Compression.InputFilter.readData(ofLength: Swift.Int) throws -> Foundation.Data?
+1	0	swift	_$s11Compression11InputFilterCMn	nominal type descriptor for Compression.InputFilter
+1	0	swift	_$s11Compression11InputFilterC_5using14bufferCapacity11readingFromACyxGAA0C9OperationO_AA9AlgorithmOSixSgSiKctKcfc	Compression.InputFilter.init(_: Compression.FilterOperation, using: Compression.Algorithm, bufferCapacity: Swift.Int, readingFrom: (Swift.Int) throws -> A?) throws -> Compression.InputFilter<A>
+1	0	swift	_$s11Compression15FilterOperationO10decompressyA2CmFWC	enum case for Compression.FilterOperation.decompress(Compression.FilterOperation.Type) -> Compression.FilterOperation
+1	0	swift	_$s11Compression15FilterOperationOMa	type metadata accessor for Compression.FilterOperation
+1	0	swift	_$s11Compression9AlgorithmO8rawValueACSgSo21compression_algorithma_tcfC	Compression.Algorithm.init(rawValue: __C.compression_algorithm) -> Compression.Algorithm?
+1	0	swift	_$s11Compression9AlgorithmOMa	type metadata accessor for Compression.Algorithm
+1	0	swift	_$s11Compression9AlgorithmOMn	nominal type descriptor for Compression.Algorithm
+1	0	swift	_$s11Compression9AlgorithmOSQAAMc	protocol conformance descriptor for Compression.Algorithm : Swift.Equatable in Compression

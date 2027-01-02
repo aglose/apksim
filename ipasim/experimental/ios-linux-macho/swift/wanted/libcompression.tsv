@@ -1,0 +1,6 @@
+apps	weak_in	kind	symbol	demangled
+1	0	c	_compression_decode_buffer	
+1	0	c	_compression_encode_buffer	
+1	0	c	_compression_stream_destroy	
+1	0	c	_compression_stream_init	
+1	0	c	_compression_stream_process	

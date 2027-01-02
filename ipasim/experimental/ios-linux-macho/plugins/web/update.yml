@@ -1,0 +1,55 @@
+# NOT SWITCHED ON. It would run from .github/workflows/web-engine-update.yml: webengine/README.md, "Security updates".
+# Once a month: is there a newer stable WPE WebKit in Debian? Then pin it, build the plugin, run its tests, and open a pull request for a person to read.
+# The packages run only in the first job, which can change nothing: it hands over one text file.
+name: web-engine-update
+on:
+  schedule: [{ cron: '23 4 3 * *' }]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      take: ${{ steps.newer.outputs.take }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - id: newer
+        working-directory: experimental/ios-linux-macho/webengine
+        run: |
+          python3 packages.py newer | tee newer.txt; status=${PIPESTATUS[0]}
+          [ "$status" = 0 ] || [ "$status" = 10 ] || exit "$status"
+          [ "$status" = 10 ] && ! grep -q 'has not packaged' newer.txt || exit 0
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends gpgv debian-archive-keyring
+          python3 packages.py lock "$(date -u +%Y%m%d)T000000Z"
+          v=$(awk '$3 == "libwpewebkit-2.0-1" && $2 == "amd64" { print $4 }' packages.lock)
+          if git ls-remote --exit-code --heads origin "web-engine-$v"; then echo "::notice::the pull request for $v is there already"; exit 0; fi
+          echo "take=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.newer.outputs.take == 'yes'
+        run: docker buildx build --target web-tests -f experimental/ios-linux-macho/Dockerfile .
+      - if: steps.newer.outputs.take == 'yes'
+        uses: actions/upload-artifact@v4
+        with: { name: packages.lock, path: experimental/ios-linux-macho/webengine/packages.lock, if-no-files-found: error }
+  propose:
+    needs: try
+    if: needs.try.outputs.take == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: packages.lock, path: experimental/ios-linux-macho/webengine }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(awk '$3 == "libwpewebkit-2.0-1" && $2 == "amd64" { print $4 }' experimental/ios-linux-macho/webengine/packages.lock)
+          case $v in *[!A-Za-z0-9.+-]*|'') echo "not a version: $v"; exit 1 ;; esac
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git switch -c "web-engine-$v" && git commit -m "The web engine: WPE WebKit $v" experimental/ios-linux-macho/webengine/packages.lock
+          git push origin "web-engine-$v"
+          gh pr create --title "The web engine: WPE WebKit $v" --body "Pinned by packages.py, signed by Debian; built and tested by this workflow. GitHub starts the checks of this pull request only after somebody with write access has approved them."

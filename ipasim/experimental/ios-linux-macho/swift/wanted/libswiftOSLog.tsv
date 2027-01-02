@@ -1,0 +1,3 @@
+apps	weak_in	kind	symbol	demangled
+3	0	swift	_$sSo10OSLogStoreC0A0E10getEntries4with2at8matchings11AnySequenceVySo0A5EntryCGSo0A17EnumeratorOptionsV_So0A8PositionCSgSo11NSPredicateCSgtKF	(extension in OSLog):__C.OSLogStore.getEntries(with: __C.OSLogEnumeratorOptions, at: __C.OSLogPosition?, matching: __C.NSPredicate?) throws -> Swift.AnySequence<__C.OSLogEntry>
+1	1	c	__swift_FORCE_LOAD_$_swiftOSLog	

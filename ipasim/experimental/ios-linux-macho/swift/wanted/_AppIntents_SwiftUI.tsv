@@ -1,0 +1,2 @@
+apps	weak_in	kind	symbol	demangled
+4	0	swift	_$s7SwiftUI6ButtonV012_AppIntents_aB0E6intent5labelACyxGqd___xyXEtc0dE00D6IntentRd__lufC	(extension in _AppIntents_SwiftUI):SwiftUI.Button.init<A where A1: AppIntents.AppIntent>(intent: A1, label: () -> A) -> SwiftUI.Button<A>

@@ -548,7 +548,7 @@ check(conn.sock.settimeout.call_args[0] == (0.05,), "a late tap gets only the re
 # Change the screen between handing out refs and dispatching input. Keep the real parsing and diff.
 def changed_screen(before, after, refresh=False):
     server = mcp.Server.__new__(mcp.Server)
-    inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main")
+    inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main", ios=False, flat_nodes=False)
     server.inst = {inst.id: inst}
     inst.tree.update(mcp.parse_tree(before, (100, 100)))
     if refresh:
@@ -595,14 +595,14 @@ for number, y in [(1, 0), (10, 30)]:
                  node(1, [0, y + 12, 30, y + 22], text="Day trip", role="TextView"),
                  node(1, [60, y, 80, y + 20], "ckv", text="Save")]
 server = mcp.Server.__new__(mcp.Server)
-inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main")
+inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main", ios=False, flat_nodes=False)
 inst.cmd.return_value = json.dumps(["x.Main", 100, 100, captions])
 rows = server.nodes(inst)
 check(len(rows) == 4 and [mcp.label(n) for n in rows[1::2]] == ["Save", "Save"]
       and server.tap_point(inst, {"text": "Item 1"}) == (40, 12),
       "a compact row keeps exact text targeting and its separate Save control")
 editor = [node(0, [0, 0, 40, 20], "eFv", text="Note")]
-inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main")
+inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main", ios=False, flat_nodes=False)
 server.inst = {inst.id: inst}
 inst.tree.update(mcp.parse_tree(editor, (100, 100)))
 inst.cmd.side_effect = lambda cmd: json.dumps(["x.Main", 100, 100, editor]) if cmd == "ui-tree mcp" else "ok"

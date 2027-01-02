@@ -1,0 +1,18 @@
+apps	weak_in	kind	symbol	demangled
+2	2	objc	_OBJC_CLASS_$_ASWebAuthenticationSession	
+1	1	swift	_$s22AuthenticationServices18ASAutoFillURLScopeV3urlACSg10Foundation3URLV_tcfC	AuthenticationServices.ASAutoFillURLScope.init(url: Foundation.URL) -> AuthenticationServices.ASAutoFillURLScope?
+1	1	swift	_$s22AuthenticationServices18ASAutoFillURLScopeV6SchemeO5httpsyA2EmFWC	enum case for AuthenticationServices.ASAutoFillURLScope.Scheme.https(AuthenticationServices.ASAutoFillURLScope.Scheme.Type) -> AuthenticationServices.ASAutoFillURLScope.Scheme
+1	1	swift	_$s22AuthenticationServices18ASAutoFillURLScopeV6SchemeOMa	type metadata accessor for AuthenticationServices.ASAutoFillURLScope.Scheme
+1	1	swift	_$s22AuthenticationServices18ASAutoFillURLScopeV6scheme4host4port4pathA2C6SchemeO_SSSiSgSStcfC	AuthenticationServices.ASAutoFillURLScope.init(scheme: AuthenticationServices.ASAutoFillURLScope.Scheme, host: Swift.String, port: Swift.Int?, path: Swift.String) -> AuthenticationServices.ASAutoFillURLScope
+1	1	swift	_$s22AuthenticationServices18ASAutoFillURLScopeVMa	type metadata accessor for AuthenticationServices.ASAutoFillURLScope
+1	1	swift	_$s22AuthenticationServices18ASAutoFillURLScopeVMn	nominal type descriptor for AuthenticationServices.ASAutoFillURLScope
+1	1	swift	_$s22AuthenticationServices23ASCredentialDataManagerC4save8password3for5title6anchorySo20ASPasswordCredentialC_AA18ASAutoFillURLScopeVSSSgSo8UIWindowCtYaKF	AuthenticationServices.ASCredentialDataManager.save(password: __C.ASPasswordCredential, for: AuthenticationServices.ASAutoFillURLScope, title: Swift.String?, anchor: __C.UIWindow) async throws -> ()
+1	1	swift	_$s22AuthenticationServices23ASCredentialDataManagerC4save8password3for5title6anchorySo20ASPasswordCredentialC_AA18ASAutoFillURLScopeVSSSgSo8UIWindowCtYaKFTu	async function pointer to AuthenticationServices.ASCredentialDataManager.save(password: __C.ASPasswordCredential, for: AuthenticationServices.ASAutoFillURLScope, title: Swift.String?, anchor: __C.UIWindow) async throws -> ()
+1	1	swift	_$s22AuthenticationServices23ASCredentialDataManagerCACycfc	AuthenticationServices.ASCredentialDataManager.init() -> AuthenticationServices.ASCredentialDataManager
+1	1	swift	_$s22AuthenticationServices23ASCredentialDataManagerCMa	type metadata accessor for AuthenticationServices.ASCredentialDataManager
+1	0	c	_ASWebAuthenticationSessionErrorDomain	
+1	0	objc	_OBJC_CLASS_$_ASAuthorizationController	
+1	0	objc	_OBJC_CLASS_$_ASAuthorizationPasswordProvider	
+1	0	objc	_OBJC_CLASS_$_ASAuthorizationRequest	
+1	0	objc	_OBJC_CLASS_$_ASPasswordCredential	
+1	0	objc	_OBJC_CLASS_$_ASWebAuthenticationSessionCallback	

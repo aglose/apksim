@@ -1,0 +1,3 @@
+apps	weak_in	kind	symbol	demangled
+1	0	swift	_$s14_AVKit_SwiftUI11VideoPlayerVAA0bC09EmptyViewVRszrlE6playerACyAFGSo8AVPlayerCSg_tcfC	(extension in _AVKit_SwiftUI):_AVKit_SwiftUI.VideoPlayer< where A == SwiftUI.EmptyView>.init(player: __C.AVPlayer?) -> _AVKit_SwiftUI.VideoPlayer<SwiftUI.EmptyView>
+1	0	swift	_$s14_AVKit_SwiftUI11VideoPlayerVMn	nominal type descriptor for _AVKit_SwiftUI.VideoPlayer

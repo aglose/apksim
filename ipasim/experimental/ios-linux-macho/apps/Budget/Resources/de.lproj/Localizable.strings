@@ -1,0 +1,33 @@
+/* Categories */
+"Food" = "Lebensmittel";
+"Transport" = "Verkehr";
+"Rent" = "Miete";
+"Leisure" = "Freizeit";
+"Health" = "Gesundheit";
+"Other" = "Sonstiges";
+
+/* Overview */
+"Budget" = "Haushalt";
+"Export" = "Exportieren";
+"Categories" = "Kategorien";
+"Expenses" = "Ausgaben";
+"No expenses this month" = "Keine Ausgaben in diesem Monat";
+"Spending in the last 6 months" = "Ausgaben der letzten 6 Monate";
+"Previous month" = "Voriger Monat";
+"Next month" = "Nächster Monat";
+"Export finished" = "Export fertig";
+"Export failed" = "Export fehlgeschlagen";
+"%1$lu expenses in “%2$@”" = "%1$lu Ausgaben in „%2$@“";
+
+/* Entry form */
+"New expense" = "Neue Ausgabe";
+"Edit expense" = "Ausgabe ändern";
+"Amount" = "Betrag";
+"Category" = "Kategorie";
+"Date" = "Datum";
+"Note" = "Notiz";
+"optional" = "optional";
+"Previous" = "Zurück";
+"Next" = "Weiter";
+"No amount" = "Kein Betrag";
+"Enter an amount greater than zero." = "Gib einen Betrag über null ein.";

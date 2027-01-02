@@ -1,0 +1,1 @@
+# Known missing imports from swiftui-names.txt. Keep empty unless a new fixture exposes a gap.

@@ -1,0 +1,11 @@
+apps	weak_in	kind	symbol	demangled
+4	0	objc	_OBJC_CLASS_$_BGTaskScheduler	
+3	0	objc	_OBJC_CLASS_$_BGAppRefreshTaskRequest	
+2	0	objc	_OBJC_CLASS_$_BGAppRefreshTask	
+2	2	objc	_OBJC_CLASS_$_BGContinuedProcessingTask	
+2	2	objc	_OBJC_CLASS_$_BGContinuedProcessingTaskRequest	
+2	0	objc	_OBJC_CLASS_$_BGProcessingTaskRequest	
+1	1	objc	_OBJC_CLASS_$_BGHealthResearchTask	
+1	1	objc	_OBJC_CLASS_$_BGHealthResearchTaskRequest	
+1	0	objc	_OBJC_CLASS_$_BGProcessingTask	
+1	0	objc	_OBJC_CLASS_$_BGTaskRequest	

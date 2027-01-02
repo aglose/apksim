@@ -1,0 +1,2 @@
+-target arm64-apple-ios17.0
+-enable-bare-slash-regex

@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test site</title>
+<style>body{margin:0;font:17px -apple-system;background:#f2f2f7;color:#111}header{background:#0a84ff;color:#fff;padding:16px}h1{margin:0;font-size:24px}
+main{padding:16px}.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 3px #0003}input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #bbb;box-sizing:border-box;width:100%;margin-top:8px}
+button{background:#0a84ff;color:#fff;border:0}</style>
+<header><h1>Sign in</h1></header><main>
+<div class="card"><p>Hello <b>world</b>, this is <a href="second.html">the second page</a>.</p><p lang="ja">日本語 العربية עברית 😀</p></div>
+<form class="card" action="login" method="post"><label for="user">Name</label><input id="user" name="user" placeholder="you@example.com" type="email" autocomplete="off">
+<label for="secret">Password</label><input id="secret" name="secret" type="password"><button id="go">Sign in now</button></form>
+<div class="card"><label><input type="checkbox" id="keep" style="width:auto"> Keep me signed in</label> <output id="out">nothing</output></div></main>
+<script type="module">import {greeting} from './mod.js'; window.module = greeting('you');</script>
+<script>window.log=[];addEventListener('click',e=>log.push('click '+(e.target.id||e.target.localName)));document.getElementById('keep').onchange=e=>out.textContent=e.target.checked?'kept':'not kept'</script>

@@ -1,0 +1,22 @@
+#ifndef COREGRAPHICS_H
+#define COREGRAPHICS_H
+#include <CoreGraphics/CGBase.h>
+#include <CoreGraphics/CGGeometry.h>
+#include <CoreGraphics/CGAffineTransform.h>
+#include <CoreGraphics/CGError.h>
+#include <CoreGraphics/CGColorSpace.h>
+#include <CoreGraphics/CGPattern.h>
+#include <CoreGraphics/CGColor.h>
+#include <CoreGraphics/CGPDF.h>
+#include <CoreGraphics/CGPath.h>
+#include <CoreGraphics/CGDataProvider.h>
+#include <CoreGraphics/CGDataConsumer.h>
+#include <CoreGraphics/CGImage.h>
+#include <CoreGraphics/CGFunction.h>
+#include <CoreGraphics/CGShading.h>
+#include <CoreGraphics/CGGradient.h>
+#include <CoreGraphics/CGFont.h>
+#include <CoreGraphics/CGContext.h>
+#include <CoreGraphics/CGBitmapContext.h>
+#include <CoreGraphics/CGLayer.h>
+#endif

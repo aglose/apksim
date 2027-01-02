@@ -1,0 +1,4 @@
+#!/bin/sh
+# The plugin's `helper`. A script, because the engine may be for another processor than the runner, whose program would be refused: on an x86_64
+# machine the arm64 runner is emulated, and the engine is not. It becomes the program, so signals and the exit status are the engine's.
+exec "${0%/*}/apksim-web-engine" "$@"

@@ -1,0 +1,63 @@
+apps	weak_in	kind	symbol	demangled
+4	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE5fetchySayxGSo14NSFetchRequestCyxGKSo0gH6ResultRzlF	(extension in CoreData):__C.NSManagedObjectContext.fetch<A where A: __C.NSFetchRequestResult>(__C.NSFetchRequest<A>) throws -> [A]
+4	0	objc	_OBJC_CLASS_$_NSFetchRequest	
+4	0	objc	_OBJC_CLASS_$_NSFetchedResultsController	
+4	0	objc	_OBJC_CLASS_$_NSManagedObject	
+4	0	objc	_OBJC_CLASS_$_NSManagedObjectContext	
+4	0	objc	_OBJC_CLASS_$_NSManagedObjectID	
+4	0	objc	_OBJC_CLASS_$_NSMergePolicy	
+4	0	objc	_OBJC_CLASS_$_NSPersistentContainer	
+4	0	objc	_OBJC_CLASS_$_NSPersistentStoreDescription	
+4	0	objc	_OBJC_METACLASS_$_NSManagedObject	
+3	0	swift	_$sSo15NSManagedObjectC7Combine010ObservableB08CoreDataMc	protocol conformance descriptor for __C.NSManagedObject : Combine.ObservableObject in CoreData
+3	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE17ScheduledTaskTypeO9immediateyA2EmFWC	enum case for (extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType.immediate((extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType.Type) -> (extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType
+3	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE17ScheduledTaskTypeOMa	type metadata accessor for (extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType
+3	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE5count3forSiSo14NSFetchRequestCyxG_tKSo0hI6ResultRzlF	(extension in CoreData):__C.NSManagedObjectContext.count<A where A: __C.NSFetchRequestResult>(for: __C.NSFetchRequest<A>) throws -> Swift.Int
+3	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE7perform8schedule_xAbCE17ScheduledTaskTypeO_xyKctYaKlF	(extension in CoreData):__C.NSManagedObjectContext.perform<A>(schedule: (extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType, _: () throws -> A) async throws -> A
+3	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE7perform8schedule_xAbCE17ScheduledTaskTypeO_xyKctYaKlFTu	async function pointer to (extension in CoreData):__C.NSManagedObjectContext.perform<A>(schedule: (extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType, _: () throws -> A) async throws -> A
+3	0	c	_NSManagedObjectContextObjectsDidChangeNotification	
+3	0	c	_NSManagedObjectContextWillSaveNotification	
+3	0	objc	_OBJC_CLASS_$_NSConstraintConflict	
+3	0	objc	_OBJC_CLASS_$_NSFetchedPropertyDescription	
+3	0	objc	_OBJC_CLASS_$_NSManagedObjectModel	
+3	0	objc	_OBJC_CLASS_$_NSMappingModel	
+3	0	objc	_OBJC_CLASS_$_NSMigrationManager	
+3	0	objc	_OBJC_CLASS_$_NSPersistentStoreCoordinator	
+3	0	objc	_OBJC_CLASS_$_NSRelationshipDescription	
+3	0	objc	_OBJC_METACLASS_$_NSMergePolicy	
+3	0	objc	_OBJC_METACLASS_$_NSPersistentContainer	
+2	0	swift	_$sSo21NSPersistentContainerC8CoreDataE21performBackgroundTaskyxxSo22NSManagedObjectContextCKcYaKlF	(extension in CoreData):__C.NSPersistentContainer.performBackgroundTask<A>((__C.NSManagedObjectContext) throws -> A) async throws -> A
+2	0	swift	_$sSo21NSPersistentContainerC8CoreDataE21performBackgroundTaskyxxSo22NSManagedObjectContextCKcYaKlFTu	async function pointer to (extension in CoreData):__C.NSPersistentContainer.performBackgroundTask<A>((__C.NSManagedObjectContext) throws -> A) async throws -> A
+2	0	c	_NSDeletedObjectsKey	
+2	0	c	_NSPersistentHistoryTrackingKey	
+2	0	c	_NSRefreshedObjectsKey	
+2	0	c	_NSUpdatedObjectsKey	
+2	0	objc	_OBJC_CLASS_$_NSBatchDeleteRequest	
+2	0	objc	_OBJC_CLASS_$_NSBatchDeleteResult	
+2	0	objc	_OBJC_CLASS_$_NSEntityDescription	
+2	0	objc	_OBJC_CLASS_$_NSEntityMigrationPolicy	
+2	0	objc	_OBJC_CLASS_$_NSPersistentStore	
+2	0	objc	_OBJC_METACLASS_$_NSEntityMigrationPolicy	
+1	0	swift	_$s10Foundation10CocoaErrorV8CoreDataE33managedObjectReferentialIntegrityAC4CodeVvgZ	static (extension in CoreData):Foundation.CocoaError.managedObjectReferentialIntegrity.getter : Foundation.CocoaError.Code
+1	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE17ScheduledTaskTypeO8enqueuedyA2EmFWC	enum case for (extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType.enqueued((extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType.Type) -> (extension in CoreData):__C.NSManagedObjectContext.ScheduledTaskType
+1	0	swift	_$sSo22NSManagedObjectContextC8CoreDataE28didChangeObjectsNotificationSo18NSNotificationNameavgZ	static (extension in CoreData):__C.NSManagedObjectContext.didChangeObjectsNotification.getter : __C.NSNotificationName
+1	0	c	_NSDeletedObjectIDsKey	
+1	0	c	_NSInMemoryStoreType	
+1	0	c	_NSInsertedObjectIDsKey	
+1	0	c	_NSInsertedObjectsKey	
+1	0	c	_NSManagedObjectContextDidSaveNotification	
+1	0	c	_NSMergeByPropertyObjectTrumpMergePolicy	
+1	0	c	_NSOverwriteMergePolicy	
+1	0	c	_NSPersistentStoreRemoteChangeNotificationPostOptionKey	
+1	0	c	_NSSQLitePragmasOption	
+1	0	c	_NSSQLiteStoreType	
+1	0	objc	_OBJC_CLASS_$_NSAttributeDescription	
+1	0	objc	_OBJC_CLASS_$_NSBatchInsertRequest	
+1	0	objc	_OBJC_CLASS_$_NSBatchInsertResult	
+1	0	objc	_OBJC_CLASS_$_NSBatchUpdateRequest	
+1	0	objc	_OBJC_CLASS_$_NSExpressionDescription	
+1	0	objc	_OBJC_CLASS_$_NSPersistentHistoryChangeRequest	
+1	0	objc	_OBJC_CLASS_$_NSPersistentHistoryResult	
+1	0	objc	_OBJC_CLASS_$_NSPersistentHistoryToken	
+1	0	objc	_OBJC_CLASS_$_NSPersistentHistoryTransaction	
+1	0	objc	_OBJC_CLASS_$_NSQueryGenerationToken	

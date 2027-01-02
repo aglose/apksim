@@ -1,0 +1,37 @@
+// There is no Secure Enclave: isAvailable says so, as on devices without one, and nothing makes a key of it. An app that asks first keeps
+// its keys elsewhere; one that does not gets an error.
+import Foundation
+import LocalAuthentication
+import Security
+
+public enum SecureEnclave: Sendable {
+  public static var isAvailable: Bool { false }
+  public enum P256: Sendable {
+    public enum Signing: Sendable {}
+    public enum KeyAgreement: Sendable {}
+  }
+}
+/// UNDOCUMENTED: which error there is. This one is errSecUnimplemented.
+private func none() -> CryptoKitError { .underlyingCoreCryptoError(error: -4) }
+
+% for use in ("Signing", "KeyAgreement"):
+extension SecureEnclave.P256.${use} {
+  public struct PrivateKey: Sendable {
+    private let key: CryptoKit.P256.${use}.PrivateKey  // never made
+    public init(compactRepresentable: Bool = true, accessControl: SecAccessControl, authenticationContext: LAContext? = nil) throws { throw none() }
+    public init(compactRepresentable: Bool = true, authenticationContext: LAContext? = nil) throws { throw none() }
+    public init<D: ContiguousBytes>(dataRepresentation: D, authenticationContext: LAContext? = nil) throws { throw none() }
+    public var publicKey: CryptoKit.P256.${use}.PublicKey { key.publicKey }
+    public var dataRepresentation: Data { key.rawRepresentation }
+%   if use == "Signing":
+    public func signature<D: DataProtocol>(for data: D) throws -> CryptoKit.P256.Signing.ECDSASignature { throw none() }
+    public func signature<D: Digest>(for digest: D) throws -> CryptoKit.P256.Signing.ECDSASignature { throw none() }
+%   else:
+    public func sharedSecretFromKeyAgreement(with share: CryptoKit.P256.KeyAgreement.PublicKey) throws -> SharedSecret { throw none() }
+%   end
+  }
+}
+% end
+
+// The key never exists, but code that takes any private key can be written with its type.
+extension SecureEnclave.P256.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKey {}

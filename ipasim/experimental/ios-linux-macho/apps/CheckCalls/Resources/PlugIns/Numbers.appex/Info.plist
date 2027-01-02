@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.apksim.CheckCalls.numbers</string>
+  <key>CFBundleName</key><string>Numbers</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.callkit.call-directory</string>
+    <key>NSExtensionPrincipalClass</key><string>Numbers</string>
+  </dict>
+</dict>
+</plist>

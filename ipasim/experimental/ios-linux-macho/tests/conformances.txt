@@ -1,0 +1,54 @@
+# Conformances of our Swift types that differ from Apple's documentation and stay so, for tests/conformances.py: a type, `+` with a protocol
+# that only ours has (`-`: only Apple's, `?`: under other conditions), and why.
+
+# A marker without a symbol, so nothing is missing or in the way; a value that is Sendable here lets more compile with Swift 6 than Xcode might.
+* +Sendable    the pages leave it out of many plain values that are passed between tasks in Apple's own examples; ours are values or guarded
+
+# Protocols of frameworks that are not in this build.
+Foundation.* -IntentValueConvertible    App Intents of iOS 27, which overlays/AppIntents has not
+Foundation.* -IntentValueExpressing    App Intents of iOS 27, which overlays/AppIntents has not
+Foundation.* -CKRecordValueProtocol    there is no CloudKit
+Foundation.* -CVAttachmentValueRepresentable    Core Video's Swift types of iOS 27, which are not in this build
+CoreGraphics.CGFloat -CVAttachmentValueRepresentable    Core Video's Swift types of iOS 27, which are not in this build
+Foundation.Data -Attachable    Swift Testing, a library of Xcode's that no app holds
+Foundation.*Decoder -NetworkDecoder    NetworkConnection of iOS 26, which overlays/Network has not
+Foundation.*Encoder -NetworkEncoder    NetworkConnection of iOS 26, which overlays/Network has not
+Foundation.Measurement -ElectricityInsightMeasure    there is no EnergyKit
+Network.NWParameters -NWParametersProvider    NetworkConnection of iOS 26, which overlays/Network has not
+PencilKit.PKStroke -Identifiable    iOS 27
+PencilKit.PKStroke -Markup    there is no PaperKit
+PencilKit.PKStrokePath -Identifiable    iOS 27
+Charts.* -Chart3DContent    charts in three dimensions, iOS 26, are not there
+SwiftUI.* -Chart3DContent    charts in three dimensions, iOS 26, are not there
+SwiftUI.* -SceneAccessoryContent    scene accessories, iOS 27, are not there
+SwiftUI.* -HomeContent    there is no HomeExtensions
+SwiftUI.ForEach -AttachmentContent    attachments of a RealityView: there is no RealityKit
+SwiftUI.Anchor -CoordinateSpaceValue3D    coordinates in three dimensions: there is no Spatial framework
+SwiftUI.Image -JournalingSuggestionAsset    there is no Journaling Suggestions
+
+# What the documentation does not say enough about.
+Network.NWTXTRecord -Collection    no page says what its Element and Index are
+Network.NWTXTRecord -Sequence    no page says what its Element is
+SwiftUI.ModifiedContent -Scene    its modifier is a _SceneModifier, which has no page
+SwiftUI.ModifiedContent -MapContent    which modifiers it holds on a map is not said; ours returns types of its own
+SwiftUI.ModifiedContent -DynamicMapContent    which modifiers it holds on a map is not said; ours returns types of its own
+SwiftUI.ModifiedContent ?View    the page gives the conditions of DynamicViewContent for View; any view with a modifier is one
+Vision.FeaturePrintObservation.ElementType +*    its page is that of the property `elementType`, which has no conformances
+
+# What the class has from the Objective-C headers in sdk/.
+SwiftUI.UIHostingController +UIResponder    the page names only UIViewController, whose superclass it is
+SwiftUI.UIHostingController -NSExtensionRequestHandling    our UIViewController does not have it: app extensions with a view do not run here
+SwiftUI.UIHostingController -NSTouchBarProvider    our UIViewController does not have it: no iPhone has a Touch Bar
+SwiftUI.UIHostingController -UIActivityItemsConfigurationProviding    our UIResponder does not have it
+UIKit.UI*DiffableDataSource +NSObject    its page leaves out the superclass, which the data source protocols need
+
+# Frozen in Apple's declaration, and free here. All of these an app passes by address all the same, as they are generic or have a field of a
+# type that is not frozen, and it asks the library where the fields are. It still copies them one by one, so there must be the same ones: the
+# shapes have those of their public properties, and LayoutProbe knows the generic ones with a Text in them.
+SwiftUI.Capsule -@frozen                  its style is an enumeration that is not
+SwiftUI.RoundedRectangle -@frozen         its style is an enumeration that is not
+SwiftUI.UnevenRoundedRectangle -@frozen   its style is an enumeration that is not
+SwiftUI.GridRow -@frozen                  generic
+SwiftUI.ViewThatFits -@frozen             generic
+SwiftUI.TupleTableColumnContent -@frozen  generic; its fields beside `value` are ours, and no table from Xcode has copied one yet
+SwiftUI.SymbolEffectTransition -@frozen   a gap, which says so: there is no effect behind it

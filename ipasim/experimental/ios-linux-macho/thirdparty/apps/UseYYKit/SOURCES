@@ -1,0 +1,10 @@
+YYKit/YYKit
+YYKit/Demo/YYKitDemo/*.m
+!YYKit/Demo/YYKitDemo/main.m
+!YYKit/Demo/YYKitDemo/YYAppDelegate.m
+!YYKit/Demo/YYKitDemo/YYRootViewController.m
+!YYKit/Demo/YYKitDemo/YYBPGCoder.m
+!YYKit/Demo/YYKitDemo/YYImageBenchmark.m
+!YYKit/Demo/YYKitDemo/YYImageExample.m
+!YYKit/Demo/YYKitDemo/YYImageExampleHelper.m
+!YYKit/Demo/YYKitDemo/YYSimpleWebViewController.m

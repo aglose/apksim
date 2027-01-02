@@ -1,0 +1,13 @@
+/* Titles */
+"FuelLog" = "Fuel Log";
+"Fill-up" = "Fill-up";
+"Sort.Date" = "Date";
+"Sort.Economy" = "Economy";
+
+/* Export */
+"Export.never" = "Never exported";
+"Export.progress" = "Exporting… %d%%";
+"Export.done" = "Exported %d rows";
+
+/* A key with "quotes" and an escape */
+"Empty.\"title\"" = "No fill-ups yet.\nTap + to add one.";

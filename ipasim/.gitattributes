@@ -1,0 +1,2 @@
+# An empty final column in these ABI reports is represented by a trailing tab.
+experimental/ios-linux-macho/swift/wanted/*.tsv whitespace=-blank-at-eol

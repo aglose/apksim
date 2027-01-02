@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+  <dict>
+    <key>vehicle</key><string>Golf</string>
+    <key>date</key><date>2010-03-02T12:00:00Z</date>
+    <key>distance</key><real>512</real>
+    <key>litres</key><real>35.8</real>
+    <key>price</key><string>1.399</string>
+    <key>full</key><true/>
+    <key>note</key><string>Motorway, winter tyres</string>
+  </dict>
+  <dict>
+    <key>vehicle</key><string>Golf</string>
+    <key>date</key><date>2010-03-19T12:00:00Z</date>
+    <key>distance</key><integer>478</integer>
+    <key>litres</key><real>34.4</real>
+    <key>price</key><string>1.419</string>
+    <key>full</key><true/>
+  </dict>
+  <dict>
+    <key>vehicle</key><string>Transporter</string>
+    <key>date</key><date>2010-03-11T12:00:00Z</date>
+    <key>distance</key><integer>610</integer>
+    <key>litres</key><real>55.2</real>
+    <key>price</key><string>1.259</string>
+    <key>full</key><false/>
+    <key>note</key><string>Moving house &amp; back; two stops</string>
+  </dict>
+</array>
+</plist>
