@@ -82,6 +82,13 @@ public final class NativeTest {
     expect(1, vm.callStatic(GAPS, "syscall", "()I"));
     vm.natives.load("gapsfixture");
     expect(2, vm.callStatic(GAPS, "syscall", "()I"));
+    Object holder = vm.slot("Ldev/apksim/gapsfixture/PeerHolder;", "INSTANCE",
+        "Ldev/apksim/gapsfixture/PeerHolder;", null).get();
+    Object sink = vm.construct("Ldev/apksim/gapsfixture/PeerSink;");
+    expect(1, vm.call(holder, "call", "(Ldev/apksim/gapsfixture/PeerCallback;)I", sink));
+    expect("from peer", vm.slot("Ldev/apksim/gapsfixture/PeerSink;", "last", "Ljava/lang/String;", null).get());
+    expect(1, vm.callStatic("Ldev/apksim/gapsfixture/PeerHolder;", "probe", "()I"));
+    expect("from probe", vm.slot("Ldev/apksim/gapsfixture/PeerSink;", "last", "Ljava/lang/String;", null).get());
     fails(IllegalArgumentException.class, () -> vm.callStatic(GAPS, "lookup", "()V"));
     fails(UnsatisfiedLinkError.class, () -> vm.callStatic(GAPS, "abort", "()V"));
     // An exception is the app's where native code made it, whatever its type is.

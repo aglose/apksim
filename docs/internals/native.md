@@ -241,8 +241,8 @@ changes, cross-page reads, partial discards and freeing a compressed allocation.
 
 On the host JNI path, `GuestNatives`
 creates a class loader per VM, parented to the platform loader. Its copy of `GuestNatives.Load` calls
-`System.load` so that JNI looks up the right loader. `NativeClass` emits JNI declarations and forwarding
-methods for supported primitive, string and array signatures. Guest app code stays in DEX. Each forwarder
+`System.load` so that JNI looks up the right loader. `NativeClass` emits JNI declarations, forwarding
+methods and guest constructors. Guest app code stays in DEX. Each forwarder
 uses a typed method handle to re-enter the interpreter, preserving return values and Java exceptions. What comes out of a
 native method or `JNI_OnLoad` is the app's exception, whatever its type: the library may have made it, and a platform method
 may throw `UnsupportedOperationException` as Android's does. Only a call back into Java that the engine cannot answer is not.
@@ -254,7 +254,7 @@ rejects `ACC_NATIVE` on `<clinit>` and verified `<init>`, and `target` looks the
 Native calls cache a method handle
 and marshal raw DEX words through the interpreter's primitive conversions. The receiver and its peer hold
 each other directly so a JNI global reference keeps the guest alive, without a VM-wide map that could
-invoke guest equals or hashCode. Guest fields and JNI object construction (`NewObject`) remain unavailable to JNI.
+invoke guest equals or hashCode. Guest fields stay off the peer.
 
 On Linux `scripts/build-art-elf.sh` builds `work/art-elf.so` from the Docker loader sources with
 `APKSIM_STANDALONE_ART`. In that build `nativeLoad` skips bindings to the default framework's classes and
@@ -349,8 +349,7 @@ the application's global ELF group. Native libraries stay mapped for the VM's li
 queue or in `ALooper_pollOnce`. Each registration checks readiness again at dispatch and a
 zero return removes only that registration. Closing or replacing an fd cancels queued work.
 When a worker exits, its Java queue stops receiving callbacks. An acquired native looper
-keeps its registrations until removal, close or final release. Final release also drops any wake
-sent after the worker exited, so a new looper at that address starts idle. Flutter removes its timer
+keeps its registrations until removal, close or final release. Flutter removes its timer
 after joining the worker during activity recreation (Sossoldi, checked by ArmLibcTest).
 Guest network sockets and inotify still need an explicit native poll. On a HandlerThread,
 `ALooper_pollOnce` can deliver them even though its Java queue cannot (`ArmLibcTest`).
@@ -676,17 +675,13 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   Not done: classes of an instrumentation installed over adb (`LiveInstrumentation`), an array whose functions are all outside the
   app's libraries (libc's, or code made at run time), whose class is not asked about, and natives registered without a
   signature that matches the DEX file's, which fail anyway.
-- **A native `<clinit>`** (issue 1836, 1855): protectors leave static initializers native in the DEX file and register them in
+- **A native `<clinit>`** (issue 1836): protectors leave static initializers native in the DEX file and register them in
   `JNI_OnLoad`. HotSpot has no native `<clinit>`, so the translated one calls `$apksim$clinit` (translator-and-caches.md "Code
   notes"), and both bridges give HotSpot that name for it (`hotspot_name` in `native/criticalnative.h`). Before, `RegisterNatives`
   refused it. An exported `Java_..._0003cclinit_0003e` or `..._0003cinit_0003e` is bound too:
-  `ElfLoader.nativeMethods` reads these two from the DEX file, as reflection does not list them. ART's ARM64 interpreter and Mac
-  native ARM64 (`HostArm`) took all of these already; on the host JNI path (`--allow-native`, issue 1855), `GuestNatives.findClass`
-  and `NativeClass` now emit native `<clinit>` and `<init>` as `$apksim$clinit` and `$apksim$init`, standalone `ElfLoader` binds
-  their exports, and `art-elf.so` rewrites `RegisterNatives` for them on Linux (host JNI builds loaded directly through `System.load`
-  without `art-elf.so` do not rewrite `"<clinit>"`/`"<init>"` in HotSpot). Tests: `initfixture.c` /
-  `DexLoadingTest.nativeInitializersRun` on both engines (ART needs `--translate-arm64 --no-network`), `scripts/art-jni-check.py`
-  (`NativeTest.nativeInitializers`) on Linux with `work/art-elf.so`, and `scripts/critical-thunk-check.sh`
+  `ElfLoader.nativeMethods` reads these two from the DEX file, as reflection does not list them. ART's ARM64 interpreter took all
+  of these already; with `--allow-native`, code run on the processor does not have them (`GuestNatives.findClass`). Tests: `initfixture.c` /
+  `DexLoadingTest.nativeInitializersRun` on both engines (ART needs `--translate-arm64 --no-network`), `scripts/critical-thunk-check.sh`
   for the name on Linux. The Mac's bridge was not built for this change.
 - `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: TIOCOUTQ/SIOCOUTQ
   (0x5411, SO_NWRITE on sockets and host TIOCOUTQ on other descriptors, checked on TCP and a pseudo-terminal by `tiocoutq.c`), FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
