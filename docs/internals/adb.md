@@ -193,6 +193,22 @@ knows only those: it never signals a host process. Any other command before a lo
 `sys/kernel/random/boot_id` (one per instance). `test`, `stat -c`, `mv`, `head`, `grep`, `printf` and `ps -o` take the forms
 scripts use and say so for any other. `adb-check.py`'s `exit_statuses` and `background_record` check all of it.
 
+**Patterns from outside** (`TimedPattern`, both engines; issue 1877): `grep` and the default engine's `logcat -e` give
+Java's matcher a pattern that somebody else wrote. For some, such as `(.*a){20}$` on 41 letters, it goes on for longer than
+anybody waits and nothing interrupts it. So each line goes to it as a `CharSequence` that counts the characters read, in one
+count for all lines: one that starts again with each line never gets far enough with many short ones. Every 4096 it looks at
+the clock and at whether adb has gone. After 20 s for the whole run, `grep` prints `grep: the search takes too long` and
+its status is 2, as for a bad pattern. `logcat -e` says the same with status 1, and when it follows the log, each batch of
+new lines has the 20 s, without the time it waits for its reader (`adb logcat -e . | less`). The matcher also recurses, so a
+`StackOverflowError` (`(a|b)*c` on a long line) is an error line too; before, it closed the adb stream. A tab's shell and
+UiAutomation's have only the 20 s, as nothing says that their caller has gone. `-Dapksim.patternMs` sets the time for the
+checks: `scripts/check-adb-grep.sh` (`AdbGrepCheck`, the default engine) and `AdbTest` (ART).
+- Measured on 3 million log lines (150 MB) over adb: two patterns as fast as before, one with an alternation about 10% slower (4.1 s for
+  3.7 s), which is the cost of the count.
+- Unlike a device's: the 20 s are for the whole `grep`, with the reading, so an ordinary one of a very large file ends too: at the
+  speed above, the one with an alternation from about 700 MB on.
+- Not done: a repetition of nothing, such as `(((){1000}){1000}){1000}`, reads no characters while it counts, so nothing ends it in time.
+
 **Installing another build of the running app** (`adb install -r`, its streamed form, `install-multiple`, `pm install`,
 `cmd package install`, an install session; issue 1143; `Updates`). A device stops the app, puts the new APKs in place and
 keeps its data. Here the instance is the device too, so it restarts as for an app's own restart (host.md "An app's
@@ -524,7 +540,7 @@ the guest's two adb stores, and `ps` lists the app's own processes only, never t
   `accelerometer_rotation` is 0, as on a device. So does a served tab's shell. UiAutomation's only writes the row.
 - `dumpsys gfxinfo` counts every frame since the launch or `gfxinfo PKG reset`, with the main thread's work of the last
   8192. The `frames` command keeps its own count.
-- `grep` gives up after 20 s, or when adb has gone: Java's matcher can try a bad pattern for hours.
+- `grep` gives up after 20 s, or when adb has gone ("Patterns from outside" above).
 - Not done: shell operators (`;`, `|`, `&`, redirects), `screenrecord`, `am force-stop`, `printf`, `kill` and `/proc` files. An
   instrumentation with a package of its own, such as an automation tool's helper, is refused: `AdbTests` runs only tests
   that target the app and share its signers.

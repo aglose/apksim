@@ -22,6 +22,7 @@ runtime/src/main/java/dev/apksim/RfcommSockets.java
 runtime/src/main/java/dev/apksim/SdcardSeeds.java
 runtime/src/main/java/dev/apksim/SharedSurface.java
 runtime/src/main/java/dev/apksim/SystemLibraries.java
+runtime/src/main/java/dev/apksim/TimedPattern.java
 runtime/src/main/java/dev/apksim/ApkDigests.java
 runtime/src/main/java/dev/apksim/WriteLease.java
 runtime/src/main/java/dev/apksim/ZoneData.java

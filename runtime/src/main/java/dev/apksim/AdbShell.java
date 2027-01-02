@@ -603,7 +603,12 @@ final class AdbShell {
         return monkey(args);
       }
       case "logcat" -> {
-        return logcat(args);
+        try {
+          return logcat(args);
+        } catch (TimedPattern.Failed e) {
+          print("logcat: " + e.getMessage() + "\n");
+          return 1;
+        }
       }
       case "log" -> {
         return log(args);
@@ -691,7 +696,7 @@ final class AdbShell {
         return status;
       }
       case "test", "[", "stat", "mv", "head", "grep", "printf", "kill" -> {
-        ShellTools.Result r = ShellTools.run(cmd, args, cwd, stopped());
+        ShellTools.Result r = ShellTools.run(cmd, args, cwd, stopped(), gone);
         out.write(r.out());
         return r.status();
       }
@@ -2088,7 +2093,7 @@ final class AdbShell {
     int tail = -1;
     char fallback = 'V';
     Map<String, Character> levels = new HashMap<>();
-    Pattern regex = null;
+    TimedPattern regex = null;
     for (int i = 0; i < a.size(); i++) {
       String o = a.get(i);
       switch (o) {
@@ -2105,7 +2110,7 @@ final class AdbShell {
           }
           if (o.equals("-t")) dump = true;
         }
-        case "-e", "--regex" -> regex = Pattern.compile(a.get(++i));
+        case "-e", "--regex" -> regex = new TimedPattern(a.get(++i), 0, gone);
         case "-B", "--binary" -> binary = true;
         case "-v", "--format" -> {
           if (i + 1 >= a.size()) {
@@ -2125,7 +2130,7 @@ final class AdbShell {
           return 0;
         }
         default -> {
-          if (o.startsWith("--regex=")) regex = Pattern.compile(o.substring(8));
+          if (o.startsWith("--regex=")) regex = new TimedPattern(o.substring(8), 0, gone);
           else if (o.startsWith("--format=")) {
             if (!addFormats(formats, o.substring(9))) return 1;
           } else if (o.startsWith("-v") && o.length() > 2 && !o.startsWith("--")) {
@@ -2166,12 +2171,15 @@ final class AdbShell {
     long from = tail >= 0 ? Math.max(0, AdbLog.next() - tail) : 0;
     while (true) {
       AdbLog.Batch b = AdbLog.since(from, dump ? 0 : 500);
+      if (regex != null) regex.restart();
       for (AdbLog.Line l : b.lines()) {
         if (rank(l.level()) < rank(levels.getOrDefault(l.tag(), fallback))) continue;
-        if (regex != null && !regex.matcher(l.text()).find()) continue;
+        if (regex != null && !regex.find(l.text())) continue;
         if (l.epochNanos() < sinceNanos) continue;
+        long began = System.nanoTime();
         if (binary) out.write(LogcatFormat.binary(l, pid, uid));
         else print(format == null ? l.text() + "\n" : format.text(l, pid, uid));
+        if (regex != null) regex.leaveOut(began);
       }
       from = b.next();
       out.flush();  // also how a closed stream is noticed while nothing is logged
