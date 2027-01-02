@@ -94,14 +94,14 @@ final class SystemBars {
 
   /** The status bar clears a top cutout. Gesture navigation keeps its own 24 dp inset. */
   static int barPx(Device d) {
-    int standard = Math.round(24 * d.density());
+    int standard = Cutouts.on() ? Cutouts.current().barPx(SkinShape.display()[2]) : Math.round(24 * d.density());
     android.view.DisplayCutout cutout = SkinShape.cutout();
     return cutout == null ? standard : Math.max(standard, cutout.getSafeInsetTop());
   }
 
   private static Object statusBehavior(Device d) {
     if (!statusBar(d)) return behavior("NO_STATUS_BAR");
-    if (Skinning.current() == null) return behavior("STANDARD_STATUS_BAR");
+    if (Skinning.current() == null && !Cutouts.on()) return behavior("STANDARD_STATUS_BAR");
     Class<?> type = robolectric("SystemUi$StatusBarBehavior");
     return java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, m, args) ->
         switch (m.getName()) {

@@ -489,6 +489,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (Device.current().glasses()) ShadowSimDisplayManagerGlobal.overlay("+night");  // as the ui_night_mode setting has it
       Device.configured = true;
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen
+      Cutouts.testSetUp();
       SystemBars.testSetUp();  // no system bars, as before, unless --status-bar/--nav-bar ask for them
       if (Boolean.getBoolean("apksim.logcat")) AdbLog.showOn(System.err);
       // That replaced the log tee failure bundles read (AdbLog): put it back now, not at its watcher's next turn

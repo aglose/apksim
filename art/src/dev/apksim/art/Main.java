@@ -40,7 +40,7 @@ public final class Main {
   private final java.util.List<String> sysfs = new java.util.ArrayList<>();
   private ArtFold.State foldState = ArtFold.State.OPEN;
   private Boolean statusBar;
-  private String navBar, skin, deviceKind, windowMode = "canvas";
+  private String navBar, skin, cutout, deviceKind, windowMode = "canvas";
   private Integer windowX;
   private boolean floatOnTop, explicitDevice;
   private Display activeWindow;
@@ -351,6 +351,7 @@ public final class Main {
           case "--status-bar" -> statusBar = ArtSystemBars.parseStatus(value);
           case "--nav-bar" -> navBar = ArtSystemBars.parseNav(value);
           case "--skin" -> skin = value;
+          case "--cutout" -> cutout = ArtCutout.parse(value);
           case "--device-kind" -> {
             if (!java.util.Set.of("phone", "foldable", "tablet", "desktop", "tv", "watch").contains(value))
               throw new IllegalArgumentException("--device-kind takes phone, foldable, tablet, desktop, tv or watch");
@@ -577,11 +578,11 @@ public final class Main {
                      java.util.List<String> networkHosts, String networkTrust,
                      Path recordFile, dev.apksim.net.HarFile.MatchConfig matchConfig, boolean networkInspect, int networkInspectRules,
                      ArtFold.State foldState, Boolean statusBar, String navBar, java.util.List<String> sysfs,
-                     String skin, boolean explicitDevice, String deviceKind, ArtRecorder.Config rec,
+                     String skin, String cutout, boolean explicitDevice, String deviceKind, ArtRecorder.Config rec,
                      java.util.List<String> skipLibraries, boolean realtimeClock, boolean gles) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null, null, java.util.List.of(), false, true);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, null, false, null, null, java.util.List.of(), false, true);
     }
 
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
@@ -589,7 +590,7 @@ public final class Main {
                 java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
                 float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                 java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null, null, java.util.List.of(), false, true);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, null, false, null, null, java.util.List.of(), false, true);
     }
 
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
@@ -598,7 +599,7 @@ public final class Main {
                 float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                 java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale,
                 java.util.List<String> networkHosts, String networkTrust) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, networkHosts, networkTrust, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null, null, java.util.List.of(), false, true);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, networkHosts, networkTrust, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, null, false, null, null, java.util.List.of(), false, true);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
@@ -609,6 +610,7 @@ public final class Main {
       if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
       vm.framework.setMaxFps(maxFps);
       ArtFold.of(vm).initial(foldState);
+      if (cutout != null) ArtCutout.of(vm).set(cutout);
       if (!sysfs.isEmpty()) ArtSysfs.of(vm).seed(sysfs);
       ArtSystemBars.of(vm).configure(statusBar, navBar, vm.instrumentation != null);
       identity.initialize(vm);
@@ -792,7 +794,7 @@ public final class Main {
         bluetooth, peripherals, health, loadReplay(matchConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
         java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale, java.util.List.copyOf(networkHosts), networkTrust,
         recordFile, matchConfig, networkInspect, networkInspectRules,
-        foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind,
+        foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, cutout, explicitDevice, deviceKind,
         recConfig.active() ? recConfig : null, java.util.List.copyOf(skipLibraries), realtimeClock, gles);
     boolean allowWebNet = onlineWebView && !noNetwork && (recording == null || unmatchedPolicy() == HarReplay.UnmatchedPolicy.FETCH);
     if (testApk == null && !waiting) Pacing.raise();
@@ -877,7 +879,7 @@ public final class Main {
           bluetooth, peripherals, health, loadReplay(childConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
           java.util.List.of(), true, true, java.util.List.copyOf(networkHosts), networkTrust,
           recordFile, childConfig, networkInspect, networkInspectRules,
-          foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind, null,
+          foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, cutout, explicitDevice, deviceKind, null,
           java.util.List.copyOf(skipLibraries), realtimeClock, gles);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
@@ -1193,6 +1195,7 @@ public final class Main {
     if (statusBar != null) { flags.add("--status-bar"); flags.add(statusBar ? "on" : "off"); }
     if (navBar != null) { flags.add("--nav-bar"); flags.add(navBar); }
     if (skin != null) { flags.add("--skin"); flags.add(skin); }
+    if (cutout != null) { flags.add("--cutout"); flags.add(cutout); }
     if (deviceKind != null) { flags.add("--device-kind"); flags.add(deviceKind); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }
     // Do not pass --network record FILE to child processes: each child would overwrite the parent's HAR.

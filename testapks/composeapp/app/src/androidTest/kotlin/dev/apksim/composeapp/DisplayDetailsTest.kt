@@ -167,6 +167,33 @@ class DisplayDetailsTest {
     }
   }
 
+  /** `--cutout` from the start, or the `cutout` command's: on the display, and in a window opened with it. */
+  @Test
+  fun theCutoutIsTheOneSimulated() {
+    assumeTrue("set with apksim's `cutout` command", onApksim)
+    val given = shell("apksim cutout").trim()
+    val name = given.substringBefore(' ')
+    assertEquals(System.getProperty("apksim.cutout", "none"), name)
+    assertEquals(given, name == "none", display.cutout?.boundingRects.isNullOrEmpty())
+    try {
+      assertTrue(shell("apksim cutout tall").startsWith("tall "))
+      val top = display.cutout!!.safeInsetTop
+      assertTrue(top > 0)
+      ActivityScenario.launch(SystemBarsActivity::class.java).use { scenario ->
+        scenario.onActivity {
+          assertEquals(top, it.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.displayCutout()).top)
+        }
+        shell("apksim cutout none")
+        instrumentation.waitForIdleSync()
+        scenario.onActivity {
+          assertEquals(0, it.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.displayCutout()).top)
+        }
+      }
+    } finally {
+      shell("apksim cutout $name")
+    }
+  }
+
   /** The current mode is one of those listed, so an app can ask for it, and stays after the display changes. */
   @Test
   fun theModeCanBeNamed() {

@@ -56,8 +56,12 @@ final class Insets {
   private static String cutoutAndCorners(Obj insets) {
     StringBuilder b = new StringBuilder(), corners = new StringBuilder();
     if (insets.fields == null) return "";
-    if (insets.fields.get("cutout") instanceof Obj c && c.fields.get("bounds") instanceof int[] r)
-      b.append(" cutout=[").append(r[0]).append(',').append(r[1]).append("][").append(r[2]).append(',').append(r[3]).append("] safe=").append(sides(type(insets, 128)));
+    if (insets.fields.get("cutout") instanceof Obj c && c.fields.get("rects") instanceof int[][] rects) {
+      b.append(" cutout=");
+      for (int[] r : rects)
+        if (r != null) b.append('[').append(r[0]).append(',').append(r[1]).append("][").append(r[2]).append(',').append(r[3]).append(']');
+      b.append(" safe=").append(sides(type(insets, 128)));
+    }
     for (int p = 0; p < 4; p++)
       corners.append(p > 0 ? "," : "").append(insets.fields.get("corner" + p) instanceof Obj c ? c.fields.get("radius") : 0);
     return corners.toString().equals("0,0,0,0") ? b.toString() : b + " corners=" + corners;

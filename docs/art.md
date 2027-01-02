@@ -129,7 +129,7 @@ ART instrumentation supports the following reporting and scheduling options.
 The flight recorder (`--rec`, `--rec-window`, `--rec-checkpoint`, `--rec-crash-dir`, `--rec-crash-id`, `rec`) runs on ART, saving `.apkrec` archives with passive `input`, `logcat`, `net`, `db`/`db+values` and `screen` channels. A bundle's `looper.txt` lists the activity stack without the queued messages.
 A visible animated vector such as an indeterminate ProgressBar keeps `settle` busy even headless.
 `--snapshot` waits for the app to settle before `--shot`, `--anr-timeout SEC` (default 5, 0 off) runs an ANR watchdog (exit 11 with guest and host thread stacks), `--debug PORT` attaches JDWP (disabling the watchdog), `--trace FILE` and `adb shell perfetto` / `atrace` record Perfetto traces (`--trace-samples` adds stack samples), and `--ui-inspect` / `ui tree|at|node|find` inspect View and Compose hierarchies.
-`--fold`, `--skin` (`shot --skin`), `--status-bar`, `--nav-bar`, `--device-profile`, `--device-kind`, `--window`/`--window-x`/`--float-on-top`, `--prop`, `--sysfs` and `--skip-library` work on ART.
+`--fold`, `--skin` (`shot --skin`), `--cutout` (`cutout`), `--status-bar`, `--nav-bar`, `--device-profile`, `--device-kind`, `--window`/`--window-x`/`--float-on-top`, `--prop`, `--sysfs` and `--skip-library` work on ART.
 When a redaction pattern matches the reproduction command, `repro.sh` omits the command and exits 1.
 Redaction covers text, so check screenshots separately before sharing a bundle.
 

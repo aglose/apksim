@@ -204,33 +204,35 @@ final class WindowEdges {
 
   private static Object cutoutCall(Vm vm, Obj self, String method, Object[] args) {
     int[] safe = self != null && self.fields != null && self.fields.get("safe") instanceof int[] s ? s : new int[4];
-    int[] bounds = self != null && self.fields != null && self.fields.get("bounds") instanceof int[] b ? b : null;
+    // The bounds at each side; null where there is none.
+    int[][] rects = self != null && self.fields != null && self.fields.get("rects") instanceof int[][] r ? r : new int[4][];
     return switch (method) {
       case "getSafeInsetLeft()I" -> safe[0];
       case "getSafeInsetTop()I" -> safe[1];
       case "getSafeInsetRight()I" -> safe[2];
       case "getSafeInsetBottom()I" -> safe[3];
       case "getSafeInsets()" + EDGES -> edges(safe);
-      case "getWaterfallInsets()" + EDGES -> edges(0, 0, 0, 0);
+      case "getWaterfallInsets()" + EDGES -> self != null && self.fields != null && self.fields.get("waterfall") instanceof int[] w ? edges(w) : edges(0, 0, 0, 0);
       case "getBoundingRects()Ljava/util/List;" -> {
         var list = new java.util.ArrayList<>();
-        if (bounds != null) list.add(Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]));
+        for (int[] r : rects) if (r != null) list.add(bound(vm, r));
         yield list;
       }
-      case "getBoundingRectLeft()Landroid/graphics/Rect;" ->
-          safe[0] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
-      case "getBoundingRectTop()Landroid/graphics/Rect;" ->
-          safe[1] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
-      case "getBoundingRectRight()Landroid/graphics/Rect;" ->
-          safe[2] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
-      case "getBoundingRectBottom()Landroid/graphics/Rect;" ->
-          safe[3] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
+      case "getBoundingRectLeft()Landroid/graphics/Rect;" -> bound(vm, rects[0]);
+      case "getBoundingRectTop()Landroid/graphics/Rect;" -> bound(vm, rects[1]);
+      case "getBoundingRectRight()Landroid/graphics/Rect;" -> bound(vm, rects[2]);
+      case "getBoundingRectBottom()Landroid/graphics/Rect;" -> bound(vm, rects[3]);
       case "equals(Ljava/lang/Object;)Z" -> args[0] instanceof Obj o && o.type.equals(CUTOUT) && o.fields != null
-          && java.util.Arrays.equals(safe, (int[]) o.fields.get("safe")) ? 1 : 0;
+          && java.util.Arrays.equals(safe, (int[]) o.fields.get("safe"))
+          && java.util.Arrays.deepEquals(rects, o.fields.get("rects") instanceof int[][] r ? r : new int[4][]) ? 1 : 0;
       case "hashCode()I" -> java.util.Arrays.hashCode(safe);
       case "toString()Ljava/lang/String;" -> "DisplayCutout{insets=" + java.util.Arrays.toString(safe) + "}";
       default -> throw new UnsupportedOperationException(CUTOUT + "." + method);
     };
+  }
+
+  private static Obj bound(Vm vm, int[] r) {
+    return r == null ? Rects.make(vm, 0, 0, 0, 0) : Rects.make(vm, r[0], r[1], r[2], r[3]);
   }
 
   private static Object cornerCall(Vm vm, Obj self, String method, Object[] args) {

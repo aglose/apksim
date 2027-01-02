@@ -295,6 +295,7 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 | `--appearance dark\|light` | Dark or light mode |
 | `--locale TAG` | For example `fr-FR`; `ar-XB` is the right-to-left pseudo-locale |
 | `--timezone ZONE` | For example `America/New_York` (JDK, `android.icu`, `user.timezone` for Joda-Time) |
+| `--cutout hole\|tall\|double\|corner\|waterfall` | A display with a cutout, as **Simulate a display with a cutout** in Developer options |
 | `--font-scale N` | For example `1.3` |
 
 ### Device state

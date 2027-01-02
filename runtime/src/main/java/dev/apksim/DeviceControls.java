@@ -179,7 +179,7 @@ final class DeviceControls {
     c.changeLocale(locale.toLanguageTag(), before);
   }
 
-  /** Launch options (--appearance, --locale, --font-scale), applied before the first activity starts. */
+  /** Launch options (--appearance, --locale, --font-scale, --cutout), applied before the first activity starts. */
   static void applyLaunchOptions() {
     String appearance = System.getProperty("apksim.appearance");
     if (appearance == null && Device.current().glasses()) appearance = "dark";
@@ -193,6 +193,7 @@ final class DeviceControls {
     Device.configured = true;
     // --font-scale, else the last --setting system:font_scale (set before onCreate too, and reset since by setQualifiers).
     SlotDevice.applyFontScale();
+    Cutouts.set(System.getProperty("apksim.cutout", "none"));  // the launcher refuses another name
     SystemBars.launchOptions();
   }
 
@@ -1344,6 +1345,13 @@ final class DeviceControls {
         skinChanged();
         return "skin " + Skinning.describe(w, h, rotation);
       }
+      case "cutout" -> {
+        // cutout [none|hole|tall|double|corner|waterfall]: the display's cutout, as Developer options simulate one
+        // (Cutouts). Over a skin's own, which `none` gives back.
+        if (a.length > 2 || a.length == 2 && !Cutouts.set(a[1])) return Answers.failed("usage: cutout [" + Cutouts.NAMES + "]");
+        if (a.length == 2) skinChanged();
+        return Cutouts.describe();
+      }
       case "fold" -> {
         // fold: the posture and where the fold is; fold open|half|closed|toggle|angle DEGREES: another (a folding
         // device only). An angle is a posture by the emulator's ranges (under 30 closed, under 150 half, else open).
@@ -1913,7 +1921,7 @@ final class DeviceControls {
     if (!half) resizer.resize(nw, nh, false);
     Device.setCurrent(Device.current().withSize(Math.round(nw / d), Math.round(nh / d)));
     SkinShape.rotation = rotation;
-    if (Skinning.current() != null) skinChanged();  // the frame turns with the display, and the cutout with it
+    if (Skinning.current() != null || Cutouts.on()) skinChanged();  // the frame turns with the display, and the cutout with it
     String r = configurationChanged(before);
     windowsResized();
     showTitle();
@@ -1996,7 +2004,7 @@ final class DeviceControls {
     w = m.widthPixels;
     h = m.heightPixels;
     resizer.resize(w, h, newDevice || actualSizeNext);
-    if (skin != null || Skinning.current() != null) skinChanged();
+    if (skin != null || Skinning.current() != null || Cutouts.on()) skinChanged();
     String r = configurationChanged(before);
     windowsResized();
     showTitle();

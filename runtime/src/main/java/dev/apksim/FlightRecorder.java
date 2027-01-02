@@ -521,7 +521,7 @@ final class FlightRecorder {
       "rotate", "animscale", "memory", "home", "resume", "lock", "unlock", "open", "push", "permission", "location",
       "biometrics", "recreate", "process-death", "keyboard", "clock", "timezone", "bluetooth", "notifications", "jobs",
       "pick", "clipboard", "paste", "bars", "thermal", "restart", "network", "ambient", "camera", "mic", "sensor", "health", "screenreader",
-      "tile", "whs", "car", "xr", "glasses", "launcher", "watch", "complication", "watchface", "widget", "battery", "debug");
+      "tile", "whs", "car", "xr", "glasses", "launcher", "watch", "complication", "watchface", "widget", "battery", "debug", "cutout");
 
   /** Where a command has a text that a recording keeps as its length: the clipboard's, or a reply to a notification. 0: none. */
   private static int textAt(String[] a) {
@@ -554,6 +554,7 @@ final class FlightRecorder {
         || a[1].equals("failures"))) return;
     if (a[0].equals("sensor") && (a.length == 1 || a[1].equals("list"))) return;  // the status query
     if (a[0].equals("debug") && (a.length < 3 || !a[1].equals("rtl"))) return;  // the layout bounds are only drawn over the app
+    if (a[0].equals("cutout") && a.length == 1) return;  // the status query
     if (a[0].equals("launcher") && (a.length == 1 || List.of("status", "list", "info").contains(a[1]))) return;  // queries
     if (a[0].equals("complication") && (a.length == 1 || a[1].equals("status") || a[1].equals("list"))) return;  // queries
     if (a[0].equals("watchface") && (a.length == 1 || a[1].equals("status") || a[1].equals("list") || a[1].equals("style") && a.length == 2)) return;  // queries
@@ -1653,6 +1654,7 @@ final class FlightRecorder {
     if (SimClock.frozen() != null) device.put("clockFrozen", true);
     if (DeviceControls.forcedRtl()) device.put("forceRtl", true);
     if (SystemBroadcasts.batteryChanged()) device.put("battery", Battery.state());
+    if (Cutouts.on()) device.put("cutout", Cutouts.current().toString());
     device.put("animScale", android.animation.ValueAnimator.getDurationScale());
     String features = System.getProperty("apksim.features");  // --feature: part of the device the app saw
     if (features != null && !features.isEmpty()) device.put("features", List.of(features.split(",")));

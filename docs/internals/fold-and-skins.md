@@ -105,6 +105,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   A corner cutout within 1 px of a tie between two edges uses the shorter edge of the display, so a top-left
   camera on a portrait phone contributes to the top inset, then to the left or right inset in landscape.
   `SystemBars` raises the visible status bar to at least the cutout's top safe inset. Changing skins resets
-  the bar behavior before windows are notified. `skin-window-check.py` checks fractional scaling, both rotations and skin removal.
+  the bar behavior before windows are notified.
+  `cutout NAME` and `--cutout NAME` (`Cutouts`; `ArtCutout` on the art engine) put one of the emulator's cutout overlays (Developer
+  options, "Simulate a display with a cutout") on the display without a skin, or over a skin's own: the overlay's path, its status bar
+  height, and `waterfall`'s curved edges. The app is told in the same way; its other processes have it too, and on the default engine
+  recordings and replays. It counts from the device's natural orientation, so on a landscape tablet it is at the top. A test run has
+  `--cutout` at each test's setup, and `adb shell apksim cutout`. `scripts/cutout-check.py` (CI, both engines) and
+  `DisplayDetailsTest` check it.
+  Not done: it is not drawn (a `shot` shows what the app draws there), the streamed status bar's icons do not avoid it on the default
+  engine, and the resource `status_bar_height`, which the overlays change too, stays as it was (with a skin's camera also). The art
+  engine has the bounds but no `getCutoutPath`, as with a skin.
+  `skin-window-check.py` checks fractional scaling, both rotations and skin removal.
   `shot --skin` composites on an Android Canvas (headless and Linux too). `scripts/skin-window-check.py` (CI headless in
   `ci-smoke.sh`; `--window` on the Mac).

@@ -2962,6 +2962,9 @@ final class AdbShell {
       case "touchmode" -> {
         return TouchMode.command(a);  // carries over to later tests in the process, as on a device
       }
+      case "cutout" -> {
+        return Cutouts.testRunCommand(a);
+      }
       case "fold" -> {
         return Fold.testRunCommand(a);  // until the next test's setup
       }

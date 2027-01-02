@@ -47,7 +47,7 @@ final class Catalog {
    * by scripts/check-launch-options.py, records each option for each surface.
    */
   static final Set<String> LAUNCH_OPTIONS = Set.of("--activity", "--build", "--setting", "--prop", "--feature", "--timezone",
-      "--clock", "--anim-scale", "--serial", "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video",
+      "--clock", "--cutout", "--anim-scale", "--serial", "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video",
       "--audio", "--biometrics", "--camera", "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--rec", "--sdcard-file", "--data-file", "--broadcast", "--skin",
       "--device-kind", "--fold", "--sysfs", "--network-host", "--network-trust", "--engine");
   /**

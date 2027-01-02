@@ -353,7 +353,7 @@ final class AppProcesses {
    * the launch is controlled from, what it records or what it starts; nor what the data slot has once the default
    * process has set it up ({@code health.N}, {@code sdcard.N}). A new option of the first kind goes here.
    */
-  private static final Set<String> SHARED = Set.of("device", "fold", "deviceKind", "deviceProfile", "skinShape", "skin",
+  private static final Set<String> SHARED = Set.of("device", "fold", "deviceKind", "deviceProfile", "skinShape", "skin", "cutout",
       "skinsDir", "skinsShared", "appearance", "locale", "timezone", "fontScale", "permissions", "serial", "features",
       "skipLibraries", "bluetooth", "wifi", "cellular", "wifiSignal", "animScale", "nativeFallthrough", "logcat", "classCache",
       "baselineProfile", "compatTable", "providerFailures", "networkProfile", "networkHost", "networkTrust", "debugInfo",
