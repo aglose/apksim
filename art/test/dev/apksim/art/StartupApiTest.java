@@ -318,14 +318,14 @@ public final class StartupApiTest {
     expect(info, vm.call(manager, "getNextAlarmClock", "()" + GuestAlarms.INFO));
     var launcher = Intents.of(intent).component;
     var alarms = GuestAlarms.of(vm);
-    expect(false, alarms.restarts(launcher)); // too far ahead
+    expect(false, alarms.restarts(launcher::equals)); // too far ahead
     vm.call(manager, "set", schedule, 1, System.currentTimeMillis() - 600000, pending);
-    expect(false, alarms.restarts(launcher));
+    expect(false, alarms.restarts(launcher::equals));
     vm.call(manager, "setRepeating", "(IJJ" + PendingIntents.TYPE + ")V", 2, 550L, 60000L, pending);
-    expect(false, alarms.restarts(launcher));
+    expect(false, alarms.restarts(launcher::equals));
     vm.call(manager, "set", schedule, 2, 550L, pending);
-    expect(true, alarms.restarts(launcher));
-    expect(false, alarms.restarts(new Component(vm.framework.context.pkg, "other.Activity")));
+    expect(true, alarms.restarts(launcher::equals));
+    expect(false, alarms.restarts(new Component(vm.framework.context.pkg, "other.Activity")::equals));
     vm.call(manager, "cancel", "(" + PendingIntents.TYPE + ")V", pending);
     // Of several activities, the one on top is the one that counts.
     Object other = vm.construct(Extras.INTENT);
@@ -333,16 +333,16 @@ public final class StartupApiTest {
     for (var intents : List.of(new Vm.Obj[] {(Vm.Obj) intent}, new Vm.Obj[] {(Vm.Obj) other, (Vm.Obj) intent}, new Vm.Obj[] {(Vm.Obj) intent, (Vm.Obj) other})) {
       Object several = vm.callStatic(PendingIntents.TYPE, "getActivities", make.replace("ILandroid", "I[Landroid"), context, 3, intents, flags);
       vm.call(manager, "set", schedule, 2, 550L, several);
-      expect(intents[intents.length - 1] == intent, alarms.restarts(launcher));
+      expect(intents[intents.length - 1] == intent, alarms.restarts(launcher::equals));
       vm.call(manager, "cancel", "(" + PendingIntents.TYPE + ")V", several);
     }
     vm.call(manager, "set", schedule, 2, 550L, pending);
     vm.clockOffset = 86400000;
     vm.call(manager, "set", schedule, 1, vm.currentTimeMillis() + 100, pending);
-    expect(true, alarms.restarts(launcher));
+    expect(true, alarms.restarts(launcher::equals));
     vm.call(manager, "cancel", "(" + PendingIntents.TYPE + ")V", pending);
     vm.clockOffset = 0;
-    expect(false, alarms.restarts(launcher));
+    expect(false, alarms.restarts(launcher::equals));
     expect(null, vm.call(manager, "getNextAlarmClock", "()" + GuestAlarms.INFO));
     vm.call(manager, "setExactAndAllowWhileIdle", schedule, 2, 510L, pending);
     vm.call(manager, "setExactAndAllowWhileIdle", schedule, 2, 520L, pending);

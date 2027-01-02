@@ -5,6 +5,8 @@ import android.app.ActivityManager
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.content.IntentSender
 import android.os.Bundle
 import androidx.lifecycle.Lifecycle
@@ -50,13 +52,35 @@ class StartActivityTest {
     SecondActivity.resumed = false
     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
       scenario.onActivity {
-        val itself = Intent(it, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        assertFalse(it.startActivityIfNeeded(itself, -1))
+        // The caller's own, whatever its launch mode and the flags, as long as no task is made for it.
+        for (flags in listOf(0, Intent.FLAG_ACTIVITY_SINGLE_TOP, Intent.FLAG_ACTIVITY_NEW_TASK, Intent.FLAG_ACTIVITY_MULTIPLE_TASK)) {
+          assertFalse(it.startActivityIfNeeded(Intent(it, MainActivity::class.java).addFlags(flags), -1))
+        }
+        assertFalse(it.startActivityIfNeeded(Intent(it, MainActivity::class.java), 5))
         assertTrue(it.startActivityIfNeeded(second(it).putExtra("from", "if needed"), -1))
       }
       InstrumentationRegistry.getInstrumentation().waitForIdleSync()
       assertEquals("if needed", SecondActivity.createdWith)
       assertTrue(SecondActivity.resumed)
+    }
+  }
+
+  /** Activity.startNextMatchingActivity: the one after the caller of those that take the caller's data, and none after the last. */
+  @Test
+  fun theNextMatchingActivityIsStarted() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val view = Intent(Intent.ACTION_VIEW, Uri.parse("apksim-next://any")).setPackage(context.packageName)
+    val all = context.packageManager.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.name.substringAfterLast('.') }
+    assertEquals(listOf("NextFirst", "NextSecond"), all.sorted())
+    SecondActivity.createdWith = null
+    ActivityScenario.launch<SecondActivity>(Intent(view).setClassName(context, "dev.apksim.composeapp." + all[0])).use { scenario ->
+      scenario.onActivity { assertTrue(it.startNextMatchingActivity(Intent(Intent.ACTION_VIEW).setPackage(it.packageName).putExtra("from", "next"))) }
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+      assertEquals("next", SecondActivity.createdWith)
+    }
+    ActivityScenario.launch<SecondActivity>(Intent(view).setClassName(context, "dev.apksim.composeapp." + all[1])).use { scenario ->
+      scenario.onActivity { assertFalse(it.startNextMatchingActivity(Intent(Intent.ACTION_VIEW).setPackage(it.packageName))) }
     }
   }
 

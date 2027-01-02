@@ -60,7 +60,7 @@ final class Activities {
     String name = method.substring(0, method.indexOf('('));
     switch (method) {
       case "startActivityForResult(" + INTENT + "I)V", "startActivityForResult(" + INTENT + "I" + B + ")V" -> Launches.start(vm, self, (Obj) a[0], (int) a[1]);
-      case "startActivityIfNeeded(" + INTENT + "I)Z", "startActivityIfNeeded(" + INTENT + "I" + B + ")Z" -> { if ((int) a[1] < 0 && Launches.itself(vm, screen, (Obj) a[0])) return 0; Launches.start(vm, self, (Obj) a[0], (int) a[1]); return 1; }
+      case "startActivityIfNeeded(" + INTENT + "I)Z", "startActivityIfNeeded(" + INTENT + "I" + B + ")Z" -> { if (Launches.itself(vm, screen, (Obj) a[0])) return 0; Launches.start(vm, self, (Obj) a[0], (int) a[1]); return 1; }
       case "startIntentSender(" + PendingIntents.SENDER + INTENT + "III)V" ->
           vm.call(self, "startIntentSenderForResult", "(" + PendingIntents.SENDER + "I" + INTENT + "III)V", a[0], -1, a[1], a[2], a[3], a[4]);
       case "startIntentSender(" + PendingIntents.SENDER + INTENT + "III" + B + ")V" ->
@@ -73,9 +73,14 @@ final class Activities {
       }
       case "startNextMatchingActivity(" + INTENT + ")Z", "startNextMatchingActivity(" + INTENT + B + ")Z" -> {
         boolean after = false;
-        for (var r : Packages.resolve(vm, Intents.copy((Obj) a[0]), dev.apksim.ArtManifest.Kind.ACTIVITY, 0x10000)) {
+        Obj asked = Intents.copy((Obj) a[0]); // with this one's data, and no component
+        Intents own = Intents.of(screen.now().intent), wanted = Intents.of(asked);
+        wanted.component = null;
+        wanted.data = own.data;
+        wanted.mimeType = own.mimeType;
+        for (var r : Packages.resolve(vm, asked, dev.apksim.ArtManifest.Kind.ACTIVITY, 0x10000)) {
           if (after) {
-            Obj next = Intents.copy((Obj) a[0]);
+            Obj next = Intents.copy(asked);
             Intents.of(next).component = new Component(fw.context.pkg, r.info().name());
             Launches.start(vm, self, next, -1);
             return 1;

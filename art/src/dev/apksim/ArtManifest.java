@@ -390,6 +390,18 @@ public final class ArtManifest implements Axml.Visitor {
 
   private boolean byLeanback() { return leanback != null && (tv || launcher == null); }
 
+  /** Whether a launcher starts NAME, a phone's or a television's. */
+  public boolean startedByLauncher(String name) { return name != null && (name.equals(launcher) || name.equals(leanback)); }
+
+  /** The category a launcher starts INFO with, or null for one that only its name starts. The same order as AppInfo's. */
+  public String startCategory(Info info) {
+    if (info.name().equals(launcherName())) return launcherCategory();
+    for (String category : List.of("android.intent.category.LAUNCHER", "android.intent.category.HOME", "android.intent.category.LEANBACK_LAUNCHER"))
+      for (ArtFilter f : info.filters())
+        if (f.actions.contains("android.intent.action.MAIN") && f.categories.contains(category)) return category;
+    return null;
+  }
+
   /** The category it is started with. */
   public String launcherCategory() { return byLeanback() ? "android.intent.category.LEANBACK_LAUNCHER" : "android.intent.category.LAUNCHER"; }
   public String application() { return application == null ? null : descriptor(application); }

@@ -1060,8 +1060,7 @@ public final class TestActivities {
 
     /**
      * As ActivityStarter does with START_FLAG_ONLY_IF_NEEDED: nothing starts, and the caller keeps the intent, when it
-     * is the activity the intent is for and an instance on top takes such an intent; any other start is an ordinary
-     * one. Activity's own asks ActivityTaskManager, not Instrumentation, so the start was lost and the app was told it
+     * is for the caller's own class and makes no new task, whatever its launch mode; any other start is an ordinary one. Activity's own asks ActivityTaskManager, not Instrumentation, so the start was lost and the app was told it
      * had happened.
      */
     @Implementation
@@ -1069,7 +1068,7 @@ public final class TestActivities {
       if (realActivity.getParent() != null) {
         throw new UnsupportedOperationException("startActivityIfNeeded can only be called from a top-level activity");
       }
-      if (requestCode < 0 && wouldGetItself(intent)) return false;
+      if (wouldGetItself(intent)) return false;
       android.net.Uri referrer = realActivity.onProvideReferrer();
       if (referrer != null) intent.putExtra(Intent.EXTRA_REFERRER, referrer);
       realActivity.startActivityForResult(intent, requestCode, options);
@@ -1077,12 +1076,39 @@ public final class TestActivities {
     }
 
     private boolean wouldGetItself(Intent intent) {
-      if ((intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0) return false;  // made again
+      int task = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK;
+      if ((intent.getFlags() & task) == task || (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0) return false;
       ActivityInfo info = intent.resolveActivityInfo(realActivity.getPackageManager(), 0);
       if (info == null || !info.packageName.equals(realActivity.getPackageName())) return false;
       String name = info.targetActivity != null ? info.targetActivity : info.name;
-      return name.equals(realActivity.getClass().getName())
-          && (info.launchMode != ActivityInfo.LAUNCH_MULTIPLE || (intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0);
+      return name.equals(realActivity.getClass().getName());
+    }
+
+    /**
+     * As ActivityTaskManagerService does: the activity after this one of those that take INTENT with this one's data is
+     * started, for whoever this one answers; false where there is none. Activity's own asks its stand-in, which says so always.
+     */
+    @Implementation
+    protected boolean startNextMatchingActivity(Intent intent, Bundle options) {
+      if (realActivity.getParent() != null) {
+        throw new UnsupportedOperationException("startNextMatchingActivity can only be called from a top-level activity");
+      }
+      Intent next = new Intent(intent);
+      next.setDataAndType(realActivity.getIntent().getData(), realActivity.getIntent().getType());
+      next.setComponent(null);
+      boolean past = false;
+      for (android.content.pm.ResolveInfo r : realActivity.getPackageManager().queryIntentActivities(next, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
+        ActivityInfo info = r.activityInfo;
+        if (past) {
+          next.setClassName(info.packageName, info.name);
+          next.setFlags(next.getFlags() & ~(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NEW_TASK)
+              | (realActivity.getCallingActivity() != null ? Intent.FLAG_ACTIVITY_FORWARD_RESULT : 0));
+          realActivity.startActivityForResult(next, -1, options);
+          return true;
+        }
+        past = new android.content.ComponentName(info.packageName, info.name).equals(realActivity.getComponentName());
+      }
+      return false;
     }
 
     @org.robolectric.util.reflector.ForType(Activity.class)

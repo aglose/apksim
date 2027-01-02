@@ -223,7 +223,7 @@ final class Behind {
     Screen s = caller.now();
     Intents i = Intents.of(s.intent);
     if (away || fw.stack.size() != 1 || fw.stack.peek() != s || !"android.intent.action.MAIN".equals(i.action)
-        || i.categories == null || !i.categories.contains("android.intent.category.LAUNCHER") && !i.categories.contains("android.intent.category.LEANBACK_LAUNCHER")) return false;
+        || i.categories == null || !i.categories.contains("android.intent.category.LAUNCHER")) return false; // a LEANBACK_LAUNCHER one finishes
     // Out of the key's dispatch, and only if nothing has happened to the activity since.
     fw.loopers.postMain(() -> {
       if (!away && fw.stack.size() == 1 && fw.stack.peek() == s && !s.finishing) {

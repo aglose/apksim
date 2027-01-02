@@ -84,15 +84,15 @@ final class Launches {
     queue(vm, intent, found.get(0).info(), request, from);
   }
 
-  /** Whether a start of INTENT would only bring SCREEN's own activity the intent: startActivityIfNeeded then leaves it with the caller. */
+  /** Whether INTENT is for SCREEN's own class and makes no new task: startActivityIfNeeded then starts nothing (ActivityStarter.recycleTask). */
   static boolean itself(Vm vm, Screen screen, Obj intent) {
-    if (intent == null || (Intents.of(intent).flags & CLEAR_TASK) != 0) return false; // made again
+    if (intent == null) return false;
     Intents i = Intents.of(intent);
+    if ((i.flags & 0x80000) != 0 || (i.flags & 0x18000000) == 0x18000000) return false; // NEW_DOCUMENT, NEW_TASK | MULTIPLE_TASK
     var found = Packages.resolve(vm, intent, Kind.ACTIVITY, i.component == null ? 0x10000 : 0);
     if (found.isEmpty() || vm.framework.manifest == null) return false;
     Info info = found.get(0).info();
-    return vm.framework.manifest.activityTarget(info.name()).equals(screen.now().activity.type)
-        && (info.launchMode() != 0 || (i.flags & SINGLE_TOP) != 0);
+    return vm.framework.manifest.activityTarget(info.name()).equals(screen.now().activity.type);
   }
 
   /**

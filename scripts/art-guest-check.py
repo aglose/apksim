@@ -414,7 +414,10 @@ def suite(args, check):
                             "aRotationKeepsTheStackOrder aStoppedActivityFollowsARotation",
         "StartActivityTest": "anIntentSenderKeepsToItsFlags aHandOffStaysInTheTask aFinishingActivityStartsTheNextInItsTask aHandOffFromTheApplicationStaysInTheTask "
                              "aHandOffKeepsTheTasksIntent aNewTaskStartFromTheLastFinishingActivityIsANewTask "
-                             "aStartAfterTheTaskWasRemovedIsANewTask aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce",
+                             "aStartAfterTheTaskWasRemovedIsANewTask aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce "
+                             "anActivityIsStartedOnlyIfNeeded theNextMatchingActivityIsStarted anActivityThatFinishesInOnCreateIsNotStarted "
+                             "anActivityThatFinishesInOnStartIsNotResumed anActivityThatFinishesAsItIsRecreatedIsNotStarted "
+                             "anIntentSendersFillInIntentReachesTheActivity",
         "FinishTaskTest": "finishAffinityEndsThoseBelow finishAffinityLeavesThoseAbove finishAffinityStopsAtAnotherAffinity "
                           "finishAffinityWithAResultIsRefused finishAndRemoveTaskOfTheRootEndsTheTask "
                           "finishAndRemoveTaskOfAnotherEndsThatOne finishAndRemoveTaskSendsItsResult "

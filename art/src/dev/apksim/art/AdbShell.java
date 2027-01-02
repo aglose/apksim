@@ -652,8 +652,11 @@ final class AdbShell {
         if (!verb.equals("-p") || !a.get(n - 1).equals("1")
             || !(n == 4 || n == 6 && a.get(3).equals("-c") && (a.get(4).equals("android.intent.category.LAUNCHER") || a.get(4).equals("android.intent.category.LEANBACK_LAUNCHER")))
             || !a.get(2).equals(pkg)) break;
-        String started = start(app, pkg, n == 6 ? a.get(4) : "android.intent.category.LAUNCHER");
-        if (started.startsWith("error")) return "** No activities found to run, monkey aborted.\n";
+        try { command("am start -n " + pkg + " -c " + (n == 6 ? a.get(4) : "android.intent.category.LAUNCHER")); }
+        catch (IOException e) {
+          if (NO_LAUNCHER.equals(e.getMessage())) return "** No activities found to run, monkey aborted.\n";
+          throw e;
+        }
         return "Events injected: 1\n";
       }
       case "am" -> {
@@ -679,8 +682,8 @@ final class AdbShell {
           }
           if (target == null && scoped) {
             if (action != null && !action.equals("android.intent.action.MAIN")
-                || category != null && !category.equals("android.intent.category.LAUNCHER")) break;
-            target = "am start -n " + pkg;
+                || category != null && !category.equals("android.intent.category.LAUNCHER") && !category.equals("android.intent.category.LEANBACK_LAUNCHER")) break;
+            target = "am start -n " + pkg + (category == null || category.equals(app.manifest == null ? "android.intent.category.LAUNCHER" : app.manifest.launcherCategory()) ? "" : " -c " + category);
           } else if (target != null && target.startsWith("am start -d ")) {
             if (action != null && !action.equals("android.intent.action.VIEW")
                 || category != null && !category.equals("android.intent.category.BROWSABLE")) break;
@@ -846,9 +849,15 @@ final class AdbShell {
     return launch(app, found.get(0).info(), link, false, restart);
   }
 
-  static String start(Framework app, String component) { return start(app, component, app.manifest == null ? null : app.manifest.launcherCategory()); }
+  private static final String NO_LAUNCHER = "no launcher activity";
 
-  /** COMPONENT as `am start -n` has it, or the package alone: its activity of CATEGORY, as a launcher starts it. */
+  /** COMPONENT as `am start -n` has it, or the package alone: what the device's launcher starts, or after ` -c ` its activity of that category. */
+  static String start(Framework app, String component) {
+    int c = component.indexOf(" -c ");
+    if (c > 0) return start(app, component.substring(0, c), component.substring(c + 4));
+    return start(app, component, app.manifest == null ? null : app.manifest.launcherCategory());
+  }
+
   private static String start(Framework app, String component, String category) {
     String pkg = app.context.pkg;
     boolean launcher = component.equals(pkg);
@@ -860,7 +869,7 @@ final class AdbShell {
       wanted.categories = Set.of(category);
       wanted.packageName = pkg;
       var found = Packages.resolve(app.vm, Intents.peer(wanted), ArtManifest.Kind.ACTIVITY, 0);
-      if (found.isEmpty()) return "error: no launcher activity";
+      if (found.isEmpty()) return "error: " + NO_LAUNCHER;
       info = found.get(0).info();
     } else {
       String name = component.substring(pkg.length() + 1);
