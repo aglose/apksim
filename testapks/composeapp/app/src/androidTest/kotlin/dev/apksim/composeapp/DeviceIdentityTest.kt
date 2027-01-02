@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertArrayEquals
@@ -83,6 +84,20 @@ class DeviceIdentityTest {
     assumeTrue("run with -e model M and --build MODEL=M", model != null)
     assertEquals(model, Build.MODEL)
     assertEquals(model, ComposeApp.modelAtCreate)
+  }
+
+  /** A `--prop` of the same name is what the shell says, whatever --build made of the field. */
+  @Test
+  fun theShellReadsTheBuildFieldsOfTheLaunch() {
+    val time = args.getString("buildTime")
+    val patch = args.getString("securityPatch")
+    assumeTrue("run with -e buildTime MS -e securityPatch P, --build TIME=MS and --build VERSION.SECURITY_PATCH=P", time != null && patch != null)
+    fun getprop(name: String) = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("getprop $name")
+      .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes().decodeToString() }.trim() }
+    assertEquals(patch, getprop("ro.build.version.security_patch"))
+    assertEquals(time!!.toLong() / 1000, getprop("ro.build.date.utc").toLong())
+    args.getString("display")?.let { assertEquals(it, getprop("ro.build.display.id")) }
+    if (args.getString("prop") != null) assertEquals("PropModel", getprop("ro.product.model"))
   }
 
   /**

@@ -482,12 +482,13 @@ def suite(args, check):
             "theSerialLooksLikeADevicesAndIsThereBeforeTheApplicationStarts "
             "aFeatureGivenAtLaunchIsThereBeforeTheApplicationStarts "
             "aDefaultFeatureTakenAwayAtLaunchIsGone bluetoothOffAtLaunchIsOffBeforeTheApplicationStarts "
-            "aBuildFieldGivenAtLaunchIsThereBeforeTheApplicationStarts"),
+            "aBuildFieldGivenAtLaunchIsThereBeforeTheApplicationStarts theShellReadsTheBuildFieldsOfTheLaunch"),
+        "WallClockTest": "locationCommandMovesTheDevice",
         "BuildOverridesTest": "buildTimeAndSecurityPatchHaveTheirDeclaredTypes",
     }, flags=("--serial", "R5CT20ABCDE", "--feature", "android.hardware.camera.any",
               "--feature", "android.hardware.wifi=false", "--bluetooth", "off",
               "--build", "MODEL=SimPhone9", "--build", "TIME=1704106800123",
-              "--build", "VERSION.SECURITY_PATCH=2024-01-05",
+              "--build", "VERSION.SECURITY_PATCH=2024-01-05", "--prop", "ro.product.model=PropModel", "-e", "prop", "PropModel",
               "-e", "serial", "R5CT20ABCDE", "-e", "feature", "android.hardware.camera.any",
               "-e", "absentFeature", "android.hardware.wifi", "-e", "bluetooth", "off",
               "-e", "model", "SimPhone9", "-e", "buildTime", "1704106800123",
@@ -943,7 +944,8 @@ def suite(args, check):
                                "framesAndShadowRootsAreInIt aFormsFieldsMayHaveTheNamesOfItsProperties "
                                "aLargePageHasABoundedTree theTreeFollowsThePage whatIsScrolledAwayHasNoArea "
                                "anAccessibilityClickActivatesThePage actionsReachThePage uiAutomatorFindsAndTaps "
-                               "aNodeOfThePageBeforeIsNoneOfThisOne",
+                               "aNodeOfThePageBeforeIsNoneOfThisOne whatAScriptSetsIsRead theSpaceBetweenInlineElementsIsRead "
+                               "theFirstLegendOfADisabledFieldsetIsEnabled whatTheViewsParentCutsOffIsOffTheScreen",
         }, flags=("--webview", "offline", "-e", "webview", "true"))
         webview_files(check)
         check("WebView request interception", {

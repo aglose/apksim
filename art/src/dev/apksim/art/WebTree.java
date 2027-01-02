@@ -17,7 +17,7 @@ final class WebTree implements Dynamic.Target {
   private static final int ACTION_SHOW_ON_SCREEN = 0x01020036, ACTION_SCROLL_UP = 0x01020038,
       ACTION_SCROLL_LEFT = 0x01020039, ACTION_SCROLL_DOWN = 0x0102003a, ACTION_SCROLL_RIGHT = 0x0102003b;
   private static final int ACTION_SET_SELECTION = 1 << 17, ACTION_EXPAND = 1 << 18, ACTION_COLLAPSE = 1 << 19;
-  private static final long READ_NANOS = 5_000_000_000L;
+  private static final long READ_NANOS = 5_000_000_000L, FRESH_NANOS = 100_000_000L;
 
   private final Web web;
   private final Vm vm;
@@ -27,7 +27,7 @@ final class WebTree implements Dynamic.Target {
   private int first = 1, root, accessibilityFocus = -1;
   private String last = "";
   private boolean pending, changed = true, taught;
-  private long generation, askedAt, readAt;
+  private long generation, askedAt, gotAt, readAt;
 
   WebTree(Web web) {
     this.web = web;
@@ -46,7 +46,7 @@ final class WebTree implements Dynamic.Target {
     accessibilityFocus = -1;
     taught = pending = false;
     changed = true;
-    askedAt = 0;
+    askedAt = gotAt = 0;
   }
 
   void changed() {
@@ -56,7 +56,8 @@ final class WebTree implements Dynamic.Target {
 
   private void refresh(BrowserProvider.Page page) {
     if (page == null || pending) return;
-    if (!changed && root != 0 && askedAt >= web.lastInputSentAt()) return;
+    // A script that sets a field's value or a box's tick tells nobody, so an old answer is asked for again too.
+    if (!changed && root != 0 && askedAt >= web.lastInputSentAt() && System.nanoTime() - gotAt < FRESH_NANOS) return;
     long doc = generation;
     pending = true;
     changed = false;
@@ -66,6 +67,7 @@ final class WebTree implements Dynamic.Target {
     page.evaluate("try{" + script + "}catch(e){'!'+e}", true, json -> vm.framework.loopers.postMain(() -> {
       if (generation != doc) return;
       pending = false;
+      gotAt = System.nanoTime();
       String raw = BrowserJson.parseString(json);
       if (raw == null) {
         taught = false;
@@ -104,6 +106,7 @@ final class WebTree implements Dynamic.Target {
   }
 
   private static int number(Map<?, ?> n, String key) { return n.get(key) instanceof Number v ? v.intValue() : 0; }
+  private static int within(int v, int from, int size) { return Math.max(from, Math.min(v, from + size)); }
   private static int flag(int f, int mask) { return (f & mask) != 0 ? 1 : 0; }
 
   @Override public boolean matches(String key) {
@@ -171,6 +174,18 @@ final class WebTree implements Dynamic.Target {
       r = Math.max(l, pixel(bounds.get(2), web.width));
       bottom = Math.max(t, pixel(bounds.get(3), web.height));
     }
+    // Cut off at the edges of the views it is in too, as a view's own node is.
+    Rectangle seen = web.shown();
+    if (seen == null) seen = new Rectangle();
+    else {
+      int[] in = new int[2];
+      web.getLocationInWindow(in);
+      seen = new Rectangle(seen.x - in[0], seen.y - in[1], seen.width, seen.height);
+    }
+    l = within(l, seen.x, seen.width);
+    r = within(r, seen.x, seen.width);
+    t = within(t, seen.y, seen.height);
+    bottom = within(bottom, seen.y, seen.height);
     Rectangle rect = new Rectangle(at[0] + l, at[1] + t, r - l, bottom - t);
     Beans.set(i, "BoundsInScreen", rect);
     if (rect.isEmpty()) vm.call(more, "putBoolean", "(Ljava/lang/String;Z)V", "AccessibilityNodeInfo.offscreen", 1);

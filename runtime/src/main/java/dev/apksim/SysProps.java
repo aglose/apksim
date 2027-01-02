@@ -191,6 +191,17 @@ final class SysProps {
     {"ro.build.version.codename", "VERSION.CODENAME"},
   };
 
+  /** Adds the properties that a device with these Build fields has ({@code --build}'s names and values). */
+  static void ofBuild(Map<String, String> fields, Map<String, String> out) {
+    for (String[] b : BUILD) {
+      String value = fields.get(b[1]);
+      if (value != null) out.put(b[0], b[1].startsWith("SUPPORTED_") ? String.join(",", DeviceIdentity.list(value)) : value);
+    }
+    String time = fields.get("TIME"), abi = fields.get("CPU_ABI");
+    if (time != null && time.matches("[0-9]{1,18}")) out.put("ro.build.date.utc", String.valueOf(Long.parseLong(time) / 1000));
+    if (abi != null) out.put("ro.product.cpu.abi", abi);
+  }
+
   /** The Build field Android reads the property into, or null. */
   private static String buildField(String name) {
     for (String[] b : BUILD) {

@@ -34,7 +34,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  */
 final class Permissions {
   private final Application app;
-  private final String policy = System.getProperty("apksim.permissions", "ask");
+  private String policy = System.getProperty("apksim.permissions", "ask");
   private final Set<String> granted = new LinkedHashSet<>();
   private final Map<String, Set<String>> grantedByPackage = new LinkedHashMap<>();
   /** Activity.REQUEST_PERMISSIONS_WHO_PREFIX: alone for the activity's own request, then the mWho of a Fragment's. */
@@ -283,7 +283,7 @@ final class Permissions {
     r.deliver(results);
   }
 
-  /** permission [allow|deny | grant [PKG] NAME... | revoke [PKG] NAME... | reset]: answers or changes permissions. */
+  /** permission [allow|deny | grant [PKG] NAME... | revoke [PKG] NAME... | reset | policy [ask|screen|grant|deny]]: answers or changes permissions. */
   String run(String[] a) {
     String op = a.length > 1 ? a[1] : "";
     switch (op) {
@@ -333,12 +333,24 @@ final class Permissions {
         dismiss();
         return "ok";
       }
+      case "policy" -> {
+        // How the requests from now on are answered: --permissions, changed. What the app holds stays.
+        if (a.length > 3 || a.length == 3 && !a[2].matches("ask|screen|grant|deny")) return Answers.failed("usage: permission policy [ask|screen|grant|deny]");
+        if (a.length == 3 && !policy.equals(a[2])) {
+          policy = a[2];
+          // One on screen is asked again, under the new policy.
+          if (pending != null) ASKED.addFirst(pending);
+          pending = null;
+          dismiss();
+        }
+        return policy;
+      }
       case "", "status" -> {
         String waiting = pending == null ? "none" : String.join(", ", shortNames(Arrays.asList(pending.permissions)));
         return "waiting: " + waiting + "; granted: " + (granted.isEmpty() ? "none" : String.join(", ", shortNames(granted)));
       }
       default -> {
-        return Answers.failed("usage: permission [status | allow | deny | grant NAME... | revoke NAME... | reset]");
+        return Answers.failed("usage: permission [status | allow | deny | grant NAME... | revoke NAME... | reset | policy [ask|screen|grant|deny]]");
       }
     }
   }

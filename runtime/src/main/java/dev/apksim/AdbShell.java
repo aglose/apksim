@@ -853,6 +853,8 @@ final class AdbShell {
     p.put("ro.build.tags", "test-keys");
     p.put("ro.build.display.id", "apksim");
     p.put("ro.build.fingerprint", "apksim/apksim/apksim_" + d.name() + ":REL/apksim/1:userdebug/test-keys");
+    // What --build says the app's Build has, as a device's Build is read from these.
+    SysProps.ofBuild(DeviceIdentity.buildOptions(), p);
     p.put("apksim.package", String.valueOf(System.getProperty("apksim.package")));
     // An instance started as an AVD (`apksim avd`): its name where an emulator reports it, for tools that read the
     // property rather than the console, and the two by which Android Studio takes a device for a local emulator: a
@@ -2961,6 +2963,9 @@ final class AdbShell {
       }
       case "touchmode" -> {
         return TouchMode.command(a);  // carries over to later tests in the process, as on a device
+      }
+      case "location" -> {
+        return LocationSim.testRunCommand(app(), a);
       }
       case "fold" -> {
         return Fold.testRunCommand(a);  // until the next test's setup

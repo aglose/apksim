@@ -318,7 +318,8 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 
 Use `apksim --permissions screen app.apk` to show runtime requests inside the simulated
 screen. This works headless too. `nodes` and screenshots include the dialog. Tap **Allow** or **Don’t allow**, press
-Back to deny, or send `permission allow` or `permission deny`. One answer covers the request. The default `ask` keeps
+Back to deny, or send `permission allow` or `permission deny`. One answer covers the request.
+`permission policy ask|screen|grant|deny` changes how later requests are answered. The default `ask` keeps
 the Mac sheet and waits for a control command when headless.
 
 Two Settings requests have their own pages when the APK asks for overlay access or declares an accessibility service.

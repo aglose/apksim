@@ -381,7 +381,8 @@ final class Commands {
       case "home", "resume", "lock", "unlock" -> { if (!fw.launcher.enabled()) return "error: no activity"; }
     }
     if (fw.behind.refuses(verb)) return "error: the app is behind the home screen (resume brings it back)";
-    if (s != null && s.remote != null && !s.remoteEnded && !launcherHandles(verb, arg)) {
+    if (s != null && s.remote != null && !s.remoteEnded && !launcherHandles(verb, arg)
+        && !(verb.equals("permission") && arg.strip().split("\\s+")[0].equals("policy"))) {  // the default process keeps it
       String remote = vm.processes.control(s, verb, line);
       if (remote != null) {
         if (verb.equals("backgesture")) {

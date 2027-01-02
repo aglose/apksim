@@ -41,7 +41,7 @@ final class ArtProcesses implements AutoCloseable {
   // Node transaction codes.
   private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6,
       RUNNING = 7, PERMISSIONS = 8, NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13,
-      CALLBACK = 14, STOP_JOB = 15, SCREEN = 16, PICTURE_ROWS = 17, CLIP_CHANGED = 18;
+      CALLBACK = 14, STOP_JOB = 15, SCREEN = 16, PICTURE_ROWS = 17, CLIP_CHANGED = 18, POLICY = 19;
   // Hub-only transaction codes.
   private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24,
       FS_OP = 25, KS_OP = 26, NEXT_NOTIFICATION = 27, SCREEN_EVENT = 28, CLIP = 29, UP = 30;
@@ -59,7 +59,7 @@ final class ArtProcesses implements AutoCloseable {
 
   /** What a child process receives through its private stdin pipe. */
   record Told(String name, int uid, String endpoint, int handle, String clock,
-              List<String> permissions, String timezone, float animScale,
+              List<String> permissions, String policy, String timezone, float animScale,
               Map<String, String> settings, String networkProfile, String locale,
               int nightMode, float fontScale) {}
 
@@ -164,6 +164,7 @@ final class ArtProcesses implements AutoCloseable {
       vm.framework.animScale = told.animScale;
       if (!told.settings.isEmpty()) DeviceSettings.putAll(vm, told.settings);
       vm.framework.context.permissions.setGranted(told.permissions);
+      vm.framework.prompts.follow(told.policy);
     } else {
       shutdownHook = new Thread(this::close, "apksim-processes-end");
       Runtime.getRuntime().addShutdownHook(shutdownHook); // --timeout, a crash, a signal
@@ -197,6 +198,7 @@ final class ArtProcesses implements AutoCloseable {
         Integer.parseInt(p.getProperty("handle")),
         p.getProperty("clock", "0"),
         permList,
+        p.getProperty("policy", "ask"),
         p.getProperty("timezone", ""),
         Float.parseFloat(p.getProperty("animScale", "1.0")),
         settings,
@@ -596,6 +598,7 @@ final class ArtProcesses implements AutoCloseable {
     p.setProperty("clock", vm.clockState());
     p.setProperty("capture", Boolean.toString(vm.movies != null));
     p.setProperty("permissions", String.join(",", vm.framework.context.permissions.granted()));
+    p.setProperty("policy", vm.framework.prompts.childPolicy());
     p.setProperty("timezone", TimeZone.getDefault().getID());
     p.setProperty("animScale", Float.toString(vm.framework.animScale));
     p.setProperty("locale", Configs.of(vm).locale().toLanguageTag());
@@ -867,6 +870,20 @@ final class ArtProcesses implements AutoCloseable {
         try (Parcels data = request()) {
           data.writeStrings(granted);
           call(e.getValue(), PERMISSIONS, data).close();
+        }
+      });
+    }
+  }
+
+  /** The default process keeps the policy, whichever one's activity is in front, and the others follow. */
+  void policyChanged() {
+    if (closed || told != null) return;
+    String policy = vm.framework.prompts.childPolicy();
+    for (var e : runningOthers(null).entrySet()) {
+      later(e.getKey(), () -> {
+        try (Parcels data = request()) {
+          data.writeString(policy);
+          call(e.getValue(), POLICY, data).close();
         }
       });
     }
@@ -2634,6 +2651,11 @@ final class ArtProcesses implements AutoCloseable {
         }
         reply.writeInt(0);
       }
+      case POLICY -> {
+        String policy = data.readString();
+        if (told != null) vm.framework.loopers.postMain(() -> vm.framework.prompts.follow(policy));
+        reply.writeInt(0);
+      }
       case NOTIFICATIONS -> {
         String from = data.readString();
         NotifChange c = NotifChange.read(vm, data);
@@ -2862,6 +2884,7 @@ final class ArtProcesses implements AutoCloseable {
     // Broadcast updated running list & permissions to all peers asynchronously.
     tellRunning();
     permissionsChanged();
+    policyChanged();  // since it was started
     reply.writeInt(0);
     reply.writeStrings(nameArr);
     reply.writeInts(pidArr);

@@ -20,12 +20,29 @@ final class AccessPrompts {
     Request(Screen screen) { this.screen = screen; }
   }
   private final Deque<Request> requests = new ArrayDeque<>();
-  boolean hasControl, showDialogs = true;
+  boolean hasControl, showDialogs = true;  // showDialogs: also where the policy is not `screen`
   private String policy = "ask";
 
   void policy(String mode) {
     policy = mode;
     if ("grant".equals(mode)) fw.context.permissions.installGrants();
+  }
+
+  /** Another process of the app's, where there is no window: as the default one has it, and a request that waits is asked again. */
+  void follow(String mode) {
+    if (policy.equals(mode)) return;
+    policy = mode;
+    askAgain();
+  }
+
+  /** The policy for the app's other processes: they have no window, so a dialog in the app's screen is theirs to ask for. */
+  String childPolicy() {
+    return policy.equals("ask") && showDialogs ? "screen" : policy;
+  }
+
+  /** `permission policy screen` asks in the app's screen without a window too, and `ask` no longer does. */
+  private boolean asksOnScreen() {
+    return showDialogs || policy.equals("screen");
   }
 
   private Obj prompt;
@@ -109,19 +126,32 @@ final class AccessPrompts {
       String result = fw.context.permissions.change(args[0], args);
       if (result.equals("ok")) {
         if (vm.processes != null) vm.processes.permissionsChanged();
-        if (question != null) {
-          question = null;
-          if (prompt != null) { vm.call(prompt, "dismiss", "()V"); prompt = null; }
-          requests.element().groups = null;
-          ask();
-        }
+        askAgain();
       }
       return result;
     }
-    if (!arg.equals("allow") && !arg.equals("deny")) return "error: usage: permission [status|allow|deny|grant NAME...|revoke NAME...|reset]";
+    if (args[0].equals("policy")) {
+      // How the requests from now on are answered: --permissions, changed. What the app holds stays.
+      if (args.length > 2 || args.length == 2 && !args[1].matches("ask|screen|grant|deny")) return "error: usage: permission policy [ask|screen|grant|deny]";
+      if (args.length == 2 && !policy.equals(args[1])) {
+        follow(args[1]); // one on screen too
+        if (vm.processes != null) vm.processes.policyChanged();
+      }
+      return policy;
+    }
+    if (!arg.equals("allow") && !arg.equals("deny"))
+      return "error: usage: permission [status|allow|deny|grant NAME...|revoke NAME...|reset|policy [ask|screen|grant|deny]]";
     if (question == null) return "error: no permission request is waiting";
     answer(question, arg.equals("allow"));
     return "ok";
+  }
+
+  private void askAgain() {
+    if (question == null) return;
+    question = null;
+    if (prompt != null) { vm.call(prompt, "dismiss", "()V"); prompt = null; }
+    requests.element().groups = null;
+    ask();
   }
 
   private void answer(Object token, boolean allow) {
@@ -151,12 +181,14 @@ final class AccessPrompts {
     }
     boolean alive = fw.stack.contains(screen) && !screen.finishing;
     if ("grant".equals(policy) || "deny".equals(policy)) {
+      boolean asked = !r.groups.isEmpty();
       while (!r.groups.isEmpty()) fw.context.permissions.answer(r.groups.remove().getValue(), "grant".equals(policy));
+      if (asked && vm.processes != null) vm.processes.permissionsChanged();
     }
     var next = r.groups.peek();
     if (next != null) {
       Object token = question = new Object();
-      if (!showDialogs || !alive) {
+      if (!asksOnScreen() || !alive) {
         System.err.println("[apksim] permission request waiting: " + shortNames(next.getValue())
             + " (answer with the control command `permission allow` or `permission deny`)");
       } else {

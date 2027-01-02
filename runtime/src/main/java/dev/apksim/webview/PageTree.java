@@ -173,7 +173,8 @@ final class PageTree extends AccessibilityNodeProvider {
   public AccessibilityNodeInfo createAccessibilityNodeInfo(int id) {
     if (id == HOST_VIEW_ID) {
       readAt = System.nanoTime();
-      if (root == 0 || changed || page.sentAt() > askedAt && page.owes() == 0) ask();
+      // A script that sets a field's value or a box's tick tells nobody, so an old answer is asked for again too.
+      if (root == 0 || changed || page.sentAt() > askedAt && page.owes() == 0 || readAt - gotAt > FRESH_NANOS) ask();
       return host();
     }
     Node n = nodes.get(id);
@@ -256,13 +257,24 @@ final class PageTree extends AccessibilityNodeProvider {
     };
   }
 
-  /** On the screen, cut off at the view's edges. What is scrolled away is an edge there and has no area: its extra says so, as Chromium's does. */
+  /** On the screen, cut off at the view's edges and at those of the views it is in, as a view's own node is. What is scrolled away is an edge there and has no area: its extra says so, as Chromium's does. */
   private void bounds(Node n, AccessibilityNodeInfo i, Bundle more) {
     JSONArray b = n.at.optJSONArray("b");
     int[] at = new int[2];
     view.getLocationOnScreen(at);
     int w = view.getWidth(), h = view.getHeight();
     int l = pixel(b, 0, w), t = pixel(b, 1, h), r = Math.max(l, pixel(b, 2, w)), bottom = Math.max(t, pixel(b, 3, h));
+    Rect seen = new Rect();
+    if (view.getLocalVisibleRect(seen)) {
+      seen.offset(-view.getScrollX(), -view.getScrollY());
+      l = Math.clamp(l, seen.left, seen.right);
+      r = Math.clamp(r, seen.left, seen.right);
+      t = Math.clamp(t, seen.top, seen.bottom);
+      bottom = Math.clamp(bottom, seen.top, seen.bottom);
+    } else {
+      r = l;
+      bottom = t;
+    }
     if (r == l || bottom == t) more.putBoolean(OFFSCREEN, true);
     i.setBoundsInScreen(new Rect(at[0] + l, at[1] + t, at[0] + r, at[1] + bottom));
   }

@@ -286,8 +286,8 @@ setprop` set since. What reads it:
 - the `Build` fields Android fills from a property (`SysProps.buildField`: `ro.product.model` is `Build.MODEL`), as `DeviceIdentity` sets them.
   `--build` and `--serial` win for the field, being about the field; the property reads as given. A later `setprop` changes no field, as on a device.
   The fields are set just before `Application.attachBaseContext`, as `--build`'s are: a static initializer still sees the framework's.
-  Native code reads the same properties with the fields' values, unless one is set here (`SysProps.buildToNative`; native.md). `android.os.SystemProperties` and `getprop` do
-  not follow `--build`: they have their own defaults.
+  Native code reads the same properties with the fields' values, unless one is set here (`SysProps.buildToNative`; native.md). `getprop` follows `--build` too
+  (`SysProps.ofBuild`), `TIME` as `ro.build.date.utc`. `android.os.SystemProperties` does not: it has its own defaults.
 - The host's ABI (`ro.product.cpu.*`, `Build.SUPPORTED_*_ABIS`, `VMRuntime`'s instruction set; issue 1400) is a default under all of these:
   `DeviceIdentity.seedBuildAndSerial` sets it just before `attachBaseContext` and publishes the map again after it. Checked by
   `scripts/check-device-abi.sh`. Native code reads the same, also

@@ -188,7 +188,7 @@ final class Locations {
     }
     String[] parts = args.split("[,\\s]+", -1);
     try {
-      double speed = switch (args) { case "run" -> 3; case "bike" -> 6; case "drive" -> 30; default -> 0; };
+      double speed = switch (args) { case "walk" -> 1.4; case "run" -> 3; case "bike" -> 6; case "drive" -> 30; default -> 0; };
       if (speed == 0 && parts.length != 2) throw new NumberFormatException();
       double lat = speed == 0 ? Double.parseDouble(parts[0]) : 37.3349;
       double lng = speed == 0 ? Double.parseDouble(parts[1]) : -122.0090;
@@ -198,7 +198,7 @@ final class Locations {
       long start = vm.framework.now();
       state.fix(vm, ++state.generation, lat, lng, speed, start, start);
       return "ok";
-    } catch (NumberFormatException bad) { return "error: location LAT LNG | run | bike | drive | none"; }
+    } catch (NumberFormatException bad) { return "error: location LAT LNG | walk | run | bike | drive | none"; }
   }
 
   private void fix(Vm vm, long current, double lat, double lng, double speed, long start, long now) {
