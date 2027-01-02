@@ -157,6 +157,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     shares the memory, so the reader cannot write to it and a window of any size crosses. Here the cells take room in the Parcel,
     and between two apps they count against the 16 MB a `RemoteBinders` frame may have. A window with rows does not say how many
     columns it has, so one read past the last is tried, and the framework may log it ("Failed to read row 0, column 6"): harmless.
+  - `IntentSender` (`ShadowSimIntentSender`): Robolectric's has no `IIntentSender`, so `writeToParcel` was a NullPointerException, as were
+    `getCreatorPackage` and `getCreatorUid`. It now goes as its PendingIntent does, which a service's answer or an Intent's extra needs (`IntentSenderParcelTest`).
   - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
     groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.
     ContextImpl asks for the cache group as it makes the cache folders. Not done: groups a permission gives (inet), and a file of the host's
@@ -680,8 +682,12 @@ first call on the manager then crashed. The answers below were compared with an 
   `pm set-app-links` recorded for them: `AppLinks`, docs/internals/adb.md), midi (no devices), people (conversation
   statuses), lights (none), hardware_properties, security_state (patch levels, kernel), serial (no ports), blob_store,
   sdk_sandbox (no sandbox to load into: the documented load error), device_lock, pcc_sandbox, file, uri_grants,
-  media_communication, profiling_service (triggers are taken and never fire; a profile asked for fails with
+  content, media_communication, profiling_service (triggers are taken and never fire; a profile asked for fails with
   `ERROR_FAILED_EXECUTING`). `reset()` drops them between tests.
+- `content` is what `ContentResolver` asks beside its shadow: `addStatusChangeListener` threw an NPE in `onCreate` of an
+  app that shows whether a sync runs (Tasks.org). A `SyncRequest` is recorded as the shadow records `requestSync` with an
+  account, or `addPeriodicSync`; no sync runs, so none is active or pending, and those two need READ_SYNC_STATS. *Not
+  done*: a listener for `SYNC_OBSERVER_TYPE_SETTINGS` is not called when the app changes its sync settings.
 - `SimBlobStore` is a working blob store: sessions, the digest check on commit, leases and their quota. Blobs are temporary
   files that live as long as the process and are not shared between instances.
 - `ServiceAnswers` holds the shadows for managers whose answer is not a binder's: performance hints (sessions are accepted

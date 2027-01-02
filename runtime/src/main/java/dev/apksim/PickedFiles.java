@@ -1,5 +1,6 @@
 package dev.apksim;
 
+import android.app.Application;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.database.Cursor;
@@ -13,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadows.ShadowContentResolver;
 
 /**
@@ -22,15 +24,16 @@ import org.robolectric.shadows.ShadowContentResolver;
 public final class PickedFiles extends ContentProvider {
   static final String AUTHORITY = "dev.apksim.files";
   private static final List<Path> FILES = new ArrayList<>();
-  private static boolean registered;
+  /** The app it is registered for: Robolectric forgets providers between two tests of a run, which each have their own. */
+  private static Application registered;
 
   static synchronized Uri add(Path file) {
-    if (!registered) {
+    Application app = RuntimeEnvironment.getApplication();
+    if (registered != app) {
       PickedFiles provider = new PickedFiles();
-      android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
       provider.attachInfo(app, info(app));
       ShadowContentResolver.registerProviderInternal(AUTHORITY, provider);
-      registered = true;
+      registered = app;
     }
     FILES.add(file);
     return Uri.parse("content://" + AUTHORITY + "/" + (FILES.size() - 1) + "/" + Uri.encode(file.getFileName().toString()));

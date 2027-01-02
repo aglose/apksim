@@ -1570,7 +1570,8 @@ native code (issues 899 and 1010), which makes its context and draws into a view
     a window's config is asked for as a pbuffer's (EGL_WINDOW_BIT, which is also what EGL takes when no surface type is given), and `eglGetConfigAttrib` says both.
   - *One sample only*: Mesa 25.2.8 has multisampled pbuffer configs and cannot draw into them: the picture is black, `glReadPixels` is GL_INVALID_OPERATION, and
     `glInvalidateFramebuffer` or `glDiscardFramebufferEXT` crashes (SIGSEGV in Mesa). `eglChooseConfig` and `eglGetConfigs` leave them out, so Impeller, which asks for four
-    samples first, takes one, as on a device without them. With one sample both calls work.
+    samples first, takes one, as on a device without them. With one sample both calls work. Java's EGL14 and EGL10 leave them out too (`singleSample`, `ShadowSimEGL14`): libGDX's
+    config chooser takes four samples when it finds them, and a game's GLSurfaceView stayed black.
   - Mesa takes calls from any thread, so an app's GL calls take no lock; `gles_lock` is there for the display's own bookkeeping. Without it a swap beside another thread's last `eglTerminate` hung.
   - Mesa keeps its compiled shaders itself: the launcher points `MESA_SHADER_CACHE_DIR` at `cache/shaders` in apksim's folder (2 MB for the fixture), so a volume for the
     cache keeps them. A second launch adds none (`flutter-check.py` `shader_cache`).

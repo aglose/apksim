@@ -66,7 +66,8 @@ public final class LazyBinderServices {
   private static IBinder simService(String name) {
     return switch (name) {
       case "game", "domain_verification", "midi", "people", "lights", "hardware_properties", "security_state", "serial",
-          "blob_store", "sdk_sandbox", "device_lock", "pcc_sandbox", "file", "uri_grants", "profiling_service" ->
+          "blob_store", "sdk_sandbox", "device_lock", "pcc_sandbox", "file", "uri_grants", "content",
+          "profiling_service" ->
           SimServices.binder(name);
       default -> null;
     };

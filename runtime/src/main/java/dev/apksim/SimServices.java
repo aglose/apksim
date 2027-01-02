@@ -1,5 +1,6 @@
 package dev.apksim;
 
+import android.accounts.Account;
 import android.app.Application;
 import android.app.GameManager;
 import android.app.GameModeConfiguration;
@@ -24,7 +25,15 @@ import android.app.sdksandbox.SandboxedSdk;
 import android.app.sdksandbox.SdkSandboxManager;
 import android.app.sdksandbox.SharedPreferencesUpdate;
 import android.bluetooth.BluetoothDevice;
+import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.IContentService;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SyncAdapterType;
+import android.content.SyncInfo;
+import android.content.SyncRequest;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ParceledListSlice;
@@ -125,6 +134,7 @@ final class SimServices {
       case "pcc_sandbox" -> { service = new PccSandbox(); descriptor = IPccSandboxManager.Stub.DESCRIPTOR; }
       case "file" -> { service = new FileOperations(); descriptor = IFileService.Stub.DESCRIPTOR; }
       case "uri_grants" -> { service = new UriGrants(); descriptor = IUriGrantsManager.Stub.DESCRIPTOR; }
+      case "content" -> { service = new Content(); descriptor = IContentService.Stub.DESCRIPTOR; }
       case "profiling_service" -> { service = new Profiling(); descriptor = IProfilingService.Stub.DESCRIPTOR; }
       case "media_communication" -> { service = new MediaCommunication(); descriptor = IMediaCommunicationService.Stub.DESCRIPTOR; }
       default -> { return null; }
@@ -410,6 +420,47 @@ final class SimServices {
           "Permission Denial: getGrantedUriPermissions() requires android.permission.GET_APP_GRANTED_URI_PERMISSIONS");
       return ParceledListSlice.emptyList();
     }
+  }
+
+  /**
+   * What ContentResolver still asks of the service: observers, notifyChange and the accounts' sync settings are its
+   * shadow's, and so are the syncs asked for with a SyncRequest here. No sync ever runs, so none is active or pending,
+   * and a status listener is taken but never called.
+   */
+  private static final class Content extends IContentService.Default {
+    @Override public void sync(SyncRequest request, String pkg) {
+      if (request.isPeriodic()) {
+        ContentResolver.addPeriodicSync(request.getAccount(), request.getProvider(), request.getBundle(), request.getSyncRunTime());
+      } else {
+        ContentResolver.requestSync(request.getAccount(), request.getProvider(), request.getBundle());
+      }
+    }
+    @Override public void syncAsUser(SyncRequest request, int user, String pkg) { sync(request, pkg); }
+    @Override public void cancelRequest(SyncRequest request) {
+      if (request.isPeriodic()) {
+        ContentResolver.removePeriodicSync(request.getAccount(), request.getProvider(), request.getBundle());
+      } else {
+        ContentResolver.cancelSync(request.getAccount(), request.getProvider());
+      }
+    }
+    @Override public boolean isSyncPending(Account account, String authority, ComponentName name) {
+      requireStats();
+      return false;
+    }
+    @Override public boolean isSyncPendingAsUser(Account account, String authority, ComponentName name, int user) {
+      return isSyncPending(account, authority, name);
+    }
+    @Override public List<SyncInfo> getCurrentSyncs() {
+      requireStats();
+      return new ArrayList<>();
+    }
+    @Override public List<SyncInfo> getCurrentSyncsAsUser(int user) { return getCurrentSyncs(); }
+    private static void requireStats() {
+      require(android.Manifest.permission.READ_SYNC_STATS, "no permission to read the sync stats");
+    }
+    @Override public SyncAdapterType[] getSyncAdapterTypes() { return new SyncAdapterType[0]; }
+    @Override public SyncAdapterType[] getSyncAdapterTypesAsUser(int user) { return new SyncAdapterType[0]; }
+    @Override public String[] getSyncAdapterPackagesForAuthorityAsUser(String authority, int user) { return new String[0]; }
   }
 
   /**

@@ -35,7 +35,7 @@ final class Camera implements AutoCloseable {
   private static final String ACCESS_EXCEPTION = P + "CameraAccessException;";
   private static final String CAPTURE_FAILURE = P + "CaptureFailure;";
   private static final String EXTENSION = P + "CameraExtensionCharacteristics;";
-  private static final int[] DEFAULT_SIZES = {1920, 1080, 1440, 1080, 1280, 720, 1024, 768, 960, 720, 640, 480};
+  private static final int[] DEFAULT_SIZES = {1920, 1080, 1440, 1080, 1280, 720, 1024, 768, 960, 720, 640, 480, 320, 240};
   private static final CameraFrames OFF = new CameraFrames("off", null, Color.BLACK);
 
   record Options(String mode, String sizes) {

@@ -170,6 +170,8 @@ final class GuestSecurity {
           throw new NoSuchAlgorithmException(name);
         return Cipher.getInstance(name.replaceFirst("(?i)^RSA/None/", "RSA/ECB/"), device().get(a[1]));
       }
+      Provider password = a.length == 1 || "BC".equals(a[1]) ? PasswordCiphers.of("Cipher", name) : null;
+      if (password != null) return Cipher.getInstance(name, password);
       return Cipher.getInstance(name);
     };
     // Android accepts raw output from a key derivation as AES material. The JDK
@@ -214,7 +216,11 @@ final class GuestSecurity {
         "Ljava/security/AlgorithmParameters;", "Ljava/security/AlgorithmParameterGenerator;", "Ljava/security/cert/CertPathBuilder;", "Ljava/security/cert/CertPathValidator;",
         "Ljavax/crypto/Mac;", "Ljavax/crypto/SecretKeyFactory;", "Ljavax/net/ssl/SSLContext;", "Ljava/security/cert/CertificateFactory;",
         "Ljavax/net/ssl/TrustManagerFactory;", "Ljavax/net/ssl/KeyManagerFactory;", "Ljavax/crypto/KeyAgreement;", "Ljavax/crypto/KeyGenerator;", "Ljava/security/KeyPairGenerator;"}) {
-      Core.Op plain = Core.library(HostApi.type(type), type, "getInstance", "(" + STRING + ")" + type);
+      Core.Op library = Core.library(HostApi.type(type), type, "getInstance", "(" + STRING + ")" + type);
+      Core.Op plain = !type.equals("Ljavax/crypto/SecretKeyFactory;") ? library : (vm, self, a) -> {
+        Provider password = a[0] instanceof String name ? PasswordCiphers.of("SecretKeyFactory", name) : null;
+        return password == null ? library.call(vm, self, a) : SecretKeyFactory.getInstance((String) a[0], password);
+      };
       Core.Op named = Core.library(HostApi.type(type), type, "getInstance", "(" + STRING + STRING + ")" + type);
       GuestProviders.service(t, type, plain, (vm, self, a) -> {
         Object stored = STORE.equals(a[1]) ? AndroidKeys.service(vm, type, (String) a[0]) : null;

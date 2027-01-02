@@ -668,10 +668,15 @@ def suite(args, check):
             "c_eachTestStartsFromNoneWithNoListeners d_aRemovedListenerHearsNothingMoreAndADuplicateIsOnce "
             "e_nullArgumentsAreRejectedAndLeaveNothingBehind "
             "f_listenersThrowingTheSameExceptionDoNotWedgeNotifications"),
-        "ServiceAnswersTest": "theHeadroomFollowsTheThermalStatus",
+        "ServiceAnswersTest": "theHeadroomFollowsTheThermalStatus anAppListensForSyncsAndAsksForOne",
         "AudioDevicesTest": (
             "choosingTheSpeakerIsSpeakerphone speakerphoneMovesTheCall speakerphoneOffKeepsAnotherDevice "
             "theFirstDeviceCallbackIsPosted devicesKeepTheirIdentity anAlarmKeepsItsMinimum"),
+    })
+    check("Library calls that failed", {
+        "DateFormatTest": "theDayOfTheWeekStandsAlone aSubclassPassesItOn",
+        "IntentSenderParcelTest": "byItself inABundle none",
+        "MediaRoutesLastTest": "inOneTest andInTheNext theProcessRunsInOneTest theProcessRunsInTheNext",
     })
     check("Bluetooth scans and permissions", {
         "BleTest": (
@@ -837,7 +842,7 @@ def suite(args, check):
                 "ProcFilesTest": "mapsAndSmapsDescribeTheLoadedLibrary",
             }, **how)
         check("OS files, memory, crypto and file watching", {
-            "CipherTest": "aesGcmCanBeSetUpAgainWithTheSameKeyAndIv",
+            "CipherTest": "aesGcmCanBeSetUpAgainWithTheSameKeyAndIv passwordBasedEncryptionTakesASaltOfAnyLength",
             "OsFilesTest": (
                 "statOfNothingFails statTellsOfTheFileItself lstatTellsOfTheLink fstatTellsOfTheOpenFile "
                 "statvfsTellsOfTheFileSystem openFollowsItsFlags openOfAMissingFileMakesNoneByItself "

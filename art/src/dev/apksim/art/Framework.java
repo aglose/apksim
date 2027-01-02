@@ -283,6 +283,8 @@ final class Framework {
     List<Object> all = new ArrayList<>(List.of(app));
     for (Screen s : stack) if (s.remote == null) all.add(s.activity);
     all.addAll(componentCallbacks);
+    all.addAll(Services.of(vm).all());
+    all.addAll(Providers.of(vm).all());
     return all;
   }
 
@@ -824,7 +826,9 @@ final class Framework {
       List<Object> told = new ArrayList<>(List.of(app));
       told.addAll(componentCallbacks);
       told.addAll(Services.of(vm).all());
-      for (Object to : told) vm.call(to, "onConfigurationChanged", "(" + Configs.CONFIG + ")V", config);
+      told.addAll(Providers.of(vm).all());
+      for (Object to : told) // each its own copy: an app may write in it, and the activities get theirs after
+        vm.call(to, "onConfigurationChanged", "(" + Configs.CONFIG + ")V", vm.construct(Configs.CONFIG, "(" + Configs.CONFIG + ")V", config));
       for (Screen screen : new ArrayList<>(stack)) {
         if (screen.finishing || screen.remote != null) continue;
         int handled = screen.info == null ? 0 : screen.info.configChanges();

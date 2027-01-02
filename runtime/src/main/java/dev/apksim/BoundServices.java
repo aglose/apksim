@@ -173,6 +173,13 @@ final class BoundServices {
     }
   }
 
+  /** The services that run, started or bound. Main thread. */
+  List<Service> running() {
+    List<Service> l = new ArrayList<>();
+    for (Record r : records.values()) if (r.controller != null) l.add(r.controller.get());
+    return l;
+  }
+
   /** The service startService asks for, the bound one if there is one, else created now. Main thread. */
   ServiceController<? extends Service> start(ComponentName name, Class<? extends Service> cls, Intent intent) {
     Record r = records.computeIfAbsent(name, n -> new Record(n, cls));

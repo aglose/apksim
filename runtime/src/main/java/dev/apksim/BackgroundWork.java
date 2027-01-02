@@ -68,6 +68,16 @@ final class BackgroundWork {
     return current != null && current.app == app;
   }
 
+  /** The services this made that still run: jobs, and what {@link #bindable} keeps. Main thread. */
+  static synchronized List<Service> running(Application app) {
+    List<Service> l = new ArrayList<>();
+    if (!used(app)) return l;
+    for (ServiceController<? extends Service> s : current.bound.values()) l.add(s.get());
+    for (JobRun j : current.runningJobs.values()) l.add(j.service.get());
+    for (JobRun j : List.copyOf(current.forOthers.keySet())) l.add(j.service.get());  // jobs of another process
+    return l;
+  }
+
   /** Before the app runs: Robolectric then fires alarms itself when the clock reaches them. */
   static void enableAlarms() {
     ShadowAlarmManager.setAutoSchedule(true);
@@ -212,8 +222,8 @@ final class BackgroundWork {
   /** Runs due jobs across primary and registered desktop guests, or with forceId >= 0 that job immediately. */
   private String runJobs(String forcePkg, int forceId) {
     long now = SystemClock.uptimeMillis();
-    String result = forceId >= 0
-        ? Answers.failed(NO_JOB + (forcePkg != null ? forcePkg + " " : "") + forceId) : null;
+    String result = forceId >= 0 ? NO_JOB + (forcePkg != null ? forcePkg + " " : "") + forceId : null;
+    boolean failure = forceId >= 0;
     // Copies: a service made or destroyed runs what waits for the main looper, and that can be a job here (see runJob, endedAway).
     for (var e : new HashMap<>(runningJobs).entrySet()) {
       if (!e.getValue().isFinished() || !runningJobs.remove(e.getKey(), e.getValue())) continue;
@@ -240,9 +250,11 @@ final class BackgroundWork {
       var work = ShadowSimJobScheduler.workOf(pj);
       if (work == null) continue;  // replaced by another thread just now
       String ran = runJob(key, j, work);
-      if (forceId < 0 || forced) result = ran;  // not another job's that was due as well
+      if (forceId >= 0 && !forced) continue;  // another job's, that was due as well
+      result = ran;
+      failure = Answers.isFailed(ran);
     }
-    return result;
+    return failure ? Answers.failed(result) : result;  // marked last: Answers keeps only the latest, which may be another job's
   }
 
   private String runJob(JobKey key, JobInfo j, ShadowSimJobScheduler.Work work) {
@@ -283,15 +295,18 @@ final class BackgroundWork {
   static void runForAnother(JobInfo j, String namespace, AppProcesses.JobQueue queue, Consumer<Boolean> done) {
     BackgroundWork w = of(RuntimeEnvironment.getApplication());
     ServiceController<? extends Service> c = null;
+    JobRun run = null;
     try {
       c = w.create(j);
-      JobRun run = new JobRun(j.getId(), new ShadowSimJobScheduler.Work(), c);
+      run = new JobRun(j.getId(), new ShadowSimJobScheduler.Work(), c);
       run.queue = queue;
+      // Before it starts: a thread it makes may finish it and end the process before onStartJob is back (tellFinished).
+      w.forOthers.put(run, done);
       run.start(j, namespace);
-      if (!run.isFinished()) w.forOthers.put(run, done);
-      else ended(c, done);
+      if (run.isFinished() && w.forOthers.remove(run) != null) ended(c, done);
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("[apksim] job " + j.getId() + " failed: " + e);
+      if (run != null) w.forOthers.remove(run);
       done.accept(false);
       if (c != null) destroyed(c);
     }

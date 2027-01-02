@@ -1132,7 +1132,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # a moving test pattern at 30 fps) or fake=IMAGE (that still image instead).
     --camera) [[ "$2" =~ ^(off|fake|fake=.+)$ ]] || { echo "--camera takes off|fake|fake=IMAGE" >&2; exit 2; }; EXTRA+=("-Dapksim.camera=$2"); shift 2 ;;
     # The sizes the fake cameras offer every format in, instead of the defaults (1920x1080 1440x1080 1280x720 1024x768
-    # 960x720 640x480): for an app that needs one device's exact native size.
+    # 960x720 640x480 320x240): for an app that needs one device's exact native size.
     --camera-sizes) [[ "$2" =~ ^[0-9]{2,4}x[0-9]{2,4}(,[0-9]{2,4}x[0-9]{2,4})*$ ]] || { echo "--camera-sizes takes WxH[,WxH...], e.g. 1440x1080,640x480" >&2; exit 2; }; EXTRA+=("-Dapksim.cameraSizes=$2"); shift 2 ;;
     # The simulated microphone (Microphone.java): off (default), synthetic (a pattern a test can compute), live (what a
     # program sends over the control port, `micwatch`) or a 16-bit PCM WAV file, passed as an absolute path, since a warm

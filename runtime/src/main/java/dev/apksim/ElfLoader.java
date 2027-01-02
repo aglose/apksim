@@ -460,7 +460,11 @@ final class ElfLoader {
   private static volatile String[] refused;
 
   private static UnsatisfiedLinkError refused(String soName, UnsatisfiedLinkError why) {
-    if (why.getMessage() != null) refused = new String[] {soName, why.getMessage()};
+    String said = why.getMessage();
+    String[] last = refused;
+    // A second try of a library whose JNI_OnLoad failed says only that: the first one's reason stays.
+    boolean again = said != null && said.startsWith("JNI_OnLoad failed on a previous attempt") && last != null && last[0].equals(soName);
+    if (said != null && !again) refused = new String[] {soName, said};
     return why;
   }
 

@@ -496,6 +496,42 @@ class GlesTest {
   }
 
   /**
+   * libGDX takes a config with four samples when there is one (its chooser reads them all back), and Mesa has some for a
+   * pbuffer that nothing can be drawn into: a game's GLSurfaceView stayed black. What is handed out can be drawn into.
+   */
+  @Test
+  fun aConfigWithSamplesCanBeDrawnInto() {
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+    try {
+      val attributes = intArrayOf(EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_SAMPLES, 4,
+        EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_NONE)
+      val configs = arrayOfNulls<EGLConfig>(1)
+      val all = IntArray(1)
+      val count = IntArray(1)
+      assertTrue(EGL14.eglChooseConfig(dpy, attributes, 0, null, 0, 0, all, 0))
+      assertTrue(EGL14.eglChooseConfig(dpy, attributes, 0, configs, 0, 1, count, 0))
+      assertEquals("configs that fit, of ${all[0]}", minOf(1, all[0]), count[0])
+      if (count[0] == 0) return
+      val surface = EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, 8, EGL14.EGL_HEIGHT, 8, EGL14.EGL_NONE), 0)
+      val context = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+      assertTrue(EGL14.eglMakeCurrent(dpy, surface, surface, context))
+      GLES20.glClearColor(0f, 1f, 0f, 1f)
+      GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+      val pixels = ByteBuffer.allocateDirect(4)
+      GLES20.glReadPixels(4, 4, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+      assertEquals("glGetError", GLES20.GL_NO_ERROR, GLES20.glGetError())
+      assertEquals("green", 0xff, pixels.get(1).toInt() and 0xff)
+      EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglDestroySurface(dpy, surface)
+      EGL14.eglDestroyContext(dpy, context)
+    } finally {
+      EGL14.eglTerminate(dpy)
+    }
+  }
+
+  /**
    * The legacy EGL10 API, as an older camera preview renders into a SurfaceTexture (issue 574): its implementation class
    * initialised through an unshadowed native and ended the app. A window surface made from a SurfaceTexture, a context
    * (version 2), clear, read back, swap.

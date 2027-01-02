@@ -777,7 +777,8 @@ with two small sizes for buffered, one-shot and ordinary preview, texture delive
 `--camera fake` (`Cameras`, issue 219; `fake=IMAGE` for a still image, resolved like any path) declares
 android.hardware.camera, camera.any and camera.front and lists two cameras in CameraManager, as an emulator: "0" back
 (sensor 90) and "1" front (270), LIMITED, in YUV_420_888, JPEG and PRIVATE at 30 fps: 1920x1080, 1440x1080, 1280x720,
-1024x768, 960x720 and 640x480 (`FakeCamera.sizes`; 16:9 alone made a CameraX bind that requires a 4:3 size with
+1024x768, 960x720, 640x480 and 320x240 (`FakeCamera.sizes`; the last for a small display, such as a 412x731 window:
+CameraX takes no preview larger than the display, and found none; 16:9 alone made a CameraX bind that requires a 4:3 size with
 FALLBACK_RULE_NONE throw before any openCamera, which an app may retry for ever: issue 414), or exactly the sizes
 `--camera-sizes WxH[,WxH...]` names (`-Dapksim.cameraSizes`, warm launches too; the sensor array is their bounding box).
 A preview Surface's pictures have its buffer size when the camera lists it (a TextureView's setDefaultBufferSize, kept by

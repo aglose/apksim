@@ -1037,6 +1037,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
       Configuration config = new Configuration(app.getResources().getConfiguration());
       int changed = before.diff(config);
       if (changed != 0) {
+        DeviceControls.configureApp(RuntimeEnvironment.getApplication(), config);
         for (java.util.Map.Entry<ActivityController<?>, Activity> e : was.entrySet()) {
           ActivityController<?> c = e.getKey();
           if (c.get() == e.getValue()) c.configurationChange(config, app.getResources().getDisplayMetrics(), changed);

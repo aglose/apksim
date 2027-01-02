@@ -878,6 +878,16 @@ echo "Install state: $installed"
   || { echo "the app did not start with what installing gives it, or a bind to nothing called back" >&2; exit 1; }
 drive back 'wait 1000' >/dev/null
 
+# A new configuration reaches the app, its services and providers, then the activity, each with its resources changed.
+drive 'open apksim://configuration' 'wait 1500' 'appearance dark' 'wait 500' nodes \
+  | grep -Fq 'heard: app dark, service dark, provider dark, activity dark"' \
+  || { echo "a configuration change did not reach the app, its service and its provider" >&2; drive nodes >&2; exit 1; }
+drive 'memory moderate' 'wait 300' nodes | grep -Fq 'dark trimmed: activity trimmed: service trimmed: provider"' \
+  || { echo "a memory warning did not reach the app's activity, service and provider" >&2; drive nodes >&2; exit 1; }
+drive home 'wait 500' resume 'wait 500' nodes | grep -Fq 'provider trimmed: activity trimmed: service trimmed: provider"' \
+  || { echo "home did not tell the app's activity, service and provider" >&2; drive nodes >&2; exit 1; }
+drive 'appearance light' back 'wait 1000' >/dev/null
+
 # A service that is bound and started is one instance: it outlives its bindings, and once stopped its last binding ends it.
 drive 'open apksim://started-service' 'wait until textContains=started service: present 10000' nodes \
   | grep -Fq 'started service: create, bind, start, unbind, stop, still bound, destroy"' \

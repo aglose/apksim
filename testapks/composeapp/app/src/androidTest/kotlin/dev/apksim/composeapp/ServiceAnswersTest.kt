@@ -1,10 +1,14 @@
 package dev.apksim.composeapp
 
+import android.accounts.Account
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Context
+import android.content.SyncRequest
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
@@ -107,6 +111,22 @@ class ServiceAnswersTest {
     } finally {
       session.close()
     }
+  }
+
+  /** What ContentResolver asks the content service itself: an app's sync settings screen listens and asks. */
+  @Test
+  fun anAppListensForSyncsAndAsksForOne() {
+    val everything = ContentResolver.SYNC_OBSERVER_TYPE_ACTIVE or ContentResolver.SYNC_OBSERVER_TYPE_PENDING or
+      ContentResolver.SYNC_OBSERVER_TYPE_SETTINGS
+    val listener = ContentResolver.addStatusChangeListener(everything) {}
+    val account = Account("nobody", "dev.apksim.none")
+    val authority = "dev.apksim.none"
+    // The test app has no READ_SYNC_STATS.
+    assertThrows(SecurityException::class.java) { ContentResolver.isSyncPending(account, authority) }
+    val request = SyncRequest.Builder().setSyncAdapter(account, authority).setExtras(Bundle()).syncOnce().build()
+    ContentResolver.requestSync(request)
+    ContentResolver.cancelSync(request)
+    ContentResolver.removeStatusChangeListener(listener)
   }
 
   @Test

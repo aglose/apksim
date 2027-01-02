@@ -32,6 +32,8 @@ final class Providers {
   private final Map<String, Obj> running = new HashMap<>(); // by class name
   private final Map<String, Integer> persisted = new LinkedHashMap<>(), granted = new HashMap<>();
 
+  synchronized List<Obj> all() { return new ArrayList<>(running.values()); }
+
   static Providers of(Vm vm) { return vm.state(Providers.class, v -> new Providers()); }
 
   /** What a picker's answer lets the app keep. */
@@ -226,10 +228,29 @@ final class Providers {
       // Account sync does not run in the guest: no accounts, no sync adapters.
       case "getSyncAdapterTypes()[Landroid/content/SyncAdapterType;" -> Interpreter.newArray(vm, "[Landroid/content/SyncAdapterType;", 0);
       case "getMasterSyncAutomatically()Z", "getSyncAutomatically(Landroid/accounts/Account;" + S + ")Z",
-           "isSyncActive(Landroid/accounts/Account;" + S + ")Z", "isSyncPending(Landroid/accounts/Account;" + S + ")Z" -> 0;
-      case "getCurrentSyncs()Ljava/util/List;" -> new ArrayList<>();
+           "isSyncActive(Landroid/accounts/Account;" + S + ")Z" -> 0;
+      case "isSyncPending(Landroid/accounts/Account;" + S + ")Z" -> { syncStats(vm); yield 0; }
+      case "getCurrentSyncs()Ljava/util/List;" -> { syncStats(vm); yield new ArrayList<>(); }
+      case "requestSync(Landroid/content/SyncRequest;)V", "cancelSync(Landroid/content/SyncRequest;)V" -> {
+        if (a[0] == null) throw new Vm.Thrown(new NullPointerException("request"));
+        yield null;
+      }
+      // A status listener is taken and never called.
+      case "addStatusChangeListener(ILandroid/content/SyncStatusObserver;)Ljava/lang/Object;" -> {
+        if (a[1] == null) throw new Vm.Thrown(new IllegalArgumentException("you passed in a null callback"));
+        yield vm.allocate("Ljava/lang/Object;");
+      }
+      case "removeStatusChangeListener(Ljava/lang/Object;)V" -> {
+        if (a[0] == null) throw new Vm.Thrown(new IllegalArgumentException("you passed in a null handle"));
+        yield null;
+      }
       default -> Platform.MISSING;
     };
+  }
+
+  private static void syncStats(Vm vm) {
+    if (vm.framework.context.permission("android.permission.READ_SYNC_STATS") != 0)
+      throw new Vm.Thrown(new SecurityException("no permission to read the sync stats"));
   }
 
   private record RemoteClient(String authority, Obj binder) {}

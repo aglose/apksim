@@ -563,6 +563,13 @@ public final class InstallState {
     }
   }
 
+  /** The app's providers, as the last install made them. */
+  private static final java.util.List<android.content.ContentProvider> installed = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  static java.util.List<android.content.ContentProvider> providers() {
+    return installed;
+  }
+
   /** Provider classes whose onCreate succeeded in this process, and how many installs it has made. */
   private static final java.util.Set<String> cameUp = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private static final java.util.Set<String> refusalsLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -587,6 +594,7 @@ public final class InstallState {
    */
   private static void installProviders(Application app) {
     installs.incrementAndGet();
+    installed.clear();
     android.content.pm.ProviderInfo[] providers;
     try {
       providers = app.getPackageManager()
@@ -625,6 +633,7 @@ public final class InstallState {
           org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, provider);
         }
         cameUp.add(info.name);
+        installed.add(provider);
       } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
         String failures = System.getProperty("apksim.providerFailures", TestActivities.testRun() ? "fail" : "log");
         // Only what a guard against a second install throws: a RuntimeException from the provider's own code, not a

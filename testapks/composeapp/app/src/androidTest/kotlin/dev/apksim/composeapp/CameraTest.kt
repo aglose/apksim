@@ -225,6 +225,7 @@ class CameraTest {
         assertTrue("$format: $sizes", "1280x720" in sizes && "1920x1080" in sizes)
         // 4:3 too, as most device cameras (issue 414: CameraX with FALLBACK_RULE_NONE needs the exact size listed).
         assertTrue("$format: $sizes", "1440x1080" in sizes && "640x480" in sizes)
+        assertTrue("for a display smaller than 640x480 $format: $sizes", "320x240" in sizes)
       }
       assertFalse(c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)!!.isEmpty())
     }

@@ -74,7 +74,7 @@ final class Binders {
   private Binders() {}
 
   /** Types whose copy in a Parcel still reaches the original. */
-  static boolean shared(String type) { return type.equals(MESSENGER) || type.equals(Descriptors.PFD) || type.equals(PendingIntents.TYPE); }
+  static boolean shared(String type) { return type.equals(MESSENGER) || type.equals(Descriptors.PFD) || type.equals(PendingIntents.TYPE) || type.equals(PendingIntents.SENDER); }
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
     return switch (owner) {

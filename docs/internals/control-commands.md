@@ -88,6 +88,9 @@ the instance stays and `resume` or a click brings it back (issue 480). The launc
 Simulator-style device controls (`DeviceControls.java`; each is also a Mac menu item, see "Simulator features"):
 `appearance dark|light|toggle`, `locale fr-FR`, `fontscale 1.3|+|-`, `timezone [ZONE]` (the zone the app sees; set at
 launch with `--timezone America/New_York`; see `TimeZones` in mac-window.md), `config` (configuration the app sees),
+(a change of the configuration, by any of these, reaches the Application and its registered ComponentCallbacks, the running
+services and the providers, then the activities, each with its own copy: `DeviceControls.configureApp`, `apksim://configuration`. `memory` and
+`home` go the same way. Not done: `settings put system font_scale` in a test run tells nobody, and `--appearance` and `--locale` apply after `Application.onCreate`),
 `fold [open|half|closed|toggle|angle DEGREES]` (a folding device's posture and hinge angle, see `Fold`),
 `device [phone|foldable|tablet|desktop|tv|xr|glasses|pixel-10-pro-fold|galaxy-...|WxH[@density]]` (switch devices while the app runs: size, density, system
 bars, and for TV UI_MODE_TYPE_TELEVISION, no touchscreen and a D-pad), `size WxH` (display size in dp, same device),
