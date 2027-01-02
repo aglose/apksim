@@ -525,6 +525,7 @@ final class Framework {
 
   void clearForRestart() {
     // A touch or drag left open ends with its windows, so that the new screen gets the next one from its beginning.
+    if (commands.script != null) commands.script.clearForRestart(this);
     commands.cancelInput();
     windows.cancelInput();
     cancelStreamInput();

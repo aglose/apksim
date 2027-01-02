@@ -59,6 +59,24 @@ final class Commands {
     }
   }
 
+  ScriptInput script;
+
+  boolean scriptBusy() {
+    return script != null && script.busy();
+  }
+
+  /** Returns null when the key specification is valid, else the error message. */
+  static String validateKey(String arg) {
+    String[] parts = arg.toUpperCase(Locale.ROOT).split("\\s+");
+    Integer known = CODES.get(parts[0].startsWith("KEYCODE_") ? parts[0].substring(8) : parts[0]);
+    if (known == null) return "error: unsupported key";
+    for (int i = 1; i < parts.length; i++) switch (parts[i]) {
+      case "SHIFT", "ALT", "CTRL", "META", "CAPSLOCK", "NUMLOCK" -> {}
+      default -> { if (!parts[i].matches("[1-9][0-9]{0,2}")) return "error: usage: key NAME [COUNT] [ctrl|shift|alt|meta|numlock|capslock]"; }
+    }
+    return null;
+  }
+
   String key(String arg) {
     String[] parts = arg.toUpperCase(Locale.ROOT).split("\\s+");
     Integer known = CODES.get(parts[0].startsWith("KEYCODE_") ? parts[0].substring(8) : parts[0]);
@@ -121,7 +139,7 @@ final class Commands {
     catch (InterruptedException e) { Thread.currentThread().interrupt(); }
   }
 
-  private void tap(float x, float y) {
+  void tap(float x, float y) {
     down = fw.now();
     fingers.clear();
     fingers.put(0, new float[]{x, y});
@@ -132,36 +150,55 @@ final class Commands {
     if (!fw.finished()) fw.tick(); // a click is posted, and its effect belongs to the answer
   }
 
-  /** Fingers move in steps of a frame of the display, at the pace of the clock, so that velocities are those of the gesture. */
-  private void move(float[][] from, float[][] to, int ms) {
+  void startGesture(float[][] from) {
     down = at = fw.now();
     fingers.clear();
-    int n = from.length, steps = (int) Math.max(1, ms * 1_000_000L / fw.frameNanos());
-    long start = System.nanoTime();
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < from.length; i++) {
       fingers.put(i, from[i].clone());
       send(i == 0 ? 0 : 5, i);
     }
-    for (int step = 1; step <= steps && !fw.finished(); step++) {
-      turn(start + step * (ms * 1_000_000L / steps));
-      ArtWatchdog w = vm.watchdog;
-      if (w != null) w.beat();
-      if (fingers.isEmpty()) break;
-      for (int i = 0; i < n; i++) {
-        float[] point = fingers.get(i);
-        for (int axis = 0; axis < 2; axis++) point[axis] = from[i][axis] + (to[i][axis] - from[i][axis]) * step / steps;
-        record(i == n - 1 ? 2 : ArtRecorder.POINTER_MOVE, i, point[0], point[1]);
-      }
-      at = down + (long) ms * step / steps;
-      send(2, 0);
+  }
+
+  boolean stepGesture(float[][] from, float[][] to, int step, int steps, int ms) {
+    if (fingers.isEmpty()) return false;
+    int n = from.length;
+    for (int i = 0; i < n; i++) {
+      float[] point = fingers.get(i);
+      if (point == null) return false;
+      for (int axis = 0; axis < 2; axis++) point[axis] = from[i][axis] + (to[i][axis] - from[i][axis]) * step / steps;
+      record(i == n - 1 ? 2 : ArtRecorder.POINTER_MOVE, i, point[0], point[1]);
     }
-    for (int i = n - 1; i >= 0 && !fw.finished(); i--) {
-      send(i == 0 ? 1 : 6, i);
-      fingers.remove(i);
+    at = down + (long) ms * step / steps;
+    send(2, 0);
+    return true;
+  }
+
+  void finishGesture(int n) {
+    if (!fingers.isEmpty()) {
+      for (int i = n - 1; i >= 0 && !fw.finished(); i--) {
+        if (fingers.containsKey(i)) {
+          send(i == 0 ? 1 : 6, i);
+          fingers.remove(i);
+        }
+      }
     }
     fingers.clear();
     at = Long.MAX_VALUE;
     down = -1;
+  }
+
+  /** Fingers move in steps of a frame of the display, at the pace of the clock, so that velocities are those of the gesture. */
+  private void move(float[][] from, float[][] to, int ms) {
+    int steps = (int) Math.max(1, ms * 1_000_000L / fw.frameNanos());
+    long start = System.nanoTime();
+    startGesture(from);
+    for (int step = 1; step <= steps && !fw.finished(); step++) {
+      turn(start + step * (ms * 1_000_000L / steps));
+      ArtWatchdog w = vm.watchdog;
+      if (w != null) w.beat();
+      if (!stepGesture(from, to, step, steps, ms)) break;
+    }
+    finishGesture(from.length);
   }
 
   void cancelInput() {
@@ -179,6 +216,7 @@ final class Commands {
   void dropTouch() {
     fingers.clear();
     down = -1;
+    at = Long.MAX_VALUE;
   }
 
   /**

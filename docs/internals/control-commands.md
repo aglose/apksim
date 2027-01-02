@@ -873,10 +873,18 @@ forget it; a damaged file counts as none. `scripts/check-launch-locale.sh` check
   The queue includes adb input and deferred shell commands. A running adb script can still
   submit later commands. The gate cannot undo work already dispatched to app code or to another process.
 - ART shares `WriteLease`. Its control socket answers status and automation requests before logging
-  or recording. The guest thread rejects stale writes, applies human handoffs and cancels active
-  gestures before acknowledging them. ART executes typing and swipes synchronously. A handoff
-  waits for that command to return. `art-check.py` exercises two authenticated clients and disconnect
-  with a finger down. The stream leg of `art-serve-check.py` checks release across tab rejoins.
+  or recording, and routes human takeovers and disconnect releases through an unbounded priority
+  handoff queue ahead of queued input. `Display` shows the current owner in its Device menu
+  (`Control: Shared`, `Automation`, `Remote User`, `This Mac`/`This Window`) and signals Take Control
+  or Return to Shared Control through `Control.requestWindowControl`, bypassing queued commands.
+  In `Main`'s live control loop, `ScriptInput` steps timed gestures (`drag`, `swipe`, `pinch`) and
+  long edits (`type`/`type64` over 16 characters or queued behind active input) on the main loop so
+  reads stay live and a human handoff cancels active gestures (`CANCEL`), drops queued taps and
+  remaining characters, fails deferred commands, and rejects stale socket and adb writes before
+  acknowledging the new owner. Direct `Framework.command` calls outside `Main` stay synchronous.
+  `InputHandoffTest` and `art-check.py` cover two authenticated clients with a long edit and queued
+  tap, pinch cancellation, read access during a drag, disconnect during a drag, window handoff, and
+  reacquiring control. The stream leg of `art-serve-check.py` checks release across tab rejoins.
 - `events on|off`, `events [SEQUENCE]` (alias `what-happened`) (`AgentEvents`, docs/mcp.md).
   Host samples its existing roots for a focused application window over the activity, the top activity and
   ShadowToast's count. Weak references keep no previous screen alive. DeviceControls, Permissions, SoftKeyboard

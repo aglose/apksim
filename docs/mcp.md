@@ -210,11 +210,12 @@ resume on another connection, `claim status` to check ownership or `claim --forc
 
 ### Take control from an agent
 
-In the default engine’s Mac window with `--control`, open **Device** to see who holds control.
+In a simulator window with `--control`, open **Device** to see who holds control.
 Choose **Take Control** to pause control clients while you use the app. Wait for **Control: This Mac**
-before typing. Choose **Return to Shared Control** when finished. A displaced agent with a write
-lease must claim again. The remote user in a browser session can take control from automation
-too. Neither an agent’s forced claim nor a browser takeover can displace a Mac hold.
+(or **Control: This Window** on Linux/Windows) before typing. Choose **Return to Shared Control** when
+finished. A displaced agent with a write lease must claim again. The remote user in a browser session
+can take control from automation too. Neither an agent’s forced claim nor a browser takeover can
+displace a window hold.
 
 Taking or returning human control cancels queued script input, including the rest of a string
 being typed, and interrupts an active drag. Keys already delivered to the app stay delivered.
