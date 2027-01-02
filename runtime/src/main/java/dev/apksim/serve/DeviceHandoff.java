@@ -96,6 +96,24 @@ final class DeviceHandoff {
     }
   }
 
+  /**
+   * Starts COMPONENT, or else PKG's launcher activity, with am and not {@code monkey -p PKG 1}: Monkey turns auto-rotate on
+   * as it starts. Returns what am says, or null when there is none to start.
+   */
+  static String start(String serial, String pkg, String component) {
+    String category = "android.intent.category.LAUNCHER";
+    for (String each : List.of(category, "android.intent.category.LEANBACK_LAUNCHER")) {  // an app for televisions alone has the second
+      if (component != null) break;
+      String[] r = DeviceTarget.shell(serial, "cmd package resolve-activity --brief -a android.intent.action.MAIN -c " + each + " " + q(pkg)).split("\n");
+      String last = r[r.length - 1].strip();
+      if (last.matches("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")) {
+        component = last;
+        category = each;
+      }
+    }
+    return component == null ? null : DeviceTarget.shell(serial, "am start -a android.intent.action.MAIN -c " + category + " -n " + q(component));
+  }
+
   private static Result sh(String serial, String script) throws IOException, InterruptedException {
     return adb(serial, List.of("shell", script), null);
   }
@@ -499,10 +517,9 @@ final class DeviceHandoff {
       List<String> missed = new ArrayList<>();
       options(serial, pkg, rec, missed, skip);
       sh(serial, "am force-stop " + pkg);
-      Result start = activity != null ? sh(serial, "am start -n " + q(activity))
-          : sh(serial, "monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1");
-      if (start.code() != 0 || start.out().contains("Error")) {
-        System.err.println("apksim beam to-device: could not start the app: " + start.out().strip());
+      String start = activity != null ? sh(serial, "am start -n " + q(activity)).out().strip() : start(serial, pkg, null);
+      if (start == null || start.isEmpty() || start.contains("Error")) {
+        System.err.println("apksim beam to-device: could not start the app: " + (start == null ? "it has no launcher activity" : start));
         return 1;
       }
       System.out.println("started " + pkg);
