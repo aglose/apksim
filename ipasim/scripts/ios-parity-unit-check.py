@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Unit checks for scripts/ios-parity-check.py (PNG codec, pixel diff, node matching/drift)."""
+import importlib.util
+import pathlib
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("ios_parity_check", HERE / "ios-parity-check.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+def make_rgba(w: int, h: int, fill: tuple[int, int, int, int]) -> bytearray:
+    return bytearray(list(fill) * (w * h))
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="ipasim-parity-unit-") as tmp:
+        d = pathlib.Path(tmp)
+        a = d / "a.png"
+        b = d / "b.png"
+        diff = d / "diff.png"
+        side = d / "side.png"
+
+        # 1. Identical images -> 0.0% diff
+        buf = make_rgba(40, 60, (20, 120, 220, 255))
+        mod.encode_png_rgba(a, 40, 60, buf)
+        mod.encode_png_rgba(b, 40, 60, buf)
+        res = mod.compare_images(a, b, diff, side, channel_delta=16, mask_top_px=10, mask_bottom_px=10)
+        assert res["masked_diff_pct"] == 0.0 and res["full_diff_pct"] == 0.0, res
+        assert diff.exists() and side.exists()
+
+        # 2. Difference strictly inside top mask -> masked 0%, full > 0%
+        buf2 = bytearray(buf)
+        for y in range(5):
+            for x in range(40):
+                i = (y * 40 + x) * 4
+                buf2[i] = 250
+        mod.encode_png_rgba(b, 40, 60, buf2)
+        res = mod.compare_images(a, b, diff, side, channel_delta=16, mask_top_px=10, mask_bottom_px=10)
+        assert res["masked_diff_pct"] == 0.0 and res["full_diff_pct"] > 0.0, res
+
+        # 3. Difference inside content region -> exact expected percentage (10 rows out of 40 = 25%)
+        buf3 = bytearray(buf)
+        for y in range(20, 30):
+            for x in range(40):
+                i = (y * 40 + x) * 4
+                buf3[i] = 250
+        mod.encode_png_rgba(b, 40, 60, buf3)
+        res = mod.compare_images(a, b, diff, side, channel_delta=16, mask_top_px=10, mask_bottom_px=10)
+        assert abs(res["masked_diff_pct"] - 25.0) < 0.01, res
+
+        # 4. Node parsing & scale normalization (3x vs 2x)
+        raw_cs = 'role="StaticText" id="title" text="Hello" [48,234,348,306]; role="Image" id="sym" desc="plus" [90,300,150,360]'
+        raw_ln = 'role="StaticText" id="title" text="Hello" [32,156,236,204]; role="Image" id="sym" desc="plus" [60,200,100,240]'
+        cs_nodes = mod.parse_nodes(raw_cs, 3.0)
+        ln_nodes = mod.parse_nodes(raw_ln, 2.0)
+        cmp = mod.compare_nodes(cs_nodes, ln_nodes)
+        assert cmp["matched_count"] == 2 and not cmp["missing_on_linux"] and not cmp["extra_on_linux"], cmp
+        # title width: cs=100pt, ln=102pt -> drift=2.0pt; sym: exact match -> drift=0.0pt
+        assert cmp["max_drift_pt"] == 2.0 and cmp["median_drift_pt"] == 1.0, cmp
+
+    print("ios-parity-unit-check: ok")
+
+
+if __name__ == "__main__":
+    main()
