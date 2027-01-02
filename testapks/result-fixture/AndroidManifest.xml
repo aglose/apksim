@@ -22,6 +22,10 @@
     <activity android:name=".Client$Ends" android:taskAffinity=":ends" />
     <activity android:name=".Client$Ending" />
     <activity android:name=".Client$Ups" android:exported="true" />
+    <activity android:name=".Client$Turned" android:exported="true" android:taskAffinity=":turned" />
+    <activity android:name=".Client$Turn" />
+    <activity android:name=".Client$Quick" />
+    <activity android:name=".Client$Still" />
     <activity android:name=".Client$Parent" />
     <activity android:name=".Client$TopParent" android:launchMode="singleTop" />
     <activity android:name=".Client$TaskParent" android:launchMode="singleTask" />

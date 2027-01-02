@@ -5,6 +5,7 @@ import static dev.apksim.art.Framework.*;
 import dev.apksim.ArtManifest;
 import dev.apksim.art.Vm.Obj;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** One activity on the stack: its window and the Activity calls about windows, input, menus and content. */
 final class Screen {
@@ -40,7 +41,7 @@ final class Screen {
   boolean remoteEnded, remoteTransparent;
   Screen parent; // an embedded activity lives in a parent's content, outside the task stack
   boolean childDestroyed;
-  Object resultKey = new Object(); // follows the activity through replacement, read only on the main thread
+  AtomicReference<Screen> place = new AtomicReference<>(this); // the one there now, for all that were made again one after the other
   final ArrayDeque<Framework.Result> results = new ArrayDeque<>();
   boolean leaving, noHistory, wantsFocus;
   Boolean outsideFinishes; // unless set, the theme decides
@@ -65,7 +66,28 @@ final class Screen {
     fw.windows.refocus();
   }
 
+  /** This one, or the one in its place since it was made again: what calls an activity may have kept the old one. */
+  Screen now() {
+    return place.get();
+  }
+
+  /** The same for a call that ends it, which a device does to the new one. The result is the one that this one has set. */
+  Screen ending() {
+    Screen now = now();
+    if (now == this) return this;
+    finishing = true;
+    if (!now.finishing) {
+      now.result = result;
+      now.resultData = resultData;
+    }
+    return now;
+  }
+
   void finish() {
+    if (now() != this) {
+      ending().finish();
+      return;
+    }
     if (finishing) return;
     if (vm.bundles != null) vm.bundles.finishing(vm, this);
     resultData = Intents.copy(resultData);

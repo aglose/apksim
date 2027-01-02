@@ -1408,7 +1408,8 @@ final class AppProcesses {
         out = new Intent(getSavedIntent());
         if (fill != null && !isImmutable()) out.fillIn(fill, 0);
       }
-      super.send(context, code, fill, onFinished, handler, permission, options);
+      if (isActivityIntent()) AppTasks.sent(null, () -> super.send(context, code, fill, onFinished, handler, permission, options));
+      else super.send(context, code, fill, onFinished, handler, permission, options);
       if (out != null) broadcast(out, permission, false);
     }
 

@@ -14,8 +14,8 @@ import android.util.Log;
 /**
  * Takes a push as a push library does: asks on a worker thread how important the process is, logs it, and posts a
  * notification whose tap starts what the push's {@code kind} names: activity, broadcast,
- * service, main (the app's singleTask activity) or elsewhere (another app's). Its button always
- * starts the activity.
+ * service, main (the app's singleTask activity), ask (the same, which starts one for a result then), stack (one of another
+ * task, and over it one that ends its own task) or elsewhere (another app's). Its button always starts the activity.
  */
 public class PushReceiver extends BroadcastReceiver {
   @Override
@@ -29,7 +29,9 @@ public class PushReceiver extends BroadcastReceiver {
       Intent opened = new Intent(context, OpenedActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       PendingIntent tap = kind.equals("broadcast") ? PendingIntent.getBroadcast(context, 1, new Intent(context, TapReceiver.class), PendingIntent.FLAG_IMMUTABLE)
           : kind.equals("service") ? PendingIntent.getService(context, 2, new Intent(context, TapService.class), PendingIntent.FLAG_IMMUTABLE)
-          : kind.equals("main") ? PendingIntent.getActivity(context, 6, new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("kind", "main"), PendingIntent.FLAG_IMMUTABLE)
+          : kind.equals("main") || kind.equals("ask") ? PendingIntent.getActivity(context, kind.equals("main") ? 6 : 8, new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("kind", kind), PendingIntent.FLAG_IMMUTABLE)
+          : kind.equals("stack") ? PendingIntent.getActivities(context, 7, new Intent[] {new Intent(context, AsideActivity.class),
+              new Intent(context, OpenedActivity.class).putExtra("kind", "stack")}, PendingIntent.FLAG_IMMUTABLE)
           : kind.equals("elsewhere") ? PendingIntent.getActivity(context, 5, new Intent().setClassName("other.app", "other.app.Main"), PendingIntent.FLAG_IMMUTABLE)
           : PendingIntent.getActivity(context, 3, new Intent(opened).putExtra("kind", "tap"), PendingIntent.FLAG_IMMUTABLE);
       PendingIntent button = PendingIntent.getActivity(context, 4, new Intent(opened).putExtra("kind", "button"), PendingIntent.FLAG_IMMUTABLE);

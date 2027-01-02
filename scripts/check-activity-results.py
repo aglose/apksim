@@ -42,6 +42,17 @@ def calls(late=("cover focus true", "cover focus false", "cover focus true", "co
 
 ENDS = ["ending resumed lower", "ending resumed upper", "ends result 71 0", "ending resumed sub", "ends result 72 0",
         "ending resumed remove", "ends result 73 -1", "ending resumed over", "ends gone"]
+# What is heard as an activity from before it was made again is called. The results are what that one has set, as on an API 37 emulator.
+TURNED = [
+    "-- finish", "Turn made", "Turn made again", "result 1 -1 old",
+    "-- task", "Turn made", "Turn made again", "result 2 -1 old",
+    "-- affinity", "Turn made", "Turn made again", "result 3 0",
+    "-- up", "Turn made", "Turn made again", "Turn up true", "result 4 -1 old", "new intent",
+    "-- back", "Turn made", "Turn made again", "result 5 -1 old",
+    "-- start", "Turn made", "Turn made again", "Turn result 91 -1", "Turn is the new one", "result 6 7",
+    "-- child", "Turn made", "Turn made again", "Turn result 92 0", "Turn is the new one", "result 7 7",
+    "-- end", "Turn made", "Turn made again", "result 8 0", "done",
+]
 # navigateUpTo, by the flags of its intent (hexadecimal) and what else is special; see Client$Ups.
 UPS = [
     "-- 0 ", "Parent made", "Leaf up true", "Parent made again", "Parent is back", "result 1 0",
@@ -77,7 +88,21 @@ TASKS = ["Plain Plain:1a left", "Plain Solo:1a left 0", "Plain Solo:0r left 1", 
          "Plain Paper Plain/x:2a left 0", "Plain Other Plain/x:2a left", "Other Plain/x Plain/n:2a left 1", "Plain Plain Plain/xr:2a left",
          "Plain Paper Plain/ns Plain:3a left 1", "Plain Paper Plain/s Plain:3a left 0", "Plain Plain Other/ns Plain:3a left 0 1 2",
          "Plain Plain/r Solo/w:2a left", "Plain Plain/r Paper/w:2a left", "Plain Plain Paper/w:2a left 0 1", "Plain Plain:1k left",
-         "Plain Plain Plain:1k left 2", "tasks done"]
+         "Plain Plain Plain:1k left 2",
+         "Plain Plain/p:1a left", "Plain Other/p:1a left 0", "Plain Other/p:0r left 1", "Plain Solo Plain/p:2a left 1",
+         "Plain Solo Plain/p:0r left 1", "Plain Solo Other/p:2a left 0 1", "Plain Paper Plain/p:2a left 1", "Plain None/p:1a left 0",
+         "Plain Solo None/p:2a left 0 1", "Plain Alike/p:1a left", "Plain Each/p:1a left 0", "Plain Plain/nm Plain/p:2a left 0",
+         "Plain Other/n Plain/p:2a left 1", "Plain Plain/l:1a left", "Plain Other/l:1a left 0", "Plain Other/l:0r left",
+         "Plain Solo Plain/l:2a left 1", "Plain Solo Plain/l:0r left 1", "Plain Other/lr:1a left 0, 0 waiting heard 0",
+         "Plain Solo Plain/lr:2a left 0", "Plain None/l:1a left 0", "Plain Plain/i Plain:2a left", "Plain Other/i Other:2a left 0",
+         "Plain Other/i Plain:2a left 0 1", "Plain Plain/i Other:2a left 0 1", "Plain Solo Plain/i Other:3a left 0 1 2",
+         "Plain Solo Plain/i Plain:3a left 1", "Plain None/i None:2a left 0", "Plain Plain/i Solo:2a left 0 1",
+         "Plain Solo/i Plain:2a left 1", "Plain Plain/nb Plain:2a left", "Plain Other/nb Other:2a left 0",
+         "Plain Other/nb Plain:2a left 0 1", "Plain Plain/nb Other:2a left 0 1", "Plain Solo Plain/nb Other:3a left 0 1 2",
+         "Plain Solo Plain/nb Plain:3a left 1", "Plain None/nb None:2a left 0", "Plain Solo/nb Plain:2a left 1", "Plain Plain:1t left",
+         "Plain Plain:0q left", "Plain Plain:1q left 0", "Plain Solo Plain:2t left 1", "Plain Solo Plain:0q left 1",
+         "Plain Plain Plain:2t left", "Plain Plain Plain:0q left",
+         "tasks done"]
 
 # navigateUpTo in each way (Client$Ways): what is left, what the call answered, and what was heard, each with its result. Of an API 37 emulator.
 WAYS = [
@@ -197,10 +222,12 @@ def main():
     # A start with CLEAR_TOP sends no result of those it ends, either.
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Ups", apk], cwd, env, UPS)
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Ways", apk], cwd, env, WAYS, limit=180)  # 20 s on a Mac
+    # A call of an activity from before it was made again is one of the activity in its place, and so is a finish() in the onDestroy of that.
+    check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Turned", apk], cwd, env, TURNED)
     if not os.environ.get("APKSIM"):  # its control port is not to be reached in a container
         peered(launcher, apk, cwd, env)
     print("Activity results: finish-time data and callback order passed, including dialog focus, nested finish, two starts at once, "
-          "a start of a running activity, intents used again after a start, the ways to end several activities, in one task and in several, the way up, and what a start with CLEAR_TOP ends.")
+          "a start of a running activity, intents used again after a start, the ways to end several activities, in one task and in several, the way up, what a start with CLEAR_TOP ends, and calls of an activity that was made again.")
 
 
 if __name__ == "__main__":

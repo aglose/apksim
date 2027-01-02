@@ -71,10 +71,10 @@ final class AccessPrompts {
 
   /** The front activity goes to a system screen. A permission it asks for in the same breath is answered after that. */
   void leave(Framework.Start start, java.util.function.Consumer<Screen> open) {
-    Object key = fw.stack.element().resultKey;
+    Screen front = fw.stack.element();
     leave(open, () -> {
       Screen top = fw.stack.peek();
-      if (top != null && top.resultKey == key && !top.finishing) leave(start, open); // made again before the system's screen was up
+      if (top != null && top == front.now() && !top.finishing) leave(start, open); // made again before the system's screen was up
       else if (start.from() != null && start.request() >= 0) fw.postAnswer(start.from(), new Framework.Result(start.request(), 0, null));
     });
   }

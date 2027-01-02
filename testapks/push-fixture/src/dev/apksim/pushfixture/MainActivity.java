@@ -21,5 +21,18 @@ public class MainActivity extends Activity {
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
     Log.i("pushfixture", "main again " + intent.getStringExtra("kind"));
+    if ("ask".equals(intent.getStringExtra("kind"))) startActivityForResult(new Intent(this, OpenedActivity.class).putExtra("kind", "asked"), 1);
+  }
+
+  @Override
+  protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    Log.i("pushfixture", "main hears " + result);
+  }
+
+  @Override
+  protected void onDestroy() {
+    super.onDestroy();
+    Log.i("pushfixture", "main ended");
   }
 }

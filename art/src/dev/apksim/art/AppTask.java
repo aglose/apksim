@@ -102,17 +102,18 @@ final class AppTask {
   static final ThreadLocal<Turn[]> SEVERAL = new ThreadLocal<>();
 
   static void several(Runnable starts) {
+    Turn[] before = SEVERAL.get();
     SEVERAL.set(new Turn[1]);
     try {
       starts.run();
     } finally {
-      SEVERAL.remove();
+      SEVERAL.set(before);
     }
   }
 
   /**
    * As AOSP's ActivityStarter: that of the one that asked for it, also when that one has finished, or else of the one on top. One
-   * started with NEW_TASK, by a singleInstance one, or a singleTask one not for a result, is in the task whose root has its class,
+   * started with NEW_TASK, by no activity, by a singleInstance one, or a singleTask one not for a result, is in the task whose root has its class,
    * or else its affinity, or else in a new one; a task with a singleInstance one on top is passed over. MULTIPLE_TASK makes a new
    * one at once. A document and a singleInstance one have their own.
    */
@@ -121,7 +122,8 @@ final class AppTask {
     while (from != null && from.parent != null) from = from.parent;
     Info info = declared(fw, start.info());
     int flags = Intents.of(screen.launched).flags, mode = info == null ? 0 : info.launchMode();
-    boolean newTask = (flags & Launches.NEW_TASK) != 0;
+    Turn turn = start.turn(), before = turn == null ? null : turn.after;
+    boolean newTask = (flags & Launches.NEW_TASK) != 0 || from == null && before == null;  // a device adds it where no activity asks
     // One that waits for a result has the screen in its own task, also where another than it is to answer.
     boolean result = from != null && !newTask && (start.request() >= 0 || (flags & Launches.FORWARD) != 0 && from.answers);
     screen.answers = result;
@@ -130,7 +132,6 @@ final class AppTask {
     String name = screen.name(), affinity = home(screen) ? null : Packages.affinity(fw, info);
     Map<Border, Screen> open = new LinkedHashMap<>();  // the one on top first, each with its top screen
     for (Screen s : fw.stack) if (s != screen && !s.finishing && s.border != null) open.putIfAbsent(s.border, s);
-    Turn turn = start.turn(), before = turn == null ? null : turn.after;
     Border by = before != null ? before.made : from == null ? null : from.border;
     boolean alone = before != null ? before.madeAlone : alone(fw, from), atHome = before == null && from != null && home(from);
     if (by == null && !open.isEmpty()) {

@@ -350,7 +350,8 @@ final class Framework {
       if (entry.up != null && entry.up.parent == old) entry.up.parent = next;
       pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next, entry.peerToken, entry.task, entry.turn, entry.up) : entry);
     }
-    next.resultKey = old.resultKey;
+    next.place = old.place;
+    next.place.set(next);
     next.noHistory = old.noHistory;
     next.peerToken = old.peerToken;
     if (peers != null) peers.replace(old, next);
@@ -382,6 +383,7 @@ final class Framework {
       pause(next);
       if (!visible) stop(next);
     }
+    if (closing.remove(screen)) screen.finish(); // it finished meanwhile, in its onDestroy for one: the new one goes
   }
 
   /** Results reach their activity before it resumes. */
@@ -399,12 +401,7 @@ final class Framework {
 
   /** A caller on another thread may already have the old screen when it is replaced. Resolve it only on the main thread. */
   void postAnswer(Screen to, Result result) {
-    loopers.postMain(() -> {
-      for (Screen screen : stack) if (screen.resultKey == to.resultKey) {
-        answer(screen, result);
-        return;
-      }
-    });
+    loopers.postMain(() -> answer(to.now(), result));
   }
 
   /** A result that comes while its activity may be the one in front, which is paused to hear it. */

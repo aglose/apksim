@@ -104,6 +104,8 @@ final class AppTasks {
     boolean alone;
     /** Whether it is the home screen with the widgets. */
     boolean home;
+    /** No activity asked (the application, a service, a PendingIntent): a device starts it with NEW_TASK then. */
+    boolean outside;
     /** Whether the activity answers somebody: the one that asked, or the one that that answers (FORWARD_RESULT). */
     boolean forResult;
     /** With startActivities, the start before it, whose activity ({@link #made}) is the one that asks for this one. */
@@ -170,6 +172,15 @@ final class AppTasks {
 
   /** The starts of a startActivities under way on this thread: the last one so far. */
   private static final ThreadLocal<Asker[]> SEVERAL = new ThreadLocal<>();
+
+  /** Set on a thread that sends a PendingIntent, with who asks for it: {@link #sent}. */
+  private static final ThreadLocal<Activity[]> SENT = new ThreadLocal<>();
+
+  /** Whether the start under way on this thread is a PendingIntent's that no activity asks for. */
+  static boolean sentByNone() {
+    Activity[] sent = SENT.get();
+    return sent != null && sent[0] == null;
+  }
 
   /** By the start's Intent, as {@link #REQUESTED}. Guarded by AppTasks.class. */
   private static final Map<Intent, Asker> ASKERS = new WeakHashMap<>();
@@ -289,8 +300,11 @@ final class AppTasks {
     Host.recordDesktopCaller(intent, who);
     Integer task = null;
     Asker by = new Asker();
-    if (who instanceof Activity a) {
-      while (a.getParent() != null) a = a.getParent();
+    Activity[] sent = SENT.get();
+    Activity a = sent != null ? sent[0] : who instanceof Activity x ? x : null;
+    while (a != null && a.getParent() != null) a = a.getParent();
+    by.outside = a == null;
+    if (a != null) {
       by.border = border(a);
       by.alone = alone(a);
       by.home = home(a);
@@ -303,8 +317,7 @@ final class AppTasks {
     }
     if (!activities().isEmpty()) {
       task = id();
-    } else if (who instanceof Activity a && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0) {
-      while (a.getParent() != null) a = a.getParent();
+    } else if (a != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0) {
       if (!a.isDestroyed() && !REMOVED.contains(a)) task = of(a);
     }
     synchronized (AppTasks.class) {
@@ -323,13 +336,33 @@ final class AppTasks {
     }
   }
 
+  /** What makes starts. */
+  interface Starts<E extends Exception> {
+    void run() throws E;
+  }
+
   /** Runs STARTS, the starts of one startActivities: each but the first is asked for by the one before it. */
-  static void several(Runnable starts) {
+  static <E extends Exception> void several(Starts<E> starts) throws E {
+    Asker[] before = SEVERAL.get();
     SEVERAL.set(new Asker[1]);
     try {
       starts.run();
     } finally {
-      SEVERAL.remove();
+      SEVERAL.set(before);
+    }
+  }
+
+  /**
+   * The same for those of a PendingIntent. {@code by} asks for the first: the activity that starts its IntentSender, or null
+   * for no activity, whichever context it was made with.
+   */
+  static <E extends Exception> void sent(Activity by, Starts<E> starts) throws E {
+    Activity[] before = SENT.get();
+    SENT.set(new Activity[] {by});
+    try {
+      several(starts);
+    } finally {
+      SENT.set(before);
     }
   }
 
@@ -341,6 +374,12 @@ final class AppTasks {
       if (BORDERS.containsKey(old)) BORDERS.put(record, BORDERS.get(old));
       if (ANSWERS.containsKey(old)) ANSWERS.put(record, true);
     }
+  }
+
+  /** {@code a}, or the one in its place since it was made again: what calls an activity may have kept the old one. */
+  static Activity now(Activity a) {
+    ActivityController<?> record = TestActivities.controller(a);
+    return record == null || record.get() == null ? a : record.get();
   }
 
   private static boolean alone(Activity a) {
@@ -369,7 +408,7 @@ final class AppTasks {
 
   /**
    * Which {@link Border} {@code a} starts in, as AOSP's ActivityStarter has it: that of the one that asked for it, also when that
-   * one has finished, or else of the one on top. One started with NEW_TASK, by a singleInstance one, or a singleTask one not for a
+   * one has finished, or else of the one on top. One started with NEW_TASK, by no activity, by a singleInstance one, or a singleTask one not for a
    * result, is in the task whose root has its class, or else its affinity, or else in a new one (a singleInstancePerTask one is always
    * its root); a task with a singleInstance one on top is passed over. MULTIPLE_TASK makes a new one at once. A document and a
    * singleInstance one have their own. A document that a start would find again is not looked for: each is made anew here. Main thread.
@@ -383,7 +422,7 @@ final class AppTasks {
     String name = AwayActivity.className(a);
     ActivityInfo info = info(a);
     int mode = info == null ? ActivityInfo.LAUNCH_MULTIPLE : info.launchMode, flags = start == null ? 0 : start.getFlags();
-    boolean newTask = (flags & Intent.FLAG_ACTIVITY_NEW_TASK) != 0;
+    boolean newTask = (flags & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 || asker != null && asker.outside && asker.after == null;
     boolean result = asker != null && asker.forResult && !newTask;  // one that waits for a result has the activity in its own task
     boolean own = !result && info != null && start != null && apart(start, info);
     boolean closed = home(a) || !result && mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE || own && document(start, info);
@@ -575,10 +614,18 @@ final class AppTasks {
 
   /**
    * Activity.finishAffinity: {@code a} and those below it in its task, down to the first of another affinity, as the
-   * system's ActivityRecord.finishIfSameAffinity. Main thread.
+   * system's ActivityRecord.finishIfSameAffinity. Any thread: they end on the main one.
    */
   static void finishAffinity(Activity a) {
-    Throwable by = new Throwable("Activity.finishAffinity()");
+    finishAffinity(a, new Throwable("Activity.finishAffinity()"));
+  }
+
+  private static void finishAffinity(Activity caller, Throwable by) {
+    if (!Looper.getMainLooper().isCurrentThread()) {
+      onMain(() -> finishAffinity(caller, by));
+      return;
+    }
+    Activity a = TestActivities.ShadowSimActivity.ending(caller);
     if (AppProcesses.on && AppProcesses.other()) {
       AppProcesses.tellTask(ASK_AFFINITY, a);  // the default one has the task whole
       end(a, List.of(a), by);
@@ -590,9 +637,17 @@ final class AppTasks {
     end(a, ending, by);
   }
 
-  /** Activity.finishAndRemoveTask: {@code a}, and all over it when it is its task's root, which ends with it then. Main thread. */
+  /** Activity.finishAndRemoveTask: {@code a}, and all over it when it is its task's root, which ends with it then. Any thread, as {@link #finishAffinity}. */
   static void finishAndRemoveTask(Activity a) {
-    Throwable by = new Throwable("Activity.finishAndRemoveTask()");
+    finishAndRemoveTask(a, new Throwable("Activity.finishAndRemoveTask()"));
+  }
+
+  private static void finishAndRemoveTask(Activity caller, Throwable by) {
+    if (!Looper.getMainLooper().isCurrentThread()) {
+      onMain(() -> finishAndRemoveTask(caller, by));
+      return;
+    }
+    Activity a = TestActivities.ShadowSimActivity.ending(caller);
     List<Activity> ending = List.of(a);
     if (a.isFinishing()) {
       // It is no root any more, so the others stay.
@@ -614,20 +669,23 @@ final class AppTasks {
    * alias by its own name). {@code up} is then started for that one ({@link Up}). False when it is not below: then only
    * {@code a} ends. As the system's Task.navigateUpTo. Any thread: the answer comes at once, and the activities end on the main one.
    */
-  static boolean navigateUpTo(Activity a, Intent up) {
+  static boolean navigateUpTo(Activity caller, Intent up) {
     Throwable by = new Throwable("Activity.navigateUpTo()");
     if (!AppProcesses.on || !AppProcesses.other()) {
-      if (Looper.getMainLooper().isCurrentThread()) return navigateUpTo(a, up, by);
-      boolean found = parent(withTaskOf(a), a, up) != null;
-      onMain(() -> navigateUpTo(a, up, by));
+      if (Looper.getMainLooper().isCurrentThread()) return navigateUpTo(caller, up, by);
+      Activity now = now(caller);
+      boolean found = parent(withTaskOf(now), now, up) != null;
+      onMain(() -> navigateUpTo(caller, up, by));
       return found;
     }
+    Activity a = TestActivities.ShadowSimActivity.ending(caller);
     boolean found = AppProcesses.navigateUp(a, up);
     end(a, List.of(a), by);
     return found;
   }
 
-  private static boolean navigateUpTo(Activity a, Intent up, Throwable by) {
+  private static boolean navigateUpTo(Activity caller, Intent up, Throwable by) {
+    Activity a = TestActivities.ShadowSimActivity.ending(caller);
     List<Activity> all = withTaskOf(a), ending = new ArrayList<>();
     Activity parent = parent(all, a, up);
     int at = all.indexOf(a), last = parent == null ? at : all.indexOf(parent) + 1;

@@ -127,7 +127,8 @@ final class Behind {
   }
 
   /** Back leaves the first screen of an app that the launcher opened alive, and shows the launcher (Android 12 and later). */
-  boolean backed(Screen s) {
+  boolean backed(Screen caller) {
+    Screen s = caller.now();
     Intents i = Intents.of(s.intent);
     if (away || fw.stack.size() != 1 || fw.stack.peek() != s || !"android.intent.action.MAIN".equals(i.action)
         || i.categories == null || !i.categories.contains("android.intent.category.LAUNCHER")) return false;

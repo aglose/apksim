@@ -1,6 +1,6 @@
 package org.robolectric.android.controller;
 
-// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Eight changes:
+// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Nine changes:
 // 1. In configurationChange: no System.gc() after the old activity is destroyed. It is a full stop-the-world collection
 //    inside every rotation, appearance, locale or font-scale change that recreates an activity (any in the stack, shown
 //    or not): ~60 ms on the test app's heap, 180-250 ms with 500 MB live, with every thread stopped, where a device
@@ -22,6 +22,7 @@ package org.robolectric.android.controller;
 //    a device does before onStop: the app hears there that its surface goes. Any other window has none and is kept.
 // 7. A headset's activity that is made again is in the space of the one before (dev.apksim.xr.XrScene.madeAgain).
 // 8. An activity that was started on another display is made again there (stayOn): it moved to the default display.
+// 9. One that finishes while it is made again ends the new one (dev.apksim.TestActivities.madeAgain).
 
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O_MR1;
@@ -627,6 +628,7 @@ public class ActivityController<T extends Activity>
 
       return this;
     } else {
+      final Activity old = component;
       @SuppressWarnings("unchecked")
       final T recreatedActivity =
           instantiateActivity(
@@ -739,6 +741,7 @@ public class ActivityController<T extends Activity>
               activityReflector.performTopResumedActivityChanged(true, "configurationChange");
             }
           });
+      dev.apksim.TestActivities.madeAgain(old);
     }
 
     return this;
@@ -818,6 +821,7 @@ public class ActivityController<T extends Activity>
     visible();
     windowFocusChanged(true);
     topActivityResumed(true);
+    dev.apksim.TestActivities.madeAgain(was);
 
     // Move back to the original stage. If the original stage was transient stage, it will bring it
     // to resumed state to match the on device behavior.
