@@ -199,7 +199,7 @@ def test_jar(tmp):
                         "dev.apksim.art.GlesTest", "open"], check=True, timeout=90)
     if sys.platform == "win32" and sqlite:  # Both foreign function adapters are built on JDK 22+.
         tests.append("WindowsPdfTest")
-    tests += ["WindowsTest", "InputEventTest", "DeviceStateTest", "DeviceSettingsTest", "BuildPropertiesTest", "WindowChromeParityTest", "LauncherTest", "BrowserProviderTest", "WebControllersTest", "WebOnlineTest"]
+    tests += ["WindowsTest", "InputEventTest", "DeviceStateTest", "DeviceSettingsTest", "BuildPropertiesTest", "WindowChromeParityTest", "LauncherTest", "BrowserProviderTest", "WebControllersTest", "WebOnlineTest", "WebServiceWorkersTest"]
     if os.environ.get("APKSIM_TEST_ART_WEBVIEW") == "1":
         tests.append("WebViewTest")
     tests.append("StatesTest")

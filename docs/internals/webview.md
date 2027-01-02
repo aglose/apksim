@@ -46,11 +46,17 @@ ART answers a pending WebKit navigation decision with a refusal if the guest vie
 collected before delivery or while the decision waits on the main queue.
 Each secure document checks for a worker at startup. WebKit supplies the frame origin for every
 operation. Script, scope and fetch URLs must match it because the adapter does not implement CORS.
-`WebServiceWorkers` keeps registrations in the VM by profile and origin and selects the longest
-matching scope. WebKit's scheme handler supplies the page, so a script in that page implements
-registration and dispatches fetch events. Worker script requests use the guest's service worker
-client and transport. There is no separate worker thread or interception of HTML resource tags.
-`WebViewTest` and `WebOnlineTest` exercise the adapter and its transport.
+`WebServiceWorkers` keeps registrations and `CacheStorage` entries in the VM by profile and origin
+(cleared by `WebStorage.deleteOrigin` and `deleteAllData`), so caches populated during `install`
+survive navigations within scope, and selects the longest matching scope. WebKit's scheme handler
+supplies the page, so a script in that page implements registration and dispatches fetch events.
+Worker script and `fetch()` requests use the guest's service worker client and transport, merge
+`Request` + `init` options (`new Request(input, init)` in both worker and page wrappers), resolve
+relative URLs inside the worker (`fetch`, `Request`, `caches`, `location`, `importScripts`) against
+the worker's script URL, and handle 301/302/303/307/308 redirects per `request.redirect` (`follow`
+up to 20 same-origin hops with Fetch method/body rewriting, `error`, and `manual` opaque redirects).
+There is no separate worker thread or interception of HTML resource tags.
+`WebViewTest`, `WebOnlineTest` and `WebServiceWorkersTest` exercise the adapter, transport and service workers.
 Tracing records at most 1,024 local navigation timestamps, without URLs or page contents.
 There are no Chromium events.
 AndroidX loads the kit's `SupportLibReflectionUtil` in the guest. In offline mode the converter
