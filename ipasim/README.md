@@ -59,6 +59,9 @@ The JSON line lists a control port for each app. Use `python3 scripts/drive.py P
 with either port. Press Ctrl+C in the launch terminal to stop both. If one app fails to start,
 the launcher stops the other.
 
+You can also drive both `.apk` and `.ipa`/`.app`/`.app.zip` builds through the MCP server
+(`./apksim mcp --apps DIR`, see [docs/mcp.md](../docs/mcp.md)).
+
 ## Try it in a Linux container
 
 Run these commands from the **ipasim directory**. The first build downloads and compiles a Swift toolchain
@@ -99,4 +102,5 @@ and private data. Share source for a small test app when possible.
 - [Linux](experimental/ios-linux-macho) contains the runtime, frameworks, plugins and regression apps.
 
 Thanks to [@yschimke](https://github.com/yschimke) for Swift Testing support and the
-Linux rendering and animation fixes. See the [license](LICENSE) and [contribution guide](../CONTRIBUTING.md).
+Linux rendering and animation fixes. See [LICENSE](LICENSE), [NOTICE](NOTICE),
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and the [contribution guide](../CONTRIBUTING.md).

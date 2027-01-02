@@ -190,6 +190,10 @@ scripts/setup.sh
 
 See [building and contributing](https://apksim.dev/latest/building-and-contributing/) and [AGENTS.md](AGENTS.md) for rebuild commands and rules, with per-subsystem architecture notes in [docs/internals](docs/internals).
 
+## Experimental iOS preview (`ipasim/`)
+
+An early source-only iOS runner preview lives in [ipasim/](ipasim/README.md) for contributors testing CoreSimulator, UIKitForMac, and the experimental Linux arm64 runner. Android builds, releases, and installations stay independent. See [ipasim/README.md](ipasim/README.md) to build from source, run paired Android + iOS sessions (`scripts/launch-both.py`), or drive iOS bundles through `apksim mcp`.
+
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Provided as is, with no warranty. Not affiliated with Google or Apple.
