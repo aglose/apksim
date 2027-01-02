@@ -66,5 +66,4 @@ After the end of the link a read throws, or returns -1 for an app that targets A
 - The microphone of a headset as an audio input, `startBluetoothSco` and its broadcasts, codecs, LE Audio, the media keys.
 - Other profiles, such as `HID_DEVICE`.
 - `restart` and a new launch start with nothing paired. A process of the app that starts later hears the connection again.
-- With `--engine art`: the headphones' route in `MediaRouter`.
 - The computer's own Bluetooth devices.

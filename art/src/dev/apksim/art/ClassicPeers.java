@@ -67,6 +67,8 @@ final class ClassicPeers implements ClassicDevices.Stack {
 
   @Override public void output(ClassicDevices.Output o, boolean added) { Sound.of(vm).changed(vm, o, added); }
 
+  @Override public void routed() { Sound.of(vm).routed(vm); }
+
   List<Obj> connected(int profile) {
     List<Obj> found = new ArrayList<>();
     for (Remote r : devices.connected(profile)) found.add(Bluetooth.device(vm, r.address));

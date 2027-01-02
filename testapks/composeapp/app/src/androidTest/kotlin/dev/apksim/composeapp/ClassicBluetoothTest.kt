@@ -51,7 +51,7 @@ class ClassicBluetoothTest {
   private val buds = "00:11:22:33:44:55"
   private val serial = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
 
-  /** `--engine art`, whose MediaRouter has the speaker only. */
+  /** `--engine art`. */
   private val art = Build.FINGERPRINT.startsWith("apksim/standalone/")
 
   private fun bluetooth(command: String) = shell("apksim bluetooth $command")
@@ -201,6 +201,27 @@ class ClassicBluetoothTest {
           events += removed.filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }.map { "-${it.productName}" }
         }
       }
+    val routeEvents = mutableListOf<String>()
+    val routeCallback =
+      object : MediaRouter.SimpleCallback() {
+        override fun onRouteAdded(router: MediaRouter, info: MediaRouter.RouteInfo) {
+          assertEquals(Looper.getMainLooper(), Looper.myLooper())
+          routeEvents += "+${info.name}"
+        }
+
+        override fun onRouteSelected(router: MediaRouter, type: Int, info: MediaRouter.RouteInfo) {
+          assertEquals(Looper.getMainLooper(), Looper.myLooper())
+          routeEvents += ">${info.name}"
+        }
+
+        override fun onRouteRemoved(router: MediaRouter, info: MediaRouter.RouteInfo) {
+          assertEquals(Looper.getMainLooper(), Looper.myLooper())
+          routeEvents += "-${info.name}"
+        }
+      }
+    instrumentation.runOnMainSync {
+      context.getSystemService(MediaRouter::class.java).addCallback(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, routeCallback)
+    }
     val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
     val types = { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type } }
     val before = types()
@@ -221,17 +242,22 @@ class ClassicBluetoothTest {
       assertTrue(audio.setCommunicationDevice(sco))
       @Suppress("DEPRECATION") audio.isSpeakerphoneOn = false // ends a choice of the speaker only
       assertEquals("Buds", audio.communicationDevice?.productName.toString())
-      if (!art) assertEquals("Buds", selectedRoute())
+      assertEquals("Buds", selectedRoute())
+      assertTrue("$routeEvents", routeEvents.containsAll(listOf("+Buds", ">Buds")))
 
       bluetooth("off")
       waitFor("the callback") { events == listOf("+Buds", "-Buds") }
       assertEquals(before, types())
       assertFalse(audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
       assertFalse(selectedRoute() == "Buds")
+      assertTrue("$routeEvents", routeEvents.contains("-Buds"))
       assertTrue(bluetooth("connect $buds").contains("Bluetooth is off"))
     } finally {
       bluetooth("on")
       other.unregisterAudioDeviceCallback(callback)
+      instrumentation.runOnMainSync {
+        context.getSystemService(MediaRouter::class.java).removeCallback(routeCallback)
+      }
     }
   }
 
@@ -372,6 +398,6 @@ class ClassicBluetoothTest {
     assertTrue(adapter.bondedDevices.isEmpty())
     assertEquals(BluetoothDevice.BOND_NONE, adapter.getRemoteDevice(buds).bondState)
     bluetooth("connect $buds name=Left")  // for the next test's setUp
-    if (!art) assertEquals("Left", selectedRoute())
+    assertEquals("Left", selectedRoute())
   }
 }

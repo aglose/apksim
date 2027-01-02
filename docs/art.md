@@ -534,7 +534,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   match lost and delivery to a PendingIntent.
   A2DP and headset service listeners receive callbacks on the main looper when the adapter switches on or off.
   `bluetooth connect ADDR` connects [headphones or a serial device](bluetooth.md), as on the default engine,
-  but for `MediaRouter`'s route.
+  updating `MediaRouter` and `MediaRouter2` on the main thread.
   Closing the proxy cancels pending callbacks. Central GATT clients can connect, discover services,
   read and write characteristics, subscribe to notifications and request MTU, RSSI and PHY changes.
   `requestConnectionPriority` reports simulated connection parameters asynchronously on a live link.
