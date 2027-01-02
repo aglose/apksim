@@ -197,6 +197,80 @@ final class Database implements AutoCloseable {
     }
   }
 
+  @FunctionalInterface
+  interface IoAction { void run() throws IOException; }
+
+  /**
+   * Hold a live SQLite database quiescent while a checkpoint reads its main file. Fails explicitly if a
+   * transaction is in progress or another reader prevents a full WAL checkpoint.
+   */
+  void withLiveSnapshot(Path host, IoAction action) throws IOException {
+    List<Db> users;
+    synchronized (open) { users = open.stream().filter(db -> host.equals(db.host)).toList(); }
+    if (users.isEmpty()) {
+      recoverForSave(host);
+      action.run();
+      return;
+    }
+    if (users.size() > 1) {
+      for (Db db : users) {
+        synchronized (db) {
+          if (db.busy != null && (!db.stack.isEmpty() || db.busy == Thread.currentThread())) {
+            throw new IOException("cannot checkpoint while a SQLite transaction is in progress on " + db.path);
+          }
+        }
+      }
+    }
+    snapshotNested(users, 0, host, action);
+  }
+
+  private void snapshotNested(List<Db> users, int index, Path host, IoAction action) throws IOException {
+    if (index == users.size()) {
+      Db primary = null;
+      for (Db db : users) {
+        if (db.primary != null && !db.readOnly()) { primary = db; break; }
+      }
+      if (primary != null && primary.wal) {
+        try {
+          var rows = primary.primary.run("PRAGMA main.wal_checkpoint(TRUNCATE)").rows();
+          if (rows.size() != 1 || !Arrays.equals(rows.get(0), new Object[]{0L, 0L, 0L})) {
+            throw new IOException("cannot checkpoint busy SQLite database: " + primary.path);
+          }
+        } catch (Error e) {
+          throw new IOException("cannot checkpoint SQLite database " + primary.path + ": " + e.getMessage(), e);
+        }
+      } else if (Files.exists(Path.of(host + "-wal")) || Files.exists(Path.of(host + "-journal"))) {
+        recoverForSave(host);
+      }
+      action.run();
+      return;
+    }
+    Db db = users.get(index);
+    long deadline = System.nanoTime() + 500_000_000L;
+    synchronized (db) {
+      while (db.busy != null || db.readers > db.idle.size()) {
+        if (db.busy == Thread.currentThread()) {
+          throw new IOException("cannot checkpoint while a SQLite transaction is in progress on " + db.path);
+        }
+        if (db.busy != null && !db.busy.isAlive()) {
+          db.abandon();
+          continue;
+        }
+        long remMs = (deadline - System.nanoTime()) / 1_000_000L;
+        if (remMs <= 0) {
+          throw new IOException("cannot checkpoint busy SQLite database: " + db.path);
+        }
+        try { db.wait(Math.min(50L, remMs)); }
+        catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IOException("interrupted while checkpointing SQLite database: " + db.path, e);
+        }
+      }
+      db.closeReaders();
+      snapshotNested(users, index + 1, host, action);
+    }
+  }
+
   private static final class Transaction {
     final Obj listener;
     boolean marked, childFailed;

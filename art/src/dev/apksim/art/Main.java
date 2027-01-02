@@ -71,7 +71,7 @@ public final class Main {
   private Gpu.Renderer renderer = Gpu.Renderer.AUTO;
   private boolean once, headless, quit, allowNative, noNative, translateArm, noNetwork, snapshot, realtimeClock, debug, traceSamples, launcher;
   private GuestNatives.Mode nativeMode;
-  private Path traceFile;
+  private Path traceFile, restoreCheckpoint;
   private String preciseWaits;
   private final java.util.Set<String> uiInspect = new java.util.LinkedHashSet<>();
   private final ArtRecorder.Config recConfig = new ArtRecorder.Config();
@@ -432,6 +432,10 @@ public final class Main {
               throw new IllegalArgumentException("--rec-crash-id must be a plain file name");
             recConfig.crashId = value;
           }
+          case "--restore-checkpoint" -> {
+            if (restoreCheckpoint != null) throw new IllegalArgumentException("expected at most one --restore-checkpoint FILE");
+            restoreCheckpoint = Standby.path(value).toAbsolutePath();
+          }
           case "--ui-inspect" -> {
             for (String tok : value.split(",")) {
               String t = tok.trim();
@@ -450,7 +454,7 @@ public final class Main {
         case "--engine", "--no-defaults", "--test-worker", "--pooled", "--coverage",
              "--bundles", "--bundles-on", "--bundles-max", "--bundles-redact",
              "--rec", "--rec-window", "--rec-checkpoint", "--rec-crash-dir", "--rec-crash-id",
-             "--trace", "--trace-samples" -> true;
+             "--restore-checkpoint", "--trace", "--trace-samples" -> true;
         case "--record", "--record-dir", "--record-size", "--record-fps", "--record-format" -> true;
         case "--jvm" -> {
           if (args[first + 1].contains("jdwp")) { debug = true; anrTimeout = 0; }
@@ -524,6 +528,18 @@ public final class Main {
       throw new IllegalArgumentException("--trace-samples requires --trace FILE");
     if (token != null && adbPort >= 0) throw new IllegalArgumentException("--adb cannot enforce --control-token-file");
     if (token != null && port < 0) throw new IllegalArgumentException("--control-token-file needs --control");
+    if (restoreCheckpoint != null) {
+      if (testApk != null) throw new IllegalArgumentException("--restore-checkpoint cannot be combined with --instrument");
+      if (ArtDownloader.isUrl(apkSpec)) throw new IllegalArgumentException("--restore-checkpoint requires a local APK");
+      if (noActivity || activity != null || !launchFlags.isEmpty() || launcher || watchfaceApk != null)
+        throw new IllegalArgumentException("--restore-checkpoint restores the saved activity stack and cannot be combined with --activity, --no-activity, --es, --ez, --launcher or --watchface-apk");
+      if (slots != null || fresh || !dataFiles.isEmpty() || !sdcardFiles.isEmpty() || !settings.isEmpty())
+        throw new IllegalArgumentException("--restore-checkpoint uses isolated checkpoint data and cannot be combined with --data-slots, --fresh, --data-file, --sdcard-file or --setting");
+      if (declaredProcesses || child || !peers.isEmpty())
+        throw new IllegalArgumentException("--restore-checkpoint does not support multi-process or --peer launches");
+      if (!Files.isRegularFile(restoreCheckpoint))
+        throw new IllegalArgumentException("no checkpoint at " + restoreCheckpoint);
+    }
   }
 
   private dev.apksim.net.HarFile.MatchConfig buildMatchConfig() {
@@ -822,6 +838,7 @@ public final class Main {
             start = System.currentTimeMillis();
             activity = null;
             noActivity = false;
+            restoreCheckpoint = null;
             launchFlags.clear();
             dataFiles.clear();
             sdcardFiles.clear();
@@ -837,7 +854,9 @@ public final class Main {
 
   private void launch(Apk archive, long start, Environment environment, Control control, AppRestarts restarts, ArtWatchdog anr) throws Exception {
     var manifest = archive.manifest();
-    String target = noActivity ? null : archive.launchTarget(activity);
+    ArtCheckpoint.Snapshot restoredCp = restoreCheckpoint != null && !restarts.restarted()
+        ? ArtCheckpoint.read(restoreCheckpoint, apk, manifest.packageName()) : null;
+    String target = noActivity || restoredCp != null ? null : archive.launchTarget(activity);
     Vm vm = new Vm(archive.files(), manifest.packageName());
     vm.framework.manifest = manifest;
     if (!peers.isEmpty()) vm.framework.peers = new PeerApps(vm, peers);
@@ -884,7 +903,7 @@ public final class Main {
     }
     // A thread's failure ends the app also while its main thread waits for something, perhaps for that thread.
     vm.threads.fatal = t -> die(vm, t);
-    vm.resources.install(archive.installed(), locale);
+    vm.resources.install(archive.installed(), restoredCp != null && !restoredCp.device().locale().isEmpty() ? restoredCp.device().locale() : locale);
     vm.framework.gaps.on = !gapsFail;
     environment.initialize(vm, profile);
     if (control != null) {
@@ -935,6 +954,11 @@ public final class Main {
               (Boolean.getBoolean("apksim.sandbox") ? "this account's access to the host, inside the sandbox" : "unrestricted access to this host"));
       }
       environment.apply(vm, restarts.restarted());
+      if (restoredCp != null) {
+        ArtCheckpoint.restoreEnvironment(vm, app, restoredCp);
+        if (soft) app.soft = true;
+        ArtCheckpoint.restoreData(vm, restoredCp);
+      }
       if (adbPort >= 0) AdbTests.configure(vm, apk, locale, device, permissions, environment.settings());
       if (installed != null) {
         installed.faces.addAll(faces);
@@ -943,7 +967,10 @@ public final class Main {
       app.application(manifest.application());
       AppRestarts.check(vm);
       boolean startAtLauncher = app.launcher.enabled() && (noActivity || (!app.profile.watch() && activity == null));
-      if (startAtLauncher) {
+      if (restoredCp != null) {
+        ArtCheckpoint.restoreStack(vm, app, restoredCp);
+        System.err.println("[apksim] restore: checkpoint #" + restoredCp.id() + " (" + restoredCp.activities().size() + " activities)");
+      } else if (startAtLauncher) {
         if (target != null) {
           app.launchDescriptor = target;
           app.launchFlags = launchFlags;

@@ -416,6 +416,40 @@ final class Parcels implements AutoCloseable {
   }
   private Frozen frozen(Vm vm, int kind) { return new Frozen(kind, marshall(vm)); }
 
+  static byte[] marshallIntent(Vm vm, Obj intent) {
+    try (Parcels p = new Parcels()) {
+      write(vm, Intents.TYPE, intent, p, 0);
+      return p.marshall(vm);
+    }
+  }
+
+  static Obj unmarshallIntent(Vm vm, byte[] bytes) {
+    try (Parcels p = new Parcels()) {
+      p.unmarshall(bytes, 0, bytes.length);
+      p.position = 0;
+      Obj intent = p.readIntent(vm);
+      if (p.available() > 0) throw bad("trailing bytes in checkpoint intent");
+      return intent;
+    }
+  }
+
+  static byte[] marshallBundle(Vm vm, Obj bundle) {
+    try (Parcels p = new Parcels()) {
+      p.writeBundle(vm, bundle);
+      return p.marshall(vm);
+    }
+  }
+
+  static Obj unmarshallBundle(Vm vm, byte[] bytes, Object loader) {
+    try (Parcels p = new Parcels()) {
+      p.unmarshall(bytes, 0, bytes.length);
+      p.position = 0;
+      Obj bundle = p.readBundle(vm, Extras.BUNDLE, loader);
+      if (p.available() > 0) throw bad("trailing bytes in checkpoint saved state");
+      return bundle;
+    }
+  }
+
   private void unmarshall(byte[] from, int offset, int count) {
     resize(pad(count));
     discard(objects);
@@ -423,12 +457,14 @@ final class Parcels implements AutoCloseable {
     Arrays.fill(data.array(), count, size, (byte) 0);
     if (count >= 12 && data.getInt(count - 4) == TRAILER) {
       int own = data.getInt(count - 8), n = data.getInt(count - 12);
-      if (own < 0 || own > count) throw new Vm.Thrown(new IllegalArgumentException("not the bytes of a Parcel"));
+      if (own < 0 || own > count - 12 || (own & 3) != 0 || n < 0 || n > (count - 12 - own) / 12)
+        throw new Vm.Thrown(new IllegalArgumentException("not the bytes of a Parcel"));
       position = own;
       for (int i = 0; i < n; i++) {
         int at = readInt(), kind = readInt();
-        if (at < 0 || at > own - 4 || data.getInt(at) != OBJECT) throw bad("invalid Parcel object offset");
-        objects.put(at, new Frozen(kind, readBytes()));
+        byte[] frozen = readBytes();
+        if (at < 0 || at > own - 4 || data.getInt(at) != OBJECT || frozen == null) throw bad("invalid Parcel object offset");
+        objects.put(at, new Frozen(kind, frozen));
       }
       size = own;
     }
@@ -678,7 +714,15 @@ final class Parcels implements AutoCloseable {
         p.writeInt(Geometry.get(self, "right"));
         p.writeInt(Geometry.get(self, "bottom"));
       }
-      case Framework.ABS_STATE, Framework.BASE_STATE -> p.writeParcelable(vm, self.data, flags);
+      case Framework.ABS_STATE, Framework.BASE_STATE -> {
+        if (self.data instanceof Widget.Saved saved) {
+          p.writeString(WIDGET_SAVED_MARKER);
+          p.writeInt(saved.values().length);
+          for (Object value : saved.values()) p.writeValue(vm, Interpreter.boxed(value), 0);
+        } else {
+          p.writeParcelable(vm, self.data, flags);
+        }
+      }
       case SIGNING -> {
         Signing.Details info = Packages.details(vm, self);
         p.writeInt(info.scheme());
@@ -989,7 +1033,20 @@ final class Parcels implements AutoCloseable {
     };
   }
 
+  private static final String WIDGET_SAVED_MARKER = "\0apksim.Widget.Saved";
+
   private Obj state(Vm vm, Obj made) {
+    int pos = position;
+    String name = readString();
+    if (WIDGET_SAVED_MARKER.equals(name)) {
+      int count = readInt();
+      if (count < 0 || count > available() / 4) throw bad("invalid widget saved state");
+      Object[] values = new Object[count];
+      for (int i = 0; i < count; i++) values[i] = Interpreter.identity(readValue(vm, null));
+      made.data = new Widget.Saved(values);
+      return made;
+    }
+    position = pos;
     made.data = readParcelable(vm, null, null);
     return made;
   }

@@ -857,27 +857,31 @@ combined read on the test app.
 
 ## Branching in local MCP
 
-On the default engine, `checkpoint` asks for a manual checkpoint, saves a zero-second window and
+On both engines, `checkpoint` asks for a manual checkpoint, saves a zero-second window and
 checks that the recorder selected the same ID. The server keeps up to eight bundles (64 MiB each).
-It retains activity state, data and the manifest needed by replay. It replaces the HAR with an
-empty one and drops journal input. A restore checks the allowed APK path and compares its
-digest with the one taken at launch. It starts a fresh headless replay under the instance cap.
+A restore checks the allowed APK path and compares its digest with the one taken at launch.
 The server reuses validated launch settings that the recorder lacks, excluding file and
-Settings seeds. The private replay file and temporary report last through launch.
+Settings seeds, and starts a fresh headless instance under the live instance cap.
 The checkpoint remains available after the source quits. `drop_checkpoint` forgets the server copy.
 See [the tool sequence](../mcp.md#branch-from-the-same-screen).
-ART records activity names in state.bin and cannot consume this saved-state replay, so the four
-tools stay out of its tool list.
+
+On the default engine, the server keeps activity state, data and the manifest needed by `apksim replay`,
+replaces the HAR with an empty one, drops journal input, and removes the temporary replay file and
+report after launch. On ART, the server keeps only `manifest.json` and the versioned
+`checkpoint/art-state.bin` (`artStateVersion: 1`, `ARTC` v1) and launches `--engine art --no-network
+--headless --no-autofill --control auto --restore-checkpoint FILE` into isolated per-branch storage
+(without reusing `--data-slots`).
 
 ## Local MCP with ART
 
 The server owner opts in with `apksim mcp --engine art --apps DIR`. The launcher forces offline
 guest networking. The client cannot select another engine, pass plugins or opt into native code.
-art_tools filters discovery and the handlers also check requests. Cursor, write claims, event
-history, recordings and Compose internals are unavailable. The server still uses a separate
-control token and a private output directory. ART takes the remainder of a `shot` command
-as its path, so screenshots also work under `Library/Application Support`. The default
-engine still requires a path without whitespace.
+`art_tools` filters discovery and the handlers also check requests: `checkpoint`, `checkpoints`,
+`restore` and `drop_checkpoint` are exposed alongside interactive tools, while `state`, cursor,
+write claims, event history, `record` and Compose internals remain unavailable. The server still
+uses a separate control token and a private output directory. ART takes the remainder of `shot`
+and `rec save SECONDS` as its path, so screenshots and checkpoint saves also work under
+`Library/Application Support`. The default engine still requires a shot path without whitespace.
 
 ## Local MCP with iOS
 

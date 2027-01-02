@@ -44,6 +44,20 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Publish a log only after a successful dump and local write. `replay-adb-check.py` exercises these
   failures and per-run staging with a stand-in adb.
   The device path has only been run against apksim's own adb device, not a phone or emulator. Serve and beam give the instance `--rec-crash-id RID` (and serve `--rec-crash-dir`): a crash's bundle is then written as `RID.apkrec` in the session's recordings folder (a beam instance: its out folder's `rec/`, `BeamSandbox.recDir`), `Session.claimCrashBundle` makes it one of the session's recordings once the instance has gone, and the tab's end message carries `"rec":"RID"` (issue 516; `serve-check.py --crash-app ID --crash-rec`, by hand: not in CI; the beam side not run).
+- `ArtCheckpoint` (`art/src/dev/apksim/art/ArtCheckpoint.java`), `--restore-checkpoint FILE`: ART's versioned
+  saved-state format (`checkpoint/art-state.bin`, magic `ARTC`, version 1, CRC32C) written alongside
+  default-compatible `checkpoint/state.bin` (activity names with `-1` lengths, keeping `scripts/check-replay-art.sh`
+  working) and `checkpoint/data.zip`. Manual checkpoints (`rec checkpoint now`) cycle visible activities through
+  `onPause`/`onStop`/`onSaveInstanceState` and back up, flush in-memory SharedPreferences, snapshot `GuestFiles`
+  (`saveLive` with `Database.withLiveSnapshot` WAL truncation) and persistent `DeviceSettings`, and refuse unsupported
+  cases explicitly (empty stack, behind home/locked, touch down, multi-process, instrumentation, NativeActivity/embedded
+  activities, unmarshallable Parcel values, or active SQLite transactions). `Parcels` also serializes `Widget.Saved`
+  inside `BaseSavedState`/`AbsSavedState` so EditText and other platform widget state round-trips across VMs.
+  `--restore-checkpoint` (ART only; refused on the default engine and beam, cold launch with a single-file read rule
+  in `scripts/art-sandbox.sh`, rejected alongside `--data-slots`, `--fresh`, `--activity`, file/setting seeds or
+  `--instrument`) validates package, APK SHA-256, format version and checksum, restores device configuration and
+  isolated storage before `Application.onCreate`, and rebuilds the activity stack bottom-first without non-configuration
+  retained state. Checked by `ArtCheckpointTest`, `ToolingParityTest`, `mcp-state-check.py`, and `art-automation-check.py`.
 - `ReplayPlan`, `Replay`: `apksim replay BUNDLE` (docs/replay.md): the checkpoint's slot, device and stack, `input.jsonl` fed to
   the Host loop at its offsets (a journal of ART's too, which has `wall` for `w` and no `type`: `scripts/check-replay-art.sh`), the HAR answering, frames compared; exit 0/3 (diverged)/10; `scripts/replay-check.py`. `report.json`'s `requests`
   (`Net.replayReport`, `Recording.report`) says what happened to each request: every HAR entry with how often it was

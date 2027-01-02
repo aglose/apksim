@@ -209,7 +209,7 @@ def test_jar(tmp):
     if COMPOSE.exists():
         tests.append("TimerTest")
     if sqlite:
-        tests += ["DatabaseTest", "JavaCoreTest"]
+        tests += ["DatabaseTest", "JavaCoreTest", "ArtCheckpointTest"]
         if COMPOSE.exists():
             tests.append("ComposeTest")
     font_env = font_test_env(tmp)

@@ -57,6 +57,7 @@ art_sandbox() {
       -Dapksim.testOutputs=*) storage="${e#*=}" ;;
       -Dapksim.adb=*) adb=1 ;;
       -Dapksim.control=*) control=1 ;;
+      -Dapksim.art.restoreCheckpoint=*) files+=("${e#*=}") ;;
       -Dapksim.network=replay:*)
         replay=1
         files+=("${e#*=replay:}")

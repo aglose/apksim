@@ -17,6 +17,7 @@ final class Commands {
   /** The fingers of the touch command that are down. */
   private long down = -1;
   private final TreeMap<Integer, float[]> fingers = new TreeMap<>();
+  boolean hasActiveTouch() { return !fingers.isEmpty(); }
 
   private final BackGesture gesture;
   private Screen remoteGesture;

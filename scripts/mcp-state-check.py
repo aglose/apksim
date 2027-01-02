@@ -199,7 +199,10 @@ class StateCheck(unittest.TestCase):
         self.addCleanup(os.close, art.outdir.fd)
         self.addCleanup(os.close, art.scratchdir.fd)
         self.assertEqual(os.path.dirname(art.scratch), os.path.join(mcp.STATE, "mcp-tmp"))
-        self.assertNotIn("state", [t[0] for t in art.tools])
+        names = [t[0] for t in art.tools]
+        self.assertNotIn("state", names)
+        for branch_tool in ("checkpoint", "checkpoints", "restore", "drop_checkpoint"):
+            self.assertIn(branch_tool, names)
         art.shutdown()
 
     def test_flat_editor_rejects_clear_before_tapping(self):
@@ -342,6 +345,69 @@ class StateCheck(unittest.TestCase):
             self.server.t_launch({"apk": str(ipa), "options": ["--ios-backend", "bogus"]})
         with self.assertRaisesRegex(mcp.Fail, "not allowed"):
             self.server.t_launch({"apk": str(ipa), "options": ["--activity", "Main"]})
+
+    def test_art_checkpoint_bundle_and_restore(self):
+        buf = io.BytesIO()
+        digest = "b" * 64
+        art_state = b"ARTC\x00\x00\x00\x01payload"
+        manifest = dict(format="apksim-flight-recording/1", apkSha256=digest, package="example.art",
+                        checkpoint=dict(id=2, artStateVersion=1, device=dict(width=822)), extra="ignored")
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("manifest.json", json.dumps(manifest))
+            z.writestr("checkpoint/art-state.bin", art_state)
+            z.writestr("checkpoint/state.bin", b"legacy")
+            z.writestr("checkpoint/data.zip", b"legacy-zip")
+            z.writestr("input.jsonl", b"input")
+        seen, clean = mcp.checkpoint_bundle(buf.getvalue(), 2, engine="art")
+        self.assertEqual(seen, digest)
+        with zipfile.ZipFile(io.BytesIO(clean)) as z:
+            self.assertEqual(set(z.namelist()), {"manifest.json", "checkpoint/art-state.bin"})
+            self.assertEqual(z.read("checkpoint/art-state.bin"), art_state)
+            self.assertNotIn("extra", json.loads(z.read("manifest.json")))
+
+        # Missing artStateVersion or unsupported binary version fails explicitly.
+        legacy = io.BytesIO()
+        with zipfile.ZipFile(legacy, "w") as z:
+            z.writestr("manifest.json", json.dumps(dict(format="apksim-flight-recording/1", apkSha256=digest,
+                                                        package="example.art", checkpoint=dict(id=2))))
+            z.writestr("checkpoint/state.bin", b"legacy")
+        with self.assertRaisesRegex(mcp.Fail, "versioned ART saved state"):
+            mcp.checkpoint_bundle(legacy.getvalue(), 2, engine="art")
+
+        bad_ver = io.BytesIO()
+        with zipfile.ZipFile(bad_ver, "w") as z:
+            z.writestr("manifest.json", json.dumps(manifest))
+            z.writestr("checkpoint/art-state.bin", b"ARTC\x00\x00\x00\x02payload")
+        with self.assertRaisesRegex(mcp.Fail, "unsupported ART saved-state format"):
+            mcp.checkpoint_bundle(bad_ver.getvalue(), 2, engine="art")
+
+        # ART restore keeps offline policy, non-seed launch options, and refuses changed APKs.
+        apk = self.root.resolve() / "art-app.apk"
+        apk.write_bytes(b"original-art-apk")
+        art = mcp.Server(SimpleNamespace(apps=[str(apk.parent)], out=str(self.out), max=2, window=False, apksim=None, engine="art"))
+        self.addCleanup(os.close, art.outdir.fd)
+        self.addCleanup(os.close, art.scratchdir.fd)
+        self.addCleanup(art.shutdown)
+        opts = ["--permissions", "grant", "--soft-keyboard"]
+        with patch.object(art, "start") as start:
+            art.t_launch({"apk": str(apk), "options": opts + ["--locale", "fr-FR", "--data-file", "files/x=text:1"]})
+            _, _, launch_digest, saved = start.call_args.args
+            self.assertEqual(list(saved), opts)
+            self.assertEqual(launch_digest, mcp.apk_digest(apk))
+            art.checkpoints["c1"] = ("a1", str(apk), launch_digest, clean, saved)
+            art.t_restore({"checkpoint": "c1"})
+            cmd, _, _, inherited = start.call_args.args
+            self.assertEqual(saved, inherited)
+            self.assertIn("--engine", cmd)
+            self.assertIn("--no-network", cmd)
+            self.assertIn("--restore-checkpoint", cmd)
+            self.assertNotIn("--data-slots", cmd)
+            self.assertNotIn("--fresh", cmd)
+            self.assertEqual(cmd[-len(opts) - 1:-1], opts)
+            self.assertFalse(Path(cmd[cmd.index("--restore-checkpoint") + 1]).exists())
+        apk.write_bytes(b"modified-art-apk")
+        with self.assertRaisesRegex(mcp.Fail, "unchanged APK"):
+            art.t_restore({"checkpoint": "c1"})
 
 
 if __name__ == "__main__":

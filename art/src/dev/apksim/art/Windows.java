@@ -20,6 +20,7 @@ final class Windows {
   final List<Magnifiers> magnifiers = new ArrayList<>();
   float[] pointer; // where the first finger that is down is, on the screen
   private int activeCount; // fingers that are down, without one that is just lifting
+  boolean hasActiveTouch() { return activeCount > 0; }
   private int singleId; // the only one: a move of one finger needs no arrays of its own
   private float singleX, singleY;
   private int[] activeIds; // the first activeCount are all of them when there are more: kept and reused, so often longer

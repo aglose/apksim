@@ -469,7 +469,12 @@ Run `./apksim mcp --engine art --apps DIR` on macOS or Linux for a directory of 
 APKs. The owner selects the engine when starting the server. The guest runs offline and
 clients cannot load host plugins or native code. Discover supported calls with `tools/list`.
 These include launching an app, interacting with nodes, typing, taking screenshots,
-changing display settings and inspecting a tree, point or node. Cursor, claims, events,
-recording tools, checkpoint branching, Compose names and recomposition counts are unavailable.
-ART recordings have a different saved-state format and lack the default engine's replay path. See [ART](art.md) for
-the isolation limits before using this mode.
+changing display settings, inspecting a tree, point or node, and branching with `checkpoint`,
+`checkpoints`, `restore` and `drop_checkpoint`. ART checkpoints store a versioned
+`checkpoint/art-state.bin` (activity intents, `onSaveInstanceState` Bundles, device settings,
+files, SharedPreferences and SQLite databases) and restore each branch offline into isolated
+storage without a heap snapshot; unsupported cases (empty stack, background/locked, active touch,
+multi-process, NativeActivity, unmarshallable Parcel values, active SQLite transactions, or
+changed APKs) are refused explicitly. Cursor, claims, events, `state`, `record`, Compose names
+and recomposition counts remain unavailable. See [ART](art.md) for the isolation limits before
+using this mode.
