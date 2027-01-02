@@ -549,7 +549,7 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   AOSP's rule, without it not compared with a device. A start asked for before the removal and made after it gets a new id too, where a device removes that activity with the task. A finishing caller's start of a `singleTask` activity, which the system treats as `NEW_TASK`, stays in the
   caller's task here. `StartActivityTest` has the hand-offs (`--start-activities`). The task keeps the intent it was started with and its excluded flag when that activity has gone, as `Task.getBaseIntent` does (`AppTasks.startedWith`). ART settles all of it in the call too (`AppTask.asked`). One started while another is alive joins its task, so `FLAG_ACTIVITY_MULTIPLE_TASK`, `NEW_DOCUMENT` and `documentLaunchMode` get a
   new id only when no task is left; over a live activity they share its id, where a device makes a second task (one task, one stack: two would
-  need a stack per task). An activity keeps its task's id while it finishes (an AppTask handle for a removed task then throws, "Unable to find task
+  need a stack per task). What ends several activities does keep to a device's tasks (`AppTasks.Border`, below). An activity keeps its task's id while it finishes (an AppTask handle for a removed task then throws, "Unable to find task
   ID n"), -1 once destroyed; a recreated one keeps it (the same `ActivityController`, `ShadowSimActivity.attachController`), and so do those the
   `process-death` command rebuilds (`AppTasks.rebuild`), as the system keeps a task through its process's death. A running instance's
   first task is 1, cold or warm (the activity of a standby's warm-up had it too, so `StandbyWarmup` ends with `AppTasks.reset`; until then a warm
@@ -559,13 +559,21 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   says who is in front: one stderr line). `addAppTask` answers -1. Not done: there is no Recents screen, so an app whose last activity has finished has no
   task, where a device keeps the entry until it is removed; none in Application.onCreate before the first activity; `moveTaskTo` and
   `requestWindowingLayer` never call back; `getRunningTasks` and `getRecentTasks` are still empty; `isTaskRoot` is Robolectric's (true).
-  `Activity.finishAffinity` ends the caller and those below it, down to the first of another `taskAffinity`; those above stay. It throws for an activity that has set a result.
-  `Activity.finishAndRemoveTask` ends the whole task when the caller is its root, and otherwise only the caller, whose result it sends. Before #1880 both ended only the caller on the
+  `Activity.finishAffinity` ends the caller and those below it in its task, down to the first of another `taskAffinity`; those above stay. It throws for an activity that has set a result.
+  `Activity.finishAndRemoveTask` ends the whole task when the caller is its root, and otherwise only the caller, whose result it sends. One that has finished already is no root any more.
+  The task of these two is the one a device would have, settled as each activity starts from the start's flags and its manifest (`AppTasks.Border` and `settle`, ART's `AppTask.Border` and `border`), as
+  AOSP's `ActivityStarter` and `RootWindowContainer.FindTaskResult`: that of the one that asked, also when that one has finished; with `NEW_TASK`, for a `singleTask` one or from a `singleInstance` one, the
+  task whose root has its class, else its affinity, else a new one, passing over a task with a `singleInstance` one on top; with `MULTIPLE_TASK` always a new one, which later starts find; a document and a
+  `singleInstance` one have their own, which none finds. One that answers somebody (started for a result, or with `FORWARD_RESULT` by one that was) is in its caller's. Of `startActivities`, each but the
+  first is asked for by the one before it (`AppTasks.several`, hooked at `Activity.startActivities`, because androidx.test's Instrumentation starts each by itself). Two without an affinity
+  (`taskAffinity=""`) count as alike in one task, as on the emulator. Before this, all were in one task, so `finishAffinity` in a `singleInstance` screen closed the app. Only these two calls know of it: ids, `isTaskRoot`, `AppTask`'s
+  calls, `CLEAR_TASK`, `CLEAR_TOP` and the search for a running `singleTask` activity still have one task, and a document that a start would find again is made anew. Before #1880 both ended only the caller on the
   default engine. All of them are finishing before the first is destroyed, so none comes up in between, and what one below had set as its result is not sent. The app's own `finish()` is not
   called, except that of one in another process, which its stand-in asks to finish. An activity in another process asks the default one, which has the task whole (`AppTasks.asked`). The
-  activities on the glasses are a task of their own here, and the home screen with the widgets is part of none. `finishActivity(int)` ends what was started for that result, and sends none that it had set
+  activities on the glasses are a task of their own here, and so is the home screen with the widgets, whichever of the app's are over and below it; a widget's settings, and what those open, are in the home screen's task. One that asks from the `onStop` or `onDestroy` of its own end has its place
+  still (`Host.leaves`, `Glasses.leaves`, `Framework.stackOf`; not in desktop mode). `process-death` makes each again in its task (`AppTasks.remade`). `finishActivity(int)` ends what was started for that result, and sends none that it had set
   (`Host.finishChild`); in a test run such a start is only recorded, and in another process the call does nothing. One that is finishing hears of no result any more (`ActivityResults.finished`).
-  `FinishTaskTest` in a test run and `Client$Ends` of the results fixture in a running app, on both engines and an API 37 emulator. ART has the calls in `Activities`; there both calls of an
+  `FinishTaskTest` in a test run, and `Client$Ends` and `Client$Tasks` (a table of chains of starts, and what is left of each) of the results fixture in a running app, on both engines and an API 37 emulator. ART has the calls in `Activities`; there both calls of an
   activity in another process still see only those of its own process. `navigateUpTo` is not done on the default engine.
 - ART keeps a full battery on mains power. Broadcasts resolves the charging drawable when
   the battery sticky is first requested and checks protected actions before any sticky change.

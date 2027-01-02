@@ -43,9 +43,28 @@ def calls(late=("cover focus true", "cover focus false", "cover focus true", "co
 ENDS = ["ending resumed lower", "ending resumed upper", "ends result 71 0", "ending resumed sub", "ends result 72 0",
         "ending resumed remove", "ends result 73 -1", "ending resumed over", "ends gone"]
 
+# What is left of each chain of Client$Tasks, as an API 37 emulator has it.
+TASKS = ["Plain Plain:1a left", "Plain Solo:1a left 0", "Plain Solo:0r left 1", "Plain Solo Plain:2a left 1", "Plain Solo Plain:0r left 1",
+         "Plain Solo/r:1a left", "Plain Plain/d:1a left 0", "Plain Plain/d:0r left 1", "Plain Paper:1a left 0", "Plain Paper Plain:2a left 0",
+         "Plain Plain/nm:1a left 0", "Plain Plain/nm:1r left 0", "Plain Plain/nm:0r left 1", "Plain Plain/nm Plain:1r left 0",
+         "Plain Plain/n:1a left", "Plain Plain/n:0r left", "Plain None None:2a left 0", "Plain None None:0r left", "Plain None/n None/n:2a left 0",
+         "Plain None/n Bare/n:2a left 0 1", "Plain None/n Bare:2a left 0", "Plain None/n Bare:1r left 0", "Plain Other/n Other:2a left 0",
+         "Plain Other/n Plain:2a left 0 1", "Plain Other/n Plain/n:2a left 1", "Plain Other/n Plain/n:0r left 1",
+         "Plain Other/n Plain/n Other/n:3a left 0 2", "Plain Single Plain:1r left 0", "Plain Single Plain:2a left 0 1",
+         "Plain Single/r Plain:1r left 0 2", "Plain Alike:1a left", "Plain Alike Plain:0r left", "Other Plain/r Plain:2a left 0, 0 waiting heard 0",
+         "Plain Plain Plain:0f left 1 2", "Plain Plain:1h left 2", "Plain Plain:1i left", "Plain Plain:1g left", "Plain Plain Plain:1g left 2",
+         "Plain Plain Plain:1f left 0 2", "Plain Solo Plain/r:2a left 0", "Plain Paper/r:1a left", "Plain Solo/r Other:1r left 0 2",
+         "Plain Paper Paper:1a left 0 2", "Solo Plain:0r left 1", "None Bare/n:0r left 1", "Plain Each:1a left 0", "Plain Each:0r left 1",
+         "Plain Each Plain:1r left 0", "Plain Each Plain/n:2a left 1", "Plain Plain/nm Plain/n:2a left 0", "Plain Plain/nm Plain/n:0r left 1 2",
+         "Plain Solo/r Plain:2a left 0 1", "Plain Solo/r Plain/n:2a left 0 1", "Plain Plain Plain/x:2a left", "Plain Plain/nm Plain/x:2a left 0",
+         "Plain Paper Plain/x:2a left 0", "Plain Other Plain/x:2a left", "Other Plain/x Plain/n:2a left 1", "Plain Plain Plain/xr:2a left",
+         "Plain Paper Plain/ns Plain:3a left 1", "Plain Paper Plain/s Plain:3a left 0", "Plain Plain Other/ns Plain:3a left 0 1 2",
+         "Plain Plain/r Solo/w:2a left", "Plain Plain/r Paper/w:2a left", "Plain Plain Paper/w:2a left 0 1", "Plain Plain:1k left",
+         "Plain Plain Plain:1k left 2", "tasks done"]
 
-def check(command, cwd, env, expected):
-    result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=45)
+
+def check(command, cwd, env, expected, limit=45):
+    result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=limit)
     if result.returncode:
         raise SystemExit(result.stdout[-4000:])
     actual = re.findall(r"^I/ResultCheck: (.+)$", result.stdout, re.MULTILINE)
@@ -113,10 +132,12 @@ def main():
     # as its result is not sent. finishActivity ends what was started, without its result. finishAndRemoveTask sends its result, and the root's ends all.
     # Started through an alias, which has its activity's affinity.
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.EndsAlias", apk], cwd, env, ENDS)
+    # The same calls where a device has the activities in several tasks: each keeps to its own.
+    check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Tasks", apk], cwd, env, TASKS, limit=180)  # 24 s on a Mac
     if not os.environ.get("APKSIM"):  # its control port is not to be reached in a container
         peered(launcher, apk, cwd, env)
     print("Activity results: finish-time data and callback order passed, including dialog focus, nested finish, two starts at once, "
-          "a start of a running activity, intents used again after a start, and the ways to end several activities.")
+          "a start of a running activity, intents used again after a start, and the ways to end several activities, in one task and in several.")
 
 
 if __name__ == "__main__":

@@ -232,6 +232,21 @@ expect 'the widgets over it' ok 'widget show' 'settle 10000 300'
 expect 'a tap that starts the app' tapped 'tap-text Trips 1'
 shown 'Where to next?'
 
+# What ends the app's task leaves the home screen, which is none of it, and ends the app's screen below it, which is.
+expect 'the home screen over the app' 'HomeActivity=resumed' 'widget show' 'settle 10000 300' stack
+expect 'a screen that ends its task' 'exit?kind=affinity -> o' 'open apksim://exit?kind=affinity' 'settle 10000 300'
+[[ "$(drive stack)" == 'stack -> dev.apksim.WidgetScreen$HomeActivity=resumed' ]] || { echo "widget-check: finishAffinity over the home screen left $(drive stack)" >&2; exit 1; }
+# One that a widget's settings open is in the home screen's task, as those are: what ends it leaves that screen and the app.
+expect 'a tap that starts the app again' tapped 'tap-text Trips 1'
+shown 'Where to next?'
+expect 'the settings over the home screen' 'CounterWidget -> ok' 'widget show' 'settle 10000 300' 'widget add CounterWidget'
+shown 'Leave them all'
+expect 'what ends the settings' tapped 'tap-text Leave them all' 'settle 10000 300'
+[[ "$(drive stack)" == 'stack -> dev.apksim.WidgetScreen$HomeActivity=resumed; dev.apksim.composeapp.MainActivity=stopped' ]] \
+  || { echo "widget-check: finishAffinity over a widget's settings left $(drive stack)" >&2; exit 1; }
+expect 'the app on top' tapped 'tap-text Trips 1'
+shown 'Where to next?'
+
 # An app whose task another activity started: the widget's launcher intent is a start then, and not the way back to that task.
 if [[ -z "${3:-}" ]]; then
   drive quit >/dev/null
@@ -261,8 +276,14 @@ if [[ -z "${3:-}" ]]; then
   expect 'a tap for a task of its own' tapped 'tap-text 312 dp wide'
   shown 'Stack 1: 0 taps'
   [[ "$(drive stack | grep -o SecondActivity | wc -l | tr -d ' ')" == 2 ]] || { echo "widget-check: no task of its own: $(drive stack)" >&2; exit 1; }
+  # That one goes, and the one it has started is left in its task, also once the process has ended and both tasks are made again.
+  expect 'another in its place' tapped 'tap-text Hand off' 'settle 10000 300'
+  expect 'the process gone' ok process-death 'settle 10000 300'
+  expect 'what ends that task' 'exit?kind=affinity -> o' 'open apksim://exit?kind=affinity' 'settle 10000 300'
+  [[ "$(drive stack)" == 'stack -> dev.apksim.WidgetScreen$HomeActivity=resumed; dev.apksim.composeapp.SecondActivity=stopped' ]] \
+    || { echo "widget-check: finishAffinity after the process's end left $(drive stack)" >&2; exit 1; }
   # Not for an activity whose manifest has one document at most.
-  expect 'leaving that' ok back 'settle 10000 300' 'widget show' 'widget resize 1 3x1' 'settle 10000 300'
+  expect 'the widgets once more' ok 'widget show' 'widget resize 1 3x1' 'settle 10000 300'
   expect 'a tap for the help' tapped 'tap-text 232 dp wide'
   shown 'Help 1'
   expect 'the widgets over the help' ok 'widget show' 'settle 10000 300'

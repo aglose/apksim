@@ -14,7 +14,7 @@ import java.util.Set;
 final class ArtWidgets {
   static final String SYSTEM = "Ldev/apksim/WidgetSystem;";
   private static final String SCREEN = "Ldev/apksim/WidgetScreen;";
-  private static final String HOME = "dev.apksim.WidgetScreen$HomeActivity";
+  static final String HOME = "dev.apksim.WidgetScreen$HomeActivity";
   private static final int NEW_TASK = 0x10000000;
   /** MULTIPLE_TASK, NEW_DOCUMENT, CLEAR_TASK, CLEAR_TOP and REORDER_TO_FRONT. */
   private static final int OTHER = 0x08000000 | 0x00080000 | 0x00008000 | 0x04000000 | 0x00020000;

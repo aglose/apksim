@@ -399,7 +399,9 @@ def suite(args, check):
                              "aStartAfterTheTaskWasRemovedIsANewTask aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce",
         "FinishTaskTest": "finishAffinityEndsThoseBelow finishAffinityLeavesThoseAbove finishAffinityStopsAtAnotherAffinity "
                           "finishAffinityWithAResultIsRefused finishAndRemoveTaskOfTheRootEndsTheTask "
-                          "finishAndRemoveTaskOfAnotherEndsThatOne finishAndRemoveTaskSendsItsResult",
+                          "finishAndRemoveTaskOfAnotherEndsThatOne finishAndRemoveTaskSendsItsResult "
+                          "finishAffinityLeavesAnotherTask finishAndRemoveTaskOfTheRootLeavesAnotherTask "
+                          "finishAndRemoveTaskOfARootThatHasFinishedLeavesTheOthers",
     }, flags=("-e", "startActivities", "true"))
     check("UI Automator app journeys", {
         "upgrade.AppUiAutomatorUpgradeTest": (

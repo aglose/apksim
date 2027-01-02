@@ -32,10 +32,13 @@ final class Framework {
   static final String COMPONENT = "Landroid/content/ComponentName;";
   static final String FRAME = "Landroid/widget/FrameLayout;";
 
-  /** What to start: null info for a system screen, or without a manifest. TASK: {@link AppTask#asked}. */
-  record Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken, AppTask task) {
-    Start(Obj intent, ArtManifest.Info info, int request, Screen from) { this(intent, info, request, from, 0, null); }
-    Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken) { this(intent, info, request, from, peerToken, null); }
+  /**
+   * What to start: null info for a system screen, or without a manifest. TASK: {@link AppTask#asked}. TURN: with startActivities,
+   * its place among those, else null.
+   */
+  record Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken, AppTask task, AppTask.Turn turn) {
+    Start(Obj intent, ArtManifest.Info info, int request, Screen from) { this(intent, info, request, from, 0, null, null); }
+    Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken) { this(intent, info, request, from, peerToken, null, null); }
   }
   PeerApps peers;
   int lastTaskId;
@@ -283,6 +286,8 @@ final class Framework {
     if (!vm.isInstance(activity, ACTIVITY)) throw new IllegalArgumentException("Not an Activity: " + target);
     Screen screen = new Screen(this, activity, launch.intent);
     screen.task = replaced == null ? AppTask.join(this, screen, launch.task) : replaced.task;
+    screen.border = replaced == null ? AppTask.border(this, screen, launch) : replaced.border;
+    if (replaced != null) screen.answers = replaced.answers;
     screen.info = info;
     screen.request = launch.request;
     screen.caller = launch.from;
@@ -330,7 +335,7 @@ final class Framework {
     }
     for (int i = pending.size(); i > 0; i--) {
       Start entry = pending.removeFirst();
-      pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next, entry.peerToken, entry.task) : entry);
+      pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next, entry.peerToken, entry.task, entry.turn) : entry);
     }
     next.resultKey = old.resultKey;
     next.noHistory = old.noHistory;
@@ -394,10 +399,21 @@ final class Framework {
   }
   record Result(int request, int code, Obj data) {}
 
+  /** One that {@link #destroy} has taken off the stack and that still hears of its end, and the stack with it, top first. Main thread. */
+  private Screen leaving;
+  private List<Screen> leavingFrom;
+
+  /** The stack, top first, and as it was with SCREEN while that one leaves it. */
+  List<Screen> stackOf(Screen screen) {
+    return screen == leaving ? leavingFrom : List.copyOf(stack);
+  }
+
   void destroy(Screen screen) {
     closing.remove(screen); // one that had finished itself goes here with others
     if (vm.bundles != null) vm.bundles.finishing(vm, screen);
     boolean foreground = stack.peek() == screen;
+    leavingFrom = List.copyOf(stack);
+    leaving = screen;
     pause(screen);
     stack.remove(screen);
     if (screen.remote != null) {
@@ -437,6 +453,8 @@ final class Framework {
       screen.closeWindows();
       if (Camera.enabled(vm)) Camera.of(vm).destroy(screen);
     }
+    leaving = null;
+    leavingFrom = null;
     if (peers != null) peers.finished(screen);
     prompts.finished(screen);
     if (stack.isEmpty() && launcher.enabled() && !behind.locked) launcher.showDefault(); // else once it is unlocked

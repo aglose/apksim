@@ -1322,7 +1322,7 @@ final class AdbShell {
         || (in.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0);
     boolean front = onMain(() -> {
       app().startActivity(in);
-      AppTasks.requested(in, app());  // the start is of a copy, and the task is found by the object
+      AppTasks.requested(in, app(), -1);  // the start is of a copy, and the task is found by the object
       return !delivered && !TestActivities.testRun() && AppTasks.bringsToFront(in, cls, ri.activityInfo);
     });
     if (!front) return target;

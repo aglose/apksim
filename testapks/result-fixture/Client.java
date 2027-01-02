@@ -377,7 +377,7 @@ public class Client extends Activity {
           break;
         case 1:
           startActivityForResult(new Intent(this, Ending.class).putExtra("name", "sub"), 72);
-          later(() -> finishActivity(72));
+          later(() -> new Thread(() -> finishActivity(72)).start());  // from any thread
           break;
         case 2:
           startActivityForResult(new Intent(this, Ending.class).putExtra("name", "remove"), 73);
@@ -425,6 +425,194 @@ public class Client extends Activity {
       note("ending result " + request + " " + result);  // never: it ends with who would answer
     }
   }
+
+  /**
+   * Which of several activities end, where a device has them in more than one task. Each case is a chain, every one started by
+   * the one before it, and then what one of them calls: "Plain Solo:1a" is a Plain and over it a Solo, and number 1 calls
+   * finishAffinity(). This activity is of a task of its own, and stays. On a device, where the others take a second or two to
+   * end: am start --ei wait 2500, and --ei from 20 to go on from there.
+   */
+  public static class Tasks extends Activity {
+    /**
+     * After a name: n NEW_TASK, m MULTIPLE_TASK, d NEW_DOCUMENT, w FORWARD_RESULT, r for a result, x the one that starts it
+     * has finished just before, s it and the next are started in one go (of which a device makes only the one on top).
+     */
+    static final String[] CASES = {
+        "Plain Plain:1a", "Plain Solo:1a", "Plain Solo:0r", "Plain Solo Plain:2a", "Plain Solo Plain:0r", "Plain Solo/r:1a",
+        "Plain Plain/d:1a", "Plain Plain/d:0r", "Plain Paper:1a", "Plain Paper Plain:2a",
+        "Plain Plain/nm:1a", "Plain Plain/nm:1r", "Plain Plain/nm:0r", "Plain Plain/nm Plain:1r", "Plain Plain/n:1a", "Plain Plain/n:0r",
+        "Plain None None:2a", "Plain None None:0r", "Plain None/n None/n:2a", "Plain None/n Bare/n:2a", "Plain None/n Bare:2a", "Plain None/n Bare:1r",
+        "Plain Other/n Other:2a", "Plain Other/n Plain:2a", "Plain Other/n Plain/n:2a", "Plain Other/n Plain/n:0r", "Plain Other/n Plain/n Other/n:3a",
+        "Plain Single Plain:1r", "Plain Single Plain:2a", "Plain Single/r Plain:1r", "Plain Alike:1a", "Plain Alike Plain:0r",
+        "Other Plain/r Plain:2a", "Plain Plain Plain:0f", "Plain Plain:1h", "Plain Plain:1i",
+        "Plain Plain:1g", "Plain Plain Plain:1g", "Plain Plain Plain:1f", "Plain Solo Plain/r:2a", "Plain Paper/r:1a", "Plain Solo/r Other:1r",
+        "Plain Paper Paper:1a", "Solo Plain:0r", "None Bare/n:0r",
+        "Plain Each:1a", "Plain Each:0r", "Plain Each Plain:1r", "Plain Each Plain/n:2a",
+        "Plain Plain/nm Plain/n:2a", "Plain Plain/nm Plain/n:0r", "Plain Solo/r Plain:2a", "Plain Solo/r Plain/n:2a",
+        "Plain Plain Plain/x:2a", "Plain Plain/nm Plain/x:2a", "Plain Paper Plain/x:2a", "Plain Other Plain/x:2a", "Other Plain/x Plain/n:2a", "Plain Plain Plain/xr:2a",
+        "Plain Paper Plain/ns Plain:3a", "Plain Paper Plain/s Plain:3a", "Plain Plain Other/ns Plain:3a", "Plain Plain/r Solo/w:2a", "Plain Plain/r Paper/w:2a", "Plain Plain Paper/w:2a", "Plain Plain:1k", "Plain Plain Plain:1k"};
+    static final java.util.List<Link> made = new java.util.ArrayList<>();
+    static final StringBuilder heard = new StringBuilder();
+    static Tasks tasks;
+    static String[] chain;
+    static String call;
+    /** How many of the chain have been asked for. */
+    static int asked;
+    private final Handler main = new Handler(android.os.Looper.getMainLooper());
+    private int at;
+    private boolean between;
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      tasks = this;
+      at = getIntent().getIntExtra("from", 0);
+      main.postDelayed(this::next, 300);
+    }
+
+    private void next() {
+      between = false;
+      if (at == CASES.length) {
+        note("tasks done");
+        finish();
+        return;
+      }
+      String[] parts = CASES[at].split(":");
+      chain = parts[0].split(" ");
+      call = parts[1];
+      made.clear();
+      heard.setLength(0);
+      start(this, 0);
+    }
+
+    static void start(Activity by, int i) {
+      asked = i + 1;
+      if (chain[i].endsWith("s")) {
+        asked++;
+        by.startActivities(new Intent[] {intent(by, i), intent(by, i + 1)});
+        return;
+      }
+      Intent intent = intent(by, i);
+      String[] parts = chain[i].split("/");
+      if (parts.length > 1 && parts[1].contains("x")) by.finish();
+      if (parts.length > 1 && parts[1].contains("r")) by.startActivityForResult(intent, i);
+      else by.startActivity(intent);
+    }
+
+    private static Intent intent(Activity by, int i) {
+      String[] parts = chain[i].split("/");
+      String flags = parts.length == 1 ? "" : parts[1];
+      Intent intent = new Intent().setClassName(by, "dev.apksim.resultfixture.Client$" + parts[0]).setData(android.net.Uri.parse("case:" + i));
+      if (i == 0 || flags.contains("n")) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      if (flags.contains("m")) intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+      if (flags.contains("d")) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+      if (flags.contains("w")) intent.addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT);
+      return intent;
+    }
+
+    private static Link link(int number) {
+      for (Link link : made) if (link.number == number) return link;
+      return null;
+    }
+
+    /** Something has come or gone: what is left is looked at once nothing does for a while. */
+    void changed() {
+      main.removeCallbacksAndMessages(null);
+      int wait = getIntent().getIntExtra("wait", 100);
+      main.postDelayed(between ? this::next : this::settled, between ? Math.min(wait, 400) : wait);
+    }
+
+    private void settled() {
+      if (at == CASES.length || link(chain.length - 1) == null) return;
+      if (call != null) {
+        Link link = link(call.charAt(0) - '0');
+        char what = call.charAt(1);
+        call = null;
+        link.call(what);
+        changed();
+        return;
+      }
+      StringBuilder left = new StringBuilder(CASES[at++] + " left");
+      for (int i = 0; i <= chain.length; i++) {  // and the one that h starts
+        Link link = link(i);
+        if (link != null && !link.isFinishing() && !link.isDestroyed()) left.append(' ').append(i);
+      }
+      note(left.toString() + heard);
+      between = true;
+      for (Link link : made) link.finish();
+      changed();
+    }
+  }
+
+  public static class Link extends Activity {
+    /** Its place in the chain. */
+    int number;
+    private boolean resumed, asksAtStop, asksAtEnd;
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      number = Integer.parseInt(getIntent().getData().getSchemeSpecificPart());
+      Tasks.made.add(this);
+      Tasks.tasks.changed();
+    }
+
+    @Override protected void onResume() {
+      super.onResume();
+      resumed = true;
+      if (number == Tasks.asked - 1 && Tasks.asked < Tasks.chain.length) Tasks.start(this, Tasks.asked);
+    }
+
+    /**
+     * a finishAffinity, r finishAndRemoveTask, f and g finish and then one of those (f the second, g the first), h a start of another
+     * and finish, and finishAffinity from onStop, i the same without the start, k finish, and finishAffinity from onDestroy.
+     */
+    void call(char what) {
+      if (what == 'f' || what == 'g') finish();
+      if (what == 'a' || what == 'g') finishAffinity();
+      if (what == 'f' || what == 'r') finishAndRemoveTask();
+      if (what == 'h') startActivity(new Intent(this, Plain.class).setData(android.net.Uri.parse("case:" + Tasks.chain.length)));
+      if (what == 'h' || what == 'i') asksAtStop = true;
+      if (what == 'k') asksAtEnd = true;
+      if (asksAtStop || asksAtEnd) finish();
+    }
+
+    @Override protected void onPause() {
+      resumed = false;
+      super.onPause();
+    }
+
+    @Override protected void onStop() {
+      super.onStop();
+      if (asksAtStop) finishAffinity();
+      asksAtStop = false;
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      Tasks.heard.append(", ").append(number).append(resumed ? " resumed" : " waiting").append(" heard ").append(result);
+    }
+
+    @Override protected void onDestroy() {
+      super.onDestroy();
+      if (asksAtEnd) finishAffinity();
+      if (Tasks.made.contains(this)) Tasks.tasks.changed();  // not one of an earlier case: a device may take its time
+    }
+  }
+
+  public static class Plain extends Link {}
+  /** singleInstance. */
+  public static class Solo extends Link {}
+  /** singleTask, with an affinity of its own. */
+  public static class Single extends Link {}
+  /** singleTask, with the app's affinity. */
+  public static class Alike extends Link {}
+  /** singleInstancePerTask, with the app's affinity. */
+  public static class Each extends Link {}
+  /** documentLaunchMode="always". */
+  public static class Paper extends Link {}
+  /** Of another affinity. */
+  public static class Other extends Link {}
+  /** Without an affinity, as {@link Bare}. */
+  public static class None extends Link {}
+  public static class Bare extends Link {}
 
   /** {@link Late} by itself, which says that it has its answer. */
   public static class Alone extends Late {

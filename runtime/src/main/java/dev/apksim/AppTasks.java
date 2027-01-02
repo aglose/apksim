@@ -74,6 +74,55 @@ final class AppTasks {
   /** The task the activity being made was asked to start in ({@link #start}), or null. Main thread. */
   private static Integer starting;
 
+  /**
+   * The task a device would have an activity in, where apksim has one for all ({@link #current}): what ends several
+   * activities keeps to it. An activity's is settled as it starts ({@link #settle}), for good.
+   */
+  private static final class Border {
+    /** The class of the first one in it, which may be gone, and its affinity, or null. */
+    final String root, affinity;
+    /** A document's, a singleInstance activity's or the widgets' home screen's: no other start looks for it. */
+    final boolean closed;
+
+    Border(String root, String affinity, boolean closed) {
+      this.root = root;
+      this.affinity = affinity;
+      this.closed = closed;
+    }
+  }
+
+  /** By activity record, as {@link #BY_RECORD}. Guarded by AppTasks.class. */
+  private static final Map<Object, Border> BORDERS = new WeakHashMap<>();
+
+  /** Who asked for a start, as it was then: it may be gone by the time the activity is made. */
+  private static final class Asker {
+    /** The task it was in, or null for none that is an activity. */
+    Border border;
+    /** Whether it is a singleInstance one. */
+    boolean alone;
+    /** Whether it is the home screen with the widgets. */
+    boolean home;
+    /** Whether the activity answers somebody: the one that asked, or the one that that answers (FORWARD_RESULT). */
+    boolean forResult;
+    /** With startActivities, the start before it, whose activity ({@link #made}) is the one that asks for this one. */
+    Asker after;
+    /** What the start made: as {@link #border} and {@link #alone}. */
+    Border made;
+    boolean madeAlone;
+  }
+
+  /** The records of activities that answer somebody. Guarded by AppTasks.class. */
+  private static final Map<Object, Boolean> ANSWERS = new WeakHashMap<>();
+
+  /** The starts of a startActivities under way on this thread: the last one so far. */
+  private static final ThreadLocal<Asker[]> SEVERAL = new ThreadLocal<>();
+
+  /** By the start's Intent, as {@link #REQUESTED}. Guarded by AppTasks.class. */
+  private static final Map<Intent, Asker> ASKERS = new WeakHashMap<>();
+
+  /** Of the activity being made, as {@link #starting}. Main thread. */
+  private static Asker asker;
+
   /** Explicit task id for desktop multi-task launches ({@link #startInTask}), or null. Main thread. */
   private static Integer startingTaskId;
 
@@ -143,6 +192,7 @@ final class AppTasks {
    */
   static void attached(Activity a, Object record) {
     if (record == null) return;
+    settle(a, record);
     Integer explicit = startingTaskId;
     if (explicit != null) {
       synchronized (AppTasks.class) {
@@ -181,9 +231,22 @@ final class AppTasks {
    * else, without NEW_TASK, the caller's own, although it is finishing (computeTargetTask), unless that was removed; else
    * a new one (findTask passes over a task whose activities are all finishing). Any thread.
    */
-  static void requested(Intent intent, Context who) {
+  static void requested(Intent intent, Context who, int requestCode) {
     Host.recordDesktopCaller(intent, who);
     Integer task = null;
+    Asker by = new Asker();
+    if (who instanceof Activity a) {
+      while (a.getParent() != null) a = a.getParent();
+      by.border = border(a);
+      by.alone = alone(a);
+      by.home = home(a);
+      by.forResult = requestCode >= 0 || (intent.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0 && answers(a);
+    }
+    Asker[] last = SEVERAL.get();
+    if (last != null) {
+      by.after = last[0];
+      last[0] = by;
+    }
     if (!activities().isEmpty()) {
       task = id();
     } else if (who instanceof Activity a && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0) {
@@ -192,6 +255,119 @@ final class AppTasks {
     }
     synchronized (AppTasks.class) {
       if (task == null) REQUESTED.remove(intent); else REQUESTED.put(intent, task);
+      ASKERS.put(intent, by);
+    }
+  }
+
+  /** COPY is started in the place of INTENT, as {@link #requested} has it. */
+  static void copied(Intent intent, Intent copy) {
+    synchronized (AppTasks.class) {
+      if (REQUESTED.containsKey(intent)) REQUESTED.put(copy, REQUESTED.get(intent));
+      if (ASKERS.containsKey(intent)) ASKERS.put(copy, ASKERS.get(intent));
+    }
+  }
+
+  /** Runs STARTS, the starts of one startActivities: each but the first is asked for by the one before it. */
+  static void several(Runnable starts) {
+    SEVERAL.set(new Asker[1]);
+    try {
+      starts.run();
+    } finally {
+      SEVERAL.remove();
+    }
+  }
+
+  /** MADE takes the place of WAS, whose process has ended, in its task. Main thread. */
+  static void remade(Activity was, Activity made) {
+    Object old = TestActivities.controller(was), record = TestActivities.controller(made);
+    if (old == null || record == null) return;
+    synchronized (AppTasks.class) {
+      if (BORDERS.containsKey(old)) BORDERS.put(record, BORDERS.get(old));
+      if (ANSWERS.containsKey(old)) ANSWERS.put(record, true);
+    }
+  }
+
+  private static boolean alone(Activity a) {
+    ActivityInfo info = info(a);
+    return info != null && info.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE;
+  }
+
+  /** Whether it is the home screen with the widgets. */
+  private static boolean home(Activity a) {
+    return WidgetScreen.HOME.equals(a.getClass().getName());
+  }
+
+  private static boolean answers(Activity a) {
+    Object record = TestActivities.controller(a);
+    synchronized (AppTasks.class) {
+      return record != null && ANSWERS.containsKey(record);
+    }
+  }
+
+  private static Border border(Activity a) {
+    Object record = TestActivities.controller(a);
+    synchronized (AppTasks.class) {
+      return record == null ? null : BORDERS.get(record);
+    }
+  }
+
+  /**
+   * Which {@link Border} {@code a} starts in, as AOSP's ActivityStarter has it: that of the one that asked for it, also when that
+   * one has finished, or else of the one on top. One started with NEW_TASK, by a singleInstance one, or a singleTask one not for a
+   * result, is in the task whose root has its class, or else its affinity, or else in a new one (a singleInstancePerTask one is always
+   * its root); a task with a singleInstance one on top is passed over. MULTIPLE_TASK makes a new one at once. A document and a
+   * singleInstance one have their own. A document that a start would find again is not looked for: each is made anew here. Main thread.
+   */
+  private static void settle(Activity a, Object record) {
+    synchronized (AppTasks.class) {
+      if (BORDERS.containsKey(record)) return;  // recreated
+    }
+    // The start's: the app may have replaced what getIntent() says by the time that it matters.
+    Intent start = ReflectionHelpers.getField(a, "mIntent");
+    String name = AwayActivity.className(a);
+    ActivityInfo info = info(a);
+    int mode = info == null ? ActivityInfo.LAUNCH_MULTIPLE : info.launchMode, flags = start == null ? 0 : start.getFlags();
+    boolean newTask = (flags & Intent.FLAG_ACTIVITY_NEW_TASK) != 0;
+    boolean result = asker != null && asker.forResult && !newTask;  // one that waits for a result has the activity in its own task
+    boolean own = !result && info != null && start != null && apart(start, info);
+    boolean closed = home(a) || !result && mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE || own && document(start, info);
+    Map<Border, Activity> tops = new java.util.LinkedHashMap<>();  // the one on top last
+    for (Activity o : activities()) {
+      Border b = o == a ? null : border(o);
+      if (b == null) continue;
+      tops.remove(b);
+      tops.put(b, o);
+    }
+    List<Border> open = new ArrayList<>(tops.keySet());
+    java.util.Collections.reverse(open);
+    Asker before = asker == null ? null : asker.after;
+    Border from = before != null ? before.made : asker == null ? null : asker.border;
+    boolean alone = before != null ? before.madeAlone : asker != null && asker.alone, atHome = asker != null && asker.home && before == null;
+    if (from == null && !open.isEmpty()) {
+      from = open.get(0);
+      atHome = from.root.equals(WidgetScreen.HOME);
+    }
+    boolean looks = newTask || mode > ActivityInfo.LAUNCH_SINGLE_TOP || alone || atHome;
+    Border in = closed || own ? null : result || !looks ? from : null;
+    String affinity = affinity(a, info);
+    if (in == null && !closed && !own) {
+      for (Border b : open) {
+        if (b.closed) continue;
+        boolean root = b.root.equals(name);
+        if (!root && (in != null || affinity == null || !affinity.equals(b.affinity) || mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK)) continue;
+        if (alone(tops.get(b))) continue;
+        in = b;
+        if (root) break;
+      }
+    }
+    if (in == null) in = new Border(name, affinity, closed);
+    synchronized (AppTasks.class) {
+      BORDERS.put(record, in);
+      if (result) ANSWERS.put(record, true);
+    }
+    if (asker != null) {
+      asker.made = in;
+      asker.madeAlone = mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE;
     }
   }
 
@@ -246,15 +422,23 @@ final class AppTasks {
         || info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING || info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_ALWAYS;
   }
 
+  /** Whether what {@link #apart} says of it is for a document: no other start goes to its task, as one does to a MULTIPLE_TASK one. */
+  private static boolean document(Intent intent, ActivityInfo info) {
+    return (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0
+        || info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING || info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_ALWAYS;
+  }
+
   /** Makes, with {@code make}, the activity that {@code intent} starts: it goes to the task settled when the app asked. Main thread. */
   static <T> T start(Intent intent, Supplier<T> make) {
     synchronized (AppTasks.class) {
       starting = REQUESTED.get(intent);
+      asker = ASKERS.get(intent);
     }
     try {
       return make.get();
     } finally {
       starting = null;
+      asker = null;
     }
   }
 
@@ -274,7 +458,10 @@ final class AppTasks {
     baseClass = null;
     excluded = 0;
     BY_RECORD.clear();
+    BORDERS.clear();
     REQUESTED.clear();
+    ASKERS.clear();
+    ANSWERS.clear();
     REMOVED.clear();
   }
 
@@ -301,11 +488,12 @@ final class AppTasks {
     return activities(null);
   }
 
-  /** The same, with {@code caller} also while it finishes. */
+  /** The same, with {@code caller} also while it finishes, in its place. */
   private static List<Activity> activities(Activity caller) {
-    List<Activity> out = new ArrayList<>(TestActivities.testRun() ? TestActivities.withWindows(caller) : Host.activities());
+    boolean test = TestActivities.testRun();
+    List<Activity> out = new ArrayList<>(test ? TestActivities.withWindows(caller) : Host.activities(caller));
     out.removeIf(a -> !listed(a, caller));
-    for (Activity a : launched()) if (listed(a, caller) && !out.contains(a)) out.add(a);
+    for (Activity a : launched()) if ((inTask(a) || test && a == caller) && !out.contains(a)) out.add(a);  // (in a test run's onCreate it has no window)
     return out;
   }
 
@@ -313,23 +501,19 @@ final class AppTasks {
     return a != null && (a == caller || inTask(a));
   }
 
-  /** The activities of {@code a}'s task, bottom first, and {@code a} also while it finishes. */
+  /** The activities that a device would have in {@code a}'s task ({@link Border}), bottom first, and {@code a} also while it finishes. */
   private static List<Activity> withTaskOf(Activity a) {
     DesktopTasks desktop = TestActivities.testRun() ? null : Host.desktop();
     int id = of(a);
     List<Activity> all = desktop == null ? activities(a) : slotActivities(desktop.slotByTaskId(id), a);
-    boolean glasses = Glasses.has(a);  // their activities are a task of their own, in Glasses' order
-    if (glasses && !TestActivities.testRun()) all = Glasses.activities();
-    all.removeIf(x -> of(x) != id || Glasses.has(x) != glasses);
-    int at = all.indexOf(a), from = 0, to = all.size();
-    if (at < 0) return new ArrayList<>(List.of(a));
-    // apksim's home screen with the widgets is no part of the app's task.
-    for (int i = 0; i < all.size(); i++) {
-      if (i == at || !WidgetScreen.HOME.equals(all.get(i).getClass().getName())) continue;
-      if (i < at) from = i + 1;
-      else to = Math.min(to, i);
+    boolean leaves = Glasses.leaves(a), glasses = leaves || Glasses.has(a);  // their activities are a task of their own, in Glasses' order
+    if (glasses && !TestActivities.testRun()) all = Glasses.activities(a);
+    all.removeIf(x -> of(x) != id || Glasses.has(x) != glasses && !(leaves && x == a));
+    if (desktop == null) {  // whose slots are tasks
+      Border own = border(a);
+      all.removeIf(x -> border(x) != own);
     }
-    return new ArrayList<>(all.subList(from, to));
+    return all.contains(a) ? all : new ArrayList<>(List.of(a));
   }
 
   /**
@@ -353,7 +537,9 @@ final class AppTasks {
   static void finishAndRemoveTask(Activity a) {
     Throwable by = new Throwable("Activity.finishAndRemoveTask()");
     List<Activity> ending = List.of(a);
-    if (AppProcesses.on && AppProcesses.other()) {
+    if (a.isFinishing()) {
+      // It is no root any more, so the others stay.
+    } else if (AppProcesses.on && AppProcesses.other()) {
       AppProcesses.tellTask(ASK_REMOVE_ROOT, a);
     } else {
       List<Activity> all = withTaskOf(a);
@@ -382,10 +568,20 @@ final class AppTasks {
   }
 
   private static String affinity(Activity a) {
+    return affinity(a, info(a));
+  }
+
+  private static String affinity(Activity a, ActivityInfo info) {
+    return info == null ? a.getPackageName() : info.taskAffinity;
+  }
+
+  /** What the manifest says of it, an alias's activity included; null for a test's own, which no manifest names. */
+  private static ActivityInfo info(Activity a) {
     try {
-      return a.getPackageManager().getActivityInfo(new ComponentName(a.getPackageName(), AwayActivity.className(a)), PackageManager.MATCH_DISABLED_COMPONENTS).taskAffinity;
-    } catch (PackageManager.NameNotFoundException e) {  // a test's own, which no manifest names
-      return a.getPackageName();
+      return RuntimeEnvironment.getApplication().getPackageManager()
+          .getActivityInfo(new ComponentName(a.getPackageName(), AwayActivity.className(a)), PackageManager.MATCH_DISABLED_COMPONENTS);
+    } catch (PackageManager.NameNotFoundException e) {
+      return null;
     }
   }
 

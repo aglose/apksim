@@ -58,12 +58,13 @@ class FinishTaskTest {
     throw AssertionError("timed out waiting for $what: $events")
   }
 
-  /** A task of these, the first at its root. */
-  private fun task(vararg classes: Class<out Activity>) {
+  /** A task of these, the first at its root. With [apart], that one is the root of another task. */
+  private fun task(vararg classes: Class<out Activity>, apart: Int = -1) {
     ActivityScenario.launch<Activity>(Intent(app, classes[0]))
     waitFor("the root") { "resumed 0" in events }
     for (i in 1 until classes.size) {
-      instrumentation.runOnMainSync { made[i - 1].startActivity(Intent(made[i - 1], classes[i])) }
+      val flags = if (i == apart) Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0
+      instrumentation.runOnMainSync { made[i - 1].startActivity(Intent(made[i - 1], classes[i]).addFlags(flags)) }
       waitFor("activity $i") { "resumed $i" in events }
     }
     events.clear()
@@ -105,6 +106,16 @@ class FinishTaskTest {
     assertTrue("$events", "resumed 1" in events)
   }
 
+  @Test fun finishAffinityLeavesAnotherTask() {
+    task(SecondActivity::class.java, SecondActivity::class.java, SecondActivity::class.java, apart = 1)
+    // What getIntent() says by then is the app's, and says nothing of the task.
+    on(1) { intent = Intent(this, SecondActivity::class.java) }
+    on(2) { finishAffinity() }
+    waitFor("the end of two") { destroyed().size == 2 }
+    assertEquals(listOf("destroyed 1", "destroyed 2"), settled())
+    assertTrue("$events", "resumed 0" in events)
+  }
+
   /** It cannot give a result, and says so. */
   @Test fun finishAffinityWithAResultIsRefused() {
     task(SecondActivity::class.java)
@@ -132,6 +143,26 @@ class FinishTaskTest {
       assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
       assertEquals("sent", scenario.result.resultData.getStringExtra("is"))
     }
+  }
+
+  @Test fun finishAndRemoveTaskOfTheRootLeavesAnotherTask() {
+    task(SecondActivity::class.java, SecondActivity::class.java, SecondActivity::class.java, apart = 2)
+    on(0) { finishAndRemoveTask() }
+    waitFor("the end of its task") { destroyed().size == 2 }
+    assertEquals(listOf("destroyed 0", "destroyed 1"), settled())
+    assertEquals(false, made[2].isFinishing)
+  }
+
+  /** It is no root any more. */
+  @Test fun finishAndRemoveTaskOfARootThatHasFinishedLeavesTheOthers() {
+    task(SecondActivity::class.java, SecondActivity::class.java)
+    on(0) {
+      finish()
+      finishAndRemoveTask()
+    }
+    waitFor("its end") { destroyed().isNotEmpty() }
+    assertEquals(listOf("destroyed 0"), settled())
+    assertEquals(false, made[1].isFinishing)
   }
 
   @Test fun finishAndRemoveTaskOfAnotherEndsThatOne() {

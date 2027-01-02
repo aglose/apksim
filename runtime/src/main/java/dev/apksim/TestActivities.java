@@ -870,6 +870,12 @@ public final class TestActivities {
       new android.os.Handler(Looper.getMainLooper()).post(() -> runRecreate(c, realActivity, () -> recreatePending = false));
     }
 
+    /** Here and not in the Instrumentation: androidx.test's starts each of them by itself. */
+    @Implementation
+    protected void startActivities(Intent[] intents, Bundle options) {
+      AppTasks.several(() -> org.robolectric.util.reflector.Reflector.reflector(ActivityReflector.class, realActivity).startActivities(intents, options));
+    }
+
     @Implementation
     @Override
     protected void finishAffinity() {
@@ -983,6 +989,9 @@ public final class TestActivities {
     interface ActivityReflector {
       @org.robolectric.util.reflector.Direct
       void onBackPressed();
+
+      @org.robolectric.util.reflector.Direct
+      void startActivities(Intent[] intents, Bundle options);
     }
   }
 
@@ -2324,10 +2333,10 @@ public final class TestActivities {
               () -> ServicePlugins.startActivity(who, from, null, intent, requestCode))
           : super.execStartActivity(who, contextThread, token, target, intent, requestCode, options);
       Restarts.started(intent);  // running instances: a start just before an exit is the app restarting (issue 658)
-      AppTasks.requested(intent, who);
+      AppTasks.requested(intent, who, requestCode);
       if (testRun() && requestCode < 0) {
         Intent copy = copyOf(intent);
-        AppTasks.requested(copy, who);
+        AppTasks.copied(intent, copy);
         post(() -> ActivityController.whenSettled(() -> deliverToRunning(copy)));  // not inside a pause or stop
       }
       return r;
@@ -2348,7 +2357,7 @@ public final class TestActivities {
               () -> ServicePlugins.startActivity(who, from, target, intent, requestCode))
           : super.execStartActivity(who, contextThread, token, target, intent, requestCode, options);
       Restarts.started(intent);
-      AppTasks.requested(intent, who);
+      AppTasks.requested(intent, who, requestCode);
       Permissions.asked(who, target, intent, requestCode);
       return r;
     }

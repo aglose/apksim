@@ -497,9 +497,13 @@ else FAILED=1; echo "FAIL the late viewtree: $(ls -A "$CONFIG" | tr '\n' ' ')"; 
 python3 "$HERE/drive.py" "$PORT" "back" "settle" > /dev/null
 python3 "$HERE/drive.py" "$PORT" "back" "settle" "back" "settle" "$(am WebActivity)" "wait 1500" "type front" "wait 300" > /dev/null
 web "an activity there brings the app back from the home screen" "home" "WebActivity resumed"
-python3 "$HERE/drive.py" "$PORT" "$(am "AnswerActivity --ez stay true")" "wait 500" "$(am HereDialog)" "wait 500" "$(am WebActivity)" "wait 1500" "type affinity" "wait 1500" > /dev/null
-answers "finishAffinity there ends one of the default process below, and not one of another affinity" "stack" "dev.apksim.processes.AnswerActivity=resumed; dev.apksim.processes.WebActivity="
-python3 "$HERE/drive.py" "$PORT" "back" "wait 1500" > /dev/null
+python3 "$HERE/drive.py" "$PORT" "tap-text Elsewhere" "wait 500" "$(am HereDialog)" "wait 500" "$(am WebActivity)" "wait 1500" "type affinity" "wait 1500" > /dev/null
+answers "finishAffinity there ends one of the default process below, and not one of another affinity" "stack" "stack -> dev.apksim.processes.AnswerActivity=resumed; dev.apksim.processes.WebActivity="
+# am starts with NEW_TASK: that one's affinity gives it a task of its own, which the call leaves and passes by.
+python3 "$HERE/drive.py" "$PORT" "$(am HereDialog)" "wait 500" "$(am "AnswerActivity --ez stay true")" "wait 500" "$(am WebActivity)" "wait 1500" "type affinity" "wait 1500" > /dev/null
+answers "and it passes by another task" "stack" "stack -> dev.apksim.processes.AnswerActivity=resumed; dev.apksim.processes.AnswerActivity=stopped; dev.apksim.processes.WebActivity="
+python3 "$HERE/drive.py" "$PORT" "back" "wait 1000" "back" "wait 1500" > /dev/null
+answers "the one below both is in front again" "stack" "stack -> dev.apksim.processes.WebActivity=resumed"
 python3 "$HERE/drive.py" "$PORT" "type remove" "wait 100" > /dev/null
 for _ in $(seq 1 40); do kill -0 "$PID" 2> /dev/null || break; sleep 0.25; done
 if kill -0 "$PID" 2> /dev/null; then FAILED=1; echo "FAIL the task was not removed: $(python3 "$HERE/drive.py" "$PORT" "stack")"

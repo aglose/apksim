@@ -14,7 +14,8 @@ import java.util.List;
  */
 final class Launches {
   static final int NEW_TASK = 0x10000000;
-  private static final int SINGLE_TOP = 0x20000000, MULTIPLE_TASK = 0x08000000, NEW_DOCUMENT = 0x00080000, CLEAR_TOP = 0x04000000, FORWARD = 0x02000000;
+  private static final int SINGLE_TOP = 0x20000000, MULTIPLE_TASK = 0x08000000, NEW_DOCUMENT = 0x00080000, CLEAR_TOP = 0x04000000;
+  static final int FORWARD = 0x02000000;  // FORWARD_RESULT
   private static final int REORDER = 0x00020000, CLEAR_TASK = 0x00008000, NO_HISTORY = 0x40000000, NO_USER_ACTION = 0x00040000;
 
   private Launches() {}
@@ -69,7 +70,9 @@ final class Launches {
   }
 
   private static void queue(Vm vm, Obj intent, Info info, int request, Screen from) {
-    vm.framework.pending.add(new Framework.Start(intent, info, request, from, 0, AppTask.asked(vm.framework, from, Intents.of(intent).flags)));
+    AppTask.Turn[] last = AppTask.SEVERAL.get();
+    if (last != null) last[0] = new AppTask.Turn(last[0]);
+    vm.framework.pending.add(new Framework.Start(intent, info, request, from, 0, AppTask.asked(vm.framework, from, Intents.of(intent).flags), last == null ? null : last[0]));
     vm.wakeMain();
   }
 
@@ -155,6 +158,19 @@ final class Launches {
     };
   }
 
+  /** Whether what {@link #apart} says of it is for a document, as AppTasks.document. */
+  static boolean document(Info declared, int flags) {
+    int document = declared == null ? 0 : declared.number("documentLaunchMode", 0);
+    return (flags & NEW_DOCUMENT) != 0 || document == 1 || document == 2;
+  }
+
+  /** As AppTasks.apart: whether a start with FLAGS has a task or a document of its own. "never", 3, takes no notice of them, nor do singleTask and singleInstance. */
+  static boolean apart(Info declared, int flags) {
+    int mode = declared == null ? 0 : declared.launchMode(), document = declared == null ? 0 : declared.number("documentLaunchMode", 0);
+    return document != 3 && mode != 2 && mode != 3
+        && (document == 1 || document == 2 || (flags & NEW_DOCUMENT) != 0 || (flags & (NEW_TASK | MULTIPLE_TASK)) == (NEW_TASK | MULTIPLE_TASK));
+  }
+
   private static Screen find(Framework fw, String name) {
     for (Screen s : fw.stack) if (!s.finishing && s.name().equals(name)) return s;
     return null;
@@ -205,9 +221,7 @@ final class Launches {
     Screen top = fw.stack.peek();
     int document = declared == null ? 0 : declared.number("documentLaunchMode", 0);  // intoExisting and always are starts, as AppTasks.bringsToFront has it
     // A singleTop one on top of the app's task, with the widgets' home screen over it, gets the intent. Not one for a task of its own.
-    // (As AppTasks.apart: "never", 3, takes no notice of the flags, nor do singleTask and singleInstance.)
-    boolean apart = document != 3 && mode != 2 && mode != 3
-        && (document == 1 || document == 2 || (flags & NEW_DOCUMENT) != 0 || (flags & (NEW_TASK | MULTIPLE_TASK)) == (NEW_TASK | MULTIPLE_TASK));
+    boolean apart = apart(declared, flags);
     Screen front = apart ? null : ArtWidgets.under(fw);
     if (front != null && start.request() < 0 && start.peerToken() == 0 && (mode == 1 || (flags & SINGLE_TOP) != 0) && (flags & CLEAR_TASK) == 0 && front.name().equals(name)) {
       renew(fw, front, start, above(fw, front));
@@ -292,7 +306,7 @@ final class Launches {
     int open = method.indexOf('(');
     switch (method.substring(0, open)) {
       case "startActivity" -> start(vm, self, (Obj) a[0], -1);
-      case "startActivities" -> { for (Object intent : (Object[]) a[0]) start(vm, self, (Obj) intent, -1); }
+      case "startActivities" -> AppTask.several(() -> { for (Object intent : (Object[]) a[0]) start(vm, self, (Obj) intent, -1); });
       case "startIntentSender" -> PendingIntents.of(vm).send((Obj) a[0], 0, (Obj) a[1], null, null, true);
       default -> { return Platform.MISSING; }
     }

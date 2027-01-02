@@ -174,6 +174,20 @@ final class Glasses {
 
   /** The glasses' activities, bottom first. */
   static List<Activity> activities() {
+    return activities(null);
+  }
+
+  /** As Host's: one that has left the stack and still hears of its end, and the stack with it. Main thread. */
+  private static Activity leaving;
+  private static List<Activity> leavingFrom;
+
+  static boolean leaves(Activity a) {
+    return a != null && a == leaving;
+  }
+
+  /** The same, and as it was with A while that one leaves it. */
+  static List<Activity> activities(Activity a) {
+    if (leaves(a)) return new ArrayList<>(leavingFrom);
     List<Activity> order = new ArrayList<>();
     for (ActivityController<? extends Activity> c : stack) order.add(0, c.get());
     return order;
@@ -375,12 +389,16 @@ final class Glasses {
     for (Iterator<ActivityController<? extends Activity>> it = stack.iterator(); it.hasNext(); ) {
       ActivityController<? extends Activity> c = it.next();
       if (!c.get().isFinishing()) continue;
+      leavingFrom = activities();
+      leaving = c.get();
       it.remove();
       Host.moveTo(c, 0);
       Host.destroyActivity(c);
       results.finishedAway(c);
       removed = true;
     }
+    leaving = null;
+    leavingFrom = null;
     if (removed) arrange();
   }
 
