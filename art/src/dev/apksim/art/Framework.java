@@ -883,6 +883,7 @@ final class Framework {
       return Colors.load(vm, (int) a[0], theme);
     }
     if (self != null && self.data instanceof GuestSurface surface) return surface.invoke(self, method, a);
+    if (self != null && self.data instanceof GuestSurface.Holder holder) return holder.invoke(self, method, a);
     if (Themes.handles(owner, method)) return Themes.invoke(vm, owner, method, self, a);
     if (vm.resources.handles(owner, method, self, a)) {
       Resources source = self != null && self.data instanceof Resources other ? other : vm.resources;

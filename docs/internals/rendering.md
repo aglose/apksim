@@ -152,10 +152,14 @@ codec's or a camera's picture). On a device it drops the Java object's reference
 one of its own to the buffer queue (android-16.0.0_r1: `nativeRelease` in android_view_Surface.cpp,
 `setVideoSurface` in android_media_MediaPlayer.cpp). A Surface that has let go has no producer: `lockCanvas`,
 `unlockCanvasAndPost`, `setFrameRate` and `clearFrameRate` throw IllegalStateException.
-- *A view's*: a SurfaceView whose Surface the app released gets it back when the surface's size or format
-  next changes or the surface is made again, not with the next frame. Until then its holder's `lockCanvas` gives null.
-  Not done: the view has one `GuestSurface` for all its surfaces, so what kept it while the view left its window or was hidden draws into the
-  new surface when the view is back. A device's has lost its queue, and the default engine's codecs, MediaSync and cameras stop too (media.md).
+- *A view's*: `Surfaces.Surface` keeps one `GuestSurface.Holder` (with one `SurfaceHolder` and one `Surface` object for
+  the view's life) and allocates a fresh `GuestSurface` each time the surface comes up (issue 1830). Leaving its window,
+  hiding the view or hiding its window ends that `GuestSurface` permanently and detaches `Surface.data`, so a codec,
+  `MediaPlayer` (via `setSurface` or `setDisplay`), `MediaSync`, camera, `HardwareRenderer`, `ImageWriter`, EGL surface,
+  `ANativeWindow` or parceled copy holding the earlier surface cannot draw into the next one. Resizing or changing format
+  while valid keeps the same `GuestSurface` and reattaches `Surface.data` if the app had released it; until then the
+  holder's `lockCanvas` gives null. `ImageWriter.producer` returns a fresh empty `Surface` when given an invalid one, and
+  `Camera.Session` caches null outputs, so producers attached while the view has no surface do not latch onto a later one.
 - *A canvas*: the lock is the `GuestSurface`'s, so a Surface that lets go while it holds a canvas drops that frame and
   the lock, and the others can draw. Not compared with a device, where the queue may stay connected. The app can draw on that canvas
   still; its unlock throws. With Metal its frame ends then, or when the canvas is garbage (`GpuFrame.endWith`): an open frame keeps its memory and
@@ -168,7 +172,7 @@ one of its own to the buffer queue (android-16.0.0_r1: `nativeRelease` in androi
   Not done: when the consumer ends, a codec's frames go nowhere and it runs on, where a device's reports a fatal error (`queueToOutputSurface` in CCodecBufferChannel.cpp).
   New code that keeps a Surface does the same (`ImageWriter.producer` in the kit, else the `GuestSurface`), and does not
   read the `data` of the app's Surface again later: that is null by then.
-- *Checks*: `SurfaceMovieTest` (the view, the lock, the writer, the renderer, the players, `PixelCopy`, and that no producer stays) and `CameraTest`.
+- *Checks*: `SurfaceMovieTest` (the view, recreated surfaces across hide/detach/window-hide, the lock, the writer, the renderer, the players, `PixelCopy`, and that no producer stays), `GraphicsTest` (recreated EGL window), `ArmLibcTest` (recreated `ANativeWindow`) and `CameraTest` (recreated legacy/Camera2 preview).
 This does not transfer a buffer queue to another process. `SurfaceProducerTest` covers these lifetimes.
 An opaque TextureView reads the raw RGB channels even when the producer wrote zero alpha.
 

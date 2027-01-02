@@ -17,9 +17,9 @@ final class Surfaces {
   interface Sized { void sized(); }
 
   static class Surface extends Widget implements Sized {
-    final GuestSurface surface;
+    final GuestSurface.Holder surface;
     private boolean onTop;
-    Surface(Vm vm, Obj peer) { super(vm, peer); surface = new GuestSurface(vm); skipDraw = true; }
+    Surface(Vm vm, Obj peer) { super(vm, peer); surface = new GuestSurface.Holder(vm); skipDraw = true; }
     @Override void onAttachedToWindow() { super.onAttachedToWindow(); Win win = attachedWin(); if (win != null) win.sized.add(this); vm.framework.invalidate(); }
     @Override void onDetachedFromWindow() { drop(); super.onDetachedFromWindow(); }
     private void drop() { for (Win w : vm.framework.windows.all) w.sized.remove(this); surface.detach(); }

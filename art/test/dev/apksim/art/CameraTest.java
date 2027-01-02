@@ -513,12 +513,113 @@ public final class CameraTest {
     check(done.getAsBoolean(), what);
   }
 
+  /** A SurfaceView that detaches and returns gets a new producer; old LegacyCamera and Camera2 sessions cannot draw into it. */
+  private static void testRecreatedSurfaceView() throws Exception {
+    var manifest = Apk.read(Path.of("testapks/legacy-camera-fixture/legacy-camera-fixture.apk")).manifest();
+    Vm vm = new Vm(List.of(), manifest.packageName());
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      vm.framework.manifest = manifest;
+      new DeviceIdentity(List.of(), List.of(), null, new Camera.Options("fake", "64x48")).initialize(vm);
+      vm.framework.context.permissions.installGrants();
+
+      GuestSurface.Holder display = new GuestSurface.Holder(vm);
+      View v = new View(vm.allocate(GuestSurface.VIEW), GuestSurface.VIEW, null);
+      v.attached = true;
+      v.width = 32;
+      v.height = 24;
+      display.size(v);
+
+      // Legacy Camera: setPreviewDisplay on the initial surface, detach and return -> old preview must not paint the new surface.
+      Obj legacy = (Obj) vm.callStatic(LEGACY, "open", "(I)" + LEGACY, 0);
+      vm.call(legacy, "setPreviewDisplay", "(" + GuestSurface.HOLDER + ")V", display.holder);
+      vm.call(legacy, "startPreview", "()V");
+      GuestSurface first = display.active();
+      until(first::painted, "legacy camera drew initial SurfaceView frame");
+      display.detach();
+      display.size(v);
+      GuestSurface second = display.active();
+      check(second != null && second != first, "expected new GuestSurface after detach/return");
+      Thread.sleep(100);
+      check(!second.painted(), "old legacy camera painted into recreated SurfaceView");
+      vm.call(legacy, "release", "()V");
+
+      // Camera2: session attached to old SurfaceView surface (and one attached while detached) must not paint the new surface.
+      Object cm = vm.framework.context.instance(CM);
+      Obj direct = directExecutor();
+      List<String> devEvents = new CopyOnWriteArrayList<>();
+      AtomicReference<Obj> opened = new AtomicReference<>();
+      vm.call(cm, "openCamera", "(Ljava/lang/String;" + EXEC + DEV_CB + ")V", "0", direct, deviceCallback(opened, devEvents));
+      Obj dev = opened.getAndSet(null);
+      check(dev != null, "camera2 open");
+      try {
+        AtomicReference<Obj> created = new AtomicReference<>();
+        Obj sessCb = new Obj(SESS_CB);
+        sessCb.data = new Dynamic.Target() {
+          public boolean matches(String key) { return key.startsWith("on"); }
+          public Object call(Vm guest, String key, Object[] words) {
+            if (key.startsWith("onConfigured(")) created.set((Obj) Vm.ref(words[1]));
+            return null;
+          }
+        };
+        Obj oc = vm.construct(Camera.P + "params/OutputConfiguration;", "(" + GuestSurface.SURFACE + ")V", display.surface);
+        Obj sc = vm.construct(Camera.P + "params/SessionConfiguration;", "(ILjava/util/List;" + EXEC + SESS_CB + ")V",
+            0, List.of(oc), direct, sessCb);
+        vm.call(dev, "createCaptureSession", "(" + Camera.P + "params/SessionConfiguration;)V", sc);
+        Obj session = created.get();
+        check(session != null, "camera2 session configured");
+        Obj builder = (Obj) vm.call(dev, "createCaptureRequest", "(I)" + BUILDER, 1);
+        vm.call(builder, "addTarget", "(" + GuestSurface.SURFACE + ")V", display.surface);
+        vm.call(session, "setSingleRepeatingRequest", "(" + REQ + EXEC + CAP_CB + ")I",
+            vm.call(builder, "build", "()" + REQ), direct, null);
+        until(second::painted, "camera2 drew initial SurfaceView frame");
+        display.detach();
+        display.size(v);
+        GuestSurface third = display.active();
+        check(third != null && third != second, "expected third GuestSurface after detach/return");
+        Thread.sleep(100);
+        check(!third.painted(), "old camera2 session painted into recreated SurfaceView");
+        vm.call(session, "close", "()V");
+
+        // A session created while the SurfaceView is detached must not latch onto the next surface when it returns.
+        display.detach();
+        AtomicReference<Obj> lateCreated = new AtomicReference<>();
+        Obj lateCb = new Obj(SESS_CB);
+        lateCb.data = new Dynamic.Target() {
+          public boolean matches(String key) { return key.startsWith("on"); }
+          public Object call(Vm guest, String key, Object[] words) {
+            if (key.startsWith("onConfigured(")) lateCreated.set((Obj) Vm.ref(words[1]));
+            return null;
+          }
+        };
+        Obj lateOc = vm.construct(Camera.P + "params/OutputConfiguration;", "(" + GuestSurface.SURFACE + ")V", display.surface);
+        Obj lateSc = vm.construct(Camera.P + "params/SessionConfiguration;", "(ILjava/util/List;" + EXEC + SESS_CB + ")V",
+            0, List.of(lateOc), direct, lateCb);
+        vm.call(dev, "createCaptureSession", "(" + Camera.P + "params/SessionConfiguration;)V", lateSc);
+        Obj lateSession = lateCreated.get();
+        check(lateSession != null, "late camera2 session configured");
+        display.size(v);
+        GuestSurface fourth = display.active();
+        check(fourth != null && fourth != third, "expected fourth GuestSurface");
+        Obj lateBuilder = (Obj) vm.call(dev, "createCaptureRequest", "(I)" + BUILDER, 1);
+        vm.call(lateBuilder, "addTarget", "(" + GuestSurface.SURFACE + ")V", display.surface);
+        vm.call(lateSession, "setSingleRepeatingRequest", "(" + REQ + EXEC + CAP_CB + ")I",
+            vm.call(lateBuilder, "build", "()" + REQ), direct, null);
+        Thread.sleep(100);
+        check(!fourth.painted(), "detached-at-creation camera2 session latched onto recreated SurfaceView");
+        vm.call(lateSession, "close", "()V");
+      } finally {
+        vm.call(dev, "close", "()V");
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     testOptionsValidation();
     testOffMode();
     testLegacyControls();
     testFakeCameraLifecycleAndFrames();
     testProgramsPictures();
+    testRecreatedSurfaceView();
     System.out.println("camera checks passed");
   }
 }
