@@ -1652,6 +1652,7 @@ final class FlightRecorder {
     device.put("clock", SimClock.currentTimeMillis());
     if (SimClock.frozen() != null) device.put("clockFrozen", true);
     if (DeviceControls.forcedRtl()) device.put("forceRtl", true);
+    if (SystemBroadcasts.batteryChanged()) device.put("battery", Battery.state());
     device.put("animScale", android.animation.ValueAnimator.getDurationScale());
     String features = System.getProperty("apksim.features");  // --feature: part of the device the app saw
     if (features != null && !features.isEmpty()) device.put("features", List.of(features.split(",")));

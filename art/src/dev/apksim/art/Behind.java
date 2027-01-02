@@ -237,7 +237,7 @@ final class Behind {
   /** Commands that say or change something while the app is not on the screen. */
   private static final Set<String> ANYTIME = Set.of("config", "display", "frames", "fps", "renderer", "resume", "home", "lock", "unlock",
       "activity", "stack", "open", "logcat", "stats", "permission", "process-death", "shot", "redraw", "nodes", "ping",
-      "jobs", "services", "alarms", "clipboard", "memory", "tasks", "windows", "network", "biometrics", "camera", "sensor", "appearance", "locale", "fontscale", "timezone",
+      "jobs", "services", "alarms", "clipboard", "memory", "tasks", "windows", "network", "biometrics", "camera", "sensor", "thermal", "battery", "debug", "appearance", "locale", "fontscale", "timezone",
       "animscale", "clock", "sysbars", "system", "tabshell", "settings", "device", "rotate", "launcher", "notifications", "tile",
       "watchface", "complication", "widget", "ambient", "restart", "autofill", "push");
   private static final Set<String> LAUNCHER_INPUT = Set.of("tap", "tap-text", "swipe", "drag", "touch", "rotary", "wheel",

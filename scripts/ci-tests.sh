@@ -363,6 +363,11 @@ bad = [c.get("name") for c in cases if c.find("skipped") is not None or c.find("
 assert len(cases) == 2 and not bad, f"tests: {[c.get('name') for c in cases]}, skipped or failed {bad}"
 print(f"{len(cases)} animation scale tests")
 EOF
+  # A wall clock that stands still
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-frozen-clock.xml -e class dev.apksim.composeapp.FrozenClockTest -e frozenClock 2024-05-01T12:00:00Z \
+    -- --clock 2024-05-01T12:00:00Z,frozen
+  python3 scripts/ci-no-skips.py tests/junit-frozen-clock.xml 1
   # Only a proxy to the outside, no network interface: the app still has a Wi-Fi (HostNetworks.proxied)
   python3 scripts/instrument.py --apksim "docker run --rm --network none -v $PWD/tests:/work $IMAGE" app.apk test.apk \
     --xml tests/junit-proxy-only.xml -e class dev.apksim.composeapp.SystemSourcesTest \

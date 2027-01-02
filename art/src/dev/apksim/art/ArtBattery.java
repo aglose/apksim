@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -53,7 +54,14 @@ final class ArtBattery {
   }
 
   /** battery [LEVEL] [ac|usb|wireless|unplugged] [saver on|off]: sets what is given; alone, says how it is. */
-  synchronized String command(String arg) {
+  String command(String arg) {
+    List<Runnable> tell = new ArrayList<>(); // without the lock: the settings and the broadcasts ask this class with theirs held
+    String reply = command(arg, tell);
+    tell.forEach(Runnable::run);
+    return reply;
+  }
+
+  private synchronized String command(String arg, List<Runnable> tell) {
     String[] words = arg.isBlank() ? new String[0] : arg.trim().toLowerCase(Locale.ROOT).split("\\s+");
     int toLevel = level, toPlugged = plugged;
     boolean toSaver = saver, asked = false;
@@ -66,33 +74,35 @@ final class ArtBattery {
     }
     if (asked && toPlugged != 0) return "error: battery saver does not go on while the battery charges";
     if (toPlugged != 0) toSaver = false; // as BatterySaverStateMachine has it
-    change(toLevel, toPlugged);
+    change(toLevel, toPlugged, tell);
     if (toSaver != saver) {
       saver = toSaver;
-      DeviceSettings.liveChanged(vm, "global", "low_power");
-      Broadcasts.of(vm).registered("android.os.action.POWER_SAVE_MODE_CHANGED", Map.of());
+      tell.add(() -> DeviceSettings.liveChanged(vm, "global", "low_power"));
+      send(tell, "android.os.action.POWER_SAVE_MODE_CHANGED");
     }
     return "battery: " + level + "%, " + PLUGS.get(plugged) + ", saver " + (saver ? "on" : "off");
   }
 
   /** The broadcasts are BatteryService's, in its order: low when it gets there unplugged, okay once after that. */
-  private void change(int toLevel, int toPlugged) {
+  private void change(int toLevel, int toPlugged, List<Runnable> tell) {
     int was = plugged, before = level;
     if (toLevel == before && toPlugged == was) return;
     level = toLevel;
     plugged = toPlugged;
     low = plugged == 0 && (level <= LOW || low && level < OKAY);
-    Broadcasts sends = Broadcasts.of(vm);
-    sends.batteryChanged(extras());
-    if (was == 0 && plugged != 0) sends.registered("android.intent.action.ACTION_POWER_CONNECTED", Map.of());
-    if (was != 0 && plugged == 0) sends.registered("android.intent.action.ACTION_POWER_DISCONNECTED", Map.of());
+    Map<String, Object> extras = extras();
+    tell.add(() -> Broadcasts.of(vm).batteryChanged(extras));
+    if (was == 0 && plugged != 0) send(tell, "android.intent.action.ACTION_POWER_CONNECTED");
+    if (was != 0 && plugged == 0) send(tell, "android.intent.action.ACTION_POWER_DISCONNECTED");
     if (plugged == 0 && level <= LOW && (was != 0 || before > LOW)) {
-      sends.registered("android.intent.action.BATTERY_LOW", Map.of());
+      send(tell, "android.intent.action.BATTERY_LOW");
       lowSent = true;
     } else if (lowSent && level >= OKAY) {
-      sends.registered("android.intent.action.BATTERY_OKAY", Map.of());
+      send(tell, "android.intent.action.BATTERY_OKAY");
       lowSent = false;
     }
-    if ((was == 0) != (plugged == 0)) sends.registered(plugged != 0 ? "android.os.action.CHARGING" : "android.os.action.DISCHARGING", Map.of());
+    if ((was == 0) != (plugged == 0)) send(tell, plugged != 0 ? "android.os.action.CHARGING" : "android.os.action.DISCHARGING");
   }
+
+  private void send(List<Runnable> tell, String action) { tell.add(() -> Broadcasts.of(vm).registered(action, Map.of())); }
 }

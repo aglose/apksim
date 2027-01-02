@@ -3899,6 +3899,28 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESPECIAL, ownerName, name, "(J)V", false);
       return true;
     }
+    if (opcode == INVOKESPECIAL && "java/util/GregorianCalendar".equals(ownerName) && "<init>".equals(name)) {
+      // Once more below the arguments, for the call after the constructor.
+      switch (d) {
+        case "()V" -> mv.visitInsn(DUP);
+        case "(Ljava/util/TimeZone;)V", "(Ljava/util/Locale;)V" -> {
+          mv.visitInsn(SWAP);
+          mv.visitInsn(DUP_X1);
+          mv.visitInsn(SWAP);
+        }
+        case "(Ljava/util/TimeZone;Ljava/util/Locale;)V" -> {
+          mv.visitInsn(DUP2_X1);
+          mv.visitInsn(POP2);
+          mv.visitInsn(DUP_X2);
+          mv.visitInsn(DUP_X2);
+          mv.visitInsn(POP);
+        }
+        default -> { return false; }  // a date of its own
+      }
+      mv.visitMethodInsn(INVOKESPECIAL, ownerName, name, d, false);
+      mv.visitMethodInsn(INVOKESTATIC, SIM_CLOCK, "set", "(Ljava/util/Calendar;)V", false);
+      return true;
+    }
     return false;
   }
 

@@ -65,12 +65,17 @@ final class SystemBroadcasts {
   static int batteryPlugged;
   static boolean batteryLow;
   static boolean batteryLowSent;  // and no ACTION_BATTERY_OKAY since
+  static boolean batterySaver;
 
   /** Between tests (SimRunner's resetState): full and unplugged again. */
   static void resetBattery() {
     batteryLevel = 100;
     batteryPlugged = 0;
-    batteryLow = batteryLowSent = false;
+    batteryLow = batteryLowSent = batterySaver = false;
+  }
+
+  static boolean batteryChanged() {
+    return batteryLevel != 100 || batteryPlugged != 0 || batterySaver;
   }
 
   static void beforeApplicationOnCreate(Context app) {

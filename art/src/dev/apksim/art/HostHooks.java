@@ -211,20 +211,35 @@ final class HostHooks {
     });
     Core.Op dated = Core.library(java.util.Date.class, "Ljava/util/Date;", "<init>", "(J)V");
     t.on("Ljava/util/Date;", "<init>()V", (vm, self, a) -> dated.call(vm, self, new Object[]{vm.currentTimeMillis()}));
-    t.on("Ljava/util/Calendar;", "getInstance()Ljava/util/Calendar;", (vm, self, a) -> {
-      Calendar cal = Calendar.getInstance(vm.system.locale());
-      if (!vm.realClock()) cal.setTimeInMillis(vm.currentTimeMillis());
-      return cal;
-    });
+    String zone = "Ljava/util/TimeZone;", inLocale = "Ljava/util/Locale;", calendar = "Ljava/util/Calendar;";
+    t.on(calendar, "getInstance()" + calendar, (vm, self, a) -> vm.clock(Calendar.getInstance(vm.system.locale())));
+    for (String given : List.of(zone, inLocale, zone + inLocale)) {
+      Core.Op made = Core.library(Calendar.class, calendar, "getInstance", "(" + given + ")" + calendar);
+      t.on(calendar, "getInstance(" + given + ")" + calendar, (vm, self, a) -> vm.clock((Calendar) made.call(vm, self, a)));
+    }
+    String gregorian = "Ljava/util/GregorianCalendar;";
+    for (String given : List.of("", zone, inLocale, zone + inLocale)) {
+      Core.Op made = Core.library(java.util.GregorianCalendar.class, gregorian, "<init>", "(" + given + ")V");
+      t.on(gregorian, "<init>(" + given + ")V", (vm, self, a) -> {
+        made.call(vm, self, a);
+        vm.clock((Calendar) ((Obj) self).data);
+        return null;
+      });
+    }
     t.on("Ljava/time/Clock;", "systemUTC()Ljava/time/Clock;", (vm, self, a) -> vm.clock(java.time.ZoneOffset.UTC));
     t.on("Ljava/time/Clock;", "systemDefaultZone()Ljava/time/Clock;", (vm, self, a) -> vm.clock(java.time.ZoneId.systemDefault()));
     t.on("Ljava/time/Clock;", "system(Ljava/time/ZoneId;)Ljava/time/Clock;", (vm, self, a) ->
         vm.clock((java.time.ZoneId) vm.bridge.toHost(Objects.requireNonNull(a[0]), java.time.ZoneId.class)));
-    t.on("Ljava/time/Instant;", "now()Ljava/time/Instant;", (vm, self, a) -> vm.clock(java.time.ZoneOffset.UTC).instant());
-    t.on("Ljava/time/Year;", "now()Ljava/time/Year;", (vm, self, a) -> java.time.Year.now(vm.clock(java.time.ZoneId.systemDefault())));
-    t.on("Ljava/time/LocalDate;", "now()Ljava/time/LocalDate;", (vm, self, a) -> java.time.LocalDate.now(vm.clock(java.time.ZoneId.systemDefault())));
-    t.on("Ljava/time/LocalDateTime;", "now()Ljava/time/LocalDateTime;", (vm, self, a) -> java.time.LocalDateTime.now(vm.clock(java.time.ZoneId.systemDefault())));
-    t.on("Ljava/time/ZonedDateTime;", "now()Ljava/time/ZonedDateTime;", (vm, self, a) -> java.time.ZonedDateTime.now(vm.clock(java.time.ZoneId.systemDefault())));
+    // X.now() and X.now(zone): X.now(clock) with the app's clock.
+    for (Class<?> c : List.of(java.time.Instant.class, java.time.LocalDate.class, java.time.LocalTime.class, java.time.LocalDateTime.class,
+        java.time.ZonedDateTime.class, java.time.OffsetDateTime.class, java.time.OffsetTime.class, java.time.Year.class,
+        java.time.YearMonth.class, java.time.MonthDay.class)) {
+      String owner = c.descriptorString();
+      Core.Op now = Core.library(c, owner, "now", "(Ljava/time/Clock;)" + owner);
+      t.on(owner, "now()" + owner, (vm, self, a) -> now.call(vm, self, new Object[]{vm.clock(java.time.ZoneId.systemDefault())}));
+      if (c != java.time.Instant.class) t.on(owner, "now(Ljava/time/ZoneId;)" + owner, (vm, self, a) ->
+          now.call(vm, self, new Object[]{vm.clock((java.time.ZoneId) vm.bridge.toHost(Objects.requireNonNull(a[0]), java.time.ZoneId.class))}));
+    }
     t.on("Ljava/nio/charset/Charset;", "defaultCharset()Ljava/nio/charset/Charset;", (vm, self, a) -> StandardCharsets.UTF_8);
     String logger = "Ljava/util/logging/Logger;";
     t.on(logger, "getLogger(Ljava/lang/String;)Ljava/util/logging/Logger;", (vm, self, a) ->

@@ -167,13 +167,30 @@ final class Vm {
     frozenAt = RUNS;
   }
 
-  boolean realClock() { return clockOffset == 0 && frozenAt == RUNS; }
+  /** A calendar just made, which has read the JDK's clock. */
+  java.util.Calendar clock(java.util.Calendar made) {
+    if (clockOffset != 0 || frozenAt != RUNS) made.setTimeInMillis(currentTimeMillis());
+    return made;
+  }
+  boolean clockFrozen() { return frozenAt != RUNS; }
 
-  /** The wall clock for java.time. */
-  java.time.Clock clock(java.time.ZoneId zone) {
-    long at = frozenAt, offset = clockOffset;
-    return at != RUNS ? java.time.Clock.fixed(java.time.Instant.ofEpochMilli(at), zone) : offset == 0 ? java.time.Clock.system(zone)
-        : java.time.Clock.offset(java.time.Clock.system(zone), java.time.Duration.ofMillis(offset));
+  /** The wall clock for java.time. One that the app keeps follows a later `clock` command, as the default engine's does. */
+  java.time.Clock clock(java.time.ZoneId zone) { return new AppClock(this, zone); }
+
+  private static final class AppClock extends java.time.Clock {
+    private final Vm vm;
+    private final java.time.ZoneId zone;
+    AppClock(Vm vm, java.time.ZoneId zone) { this.vm = vm; this.zone = zone; }
+    @Override public java.time.ZoneId getZone() { return zone; }
+    @Override public java.time.Clock withZone(java.time.ZoneId z) { return z.equals(zone) ? this : new AppClock(vm, z); }
+    @Override public long millis() { return vm.currentTimeMillis(); }
+    @Override public java.time.Instant instant() {
+      long at = vm.frozenAt;
+      return at != RUNS ? java.time.Instant.ofEpochMilli(at) : java.time.Instant.now().plusMillis(vm.clockOffset);
+    }
+    @Override public boolean equals(Object other) { return other instanceof AppClock c && c.zone.equals(zone); }
+    @Override public int hashCode() { return zone.hashCode() + 1; }
+    @Override public String toString() { return "SystemClock[" + zone + "]"; }
   }
   final GuestFiles storage;
   final Resources resources = new Resources(this);

@@ -57,7 +57,7 @@ final class GuestAlarms {
         else {
           long next = (type < 2 ? vm.currentTimeMillis() : vm.framework.now()) + every;
           scheduled.put(key(target), new Alarm(task[0], clock, type, next, every, details));
-          vm.framework.loopers.post(task[0], task[0], every);
+          if (!held(type)) vm.framework.loopers.post(task[0], task[0], every);
         }
       }
       if (target instanceof Obj o && o.data instanceof PendingIntents.Token) PendingIntents.of(vm).send(o, 0, null, null, null, false);
@@ -68,7 +68,20 @@ final class GuestAlarms {
       }
     });
     scheduled.put(key(target), new Alarm(task[0], clock, type, trigger, every, details));
-    vm.framework.loopers.post(task[0], task[0], Math.max(0, trigger - now));
+    if (trigger <= now || !held(type)) vm.framework.loopers.post(task[0], task[0], Math.max(0, trigger - now));
+  }
+
+  /** A frozen wall clock reaches no time of day, so an alarm for one waits for the `clock` command. */
+  private boolean held(int type) { return type < 2 && vm.clockFrozen(); }
+
+  /** The `clock` command: the alarms for a time of day are due when the clock the app sees now gets there, as on a device. */
+  synchronized void clockChanged() {
+    long now = vm.currentTimeMillis();
+    for (Alarm a : scheduled.values()) {
+      if (a.type >= 2) continue;
+      vm.framework.loopers.remove(a.task, a.task);
+      if (a.trigger <= now || !held(a.type)) vm.framework.loopers.post(a.task, a.task, Math.max(0, a.trigger - now));
+    }
   }
 
   // As in Restarts.alarmLine, only a one-time activity alarm close to the exit

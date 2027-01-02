@@ -1061,6 +1061,12 @@ jobs:
           python3 scripts/art-output-check.py
           python3 scripts/art-automation-check.py --compose-apks testapks/composeapp/app/build/outputs/apk
           python3 scripts/device-conditions-check.py
+          base=testapks/composeapp/app/build/outputs/apk
+          python3 scripts/instrument.py "$base/debug/app-debug.apk" "$base/androidTest/debug/app-debug-androidTest.apk" \
+            --xml work/native-check/art-device-conditions.xml -e frozenClock 2024-05-01T12:00:00Z \
+            -e class dev.apksim.composeapp.FrozenClockTest,dev.apksim.composeapp.ForceRtlTest,dev.apksim.composeapp.BatteryTest \
+            -- --engine art --clock 2024-05-01T12:00:00Z,frozen
+          python3 scripts/ci-no-skips.py work/native-check/art-device-conditions.xml 7
           python3 scripts/picker-check.py art testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
           python3 scripts/engine-answers-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
           WIDGET_ENGINE=art scripts/widget-check.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk work/art-widget-check

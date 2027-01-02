@@ -2411,7 +2411,10 @@ final class ArtProcesses implements AutoCloseable {
             DisplayControls.command(fw, "rotate", Integer.toString(Integer.parseInt(c[2]) * 90));
           }
           case "bars" -> reply = ArtSystemBars.of(vm).command(vm, arg);
-          case "clock" -> vm.followClock(arg);
+          case "clock" -> {
+            vm.followClock(arg);
+            GuestAlarms.of(vm).clockChanged();
+          }
           case "timezone" -> Commands.applyTimezone(vm, arg);
           case "animscale" -> vm.framework.animScale = Float.parseFloat(arg);
           case "settings" -> DeviceSettings.shell(vm, Arrays.asList(c));

@@ -8,6 +8,7 @@ import android.provider.Settings;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowPowerManager;
 
@@ -53,10 +54,25 @@ final class Battery {
     change(app, level, plugged);
     if (saver != wasSaver) {
       power.setIsPowerSaveMode(saver);
+      SystemBroadcasts.batterySaver = saver;
       Settings.Global.putString(app.getContentResolver(), "low_power", saver ? "1" : "0");
       app.sendBroadcast(new Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY));
     }
     return "battery: " + level + "%, " + PLUGS[plugged] + ", saver " + (saver ? "on" : "off");
+  }
+
+  /** For a recording's checkpoint ({@link FlightRecorder}), when it is not as at launch. */
+  static Map<String, Object> state() {
+    return Map.of("level", SystemBroadcasts.batteryLevel, "plugged", PLUGS[SystemBroadcasts.batteryPlugged],
+        "saver", SystemBroadcasts.batterySaver, "low", SystemBroadcasts.batteryLow, "lowSent", SystemBroadcasts.batteryLowSent);
+  }
+
+  /** A replay's start: {@link #state} again, which the app hears of as of the command. */
+  static void restore(Application app, Map<?, ?> state) {
+    SystemBroadcasts.batteryLow = Boolean.TRUE.equals(state.get("low"));
+    SystemBroadcasts.batteryLowSent = Boolean.TRUE.equals(state.get("lowSent"));
+    command(app, new String[] {"battery", String.valueOf(((Number) state.get("level")).intValue()), String.valueOf(state.get("plugged")),
+        "saver", Boolean.TRUE.equals(state.get("saver")) ? "on" : "off"});
   }
 
   /** The broadcasts are BatteryService's, in its order: low when it gets there unplugged, okay once after that. */

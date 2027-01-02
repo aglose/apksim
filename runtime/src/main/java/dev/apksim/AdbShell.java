@@ -2951,6 +2951,11 @@ final class AdbShell {
       case "battery" -> {
         return Battery.command(app(), a);  // until the next test's setup
       }
+      case "debug" -> {
+        if (a.length != 3 || !a[1].equals("rtl") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug rtl on|off|toggle");
+        DeviceControls.forceRtl(app(), a[2]);  // until the next test's setup
+        return "ok";
+      }
       case "thermal" -> {
         return Thermal.command(a);
       }

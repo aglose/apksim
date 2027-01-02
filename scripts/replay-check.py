@@ -239,10 +239,14 @@ def record(fport):
     return bundle, end
 
 
+BATTERY = "battery: 9%, unplugged, saver on"
+
+
 def record_selection(d):
     """A synchronous setText on resume must not lose the range covering bc in abcd."""
     d("open apksim://edittext?resume=rebind")
     check(d.wait_text(lambda t: t == "abcd") is not None, "editor ready for checkpoint")
+    check(d("battery 9 unplugged saver on") == BATTERY, "the battery is low before the checkpoint")
     d("settle 5000")
     cp = d("rec checkpoint now")
     check(cp.startswith("checkpoint #"), f"editor checkpoint: {cp}")
@@ -270,6 +274,7 @@ def replay_selection():
             break
         time.sleep(0.2)
     check(status.startswith(("replay: done", "replay: matched")), f"editor restored: {status[:160]}")
+    check(d("battery") == BATTERY, f"and the battery: {d('battery')}")
     d("type z")
     check(d.wait_text(lambda t: t == "azd") is not None, "restore replaced the selected range")
     d("quit")
