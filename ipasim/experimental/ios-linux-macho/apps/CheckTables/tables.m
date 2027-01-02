@@ -151,7 +151,9 @@ static UITextView *view(NSAttributedString *s) {
   // The size has the table's own edges
   CGSize with = [s boundingRectWithSize:CGSizeMake(200, 1000) options:NSStringDrawingUsesLineFragmentOrigin context:nil].size;
   i = part(s, CGRectMake(0, 0, 200, with.height + 5));
-  CHECK(with.width == 200 && count(i, CGRectMake(50, with.height - 9, 50, 9), 0, 255, 0) == 450 && !count(i, CGRectMake(50, with.height, 50, 5), 0, 255, 0), "the size of a table with a border: %g %g", with.width, with.height);
+  CHECK(with.width == 200 && count(i, CGRectMake(50, floor(with.height) - 9, 50, 9), 0, 255, 0) == 450 &&
+            !count(i, CGRectMake(50, ceil(with.height), 50, 5), 0, 255, 0),
+        "the size of a table with a border: %g %g", with.width, with.height);
 
   // A cell over two rows has its text beside the second one
   UITextView *v = view(table());

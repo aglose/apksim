@@ -238,7 +238,7 @@ typedef struct {
 
 struct ApxFont {
   char *family;
-  int weight, italic, kind, tabular;
+  int weight, italic, kind, tabular, is_inter;
   int primary, display;  // file indexes; display: the cut for 20 pt and up, or -1
   double scale;          // glyph size per point of font size
   double cap, x;         // of the primary face, em
@@ -343,6 +343,7 @@ ApxFont *apx_font(const char *family, int weight, int italic) {
     f->tabular = family[6] != 0;
     f->primary = inter("Inter", weight, italic);
     f->display = inter("InterDisplay", weight, italic);
+    f->is_inter = f->primary >= 0;
   } else if (!strcmp(family, "monospace")) {
     static const char *const names[] = {"DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono"};
     f->kind = KIND_MONO;
@@ -433,7 +434,7 @@ void apx_font_metrics(ApxFont *f, double size, double out[5]) {
 
 // ---- Characters to glyphs ----
 
-// SF Pro's spacing per size, relative to scaled Inter (em): SF's published tracking table, shifted so that 17 pt is 0.
+// SF Pro's spacing per size, relative to scaled Inter (em): fallback when Inter is absent.
 static double sf_tracking(double size) {
   static const float t[][2] = {{6, .0653f},      {7, .0582f},  {8, .0516f},  {9, .0442f},  {10, .0373f}, {11, .0308f},
                                {12, .0253f},     {13, .0191f}, {14, .0146f}, {15, .0100f}, {16, .0059f}, {17, 0},
@@ -444,6 +445,59 @@ static double sf_tracking(double size) {
   for (int i = 1; i < N; i++)
     if (size < t[i][0]) return t[i - 1][1] + (t[i][1] - t[i - 1][1]) * (size - t[i - 1][0]) / (t[i][0] - t[i - 1][0]);
   return t[N - 1][1];
+}
+
+#include "SystemFontWidths.inc.h"
+
+static int no_font_fit(void) {
+  static int state = -1;
+  if (state < 0) state = getenv("APKSIM_NO_FONT_FIT") != NULL;
+  return state;
+}
+
+static double sf_spacing_at(double size, int weight, int is_digit) {
+  enum { N = sizeof sf_spacing_table / sizeof *sf_spacing_table };
+  const SfSpacingRow *a = &sf_spacing_table[0], *end = &sf_spacing_table[N - 1];
+  while (a < end && a[1].size <= size) a++;
+  const SfSpacingRow *b = a < end ? a + 1 : a;
+  if (a->size < 20 && b->size >= 20) b = a;  // never blend across text/display cut at 20 pt
+  double u = b == a ? 0 : fmin(1, fmax(0, (size - a->size) / (b->size - a->size)));
+  double w = fmin(3.0, fmax(0.0, (weight - 400.0) / 100.0));
+  int i = (int)w;
+  if (i >= 3) i = 2;
+  double f = w - i;
+  double va = a->em[i][is_digit] + (a->em[i + 1][is_digit] - a->em[i][is_digit]) * f;
+  double vb = b->em[i][is_digit] + (b->em[i + 1][is_digit] - b->em[i][is_digit]) * f;
+  return va + (vb - va) * u;
+}
+
+static double sf_equal_digit_at(double size, int weight) {
+  enum { N = sizeof sf_equal_digits / sizeof *sf_equal_digits };
+  const SfDigitRow *a = &sf_equal_digits[0], *end = &sf_equal_digits[N - 1];
+  while (a < end && a[1].size <= size) a++;
+  const SfDigitRow *b = a < end ? a + 1 : a;
+  if (a->size < 20 && b->size >= 20) b = a;
+  double u = b == a ? 0 : fmin(1, fmax(0, (size - a->size) / (b->size - a->size)));
+  double w = fmin(3.0, fmax(0.0, (weight - 400.0) / 100.0));
+  int i = (int)w;
+  if (i >= 3) i = 2;
+  double f = w - i;
+  double va = a->em[i] + (a->em[i + 1] - a->em[i]) * f;
+  double vb = b->em[i] + (b->em[i + 1] - b->em[i]) * f;
+  return va + (vb - va) * u;
+}
+
+static int sf_char_delta(uint32_t c, int cut) {
+  if (c < 128) return sf_letter_delta[c][cut];
+  // Map common accented Latin-1 letters to their ASCII base.
+  static const char latin1[64] =
+      "AAAAAAACEEEEIIII"
+      "DNOOOOOxOUUUUYTs"
+      "aaaaaaaceeeeiiii"
+      "onooooo/ouuuuyty";
+  if (c >= 0xC0 && c <= 0xFF && c != 0xD7 && c != 0xF7 && c != 0xDF && c != 0xDE && c != 0xFE)
+    return sf_letter_delta[(unsigned char)latin1[c - 0xC0]][cut];
+  return 0;
 }
 
 static int is_mark(uint32_t c) {
@@ -505,6 +559,20 @@ static int fallback_file(ApxFont *f, uint32_t c, int emoji) {
   if (f->kind == KIND_MONO) {
     first = file_in_family("DejaVu Sans Mono", f->weight, f->italic);
     if (has_glyph(first, c)) return first;
+  }
+  if (c >= 0x0590) {
+    // Prefer script-specific Noto faces (CJK SC before JP, Indic, Thai, Arabic, Hebrew) over DejaVu Sans when installed.
+    static const char *const noto[] = {
+        "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Looped Thai",
+        "Noto Sans Thai", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Gujarati", "Noto Sans Gurmukhi",
+        "Noto Sans Kannada", "Noto Sans Khmer", "Noto Sans Lao", "Noto Sans Malayalam", "Noto Sans Myanmar",
+        "Noto Sans Oriya", "Noto Sans Sinhala", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Serif Tibetan",
+        "Noto Sans",
+    };
+    for (size_t i = 0; i < sizeof noto / sizeof *noto; i++) {
+      first = file_in_family(noto[i], f->weight, f->italic);
+      if (has_glyph(first, c)) return first;
+    }
   }
   first = file_in_family("DejaVu Sans", f->weight, f->italic);
   if (has_glyph(first, c)) return first;
@@ -795,7 +863,9 @@ static size_t shape(ApxFont *f, double size, const uint16_t *text, size_t n, Pla
   size_t count = 0;
   double x = 0;
   int cut = f->display >= 0 && size >= 20 ? 1 : 0;
-  double gsize = size * f->scale, track = f->kind == KIND_SYSTEM ? sf_tracking(size) * size : 0;
+  int fit = f->is_inter && !no_font_fit();
+  double gsize = size * f->scale;
+  double track = f->kind == KIND_SYSTEM ? (fit ? sf_spacing_at(size, f->weight, 0) * size : f->is_inter ? 0 : sf_tracking(size) * size) : 0;
   int prev = -1;   // the glyph a combining mark goes on
   double prev_track = 0;
   for (size_t i = 0; i < n;) {
@@ -830,7 +900,8 @@ static size_t shape(ApxFont *f, double size, const uint16_t *text, size_t n, Pla
     *p = (Placed){.at = at, .file = g->file, .gid = g->gid, .size = g->file < 0 ? size : gsize, .stretch = stretch, .ch = c};
     int arabic = is_arabic(c);
     double spacing = arabic ? 0 : track;  // its letters touch
-    if (arabic && g->file >= 0 && g->file != f->primary) p->size *= ARABIC_SCALE;
+    if (arabic && g->file >= 0 && g->file != f->primary && files[g->file].family &&
+        strstr(files[g->file].family, "DejaVu")) p->size *= ARABIC_SCALE;
     if (is_mark(c)) {
       double w = (g->right - g->left) * p->size * stretch, left = g->left * p->size * stretch;
       if (prev >= 0)
@@ -847,9 +918,14 @@ static size_t shape(ApxFont *f, double size, const uint16_t *text, size_t n, Pla
       p->x += (want - p->advance) / 2;
       p->advance = want;
     } else if (f->tabular && c >= '0' && c <= '9') {
-      double want = f->digit * p->size * stretch;
+      double want = fit ? sf_equal_digit_at(size, f->weight) * size * stretch : f->digit * p->size * stretch;
       p->x += (want - p->advance) / 2;
-      p->advance = want + spacing;
+      p->advance = fit ? want : want + spacing;
+    } else if (fit && !arabic && is_own(f, g->file)) {
+      double sp = sf_spacing_at(size, f->weight, c >= '0' && c <= '9') * size * stretch;
+      double adj = sf_char_delta(c, cut) * 0.001 * size * stretch;
+      p->advance = fmax(0, p->advance + adj + sp);
+      spacing = sp;
     } else {
       p->advance += spacing;
     }
@@ -909,11 +985,20 @@ static double glyph_advance(ApxFont *f, double size, int gid, double *x) {
   Glyph g = {0};
   measure(&g, face, (FT_UInt)gid, 0);
   double w = g.advance * size * f->scale * f->stretch, want = w;
+  int fit = f->is_inter && !no_font_fit();
   if (f->kind == KIND_MONO) want = SF_MONO_ADVANCE * size * f->stretch;
+  int is_tab_digit = 0;
   for (uint32_t c = '0'; f->tabular && c <= '9'; c++)
-    if ((int)FT_Get_Char_Index(face, c) == gid) want = f->digit * size * f->scale * f->stretch;
+    if ((int)FT_Get_Char_Index(face, c) == gid) {
+      want = fit ? sf_equal_digit_at(size, f->weight) * size * f->stretch : f->digit * size * f->scale * f->stretch;
+      is_tab_digit = 1;
+    }
   *x = (want - w) / 2;
-  return f->kind == KIND_SYSTEM && w > 0 ? want + sf_tracking(size) * size : want;
+  if (f->kind == KIND_SYSTEM && w > 0) {
+    if (fit) return is_tab_digit ? want : want + sf_spacing_at(size, f->weight, 0) * size * f->stretch;
+    return f->is_inter ? want : want + sf_tracking(size) * size;
+  }
+  return want;
 }
 double apx_glyph_advance(ApxFont *f, double size, int gid) {
   double x;
