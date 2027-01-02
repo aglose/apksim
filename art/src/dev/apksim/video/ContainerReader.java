@@ -65,18 +65,21 @@ public final class ContainerReader {
         || head[8] != 'W' || head[9] != 'A' || head[10] != 'V' || head[11] != 'E') return null;
     int rate = 0, channels = 0, bits = 16, encoding = 2;
     byte[] chunk = new byte[8];
-    byte[] fmt = new byte[16];
+    byte[] fmt = new byte[26];
     for (long at = 12; at + 8 <= len; ) {
       if (readFully(input, at, chunk, 8) < 8) break;
       long size = Integer.toUnsignedLong(ByteBuffer.wrap(chunk, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt());
       long start = at + 8;
       if (chunk[0] == 'f' && chunk[1] == 'm' && chunk[2] == 't' && chunk[3] == ' ' && size >= 16 && start + 16 <= len) {
-        if (readFully(input, start, fmt, 16) < 16) break;
+        int got = readFully(input, start, fmt, (int) Math.min(size, 26));
+        if (got < 16) break;
         ByteBuffer fb = ByteBuffer.wrap(fmt).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         channels = fb.getShort(2) & 0xffff;
         rate = fb.getInt(4);
         bits = fb.getShort(14) & 0xffff;
-        encoding = fb.getShort(0) == 3 && bits == 32 ? 4 : switch (bits) {
+        int code = fb.getShort(0) & 0xffff;
+        if (code == 0xfffe && got == 26) code = fb.getShort(24) & 0xffff; // extensible: the real one is in its GUID
+        encoding = code == 3 && bits == 32 ? 4 : code != 1 ? 0 : switch (bits) {
           case 8 -> 3; case 16 -> 2; case 24 -> 21; case 32 -> 22; default -> 0;
         };
       } else if (chunk[0] == 'd' && chunk[1] == 'a' && chunk[2] == 't' && chunk[3] == 'a') {
@@ -255,7 +258,9 @@ public final class ContainerReader {
     if (wav != null) {
       if (index != 0) throw new IllegalArgumentException("track " + index + " of 1");
       var fields = new LinkedHashMap<String, Object>();
-      fields.put("mime", "audio/raw");
+      boolean pcm = wav.encoding != 0; // not A-law or ADPCM, which a WAV can hold too
+      fields.put("mime", pcm ? "audio/raw" : "application/octet-stream");
+      if (pcm) fields.put("pcm-encoding", wav.encoding);
       fields.put("track-id", 1);
       fields.put("durationUs", wav.durationUs);
       fields.put("sample-rate", wav.rate);

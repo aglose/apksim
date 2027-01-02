@@ -110,7 +110,7 @@ public final class MediaProbeCheck {
         got.length + " samples, " + differ + " wrong, " + still + " silent");
     byte[] boast = java.util.Arrays.copyOf(file, 4096);
     boast[21] |= 1;  // 2^32 samples in 4 KB
-    check("flac: an extractor believes no length that the file has no room for", Flac.extracted(source(boast)) == null, "");
+    check("flac: no length is believed that the file has no room for", Flac.of(source(boast)) == null && Flac.extracted(source(boast)) == null, "");
     byte[] high = java.nio.file.Files.readAllBytes(dir.resolve("files/high.mp4"));
     Mp4.Track above = Mp4.read(source(high)).tracks.get(0);
     check("flac: an MP4's of 96 kHz", above.rate == 96000

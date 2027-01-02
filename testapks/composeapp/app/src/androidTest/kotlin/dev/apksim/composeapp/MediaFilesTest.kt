@@ -85,6 +85,7 @@ class MediaFilesTest {
     assertEquals("audio/raw", sound.format.getString(MediaFormat.KEY_MIME))
     assertEquals(44_100, sound.format.getInteger(MediaFormat.KEY_SAMPLE_RATE))
     assertEquals(2, sound.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+    assertEquals(android.media.AudioFormat.ENCODING_PCM_16BIT, sound.format.getInteger(MediaFormat.KEY_PCM_ENCODING))
     val pcm = sound.samples.fold(java.io.ByteArrayOutputStream()) { o, s -> o.apply { write(s.bytes) } }.toByteArray()
     assertArrayEquals(f.readBytes().copyOfRange(26, 42), java.security.MessageDigest.getInstance("MD5").digest(pcm))
     val e = MediaExtractor()

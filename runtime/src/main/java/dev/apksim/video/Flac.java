@@ -32,7 +32,7 @@ final class Flac {
   private int size;  // its samples, 0 when there is none
   private long place;  // the next sample to give
 
-  /** Null for a file that is not FLAC, or none that is read here. */
+  /** Null for a file that is not FLAC, or none that is read here, such as one that claims more than it has room for. */
   static Flac of(MediaProbe.Source in) throws IOException {
     byte[] h = new byte[42];
     if (!Mp4.fill(in, 0, h, 42) || h[0] != 'f' || h[1] != 'L' || h[2] != 'a' || h[3] != 'C' || (h[4] & 127) != 0) return null;
@@ -44,7 +44,8 @@ final class Flac {
       p += 4 + ((b[1] & 255) << 16 | (b[2] & 255) << 8 | b[3] & 255);
     }
     Flac f = new Flac(in, length, p, h);
-    return f.rate < 1 || f.rate > 384000 || f.bits < 4 || f.block < 1 || f.total < 1 ? null : f;
+    if (f.rate < 1 || f.rate > 384000 || f.bits < 4 || f.block < 1 || f.total < 1) return null;
+    return f.total / f.block > length / 10 ? null : f;  // a frame is ten bytes at least
   }
 
   /** A FLAC file as MediaExtractor gives it, as Android's own extractor does: one track of raw PCM. Null for another file. */
@@ -52,8 +53,7 @@ final class Flac {
     Flac f = of(in);
     if (f == null) return null;
     int step = f.channels * 2, chunk = Math.max(1, 4096 / step);
-    // No more than the file has room for: a frame is ten bytes at least.
-    if (f.total > (long) Mp4.SAMPLES_MAX * chunk || f.total / f.block > in.length() / 10) return null;
+    if (f.total > (long) Mp4.SAMPLES_MAX * chunk) return null;
     Mp4.Track t = new Mp4.Track();
     t.id = 1;
     t.mime = "audio/raw";
