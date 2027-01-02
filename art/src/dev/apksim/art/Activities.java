@@ -82,6 +82,7 @@ final class Activities {
           if (after) {
             Obj next = Intents.copy(asked);
             Intents.of(next).component = new Component(fw.context.pkg, r.info().name());
+            if (screen.request >= 0 && screen.caller != null) Intents.of(next).flags |= Launches.FORWARD;  // whoever waits for this one hears that one
             Launches.start(vm, self, next, -1);
             return 1;
           }

@@ -62,6 +62,8 @@ elif a[0] == "shell":
     elif s == "cmd uimode night":
         print("Night mode: " + os.environ.get("FAKE_NIGHT", "no"))
         sys.exit(1 if os.environ.get("FAKE_NO_UIMODE") else 0)
+    elif s.startswith("cmd package resolve-activity"):  # as a device: a line of details, then the activity
+        print("priority=0\ncom.example/.Launcher" if os.environ.get("FAKE_LAUNCHER", " -c android.intent.category.LAUNCHER ") in s else "No activity found")
     elif s.startswith("am start"):
         print("Starting: Intent")
 '''
@@ -174,6 +176,18 @@ def main():
     open(other, "wb").write(b"PK\x05\x06" + b"\0" * 18)
     r, log = run("--install", "replace", "--yes", FAKE_DEVICE_APK=other)
     check(r.returncode == 1 and "who signed" in r.stderr and not any('"install"' in l for l in log), "unreadable signer: stops, no install")
+
+    saved = home + "/beam/saved/" + sid + ".json"
+    whole = open(saved).read()
+    open(saved, "w").write(whole.replace('"--activity",".Main"', ""))
+    r, log = run("--yes")
+    check(r.returncode == 0 and any("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n" in l and "com.example/.Launcher" in l for l in log)
+          and not any("monkey" in l for l in log), "without one the launcher activity")
+    r, log = run("--yes", FAKE_LAUNCHER="LEANBACK_LAUNCHER")
+    check(r.returncode == 0 and any("-c android.intent.category.LEANBACK_LAUNCHER -n" in l for l in log), "an app for televisions alone starts too")
+    r, log = run("--yes", FAKE_LAUNCHER="none")
+    check(r.returncode == 1 and "it has no launcher activity" in r.stderr, "an app with none to start: says so")
+    open(saved, "w").write(whole)
 
     if "-v" in sys.argv: print(body)
     shutil.rmtree(tmp)

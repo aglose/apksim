@@ -34,6 +34,7 @@ RUNNING = [
     ("tap: service", ["push kind=service", "posted", "notifications open last"],
      ["push service importance 400", "tap service"], "home"),
     ("tap: another app's activity", ["push kind=elsewhere", "posted", "notifications open last"], ["push elsewhere importance 400"], "home"),
+    ("tap: a cancelled intent", ["push kind=cancelled", "posted", "notifications open last"], ["push cancelled importance 400"], "home"),
     ("button: activity", ["push kind=service", "posted", "notifications action 1 1"],
      ["push service importance 400", "opened button importance 100"], "none"),
     ("tap: the running main activity", ["home", "push kind=main", "posted", "notifications open last"], ["push main importance 400", "main again main"], "none"),

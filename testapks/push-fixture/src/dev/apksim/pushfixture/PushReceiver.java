@@ -15,7 +15,7 @@ import android.util.Log;
  * Takes a push as a push library does: asks on a worker thread how important the process is, logs it, and posts a
  * notification whose tap starts what the push's {@code kind} names: activity, broadcast,
  * service, main (the app's singleTask activity), ask (the same, which starts one for a result then), stack (one of another
- * task, and over it one that ends its own task) or elsewhere (another app's). Its button always starts the activity.
+ * task, and over it one that ends its own task), elsewhere (another app's) or cancelled (one that is cancelled then). Its button always starts the activity.
  * Kind lock is {@link LockActivity}'s.
  */
 public class PushReceiver extends BroadcastReceiver {
@@ -38,11 +38,13 @@ public class PushReceiver extends BroadcastReceiver {
           : kind.equals("stack") ? PendingIntent.getActivities(context, 7, new Intent[] {new Intent(context, AsideActivity.class),
               new Intent(context, OpenedActivity.class).putExtra("kind", "stack")}, PendingIntent.FLAG_IMMUTABLE)
           : kind.equals("elsewhere") ? PendingIntent.getActivity(context, 5, new Intent().setClassName("other.app", "other.app.Main"), PendingIntent.FLAG_IMMUTABLE)
+          : kind.equals("cancelled") ? PendingIntent.getActivity(context, 9, opened, PendingIntent.FLAG_IMMUTABLE)
           : PendingIntent.getActivity(context, 3, new Intent(opened).putExtra("kind", "tap"), PendingIntent.FLAG_IMMUTABLE);
       PendingIntent button = PendingIntent.getActivity(context, 4, new Intent(opened).putExtra("kind", "button"), PendingIntent.FLAG_IMMUTABLE);
       manager.notify(kind, 1, new Notification.Builder(context, "push").setSmallIcon(android.R.drawable.ic_dialog_info)
           .setContentTitle("Push").setContentText(kind).setContentIntent(tap).setAutoCancel(true)
           .addAction(new Notification.Action.Builder(null, "Open", button).build()).build());
+      if (kind.equals("cancelled")) tap.cancel();
       result.finish();
     }).start();
   }

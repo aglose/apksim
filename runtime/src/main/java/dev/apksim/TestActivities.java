@@ -1650,22 +1650,6 @@ public final class TestActivities {
       AppTasks.several(() -> org.robolectric.util.reflector.Reflector.reflector(ContextImplReflector.class, self).startActivities(intents, options));
     }
 
-    /** As an activity's: a widget its app hosts from another context starts what its rows open this way. */
-    @Implementation
-    protected void startIntentSender(android.content.IntentSender sender, Intent fillIn, int flagsMask, int flagsValues, int extraFlags, Bundle options)
-        throws android.content.IntentSender.SendIntentException {
-      if (fillIn == null || !(sender instanceof org.robolectric.fakes.RoboIntentSender robo)) {
-        sender.sendIntent(self, 0, fillIn, null, null);
-        return;
-      }
-      try {
-        sendFilledIn(self, robo, fillIn, -1, options);
-      } catch (RuntimeException e) {
-        if (e.getCause() instanceof android.app.PendingIntent.CanceledException c) throw new android.content.IntentSender.SendIntentException(c);
-        throw e;
-      }
-    }
-
     /** The package's loader, as on a device: for the app's own, a PathClassLoader (AppLoader). */
     @Implementation
     @Override
@@ -2509,7 +2493,7 @@ public final class TestActivities {
           : super.execStartActivity(who, contextThread, token, target, intent, request, options);
       Restarts.started(intent);  // running instances: a start just before an exit is the app restarting (issue 658)
       AppTasks.requested(intent, who, request);
-      if (testRun() && requestCode < 0) {
+      if (testRun() && (requestCode < 0 || AppTasks.sentByNone())) {  // a PendingIntent's start is still recorded with its 0
         Intent copy = copyOf(intent);
         AppTasks.copied(intent, copy);
         post(() -> ActivityController.whenSettled(() -> deliverToRunning(copy)));  // not inside a pause or stop

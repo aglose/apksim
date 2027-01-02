@@ -1705,7 +1705,7 @@ stops the server (`pkill -f 'scid[=]SCID '`: the bracket keeps the cleanup shell
 its jar and forward and, if the session rotated the display, puts the rotation settings back as it found them; the app
 stays installed. A device dropped mid-session keeps the jar until the next start's sweep of jars no server holds. The
 screen is woken (KEYCODE_WAKEUP) before the app starts; a secure lock screen stays locked. The app is started with `am
-start` on its resolved launcher activity: `monkey -p PKG 1` (which `beam to-device` uses) turns auto-rotate on.
+start` on its resolved launcher activity: `monkey -p PKG 1` turns auto-rotate on, so `beam to-device` starts it this way too.
 
 `scripts/beam-device-session-check.py APK [--serial SERIAL]`: the opt-in, listing and refusals against a stand-in `adb`
 (no device), and with `--serial` the whole session on that device, leaving it as it found it.

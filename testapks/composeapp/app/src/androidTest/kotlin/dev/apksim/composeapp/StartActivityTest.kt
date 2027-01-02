@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.IntentSender
+import android.os.Build
 import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -81,6 +82,26 @@ class StartActivityTest {
     }
     ActivityScenario.launch<SecondActivity>(Intent(view).setClassName(context, "dev.apksim.composeapp." + all[1])).use { scenario ->
       scenario.onActivity { assertFalse(it.startNextMatchingActivity(Intent(Intent.ACTION_VIEW).setPackage(it.packageName))) }
+    }
+  }
+
+  /** And whoever waits for the caller's result gets that one's. ART only: ActivityScenario's result on the default engine is its caller's own. */
+  @Test
+  fun theNextMatchingActivityAnswersForItsCaller() {
+    assumeTrue(Build.FINGERPRINT.startsWith("apksim/standalone/"))
+    assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val view = Intent(Intent.ACTION_VIEW, Uri.parse("apksim-next://any")).setPackage(context.packageName)
+    val first = context.packageManager.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY)[0].activityInfo.name
+    ActivityScenario.launchActivityForResult<SecondActivity>(Intent(view).setClassName(context, first)).use { scenario ->
+      scenario.onActivity { it.startNextMatchingActivity(Intent(Intent.ACTION_VIEW).setPackage(it.packageName)) }
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+      InstrumentationRegistry.getInstrumentation().runOnMainSync {
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().apply { setResult(7) }.finish()
+      }
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+      scenario.onActivity { it.finish() }
+      assertEquals(7, scenario.result.resultCode)
     }
   }
 
@@ -307,15 +328,16 @@ class StartActivityTest {
   @Test
   fun anIntentSendersFillInIntentReachesTheActivity() {
     assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
-    for (from in listOf("the activity", "the application")) {
+    for (from in listOf("the activity", "the application", "send")) {
       SecondActivity.createdWith = null
       ActivityScenario.launch(MainActivity::class.java).use { scenario ->
         scenario.onActivity {
-          val sender = PendingIntent.getActivity(it, 7, Intent(it, SecondActivity::class.java), PendingIntent.FLAG_MUTABLE).intentSender
+          val pending = PendingIntent.getActivity(it, 7, Intent(it, SecondActivity::class.java), PendingIntent.FLAG_MUTABLE)
+          val fillIn = Intent().putExtra("from", from)
           val context = if (from == "the activity") it else it.applicationContext
-          context.startIntentSender(sender, Intent().putExtra("from", from), 0, 0, 0)
+          if (from == "send") pending.send(context, 0, fillIn) else context.startIntentSender(pending.intentSender, fillIn, 0, 0, 0)
         }
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        for (i in 1..100) if (SecondActivity.createdWith == null) Thread.sleep(50)
         assertEquals(from, SecondActivity.createdWith)
       }
     }

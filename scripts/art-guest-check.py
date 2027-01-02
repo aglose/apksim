@@ -415,7 +415,7 @@ def suite(args, check):
         "StartActivityTest": "anIntentSenderKeepsToItsFlags aHandOffStaysInTheTask aFinishingActivityStartsTheNextInItsTask aHandOffFromTheApplicationStaysInTheTask "
                              "aHandOffKeepsTheTasksIntent aNewTaskStartFromTheLastFinishingActivityIsANewTask "
                              "aStartAfterTheTaskWasRemovedIsANewTask aFinishingActivityThatAClearTaskStartEndsIsDestroyedOnce "
-                             "anActivityIsStartedOnlyIfNeeded theNextMatchingActivityIsStarted anActivityThatFinishesInOnCreateIsNotStarted "
+                             "anActivityIsStartedOnlyIfNeeded theNextMatchingActivityIsStarted theNextMatchingActivityAnswersForItsCaller anActivityThatFinishesInOnCreateIsNotStarted "
                              "anActivityThatFinishesInOnStartIsNotResumed anActivityThatFinishesAsItIsRecreatedIsNotStarted "
                              "anIntentSendersFillInIntentReachesTheActivity",
         "FinishTaskTest": "finishAffinityEndsThoseBelow finishAffinityLeavesThoseAbove finishAffinityStopsAtAnotherAffinity "

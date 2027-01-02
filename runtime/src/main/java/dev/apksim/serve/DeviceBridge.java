@@ -238,25 +238,9 @@ public final class DeviceBridge {
     // A screen asleep or showing its screensaver shows nothing of the app: wake it, as scrcpy's own client does. A
     // secure lock screen stays locked (the device's owner unlocks it on the device or through the stream).
     DeviceTarget.shell(serial, "input keyevent KEYCODE_WAKEUP");
-    // The launcher activity resolved and started with am, not `monkey -p PKG 1`: Monkey turns auto-rotate on as it starts.
-    String component = activity != null ? pkg + "/" + activity : null;
-    String category = "android.intent.category.LAUNCHER";
-    for (String each : List.of(category, "android.intent.category.LEANBACK_LAUNCHER")) {  // an app for televisions alone has the second
-      if (component != null) break;
-      String[] r = DeviceTarget.shell(serial, "cmd package resolve-activity --brief -a android.intent.action.MAIN -c " + each + " "
-          + DeviceHandoff.q(pkg)).split("\n");
-      String last = r[r.length - 1].strip();
-      if (last.matches("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")) {
-        component = last;
-        category = each;
-      }
-    }
-    if (component == null) {
-      say("could not start " + pkg + ": it has no launcher activity");
-      return;
-    }
-    String out = DeviceTarget.shell(serial, "am start -a android.intent.action.MAIN -c " + category + " -n " + DeviceHandoff.q(component));
-    if (out.contains("Error") || out.contains("No activities found")) say("could not start " + pkg + ": " + out.replace('\n', ' '));
+    String out = DeviceHandoff.start(serial, pkg, activity != null ? pkg + "/" + activity : null);
+    if (out == null) say("could not start " + pkg + ": it has no launcher activity");
+    else if (out.contains("Error") || out.contains("No activities found")) say("could not start " + pkg + ": " + out.replace('\n', ' '));
     else say("started " + pkg);
   }
 

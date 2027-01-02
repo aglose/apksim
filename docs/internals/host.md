@@ -289,7 +289,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   android:noHistory) finishes once an opaque start covers it, also one asked for in the same go, and with it the one that asked (a see-through one leaves it paused). Not done: one
   stopped later (`home`, or an opaque start over the see-through one), which a device also finishes; `ci-smoke.sh` checks it on `apksim://signin`; an activity that finishes in onCreate, a redirect trampoline, is not arranged in `Host.start`, so the one below stays paused until the pending start's onNewIntent, issue 435: `apksim://signin?strict=1` cancels on a resume with no callback).
   An activity's `startIntentSender` sends the fill-in intent with the PendingIntent (`StartActivityTest`): Robolectric keeps
-  it for a test to read and starts the activity without it. As there, the flags to set and clear are not applied.
+  it for a test to read and starts the activity without it. Any other sender's goes along already; but Robolectric sends a
+  PendingIntent with request 0, and a test run took that for a start that wants a result and launched nothing. As there, the flags to set and clear are not applied.
   On a foreground return directly to the activity that requested a result, Host pauses the child, restarts the
   caller if stopped, delivers onActivityResult and resumes the caller before stopping and destroying the child,
   then calls `ShadowSimWindowManagerImpl.focusTop()` if the caller is not finishing so removing any leftover child
