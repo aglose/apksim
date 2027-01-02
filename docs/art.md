@@ -32,7 +32,7 @@ OBB files are unsupported.
 
 For a source checkout, use a HotSpot JDK 17 or newer. No Android SDK, Gradle build or apksim setup is needed.
 On macOS and Linux, the build and launcher prefer a JDK 22+ installation for SQLite. Set
-`APKSIM_JDK` to a JDK home to pin a specific version. Run
+`APKSIM_JDK` to a JDK home to pin a specific version. From `apksim/`, run
 
 ```bash
 scripts/build-art.sh

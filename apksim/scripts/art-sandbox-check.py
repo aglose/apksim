@@ -236,10 +236,11 @@ def check_shell(b):
     # The control's shell has no scratch folder of its own.
     env = {"TMPDIR": str(b.base)}
     domain = f"dev.apksim.sandboxcheck.{os.getpid()}"
+    git_dir = ROOT / ".git" if (ROOT / ".git").exists() else ROOT.parent / ".git"
     denied = {
         "ssh": reads(home / ".ssh/id"), "config": reads(home / ".config/apksim/NOTES.md"), "home": reads(home / "private.txt"),
         "account": f"ls {q(pwd.getpwuid(os.getuid()).pw_dir)}",  # the real one, though HOME names another
-        "shared": "ls /Users", "volumes": "ls /Volumes", "temp": "ls /private/tmp", "git": f"cat {q(ROOT / '.git')} || ls {q(ROOT / '.git')}/",
+        "shared": "ls /Users", "volumes": "ls /Volumes", "temp": "ls /private/tmp", "git": f"cat {q(git_dir)} || ls {q(git_dir)}/",
         "checkout": reads(ROOT / "README.md"),
         "autofill": reads(state / "autofill/other.app.properties"), "default-slot": reads(state / "cache/data/other.app/default/prefs.xml"),
         "art-slot": reads(state / "cache/art-data/pkg-other.app/alpha-0.bin"), "own-slot": reads(state / SLOTS / "beta-0.bin"),

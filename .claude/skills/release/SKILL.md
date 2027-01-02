@@ -106,10 +106,10 @@ origin/release/VERSION`.
    know, a line or two each. Match the existing style:
    concrete numbers measured, what was checked, what is not done. Do not invent measurements; if a number needs a
    run, run it or leave the old one and say so.
-3. Image tag and version references: `grep -rn "ghcr.io/aglose/apksim:" README.md website docs packaging` and update
+3. Image tag and version references: `grep -rn "ghcr.io/aglose/apksim:" README.md website docs apksim/packaging` and update
    to the new version where they name the latest release.
-4. Check it: `python3 scripts/docs-site.py --strict` and `scripts/ci-recipes-check.py` (in a virtual environment with
-   `website/requirements.txt` and `pyyaml`), `python3 scripts/known-gaps-check.py --static` (a quick check of
+4. Check it: `python3 scripts/docs-site.py --strict` and `apksim/scripts/ci-recipes-check.py` (in a virtual environment with
+   `website/requirements.txt` and `pyyaml`), `python3 apksim/scripts/known-gaps-check.py --static` (a quick check of
    the tag's that reads `website/pages/limitations.md`, which `--before-tag` cannot see; leave `docs/stub-census*` alone, which another reads), and the `pr-reviewer` agent on `git diff origin/release/VERSION`. Only docs
    may change here: another path makes the tag build everything again.
 5. Run `scripts/hooks/check-private --staged` on the staged change, commit (no trailer) and
@@ -128,10 +128,10 @@ docs/internals/releases-and-linux.md "Signing on the owner's Mac" says how it wo
 ```bash
 gh variable get RELEASE_SIGNING                          # local; otherwise GitHub signs, see below
 git fetch origin && git checkout --detach origin/release/VERSION    # in the release worktree
-python3 scripts/promote-release.py candidate --commit HEAD --version VERSION   # which candidate the tag will release
-python3 scripts/release-gate.py vX.Y.Z "$(git rev-parse HEAD)" --before-tag --wait   # step 3's ci.yml run has passed
+python3 apksim/scripts/promote-release.py candidate --commit HEAD --version VERSION   # which candidate the tag will release
+python3 apksim/scripts/release-gate.py vX.Y.Z "$(git rev-parse HEAD)" --before-tag --wait   # step 3's ci.yml run has passed
 git tag -a vX.Y.Z -m "apksim X.Y.Z" && git push origin vX.Y.Z
-scripts/release-local.sh draft X.Y.Z                     # in the same worktree, now at the tag
+apksim/scripts/release-local.sh draft X.Y.Z                     # in the same worktree, now at the tag
 ```
 The tag must point at the release branch's docs commit. The pre-push hook refuses a version tag whose release branch has not
 passed `--before-tag`. Do not get round it (`APKSIM_TAG_UNCHECKED=1`, `--no-verify`) unless the owner says so. `release.yml` promotes the release
@@ -169,12 +169,12 @@ incomplete draft first).
    (the project's most visible page in search results) goes next:
    `Documentation: [apksim.dev](https://apksim.dev/latest/) · [install](https://apksim.dev/latest/installation/) · [changelog](https://apksim.dev/latest/changelog/)`.
 2. From the clean tag checkout, run
-   `python3 scripts/release-gate.py vX.Y.Z "$(git rev-parse HEAD)"` immediately before publication.
+   `python3 apksim/scripts/release-gate.py vX.Y.Z "$(git rev-parse HEAD)"` immediately before publication.
    Stop on any failure, including missing checks. Re-run the failed workflow, then recheck the tag.
    `gh release edit vX.Y.Z --notes-file FILE --draft=false` publishes the draft. (docs/internals/releases-and-linux.md says the draft is
    normally published by hand after reading its notes; this skill is that reading, so check the notes against the
    privacy rules once more before running it.) Publishing triggers `image-latest`.
-3. Put the release in the Homebrew tap: `scripts/release-local.sh tap X.Y.Z` (without `RELEASE_SIGNING=local` the `tap`
+3. Put the release in the Homebrew tap: `apksim/scripts/release-local.sh tap X.Y.Z` (without `RELEASE_SIGNING=local` the `tap`
    job of the published release's run does it). Watch `image-latest` (`gh run list --workflow release.yml --limit 3`, the
    run whose event is `release`). Confirm the tap received the version:
    `gh api repos/aglose/homebrew-apksim/contents/Casks/apksim.rb --jq .content | base64 -d | grep version`.

@@ -36,8 +36,9 @@ the website, Git hooks and review scripts stay at the repository root.
   guesses broke hundreds of tests, and every fix in docs/ci-testbed.md came from a trace. `scripts/jdi/Trace.java` and
   `Ret.java`: translator-and-caches.md "Rules".
 
-## Commands (from the checkout's root)
+## Commands (from `apksim/`)
 ```bash
+cd apksim                                      # Android commands run from apksim/; repo-wide scripts stay in ../scripts/
 scripts/build.sh && scripts/train.sh          # after Java changes; without train.sh there is no AOT cache and launches are slow
 scripts/build-native.sh                        # after any native/ change (no retrain needed)
 ./apksim --headless --control 7400 testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk

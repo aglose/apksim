@@ -172,7 +172,7 @@ Keep the patch local unless asked to publish it.
 ## Build and verify
 
 For runtime development on Apple Silicon, follow [building from source](website/docs/building-and-contributing.md).
-For Android commands, run `cd apksim` from the repository root first. Run site and repository checks from the root. Use headless instances with `--control auto` unless checking a
+For Android commands, run `cd apksim` from the repository root first (existing checkouts with saved state in the old root `work/` folder should move `work/` into `apksim/work/` and re-run `scripts/train.sh`; any symlink to the old root `./apksim` launcher should point to `bin/apksim` or `apksim/apksim`). Run site and repository checks from the root. Use headless instances with `--control auto` unless checking a
 window. Quit only your own instance with `python3 scripts/drive.py PORT quit`. For an existing build in a
 new worktree, follow the separate runtime and cache instructions in AGENTS.md.
 

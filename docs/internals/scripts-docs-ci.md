@@ -301,6 +301,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   run in `run-quick-checks.py` with no simulator or APK. So does `ipasim/scripts/ios-parity-unit-check.py`,
   which checks the pixel and node comparisons and thresholds of `ipasim/scripts/ios-parity-check.py`.
   The live comparison needs a Mac with Xcode and the Linux runner in Docker (see `ipasim/README.md`).
+- `apksim/scripts/check-root-scripts.py` (in `run-quick-checks.py`) checks git's tracked entries under repository-root
+  `scripts/` against the allowlist of repository-wide tools so rebases or merges cannot leave new Android scripts at
+  the root instead of `apksim/scripts/`.
 - [Saved comparisons](../conformance.md#compare-saved-test-results-in-ci) use `scripts/conformance.py`
   to pair JUnit cases and produce Markdown and JSON. `--gate` requires every case to pass on both sides.
   `conformance-check.py` covers invalid, incomplete and failing reports without a device.

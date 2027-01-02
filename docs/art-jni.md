@@ -37,6 +37,7 @@ loader and Bionic layer map and link them. JNI, the app's files, sockets, window
 engine's own, so an app sees the same guest files and screen in both ways.
 
 ```bash
+# From apksim/ in a source checkout (or use the installed `apksim` command)
 ./apksim --engine art --move-shared-data --headless --control 7400 app.apk
 ```
 

@@ -20,6 +20,7 @@ This needs the Xcode command-line tools (`xcode-select --install`).
     - After a Java change: `scripts/build.sh && scripts/train.sh`.
     - After a native change: `scripts/build-native.sh`.
     - After moving the folder: `scripts/train.sh`, because the cache is tied to the folder's location.
+    - Updating an older source checkout (before the `apksim/` subfolder layout): move your existing root `work/` directory (including `work/autofill/` and saved app state) into `apksim/work/`, update any external symlink from `./apksim` to `bin/apksim` (or `apksim/apksim`), and run `scripts/train.sh` from `apksim/`.
 
 Changes reach `main` through pull requests, and each needs the `linux-smoke`, `startup-gate` and `release-checks` checks to pass. One from somebody
 without write access also needs an approval from a collaborator, and a new one after each push (`outside-approval`). CI builds the Linux image

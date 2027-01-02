@@ -171,8 +171,9 @@ CHECKS = [
     ("Deferred ART issues", [sys.executable, "../scripts/art-followups-check.py"]),
     ("Pull requests cover ART", [sys.executable, "../scripts/art-support.py", "--self-test"]),
     ("Agent reviews of pull requests", [sys.executable, "../scripts/agent-review.py", "--self-test"]),
-    ("Whose turn a pull request is", [sys.executable, "scripts/pr-turns.py", "--self-test"]),
-    ("Merging documentation pull requests", [sys.executable, "scripts/pr-merge-docs.py", "--self-test"]),
+    ("Whose turn a pull request is", [sys.executable, "../scripts/pr-turns.py", "--self-test"]),
+    ("Merging documentation pull requests", [sys.executable, "../scripts/pr-merge-docs.py", "--self-test"]),
+    ("Root scripts allowlist", [sys.executable, "scripts/check-root-scripts.py"]),
 ]
 
 
