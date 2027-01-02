@@ -5,15 +5,18 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import org.robolectric.res.android.ZipArchiveHandle;
 
@@ -111,6 +114,86 @@ public final class MappedZipCheck {
       put(z, "res/raw/last.txt", "zip64-last-deflated", ZipEntry.DEFLATED);
     }
     verifyHandle(zip64, "resources.arsc", "zip64-first", "res/raw/last.txt", "zip64-last-deflated", extra + 2);
+
+    checkLargeOffsetArchive(dir);
+  }
+
+  private static void checkLargeOffsetArchive(Path dir) throws Exception {
+    String name = "assets/large-offset.txt";
+    String want = "large-offset-ok";
+    File small = dir.resolve("small-offset.zip").toFile();
+    try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(small))) {
+      put(out, name, want, ZipEntry.STORED);
+    }
+    byte[] archive = Files.readAllBytes(small.toPath());
+    int eocd = archive.length - 22;
+    if (readIntLE(archive, eocd) != 0x06054b50) throw new AssertionError("small ZIP has no EOCD");
+    long oldCentralOffset = Integer.toUnsignedLong(readIntLE(archive, eocd + 16));
+    int centralSize = readIntLE(archive, eocd + 12);
+    int centralEnd = Math.toIntExact(oldCentralOffset + centralSize);
+    long prefix = (long) Integer.MAX_VALUE + 4096;
+
+    for (int pos = Math.toIntExact(oldCentralOffset); pos < centralEnd;) {
+      if (readIntLE(archive, pos) != 0x02014b50) throw new AssertionError("invalid central directory entry");
+      long oldLocalOffset = Integer.toUnsignedLong(readIntLE(archive, pos + 42));
+      writeIntLE(archive, pos + 42, prefix + oldLocalOffset);
+      int nameLength = readShortLE(archive, pos + 28);
+      int extraLength = readShortLE(archive, pos + 30);
+      int commentLength = readShortLE(archive, pos + 32);
+      pos += 46 + nameLength + extraLength + commentLength;
+    }
+    writeIntLE(archive, eocd + 16, prefix + oldCentralOffset);
+    File zip = dir.resolve("large-offset.zip").toFile();
+    try (RandomAccessFile out = new RandomAccessFile(zip, "rw")) {
+      out.setLength(0);
+      out.seek(prefix);
+      out.write(archive);
+    }
+
+    long localHeaderOffset = prefix; // The single entry starts at offset zero in the small ZIP.
+    Method open = ZipArchiveHandle.class.getDeclaredMethod("open", File.class);
+    Method getEntry = ZipArchiveHandle.class.getDeclaredMethod("getEntry", String.class);
+    Method dataOffset = ZipArchiveHandle.class.getDeclaredMethod("dataOffset", String.class);
+    Method readBytes = ZipArchiveHandle.class.getDeclaredMethod("readEntryBytes", ZipEntry.class, long.class);
+    open.setAccessible(true);
+    getEntry.setAccessible(true);
+    dataOffset.setAccessible(true);
+    readBytes.setAccessible(true);
+    ZipArchiveHandle handle = (ZipArchiveHandle) open.invoke(null, zip);
+    try {
+      var zipField = ZipArchiveHandle.class.getDeclaredField("zipFile");
+      zipField.setAccessible(true);
+      if (zipField.get(handle) == null) throw new AssertionError("large archive should use the ZipFile fallback");
+
+      ZipEntry entry = (ZipEntry) getEntry.invoke(handle, name);
+      Long offset = (Long) dataOffset.invoke(handle, name);
+      if (entry == null || offset == null) throw new AssertionError("large-offset entry was not found");
+      assertEq(localHeaderOffset + 30L + name.getBytes(StandardCharsets.UTF_8).length, offset, "large ZIP data offset");
+      byte[] read = (byte[]) readBytes.invoke(handle, entry, offset);
+      assertEq(want, new String(read, StandardCharsets.UTF_8), "large ZIP data");
+    } finally {
+      var randomAccessField = ZipArchiveHandle.class.getDeclaredField("randomAccessFile");
+      randomAccessField.setAccessible(true);
+      if (randomAccessField.get(handle) instanceof RandomAccessFile raf) raf.close();
+      var zipField = ZipArchiveHandle.class.getDeclaredField("zipFile");
+      zipField.setAccessible(true);
+      if (zipField.get(handle) instanceof ZipFile zipFile) zipFile.close();
+    }
+  }
+
+  private static int readShortLE(byte[] bytes, int offset) {
+    return (bytes[offset] & 0xff) | ((bytes[offset + 1] & 0xff) << 8);
+  }
+
+  private static int readIntLE(byte[] bytes, int offset) {
+    return readShortLE(bytes, offset) | (readShortLE(bytes, offset + 2) << 16);
+  }
+
+  private static void writeIntLE(byte[] bytes, int offset, long value) {
+    bytes[offset] = (byte) value;
+    bytes[offset + 1] = (byte) (value >>> 8);
+    bytes[offset + 2] = (byte) (value >>> 16);
+    bytes[offset + 3] = (byte) (value >>> 24);
   }
 
   private static void verifyHandle(File f, String storedName, String storedWant, String defName, String defWant,
