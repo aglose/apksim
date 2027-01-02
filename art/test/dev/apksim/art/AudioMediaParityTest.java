@@ -631,6 +631,7 @@ public final class AudioMediaParityTest {
     byte[] file = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("testapks/sound-fixture/files/stereo.flac"));
     var reader = new ContainerReader(input(file));
     expect("audio/raw", reader.format(0).get("mime"));
+    expect(2, reader.format(0).get("pcm-encoding"));
     expect("audio/flac", reader.metadata(12));
     expect("600", reader.metadata(9));
     reader.select(0, true);
@@ -673,6 +674,14 @@ public final class AudioMediaParityTest {
       if (++chunks == 12) reads = lost[0]; // the file ends in the tenth
     } while (reader.advance());
     check(chunks == 26 && lost[0] == reads, "a shortened FLAC is searched again for each piece of its silence");
+    byte[] boast = java.util.Arrays.copyOf(file, 4096);
+    boast[21] |= 1; // 2^32 samples in 4 KB
+    try {
+      new ContainerReader(input(boast));
+      throw new AssertionError("a length that the file has no room for is believed");
+    } catch (java.io.IOException expected) {
+      // not a file it reads
+    }
     System.out.println("FLAC: the samples that were put in");
   }
 
@@ -745,6 +754,38 @@ public final class AudioMediaParityTest {
     int loaded = (int) vm.call(output, "load", "(Landroid/media/MediaExtractor;)Z", extractor);
     vm.call(extractor, "release", "()V");
     return loaded == 0 ? new short[0] : ((AudioMixer.Voice) output.data).clip;
+  }
+
+  /** What a WAV's samples are reaches MediaCodec, which gives them back as they came: code, bits, encoding, extensible. */
+  private static void wavEncodings(Vm vm) throws Exception {
+    for (int[] k : new int[][] {{1, 8, 3, 0}, {1, 16, 2, 0}, {1, 24, 21, 0}, {1, 32, 22, 0}, {3, 32, 4, 0}, {3, 32, 4, 1}, {1, 24, 21, 1}, {6, 8, 0, 0}, {2, 4, 0, 0}}) {
+      String what = java.util.Arrays.toString(k);
+      int fmt = k[3] == 0 ? 16 : 40, frame = Math.max(1, k[1] / 8), n = 960 * frame;
+      ByteBuffer b = ByteBuffer.allocate(28 + fmt + n).order(ByteOrder.LITTLE_ENDIAN);
+      b.put("RIFF".getBytes()).putInt(20 + fmt + n).put("WAVEfmt ".getBytes()).putInt(fmt).putShort((short) (k[3] == 0 ? k[0] : 0xfffe))
+          .putShort((short) 1).putInt(48000).putInt(48000 * frame).putShort((short) frame).putShort((short) k[1]);
+      if (k[3] != 0) b.putShort((short) 22).putShort((short) k[1]).putInt(4).putShort((short) k[0]).put(new byte[14]);
+      b.put("data".getBytes()).putInt(n);
+      String path = vm.storage.tempDir() + "/kinds.wav";
+      try (var file = vm.storage.new Cursor(path, true, false, true)) { file.write(0, b.array(), 0, b.capacity()); }
+      Object extractor = vm.construct("Landroid/media/MediaExtractor;");
+      vm.call(extractor, "setDataSource", "(Ljava/lang/String;)V", path);
+      Object format = vm.call(extractor, "getTrackFormat", "(I)Landroid/media/MediaFormat;", 0);
+      Object mime = vm.call(format, "getString", "(Ljava/lang/String;)Ljava/lang/String;", "mime");
+      if (k[2] == 0) {
+        check(!"audio/raw".equals(mime), what + " is called PCM");
+      } else {
+        expect("audio/raw", mime);
+        Object codec = vm.callStatic("Landroid/media/MediaCodec;", "createDecoderByType", "(Ljava/lang/String;)Landroid/media/MediaCodec;", mime);
+        vm.call(codec, "configure", "(Landroid/media/MediaFormat;Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 0);
+        Object out = vm.call(codec, "getOutputFormat", "()Landroid/media/MediaFormat;");
+        int encoding = (int) vm.call(out, "getInteger", "(Ljava/lang/String;)I", "pcm-encoding");
+        check(encoding == k[2], what + " comes out as " + encoding);
+        vm.call(codec, "release", "()V");
+      }
+      vm.call(extractor, "release", "()V");
+    }
+    System.out.println("WAV: 8, 16, 24 and 32 bits and floats, and no others, are PCM");
   }
 
   private static ContainerReader.Input input(byte[] data) {
@@ -1180,6 +1221,7 @@ public final class AudioMediaParityTest {
     vm.networkAllowed = vm.network = false;
     opusBlocks(vm);
     flac(vm);
+    wavEncodings(vm);
     if (MacCodecs.supported("audio/mp4a-latm", false)) delayedCallbacks(vm);
     if (args.length > 0) decodedPool(java.nio.file.Path.of(args[0]));
     persistentSurface(vm);
