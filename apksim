@@ -1491,6 +1491,9 @@ elif [[ -n "${ENGINE:-}" ]]; then
       art_sandbox "$ART_APK" ${EXTRA[@]+"${EXTRA[@]}"}
       ART_EXEC=art_exec
     fi
+    for e in ${EXTRA[@]+"${EXTRA[@]}"}; do  # --adb emulator
+      case "$e" in -Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*) ART_PROPS+=("$e") ;; esac
+    done
     # A standby: the socket is bound outside the sandbox, which could not, and app code must not. Nothing but the
     # sandbox's options (--spawn-standby) has a say before the launch it will become.
     ART_LISTEN=()

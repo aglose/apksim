@@ -81,6 +81,16 @@ public final class DeviceSettingsTest {
   }
 
   private static void shell() throws IOException {
+    Vm rows = new Vm(List.of(), "fixture");
+    // A deleted row is gone, not the device's own value again. One that follows the device's state is that state.
+    for (String name : List.of("user_rotation", "screen_brightness")) {
+      DeviceSettings.shell(rows, List.of("settings", "delete", "system", name));
+      expect("null", read(rows, "system", name));
+      DeviceSettings.shell(rows, List.of("settings", "put", "system", name, "2"));
+      expect("2", read(rows, "system", name));
+    }
+    DeviceSettings.shell(rows, List.of("settings", "delete", "secure", "navigation_mode"));
+    expect("2", read(rows, "secure", "navigation_mode"));
     Vm vm = new Vm(List.of(), "fixture");
     vm.framework.launch("Landroid/app/Activity;");
     var observer = new Vm.Obj(GuestContent.OBSERVER);

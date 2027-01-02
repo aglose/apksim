@@ -2,9 +2,9 @@
 # The stub census (scripts/stub-census.java): every native method of the framework jar and whether a shadow or the
 # native runtime covers it, docs/stub-census.tsv. No argument: checks the committed table against the jars (exit 1
 # when stale; CI's quick checks), and in every mode that each shadow below a class apksim replaces extends the
-# replacement (issue 898) and that no framework method that runs here calls a FileDescriptor method only ART has
-# (issue 1053). --update rewrites it and prints the summary per package; --summary prints that
-# alone. Needs work/lib and work/apksim.jar (scripts/build.sh); a change to a shadow in runtime/ changes rows, so run
+# replacement (issue 898), that no framework method that runs here calls a FileDescriptor method only ART has
+# (issue 1053), and that no shadow gives the display new qualifiers without its rotation (issue 1847).
+# --update rewrites it and prints the summary per package; --summary prints that alone. Needs work/lib and work/apksim.jar (scripts/build.sh); a change to a shadow in runtime/ changes rows, so run
 # --update after one. --update-registered APK (Mac): launches APK headless once with -Xlog:jni+resolve=debug and writes
 # docs/stub-census-registered.txt, the framework natives libandroid_runtime's registration binds (the check reads that
 # file, not the library, so CI needs no Mac); run it when work/runtime's libraries change, then --update.

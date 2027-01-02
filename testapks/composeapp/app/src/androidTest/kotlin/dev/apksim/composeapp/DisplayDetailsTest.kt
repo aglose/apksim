@@ -1,10 +1,16 @@
 package dev.apksim.composeapp
 
+import android.app.GrammaticalInflectionManager
+import android.app.UiAutomation
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.Display
 import android.view.Surface
 import android.view.WindowInsets
@@ -13,6 +19,7 @@ import android.view.WindowManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.Collections
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,6 +54,79 @@ class DisplayDetailsTest {
     val mode = display.mode
     assumeTrue("run with --device watch", mode.physicalWidth == mode.physicalHeight)
     assertEquals(Surface.ROTATION_0, display.rotation)
+  }
+
+  /** A tablet's or a TV's upright display is the wide one. CI runs this one with `--device tablet`. */
+  @Test
+  fun aWideDisplayStartsUpright() {
+    val mode = display.mode
+    assumeTrue("run with --device tablet", mode.physicalWidth > mode.physicalHeight)
+    assertEquals(Surface.ROTATION_0, display.rotation)
+    // Only there is the Application new for each test, and the display set up after its onCreate.
+    if (onApksim) assertEquals(setOf(Surface.ROTATION_0), (context.applicationContext as ComposeApp).displayRotations.toSet())
+  }
+
+  /** A DisplayListener hears of the rotation that was asked for, and of no other on the way. */
+  @Test
+  fun aListenerHearsOneRotation() {
+    val displays = context.getSystemService(DisplayManager::class.java)
+    val heard = Collections.synchronizedSet(HashSet<Int>())
+    val listener = object : DisplayManager.DisplayListener {
+      override fun onDisplayAdded(id: Int) {}
+      override fun onDisplayRemoved(id: Int) {}
+      override fun onDisplayChanged(id: Int) { heard += display.rotation }
+    }
+    val ui = instrumentation.uiAutomation
+    ActivityScenario.launch(EditTextActivity::class.java).use {
+      displays.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+      try {
+        ui.setRotation(UiAutomation.ROTATION_FREEZE_270)
+        val end = SystemClock.uptimeMillis() + 5000
+        while (heard.isEmpty() && SystemClock.uptimeMillis() < end) SystemClock.sleep(50)
+        instrumentation.waitForIdleSync()
+        assertEquals(setOf(Surface.ROTATION_270), heard.toSet())
+      } finally {
+        displays.unregisterDisplayListener(listener)
+        ui.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        ui.setRotation(UiAutomation.ROTATION_UNFREEZE)
+      }
+    }
+  }
+
+  /** The app's grammatical gender is no change of its display, which is not worked out again from the shape. */
+  @Test
+  fun aGrammaticalGenderLeavesTheDisplay() {
+    assumeTrue("API 34", Build.VERSION.SDK_INT >= 34)
+    assumeTrue("ART has no setRequestedApplicationGrammaticalGender", !Build.FINGERPRINT.startsWith("apksim/standalone/"))
+    val grammar = context.getSystemService(GrammaticalInflectionManager::class.java)
+    val ui = instrumentation.uiAutomation
+    fun shown(): List<Int> {
+      val mode = display.mode
+      val config = context.resources.configuration
+      val size = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+      return listOf(display.rotation, mode.physicalWidth, mode.physicalHeight, size.width(), size.height(), config.screenWidthDp,
+        config.screenHeightDp)
+    }
+    ActivityScenario.launch(EditTextActivity::class.java).use {
+      try {
+        for (turn in listOf(UiAutomation.ROTATION_FREEZE_0, UiAutomation.ROTATION_FREEZE_180)) {
+          ui.setRotation(turn)
+          instrumentation.waitForIdleSync()
+          val before = shown()
+          assertEquals(turn, before[0])
+          for (gender in listOf(Configuration.GRAMMATICAL_GENDER_FEMININE, Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED)) {
+            grammar.setRequestedApplicationGrammaticalGender(gender)
+            instrumentation.waitForIdleSync()
+            assertEquals(gender, grammar.applicationGrammaticalGender)
+            assertEquals("gender $gender at rotation $turn", before, shown())
+          }
+        }
+      } finally {
+        grammar.setRequestedApplicationGrammaticalGender(Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED)
+        ui.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        ui.setRotation(UiAutomation.ROTATION_UNFREEZE)
+      }
+    }
   }
 
   /** The bars WindowMetrics has are the window's own: none, both, buttons, and hidden by the app. */

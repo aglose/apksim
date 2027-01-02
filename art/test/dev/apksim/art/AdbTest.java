@@ -606,6 +606,41 @@ public final class AdbTest {
     read("CLSE");
   }
 
+  /** `--adb emulator`: the console of an emulator, whose commands are the instance's own. */
+  private static void console(Vm vm, Control control) throws Exception {
+    var token = java.nio.file.Files.createTempFile("console", ".token");
+    System.setProperty("apksim.consoleTokenFile", token.toString());
+    try (ServerSocket closed = new ServerSocket(0)) { System.setProperty("apksim.adbServerPort", "" + closed.getLocalPort()); }
+    try (AdbServer server = AdbServer.emulator(vm, control); Socket socket = new Socket("127.0.0.1", server.port() - 1)) {
+      expect(server.port() % 2 == 1 && server.port() > 5554 && server.port() < 5586);
+      socket.setSoTimeout(5000);
+      var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), UTF_8));
+      while (!in.readLine().startsWith("Android Console: type")) {}
+      expect(in.readLine().equals("OK"));
+      // What is sent, each command the instance is given with its answer, and the console's reply.
+      for (String[] c : new String[][]{
+          {"geo fix 2.35 48.85", "location 48.85 2.35", "ok", "OK"},
+          {"geo fix 2.35 99", "location 99 2.35", "error: usage", "KO: usage"},
+          {"geo fix here", "KO: usage: geo fix LONGITUDE LATITUDE"},
+          {"finger touch 1", "biometrics", "enrolled", "OK"},
+          {"finger touch 1", "biometrics", "enrolled; prompt showing: Pay", "biometrics match", "ok", "OK"},
+          {"finger touch 2", "biometrics", "enrolled; prompt showing: Pay", "biometrics nomatch", "ok", "OK"},
+          {"finger remove", "OK"},
+          {"sms send 1 hi", "KO: unknown command, try 'help'"},
+          {"kill", "quit adb emu kill", "ok", "OK: killing emulator, bye bye"}}) {
+        socket.getOutputStream().write((c[0] + "\n").getBytes(UTF_8));
+        for (int i = 1; i < c.length - 1; i += 2) {
+          Control.Request next = control.requests.poll(5, TimeUnit.SECONDS);
+          expect(next != null && next.line().equals(c[i]));
+          next.answer().complete(c[i + 1]);
+        }
+        expect(in.readLine().equals(c[c.length - 1]));
+      }
+    } finally {
+      java.nio.file.Files.delete(token);
+    }
+  }
+
   private static void launcher() throws Exception {
     var path = java.nio.file.Path.of("testapks/keyboard-fixture/keyboard-fixture.apk");
     Apk apk = Apk.read(path);
@@ -637,6 +672,24 @@ public final class AdbTest {
       expect(app.rotation == 1);
       say(shell, "settings put system user_rotation 0");
       expect(app.rotation == 0);
+      // A row that is gone counts as 0 (DisplayRotation.updateSettings): upright, and auto-rotate off.
+      say(shell, "settings put system user_rotation 1");
+      say(shell, "settings delete system user_rotation");
+      expect(app.rotation == 0 && say(shell, "settings get system user_rotation").equals("null\n"));
+      say(shell, "settings put system accelerometer_rotation 1");
+      say(shell, "settings put system user_rotation 3");
+      expect(app.rotation == 0);
+      say(shell, "settings delete system accelerometer_rotation");
+      expect(app.rotation == 3 && say(shell, "settings get system accelerometer_rotation").equals("null\n"));
+      for (int from : new int[]{1, 3}) { // upright from either side, not upside down
+        DisplayControls.command(app, "rotate", Integer.toString(from * 90));
+        DisplayControls.command(app, "rotate", "portrait");
+        expect(app.rotation == 0);
+      }
+      DisplayControls.device(app, "tablet");
+      for (String to : List.of("portrait", "landscape")) DisplayControls.command(app, "rotate", to);
+      expect(app.rotation == 0 && app.width > app.height);
+      DisplayControls.device(app, "phone");
       expect(DisplayControls.command(app, "rotate", "45").startsWith("error:"));
       links(app, shell);
     }
@@ -677,6 +730,7 @@ public final class AdbTest {
       adb.statuses(control);
       adb.sync(vm.storage);
       adb.forward(vm);
+      console(vm, control);
     }
     System.out.println("ART adb passed");
   }

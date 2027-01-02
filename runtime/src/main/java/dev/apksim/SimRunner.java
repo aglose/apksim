@@ -39,6 +39,7 @@ import org.robolectric.plugins.SdkCollection;
 import org.robolectric.manifest.AndroidManifest;
 import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin;
 import org.robolectric.pluginapi.config.ConfigurationStrategy;
+import org.robolectric.shadows.ShadowSimDisplayManagerGlobal;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.inject.Injector;
 
@@ -484,9 +485,8 @@ public class SimRunner extends RobolectricTestRunner {
       if (System.getProperty("apksim.instrument") == null) return;
       SystemLimits.applicationStarted();
       AppCallbacks.carryOver(RuntimeEnvironment.getApplication());  // its startup is over: what it replaced goes
-      RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
-      if (Device.current().glasses()) RuntimeEnvironment.setQualifiers("+night");  // as the ui_night_mode setting has it
-      DeviceControls.naturalRotation(RuntimeEnvironment.getApplication(), 0);
+      ShadowSimDisplayManagerGlobal.setQualifiers(System.getProperty("apksim.qualifiers"), 0);
+      if (Device.current().glasses()) ShadowSimDisplayManagerGlobal.overlay("+night");  // as the ui_night_mode setting has it
       Device.configured = true;
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen
       SystemBars.testSetUp();  // no system bars, as before, unless --status-bar/--nav-bar ask for them
@@ -810,6 +810,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.hardware.biometrics.BiometricManager", "dev.apksim.ShadowNoBiometrics", "0"},
       {"android.security.advancedprotection.AdvancedProtectionManager", "dev.apksim.ShadowSimAdvancedProtection", "0"},
       {"android.app.LocaleManager", "dev.apksim.ShadowSimLocaleManager", "0"},
+      {"android.app.GrammaticalInflectionManager", "dev.apksim.ShadowSimGrammaticalInflectionManager", "0"},
       {"android.hardware.biometrics.BiometricPrompt", "dev.apksim.ShadowSimBiometricPrompt", "0"},
       {"android.app.KeyguardManager", "dev.apksim.ShadowSimKeyguardManager", "0"},
       {"android.app.UiAutomation", "dev.apksim.ShadowSimUiAutomation", "0"},

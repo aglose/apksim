@@ -36,7 +36,7 @@ final class AdbShell {
     if (pending != null) pending.sent().countDown();
   }
 
-  private String command(String line) throws IOException {
+  String command(String line) throws IOException {
     String result = dispatch(line);
     if (result.startsWith("error:")) throw new IOException(result.substring(6).strip());
     return result;
@@ -220,8 +220,9 @@ final class AdbShell {
   // With auto-rotate off, user_rotation is how the display stands. With it on the sensor says, and nothing turns here.
   // A test's own shell only writes the row: UiAutomation's setRotation is how a test turns the display.
   private void turn() throws IOException {
-    if (!setting("accelerometer_rotation").equals("0")) return;
-    String to = setting("user_rotation");
+    // A row that is not there counts as 0 (DisplayRotation.updateSettings): deleting accelerometer_rotation is auto-rotate off.
+    if (!setting("accelerometer_rotation").matches("0|null")) return;
+    String to = setting("user_rotation").replace("null", "0");
     if (to.matches("[0-3]")) command("rotate " + Integer.parseInt(to) * 90);
   }
 

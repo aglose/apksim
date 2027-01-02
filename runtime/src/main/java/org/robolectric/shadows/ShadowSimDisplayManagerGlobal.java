@@ -5,7 +5,9 @@ import android.hardware.display.DisplayManagerGlobal;
 import android.hardware.display.HdrConversionMode;
 import android.view.Display;
 import android.view.DisplayInfo;
+import android.view.Surface;
 import dev.apksim.Features;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 
@@ -23,6 +25,40 @@ import org.robolectric.annotation.Implements;
 public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
   /** The screen's luminance in nits, as the emulator's SDR screen says. */
   private static final float LUMINANCE = 500f;
+  private static final int AS_GIVEN = -1, KEEP = -2;
+  /** The rotation the default display's next change is to have. */
+  private static int next = AS_GIVEN;
+
+  /**
+   * RuntimeEnvironment.setQualifiers for a display that is turned by {@code rotation} (Surface.ROTATION_*). Robolectric
+   * makes each one that is not taller than wide ROTATION_90, but a tablet's, a TV's or a watch's upright one is
+   * ROTATION_0 (issue 1847), and it knows no half turn. Put right afterwards, the wrong one was heard by DisplayListeners.
+   */
+  public static void setQualifiers(String qualifiers, int rotation) {
+    change(rotation, () -> RuntimeEnvironment.setQualifiers(qualifiers));
+  }
+
+  /**
+   * RuntimeEnvironment.setQualifiers for "+night" or a locale, which the display has no part in. Robolectric makes it again
+   * from the overlay alone: a tablet's came out portrait.
+   */
+  public static void overlay(String qualifiers) {
+    setQualifiers(qualifiers, KEEP);
+  }
+
+  /** {@code change} is Robolectric's own code that sets such qualifiers (the grammatical gender): the display stays. */
+  public static void keepingDisplay(Runnable change) {
+    change(KEEP, change);
+  }
+
+  private static void change(int rotation, Runnable change) {
+    next = rotation;
+    try {
+      change.run();
+    } finally {
+      next = AS_GIVEN;  // when it refused the qualifiers
+    }
+  }
 
   @Override
   int addDisplay(DisplayInfo info) {
@@ -30,6 +66,7 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
       // Once: changeDisplay keeps both, so flags a test sets (or takes away) stay.
       if (info.type == Display.TYPE_UNKNOWN) info.type = Display.TYPE_INTERNAL;
       info.flags |= Display.FLAG_SECURE | Display.FLAG_SUPPORTS_PROTECTED_BUFFERS | Display.FLAG_TRUSTED;
+      info.rotation = Surface.ROTATION_0;  // as in setQualifiers: Application.onCreate reads it
     }
     complete(info);
     return super.addDisplay(info);
@@ -37,6 +74,12 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
 
   @Override
   void changeDisplay(int displayId, DisplayInfo info) {
+    if (displayId == Display.DEFAULT_DISPLAY) {
+      int to = next;
+      next = AS_GIVEN;
+      if (to == KEEP) return;
+      if (to != AS_GIVEN && info != null) info.rotation = to;
+    }
     if (info != null) complete(info);
     super.changeDisplay(displayId, info);
   }

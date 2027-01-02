@@ -340,7 +340,9 @@ it said nothing was known of them (count -1). A device without `FEATURE_WATCH` h
 and the buttons cannot be configured. Version 1 also promises `RotaryEncoderHelper`, which the older
 com.google.android.support:wearable reads the crown through (below 1 it reports no rotary input at all); 2 would promise
 `WearableDisplayHelper`, which is missing. A square display starts as ROTATION_0 in an app, in a test run and after `size`
-(`DeviceControls.naturalRotation`): Robolectric calls it turned, and the library then moves the buttons a quarter turn.
+(`ShadowSimDisplayManagerGlobal.setQualifiers`): Robolectric calls it turned, and the library then moves the buttons a quarter turn.
+So does a wide one, a tablet's or a TV's (issue 1847; `DisplayDetailsTest` with `--device watch` and `--device tablet`).
+`setOrientationLeft` on a tablet therefore gives portrait, as on one whose natural orientation is landscape.
 See the fixture README for commands.
 `MeasureActivity` shows what Health Services' client is told (health-services.md).
 `ExerciseActivity` runs an exercise with that client, and `PassiveActivity` follows the day.

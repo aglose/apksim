@@ -23,23 +23,74 @@ import java.nio.file.Path;
  * name|id|path|status` (the AVD of `--avd`, which `apksim avd` sets up for Android Studio's Device Manager), `help`, `quit`/`exit`, `geo fix` (the `location` command), `finger
  * touch|remove` (`biometrics`), and apksim's own `status` (package, top activity, uptime). The emulator's other
  * commands (sms, power, network, sensor, rotate...) answer `KO: unknown command`: use `adb shell apksim CMD`.
+ * Both engines serve it ({@link Device}).
  */
-final class EmulatorConsole {
+public final class EmulatorConsole {
+  /** The instance behind the console: each engine runs control commands its own way. */
+  public interface Device {
+    /** Whether the app is there to be asked. */
+    boolean started();
+
+    /** A test run has no Host: it says no activity, and ends when its tests do. */
+    boolean testRun();
+
+    String packageName();
+
+    /** A control command's answer. One that failed is thrown, with the reason as the message. */
+    String control(String... command) throws IOException, InterruptedException;
+
+    /** Ends the instance as `quit` does. */
+    void kill() throws IOException, InterruptedException;
+  }
+
   private static final String NUMBER = "[+-]?[0-9]{1,3}(\\.[0-9]*)?";
   private static final String TOKEN_FILE = ".emulator_console_auth_token";
-  /** When the console started, at launch (set here, not at class initialization, which a standby may have done). */
-  private static volatile long started;
+  /** When the console started, at launch. */
+  private final long started = System.nanoTime();
+  private final Device device;
+  private final int adbPort;
 
-  private EmulatorConsole() {}
+  private EmulatorConsole(Device device, int adbPort) {
+    this.device = device;
+    this.adbPort = adbPort;
+  }
 
-  /** Serves the console on {@code server}: one thread per client. */
-  static void serve(ServerSocket server) {
-    started = System.nanoTime();
+  /**
+   * The first free pair in adb's emulator range on loopback, {@code kept} before the others when it is one: the console's
+   * port N (even, 5554-5584) and adb's, N + 1.
+   */
+  public static ServerSocket[] ports(int kept) throws IOException {
+    InetAddress lo = InetAddress.getLoopbackAddress();
+    for (int i = 0; i <= 16; i++) {
+      int n = i == 0 ? kept : 5552 + 2 * i;
+      if (n < 5554 || n > 5584) continue;
+      ServerSocket console = null;
+      try {
+        console = new ServerSocket(n, 8, lo);
+        return new ServerSocket[] {console, new ServerSocket(n + 1, 8, lo)};
+      } catch (IOException e) {
+        if (console != null) console.close();
+      }
+    }
+    throw new IOException("--adb emulator: no free port pair in 5554-5585 (each emulator and instance takes two)");
+  }
+
+  /** Says where the device is, {@code told} when the adb server lists it already. */
+  public static void log(int adbPort, boolean told) {
+    int n = adbPort - 1;
+    System.err.println("[apksim] adb device on localhost:" + adbPort + " (emulator-" + n + ": adb -s emulator-" + n
+        + " shell|emu ...; console on localhost:" + n
+        + (told ? "" : "; no adb server running: one started later lists it by itself") + ")");
+  }
+
+  /** Serves the console on {@code server} until it is closed: one thread per client. */
+  public static void serve(ServerSocket server, Device device, int adbPort) {
+    EmulatorConsole console = new EmulatorConsole(device, adbPort);
     Thread t = new Thread(() -> {
-      while (true) {
+      while (!server.isClosed()) {
         try {
           Socket s = server.accept();
-          Thread c = new Thread(() -> session(s), "apksim-adb-console-client");
+          Thread c = new Thread(() -> console.session(s), "apksim-adb-console-client");
           c.setDaemon(true);
           c.start();
         } catch (IOException e) {
@@ -85,7 +136,7 @@ final class EmulatorConsole {
     return new Auth(t.isEmpty() ? null : t, null);
   }
 
-  private static void session(Socket s) {
+  private void session(Socket s) {
     try (s) {
       s.setTcpNoDelay(true);
       OutputStream out = s.getOutputStream();
@@ -119,7 +170,7 @@ final class EmulatorConsole {
       while ((line = in.readLine()) != null) {
         // A page in the user's browser can send a request here (a cross-site POST whose body is `kill`): an HTTP
         // request line ends the session before its headers or body are read, as the control channel refuses one.
-        if (Control.looksLikeHttp(line)) return;
+        if (line.matches("\\s*\\S+\\s+\\S+\\s+HTTP/\\d.*")) return;
         String cmd = line.trim();
         if (cmd.isEmpty()) continue;
         String[] w = cmd.split("\\s+");
@@ -152,7 +203,7 @@ final class EmulatorConsole {
   }
 
   /** The reply to one command other than auth, kill and quit, ending in OK or a KO line. */
-  static String answer(String verb, String[] w) {
+  private String answer(String verb, String[] w) {
     switch (verb) {
       case "help", "h", "?" -> {
         return "Android console commands:\r\n\r\n"
@@ -208,13 +259,13 @@ final class EmulatorConsole {
   }
 
   /** A control command's answer as the console's: OK, what it said when that is more, or KO and the reason. */
-  private static String control(String... command) {
-    if (!AdbServer.frameworkStarted()) return "KO: still starting, retry\r\n";
+  private String control(String... command) {
+    if (!device.started()) return "KO: still starting, retry\r\n";
     try {
-      Control.Pending p = new Control.Pending(command);
-      String r = AdbShell.control(p);
-      if (AdbShell.failed(p, r)) return "KO: " + r.replaceAll("[\r\n]+", " ") + "\r\n";
+      String r = device.control(command);
       return (r.equals("ok") ? "" : r + "\r\n") + "OK\r\n";
+    } catch (IOException e) {
+      return "KO: " + String.valueOf(e.getMessage()).replaceAll("[\r\n]+", " ") + "\r\n";
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return "KO: interrupted\r\n";
@@ -234,42 +285,38 @@ final class EmulatorConsole {
   }
 
   /** apksim's own `status`: the app's package, its top activity (`none` before the first), and seconds since launch. */
-  private static String status() {
+  private String status() {
     StringBuilder b = new StringBuilder();
     String pkg = "starting";
     String activity = "none";
-    if (AdbServer.frameworkStarted()) {
+    boolean running = device.started();
+    if (running) {
       try {
-        pkg = AdbShell.app().getPackageName();
-        activity = TestActivities.testRun() ? "(test run)" : AdbShell.control("activity");
+        pkg = device.packageName();
+        activity = device.testRun() ? "(test run)" : device.control("activity");
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-      } catch (RuntimeException e) {
+      } catch (IOException | RuntimeException e) {
         activity = "unknown (" + e + ")";
       }
     }
-    b.append("state: ").append(AdbServer.frameworkStarted() ? "running" : "starting").append("\r\n");
+    b.append("state: ").append(running ? "running" : "starting").append("\r\n");
     b.append("package: ").append(pkg).append("\r\n");
     b.append("activity: ").append(activity).append("\r\n");
     b.append("uptime: ").append((System.nanoTime() - started) / 1_000_000_000L).append(" s\r\n");
-    b.append("adb: localhost:").append(AdbServer.port).append("\r\nOK\r\n");
+    b.append("adb: localhost:").append(adbPort).append("\r\nOK\r\n");
     return b.toString();
   }
 
   /** `kill`: the emulator's reply, then the instance quits as `quit` does (its `[apksim] exit 0: adb emu kill` line). */
-  private static void kill(OutputStream out) throws IOException {
-    if (TestActivities.testRun()) {
+  private void kill(OutputStream out) throws IOException {
+    if (device.testRun()) {
       send(out, "KO: a test run ends when its tests do (apksim --instrument)\r\n");
       return;
     }
     send(out, "OK: killing emulator, bye bye\r\n");
-    if (!AdbServer.frameworkStarted()) {
-      // Still starting: Host's loop, which runs `quit`, is not there yet to take it.
-      Exits.log(0, "adb emu kill");
-      Standby.halt(0);
-    }
     try {
-      AdbShell.control("quit", "adb", "emu", "kill");
+      device.kill();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
@@ -289,7 +336,7 @@ final class EmulatorConsole {
    * emulator does at its start: the server connects to it and lists it as `emulator-(adbPort - 1)`. Without a server
    * nothing happens; one started later finds it by itself when the ports are in its range (5555-5585).
    */
-  static boolean announce(int adbPort) {
+  public static boolean announce(int adbPort) {
     int serverPort = 5037;
     try {
       // The launcher always passes its port (5037 when ANDROID_ADB_SERVER_PORT is unset): a warm launch has the

@@ -205,7 +205,8 @@ public final class FakeCamera {
     Bitmap still = source.image();
     if (still != null) return copy(still);
     int[] base = sizes()[0];
-    boolean sideways = displayRotation() % 180 != 0;
+    android.util.DisplayMetrics display = RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
+    boolean sideways = display.widthPixels > display.heightPixels;  // not the rotation: a tablet's is 0 held wide
     int width = sideways ? base[0] : base[1];
     int height = sideways ? base[1] : base[0];
     Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);

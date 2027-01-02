@@ -655,7 +655,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `preferredDisplayModeId`), HDR capabilities with no HDR type, type INTERNAL, FLAG_SECURE, FLAG_SUPPORTS_PROTECTED_BUFFERS and
   FLAG_TRUSTED, the vsync offset and presentation deadline of the emulator. Each DisplayInfo is completed on its way in, so no
   listener hears of an extra change and a standby has done it before the launch; flags are added once, and only
-  missing values are filled, so what a test sets through `ShadowDisplay` stays. `Display.getShape` is made when asked
+  missing values are filled, so what a test sets through `ShadowDisplay` stays. What changes the display's qualifiers says how far
+  it is turned (`setQualifiers`), and night mode, a locale (`overlay`) or the app's grammatical gender
+  (`ShadowSimGrammaticalInflectionManager`) leaves it alone: Robolectric works the rotation out from the
+  shape, and a listener heard that one first (issue 1847; `DisplayDetailsTest`, and `adb-check.py` in dark mode). `scripts/stub-census.sh`
+  fails for a direct call of `RuntimeEnvironment.setQualifiers`. A quarter turn's one `onDisplayChanged` comes before the app's resources have
+  the new configuration: a listener reads the new rotation from the display, and the old orientation from `resources.configuration`. On ART
+  both are new by then; a device promises no order. `Display.getShape` is made when asked
   (`SkinShape.shape`: the skin's rounded rectangle, a watch's circle, else the rectangle). Not simulated: product information and the
   display topology (null, as their documentation allows), HDR output, a mode to switch to.
   The one mode says 120 Hz, the rate frames are drawn at (`Features.displayHz`), and the presentation deadline follows from it; until 2026-12-21 it said Robolectric's 60, and an

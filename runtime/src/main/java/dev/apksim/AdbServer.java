@@ -96,35 +96,52 @@ final class AdbServer {
    * server is told of it and lists it as `emulator-N`, with no `adb connect`.
    */
   static void startEmulator() throws IOException {
-    InetAddress lo = InetAddress.getLoopbackAddress();
     if (System.getProperty("apksim.controlBind") != null) {
       System.err.println("[apksim] --adb emulator listens on loopback only (adb's emulator ports): --control-bind does not apply to it");
     }
-    ServerSocket console = null;
-    ServerSocket server = null;
-    int kept = Restarts.adbPort() - 1;  // a restarted instance stays the emulator-N it was
-    for (int i = 0; i <= 16 && server == null; i++) {
-      int n = i == 0 ? kept : 5552 + 2 * i;
-      if (n < 5554 || n > 5584) continue;
-      try {
-        console = new ServerSocket(n, 8, lo);
-        server = new ServerSocket(n + 1, 8, lo);
-      } catch (IOException e) {
-        if (console != null) console.close();
-        console = null;
-      }
-    }
-    if (server == null) throw new IOException("--adb emulator: no free port pair in 5554-5585 (each emulator and instance takes two)");
-    port = server.getLocalPort();
-    int n = console.getLocalPort();
+    ServerSocket[] pair = EmulatorConsole.ports(Restarts.adbPort() - 1);  // a restarted instance stays the emulator-N it was
+    port = pair[1].getLocalPort();
     Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "adb.port"), String.valueOf(port));
-    EmulatorConsole.serve(console);
+    EmulatorConsole.serve(pair[0], new Instance(), port);
     boolean adopted = Updates.adopt();
-    serve(server);
-    boolean told = adopted || EmulatorConsole.announce(port);
-    System.err.println("[apksim] adb device on localhost:" + port + " (emulator-" + n + ": adb -s emulator-" + n
-        + " shell|emu ...; console on localhost:" + n
-        + (told ? "" : "; no adb server running: one started later lists it by itself") + ")");
+    serve(pair[1]);
+    EmulatorConsole.log(port, adopted || EmulatorConsole.announce(port));
+  }
+
+  /** This instance, as the emulator's console asks it. */
+  private static final class Instance implements EmulatorConsole.Device {
+    @Override
+    public boolean started() {
+      return frameworkStarted();
+    }
+
+    @Override
+    public boolean testRun() {
+      return TestActivities.testRun();
+    }
+
+    @Override
+    public String packageName() {
+      return AdbShell.app().getPackageName();
+    }
+
+    @Override
+    public String control(String... command) throws IOException, InterruptedException {
+      Control.Pending p = new Control.Pending(command);
+      String r = AdbShell.control(p);
+      if (AdbShell.failed(p, r)) throw new IOException(r);
+      return r;
+    }
+
+    @Override
+    public void kill() throws InterruptedException {
+      if (!frameworkStarted()) {
+        // Still starting: Host's loop, which runs `quit`, is not there yet to take it.
+        Exits.log(0, "adb emu kill");
+        Standby.halt(0);
+      }
+      AdbShell.control("quit", "adb", "emu", "kill");
+    }
   }
 
   private static void serve(ServerSocket server) {

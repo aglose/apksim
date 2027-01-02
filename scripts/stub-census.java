@@ -53,7 +53,8 @@ import org.objectweb.asm.Type;
  *
  * Every run but --registered-from also checks the shadow maps (checkReplacements), and exits 1 when a framework class
  * below one apksim replaces keeps a shadow that does not extend the replacement, or a framework method calls a method of
- * java.io.FileDescriptor that only ART's has (checkDescriptorCalls).
+ * java.io.FileDescriptor that only ART's has (checkDescriptorCalls), or a shadow gives the display new qualifiers without
+ * its rotation (checkQualifierCalls).
  */
 public class StubCensus {
   static final int SDK = 37;
@@ -116,6 +117,7 @@ public class StubCensus {
     List<Registration> registrations = readRegistrations(sim, shadowClasses);
     if (!checkReplacements(readSupers(framework), shadowClasses, registrations)) System.exit(1);
     if (!checkDescriptorCalls(framework, shadowClasses, registrations)) System.exit(1);
+    if (!checkQualifierCalls(shadowJars, shadowClasses, registrations)) System.exit(1);
     Map<String, List<String>> byShadowed = new HashMap<>();
     for (Shadow s : shadowClasses.values()) {
       if (!s.implementsSeen) continue;
@@ -535,6 +537,66 @@ public class StubCensus {
     System.err.println("stub-census: " + bad.size() + " framework methods call a method of java.io.FileDescriptor that the JDK's lacks, and throw"
         + " NoSuchMethodError. Shadow each caller (Descriptors.ShadowSimIoUtils is one), or list it in NOT_RUN if it cannot run here:");
     for (String b : bad) System.err.println("  " + b);
+    return false;
+  }
+
+  /**
+   * RuntimeEnvironment.setQualifiers makes the default display again, with a rotation worked out from its shape: a tablet's
+   * came out portrait (issue 1847). So only ShadowSimDisplayManagerGlobal calls it, which says what the rotation is to be,
+   * and a shadow of Robolectric's that calls it has the method replaced by a registered one of apksim's.
+   */
+  static boolean checkQualifierCalls(List<Path> jars, Map<String, Shadow> shadows, List<Registration> registered) throws IOException {
+    Set<String> callers = new java.util.TreeSet<>(), read = new HashSet<>();
+    List<Path> simFirst = new ArrayList<>(jars);
+    Collections.reverse(simFirst);  // apksim's copy of a class is the one that runs
+    for (Path jar : simFirst) {
+      try (ZipFile z = new ZipFile(jar.toFile())) {
+        for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
+          ZipEntry e = en.nextElement();
+          if (!e.getName().endsWith(".class") || !read.add(e.getName())) continue;
+          try (InputStream in = z.getInputStream(e)) {
+            ClassReader cr = new ClassReader(in);
+            cr.accept(new ClassVisitor(Opcodes.ASM9) {
+              @Override public MethodVisitor visitMethod(int acc, String method, String desc, String sig, String[] ex) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                  void call(String owner, String called) {
+                    if (!owner.equals("org/robolectric/RuntimeEnvironment") || !called.equals("setQualifiers")) return;
+                    callers.add(cr.getClassName() + "." + method.replaceAll("^lambda\\$(.*)\\$\\d+$", "$1"));
+                  }
+
+                  @Override public void visitMethodInsn(int op, String o, String n, String d, boolean itf) { call(o, n); }
+
+                  @Override public void visitInvokeDynamicInsn(String n, String d, org.objectweb.asm.Handle boot, Object... args) {
+                    for (Object a : args) if (a instanceof org.objectweb.asm.Handle h) call(h.getOwner(), h.getName());
+                  }
+                };
+              }
+            }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+          }
+        }
+      }
+    }
+    if (!callers.removeIf(c -> c.startsWith("org/robolectric/shadows/ShadowSimDisplayManagerGlobal."))) {
+      throw new IllegalStateException("ShadowSimDisplayManagerGlobal no longer calls RuntimeEnvironment.setQualifiers: has it moved?");
+    }
+    int found = callers.size();
+    callers.removeIf(c -> {
+      String cls = c.substring(0, c.indexOf('.')), method = c.substring(c.indexOf('.') + 1);
+      Shadow s = shadows.get(cls);
+      String target = s == null ? null : s.shadowed != null ? s.shadowed : s.className;
+      for (Registration r : registered) {
+        if (!r.always || !r.target.equals(target) || r.shadow.equals(cls)) continue;
+        for (String[] m : shadows.get(r.shadow).impls) if (m[0].equals(method)) return true;
+      }
+      return false;
+    });
+    if (callers.isEmpty()) {
+      System.out.println("stub-census: no shadow gives the display qualifiers without its rotation (" + found + " of Robolectric's replaced)");
+      return true;
+    }
+    System.err.println("stub-census: " + callers.size() + " methods call RuntimeEnvironment.setQualifiers, which turns a wide display. Call"
+        + " ShadowSimDisplayManagerGlobal.setQualifiers or overlay, or replace Robolectric's shadow (ShadowSimGrammaticalInflectionManager is one):");
+    for (String c : callers) System.err.println("  " + c.replace('/', '.'));
     return false;
   }
 

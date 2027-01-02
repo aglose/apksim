@@ -70,11 +70,11 @@ check(not any("no finger-up" in s for s in p.skipped) and sum("two-finger" in s 
 kinds = [(s[1], s[2]) for s in p.steps]
 
 
-def planned(events, skipped=None, **options):
-    """The steps for these events alone; SKIPPED is given what was left out."""
+def planned(events, skipped=None, device=None, **options):
+    """The steps for these events alone; SKIPPED is given what was left out. DEVICE: the checkpoint's, for this file's phone."""
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w") as z:
-        z.writestr("manifest.json", json.dumps(man))
+        z.writestr("manifest.json", json.dumps(dict(man, checkpoint={"device": device}) if device else man))
         z.writestr("input.jsonl", "\n".join(json.dumps(e) for e in events))
         z.writestr("checkpoint/state.bin", state)
     plan = ra.Plan(zipfile.ZipFile(b), **options)
@@ -116,6 +116,26 @@ check(kinds[2] == ("text", "hix"), "characters join; a redacted one is x")
 check(kinds[3] == ("key", 4), "back is keyevent 4")
 check(kinds[4] == ("rotate", 1), "rotate")
 check(kinds[5] == ("shell", "cmd uimode night yes"), "appearance")
+
+
+def turned(words, **device):
+    """How the device is turned after each of these `rotate` commands (issue 1847), and what was skipped."""
+    left_out = []
+    steps = planned([{"t": 3000 + i, "cmd": ["rotate", w] if w else ["rotate"]} for i, w in enumerate(words.split(" "))], left_out, device or None)
+    return [a for kind, a in steps if kind == "rotate"], left_out
+
+
+check(turned("90 180 270 0 right 90") == ([1, 2, 3, 0, 1, 1], []), "rotate 0|90|180|270 is the display's rotation")
+check(turned("") == ([1], []), "a bare rotate turns right")
+check(turned("45") == ([], ["rotate 45"]), "another number is skipped, and listed")
+check(turned("landscape portrait 180 landscape portrait") == ([1, 0, 2, 3, 0], []), "portrait and landscape turn as apksim does")
+# `wm size` makes the checkpoint's display the device's upright one, so the turns count from there.
+check(turned("90 0 landscape portrait", width=1782, height=822, rotation=1) == ([0, 3, 0, 3], []),
+      "a checkpoint of a turned phone")
+check(turned("landscape portrait landscape 270 landscape", width=2560, height=1600, rotation=0) == ([0, 1, 0, 3, 0], []),
+      "a tablet's landscape is its upright")
+check(turned("right portrait landscape 270 portrait landscape", width=454, height=454, rotation=0) == ([1, 1, 1, 3, 3, 3], []),
+      "a watch's square one is neither portrait nor landscape")
 
 
 def opened(filters):

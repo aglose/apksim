@@ -59,6 +59,7 @@ import org.robolectric.shadows.ApksimResults;
 import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowSimDisplayManagerGlobal;
 import org.robolectric.util.ReflectionHelpers;
 
 /** The Android "main thread": launches the APK's start activity (launcher or --activity) and pumps looper, input and frames. */
@@ -630,7 +631,7 @@ public class Host {
     // setQualifiers does: Application.onCreate may have left a frame callback that posts itself again (issue 1149).
     applyFrameDelay(true);
     ShadowChoreographer.setPaused(true);
-    RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
+    ShadowSimDisplayManagerGlobal.setQualifiers(System.getProperty("apksim.qualifiers"), 0);
     Device.configured = true;
     DeviceControls.applyLaunchOptions();
     usePersistentDataDir(RuntimeEnvironment.getApplication());
@@ -650,7 +651,6 @@ public class Host {
     if (w != display.widthPx() || h != display.heightPx()) SimWindow.resize(w, h, false);
     hw = new HwRenderer(app, w, h);
     controls = new DeviceControls(app, stack, w, h, this::resizeDisplay);
-    DeviceControls.naturalRotation(app, 0);
     recorder = new FlightRecorder(app, stack, controls);
     controls.showTitle();
     Timing.detail("controls");

@@ -166,9 +166,8 @@ public final class Fold {
   /**
    * The folds of a display w x h pixels, each {left, top, right, bottom} in display pixels (a line: no width), or null
    * when the device has none or is closed. In the natural orientation a book's and a tri-fold's run top to bottom, a
-   * clamshell's left to right. Whether the display is turned is read from its shape against the inner panel's, not
-   * from the rotation: the framework counts a display wider than tall as turned (ROTATION_90), and the tri-fold's
-   * inner display is wider than tall in its natural orientation. (rotation is kept for callers; it is not needed.)
+   * clamshell's left to right. Whether the display is turned is read from its shape against the inner panel's.
+   * (rotation is kept for callers; it is not needed.)
    */
   public static int[][] bounds(int w, int h, int rotation) {
     Spec s = spec(Device.peek());

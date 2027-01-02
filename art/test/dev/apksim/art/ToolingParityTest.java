@@ -181,8 +181,10 @@ public final class ToolingParityTest {
       out.write("skipme".getBytes(StandardCharsets.UTF_8));
     }
 
+    fw.rotation = 3;
     String cp = rec.command(fw, "checkpoint now");
     check(cp.startsWith("checkpoint #1"), cp);
+    fw.rotation = 0;
     String ver = rec.command(fw, "checkpoint verify");
     check(ver.startsWith("checkpoint #1 ok:"), ver);
 
@@ -211,6 +213,7 @@ public final class ToolingParityTest {
       String manifest = readEntry(z, "manifest.json");
       check(manifest.contains("\"format\":\"apksim-flight-recording/1\""), manifest);
       check(manifest.contains("\"package\":\"dev.apksim.toolingtest\""), manifest);
+      check(manifest.contains("\"rotation\":3}"), "the checkpoint's, for replay-adb: " + manifest);
       String input = readEntry(z, "input.jsonl");
       check(input.contains("\"ev\":\"down\"") && input.contains("\"ev\":\"up\""), input);
       check(input.contains("\"ev\":\"down\",\"x\":100,\"y\":200}"), "first finger has no id: " + input);

@@ -56,6 +56,7 @@ art_sandbox() {
       -Dapksim.coverage.dir=*) coverage="${e#*=}" ;;
       -Dapksim.testOutputs=*) storage="${e#*=}" ;;
       -Dapksim.adb=*) adb=1 ;;
+      -Dapksim.consoleTokenFile=*) files+=("${e#*=}") ;;  # --adb emulator: its console asks for this token
       -Dapksim.control=*) control=1 ;;
       -Dapksim.network=replay:*)
         replay=1

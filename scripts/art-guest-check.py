@@ -525,6 +525,9 @@ def suite(args, check):
         "DisplayDetailsTest": "aSquareDisplayStartsUpright",
         "WearAmbientTest": "sdkVersionAndPhoneFeatureGuard ambientManagerLifecycleNoDupDestroyAndReset",
     }, flags=("--device", "watch"))
+    check("Tablet display details", {
+        "DisplayDetailsTest": "aWideDisplayStartsUpright",
+    }, flags=("--device", "tablet"))
     check("Foldables (phone)", {
         "FoldTest": "aDeviceThatDoesNotFoldReportsNoFold",
     })

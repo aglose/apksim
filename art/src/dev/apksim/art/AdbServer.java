@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import dev.apksim.EmulatorConsole;
 import java.io.*;
 import java.net.*;
 import java.nio.ByteBuffer;
@@ -13,7 +14,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class AdbServer implements AutoCloseable {
   private static final int CNXN = 0x4e584e43, OPEN = 0x4e45504f, OKAY = 0x59414b4f, WRTE = 0x45545257, CLSE = 0x45534c43;
   private static final int VERSION = 0x01000001, MAX = 65536;
-  private final ServerSocket server;
+  private final ServerSocket server, console; // the emulator's console, or null
   private final Set<Socket> peers = ConcurrentHashMap.newKeySet();
   private final Vm vm;
   private final Control control;
@@ -21,7 +22,16 @@ final class AdbServer implements AutoCloseable {
 
   static AdbServer listen(int port, Vm vm, Control control) throws IOException {
     if (port < 0) return null;
-    AdbServer adb = new AdbServer(port, vm, control);
+    return new AdbServer(new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1")), null, vm, control).start();
+  }
+
+  /** `--adb emulator`: a port pair of an emulator's, its console on the first, and the adb server told of it. */
+  static AdbServer emulator(Vm vm, Control control) throws IOException {
+    ServerSocket[] pair = EmulatorConsole.ports(0);
+    return new AdbServer(pair[1], pair[0], vm, control).start();
+  }
+
+  private AdbServer start() throws IOException {
     try {
       String state = System.getProperty("apksim.state");
       if (state != null) {
@@ -32,26 +42,46 @@ final class AdbServer implements AutoCloseable {
         dir.toFile().deleteOnExit();
         Path file = dir.resolve("adb.port");
         Files.deleteIfExists(file);
-        Files.writeString(file, Integer.toString(adb.port()), StandardOpenOption.CREATE_NEW).toFile().deleteOnExit();
+        Files.writeString(file, Integer.toString(port()), StandardOpenOption.CREATE_NEW).toFile().deleteOnExit();
       }
-      daemon(adb::accept);
-      System.err.println("[apksim] adb device on localhost:" + adb.port() + " (adb connect localhost:" + adb.port() + ")");
-      return adb;
+      daemon(this::accept);
+      if (console == null) System.err.println("[apksim] adb device on localhost:" + port() + " (adb connect localhost:" + port() + ")");
+      else {
+        EmulatorConsole.serve(console, new Instance(), port());
+        EmulatorConsole.log(port(), EmulatorConsole.announce(port()));
+      }
+      return this;
     } catch (IOException | RuntimeException e) {
-      adb.close();
+      close();
       throw e;
     }
   }
 
-  private AdbServer(int port, Vm vm, Control control) throws IOException {
+  private AdbServer(ServerSocket server, ServerSocket console, Vm vm, Control control) throws IOException {
+    this.server = server;
+    this.console = console;
     this.vm = vm;
     storage = new AdbSync(vm);
     AdbListeners.enable(vm);
     this.control = control;
-    server = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
   }
 
   int port() { return server.getLocalPort(); }
+
+  /** The running app, as the emulator's console asks it. It listens once the app is there, and never in a test run. */
+  private final class Instance implements EmulatorConsole.Device {
+    @Override public boolean started() { return true; }
+    @Override public boolean testRun() { return false; }
+    @Override public String packageName() { return vm.framework.context.pkg; }
+    @Override public String control(String... command) throws IOException { return run(String.join(" ", command)); }
+    @Override public void kill() throws IOException { run("quit adb emu kill"); }
+
+    private String run(String line) throws IOException {
+      AdbShell shell = new AdbShell(vm, control, storage);
+      try { return shell.command(line); }
+      finally { shell.sent(); }
+    }
+  }
 
   private static void daemon(Runnable task) {
     Thread t = new Thread(task, "apksim-art-adb");
@@ -79,6 +109,7 @@ final class AdbServer implements AutoCloseable {
 
   @Override public void close() throws IOException {
     server.close();
+    if (console != null) console.close();
     for (Socket peer : peers) peer.close();
     try { AdbTests.of(vm).close(); }
     finally { storage.close(); }
