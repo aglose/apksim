@@ -25,8 +25,11 @@ def main():
     with tempfile.TemporaryDirectory() as state:
         args = launch(state, "--ios-udid", UDID)
         assert args[0].endswith("/apksim-ios-coresim")
+        assert "--headless" in args
         assert args[args.index("--ios-udid") + 1] == UDID.upper()
         assert "--ios-profile" not in args and "--ios-keep" not in args and "--fresh" not in args
+        args = launch(state, "--ios-backend", "uikitmac", "--window", "front")
+        assert "--headless" not in args and args[args.index("--window") + 1] == "front"
         args = launch(state, "--ios-udid", UDID, "--ios-device-set", "my devices", "--ios-profile", "full")
         assert args[args.index("--ios-device-set") + 1] == str(Path("my devices").absolute())
         assert args[args.index("--ios-profile") + 1] == "full"

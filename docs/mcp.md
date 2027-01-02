@@ -38,7 +38,7 @@ first request. Only tools are offered.
 
 | Tool | What it does |
 |---|---|
-| `launch` | Option values cannot start with `--`. Start an Android APK or iOS bundle (`.ipa`, `.app`, `.app.zip` on macOS) (`apk`, `options`, `window`, `fresh` (default `true`, or `false` with `--ios-udid`), `record`). Answers with the first screen. |
+| `launch` | Option values cannot start with `--`. Start an Android APK or iOS bundle (`.ipa`, `.app`, `.app.zip` on macOS from a source checkout) (`apk`, `options`, `window`, `fresh` (default `true`, or `false` with `--ios-udid`), `record`). Answers with the first screen. |
 | `instances`, `quit` | List, stop. `instance` is optional while only one runs. |
 | `state` | Read the activity, settle result, UI revision and up to 30 visible nodes in one call. Optional `bounds`, `screenshot` and recent events with `since`. Not with `--engine art`. |
 | `tap` | By `ref` (`e3`), `text` (exact, else substring), a unique `selector`, or `x`,`y`. Multiple text matches return their refs. Use `count` or `sequence` for several taps with one screen diff. |
@@ -444,14 +444,15 @@ An already focused editor also saves a tap and a settle.
 
 ## Driving iOS apps
 
-On macOS, `launch` also accepts `.ipa`, `.app` directory bundles, and `.app.zip` archives inside `--apps` and runs
-them through `ipasim/ipasim`. Supported launch options for iOS targets are `--ios-backend` (`auto`, `coresim`,
-`uikitmac`), `--ios-profile` (`diet`, `full`), `--ios-keep`, `--ios-device`, `--ios-udid`, `--appearance`,
-`--locale`, `--timezone`, `--location`, `--max-fps`, `--permissions`, and `--biometrics`. When `--ios-udid` is set,
-`fresh` defaults to `false` so existing simulator app data is preserved unless `fresh: true` is requested explicitly.
-iOS instances use flat `nodes` output with selector filtering (`resId`/`testTag`, `text`, `textContains`, `desc`,
-`role`, `clickable`, `field`, `enabled`), `biometrics` and iOS presets on `device`, and plain `type` input. Android-only
-tools (`inspect`, `record`, `checkpoint`, and `type` with `clear: true`) return a tool error on iOS.
+From a source checkout on macOS (packaged releases do not ship `ipasim/`), `launch` also accepts `.ipa`, `.app`
+directory bundles, and `.app.zip` archives inside `--apps` and runs them through `ipasim/ipasim`. Supported launch
+options for iOS targets are `--ios-backend` (`auto`, `coresim`, `uikitmac`), `--ios-profile` (`diet`, `full`),
+`--ios-keep`, `--ios-device`, `--ios-udid`, `--appearance`, `--locale`, `--timezone`, `--location`, `--max-fps`,
+`--permissions`, and `--biometrics`. When `--ios-udid` is set, `fresh` defaults to `false` so existing simulator app
+data is preserved unless `fresh: true` is requested explicitly. iOS instances use flat `nodes` output with selector
+filtering (`resId`/`testTag`, `text`, `textContains`, `desc`, `role`, `clickable`, `field`, `enabled`), `biometrics`
+and iOS presets on `device`, and plain `type` input. Android-only tools (`inspect`, `record`, `checkpoint`, and `type`
+with `clear: true`) return a tool error on iOS.
 
 ## Using the optional interpreter
 

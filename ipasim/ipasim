@@ -78,7 +78,9 @@ def main():
     state = Path(os.environ.get("APKSIM_HOME") or ROOT / "work" / "state").absolute()
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.environ.update(APKSIM_ROOT=str(ROOT), APKSIM_STATE=str(state))
-    command = [str(runner), "--state", str(state), "--headless", "--ios-backend", backend]
+    command = [str(runner), "--state", str(state), "--ios-backend", backend]
+    if options.headless or not options.window:
+        command.append("--headless")
     for name, value in vars(options).items():
         if name in ("app", "ios_backend", "headless") or value is None or value is False:
             continue

@@ -184,12 +184,9 @@ def find_ios_launcher(root):
     override = os.environ.get("APKSIM_IOS_LAUNCHER")
     if override:
         return override
-    for candidate in (
-        os.path.join(root, "ipasim", "ipasim"),
-        os.path.join(os.path.dirname(root), "ipasim", "ipasim"),
-    ):
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
+    candidate = os.path.join(root, "ipasim", "ipasim")
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        return candidate
     return None
 
 
@@ -796,7 +793,7 @@ class Server:
             return match_flat_selector(parsed, selector) if selector else parsed
         # Always take a fresh tree: a cached settle can predate a change of focus or an overlay.
         raw = i.cmd("ui-tree mcp" + (" visible=true " + selector if selector else ""))
-        if raw.startswith("unknown command:") or not raw.startswith("["):
+        if raw.startswith("unknown command:"):
             i.flat_nodes = True
             self._read_size(i)
             i.last_activity = self.activity(i)
@@ -804,6 +801,8 @@ class Server:
             return match_flat_selector(parsed, selector) if selector else parsed
         if raw.startswith("error"):
             raise Fail("ui-tree: " + raw)
+        if not raw.startswith("["):
+            raise Fail("ui-tree: unexpected reply")
         act, w, h, records = json.loads(raw)
         i.last_activity, i.size = act.rsplit(".", 1)[-1], (w, h)
         matches = [] if selector else None
@@ -1789,7 +1788,7 @@ TAP_TARGET = {"ref": STR, "text": STR, "x": INT, "y": INT}
 SEL = {"type": "string", "description": "KEY=VALUE words, all must hold: text, textContains, desc, resId (testTag), role, "
                                         "clickable, enabled, field (true|false). E.g. resId=fab, desc=Rename role=Button"}
 TOOLS = [
-    ("launch", "Start an Android (.apk) or iOS (.ipa/.app/.app.zip on macOS) app (headless by default). Answers with the screen's nodes.", {
+    ("launch", "Start an Android (.apk) or iOS (.ipa/.app/.app.zip on macOS from a source checkout) app (headless by default). Answers with the screen's nodes.", {
         "type": "object", "required": ["apk"], "additionalProperties": False, "properties": {
             "apk": STR, "options": {"type": "array", "items": STR, "description": "launch options, e.g. [\"--device\",\"tablet\"] or [\"--ios-backend\",\"coresim\"]"},
             "window": {"type": "boolean", "description": "With server --window, enable the Mac window (menu bar canvas by default)"},
@@ -2003,7 +2002,7 @@ def main():
             err(rid, -32603, "internal error")
 
 
-INSTRUCTIONS = ("Drives Android (.apk) and iOS (.ipa/.app/.app.zip on macOS) apps. launch an app, then tap/type/key/swipe: each action answers with the "
+INSTRUCTIONS = ("Drives Android (.apk) and iOS (.ipa/.app/.app.zip on macOS from a source checkout) apps. launch an app, then tap/type/key/swipe: each action answers with the "
                 "nodes that changed (+ added, - removed, ~ changed; e3 refs stay the same while a node is on screen), so "
                 "call state (nodes and screenshot on ART/iOS) only when you need the whole screen, nodes for the full list. record save keeps a .apkrec for replay. "
                 "Use until to wait for a selector, read for matching nodes, and steps for a sequence of inputs. "

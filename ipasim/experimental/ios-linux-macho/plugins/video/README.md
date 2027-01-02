@@ -9,7 +9,7 @@ film would be; with the plugin, films show their pictures. How to add a plugin: 
     COPY --from=apksim-ios-plugin-video / /opt/apksim-ios-linux/plugins/
     ENV APKSIM_IOS_PLUGINS=video
 
-Two arguments say what is in it, with the same names and meaning as those of the Android image ([linux-docker.md](../../../../docs/linux-docker.md)):
+Two arguments say what is in it, with the same names and meaning as those of the Android image ([linux-docker.md](../../../../../docs/linux-docker.md)):
 
 | Argument | Default | More |
 |---|---|---|

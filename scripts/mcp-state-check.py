@@ -263,6 +263,16 @@ class StateCheck(unittest.TestCase):
         with self.assertRaisesRegex(mcp.Fail, "not supported"):
             self.server.t_record({"action": "status"})
 
+    def test_ui_tree_error_raises_without_switching_to_flat_nodes(self):
+        self.replies["ui-tree mcp visible=true bad=1"] = "error: unknown selector key bad"
+        with self.assertRaisesRegex(mcp.Fail, "ui-tree: error: unknown selector key bad"):
+            self.server.nodes(self.instance, "bad=1")
+        self.assertFalse(self.instance.flat_nodes)
+        # Subsequent normal calls continue using ui-tree mcp.
+        nodes = self.server.nodes(self.instance)
+        self.assertEqual(len(nodes), 1)
+        self.assertFalse(self.instance.flat_nodes)
+
     def test_legacy_fallback_without_ui_tree_or_type64(self):
         self.replies["ui-tree mcp"] = "unknown command: ui-tree"
         self.replies["ui rev"] = "unknown command: ui"

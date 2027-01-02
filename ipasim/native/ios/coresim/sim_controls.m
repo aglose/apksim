@@ -830,8 +830,7 @@ static int handle_command_locked(ApksimSimControls *c,
   if (strcmp(cmd, "back") == 0) {
     char err[640] = {0};
     if (!sim_input_back_swipe(c->input, err, sizeof(err))) {
-      // Best-effort per ios-protocol.md
-      snprintf(reply_buf, reply_cap, "ok");
+      snprintf(reply_buf, reply_cap, "error: %s", err[0] ? err : "back swipe failed");
     } else {
       snprintf(reply_buf, reply_cap, "ok");
     }

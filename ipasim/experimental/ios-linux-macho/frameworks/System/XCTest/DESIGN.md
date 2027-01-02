@@ -3,7 +3,7 @@
 [Sources, ABI probes and clean-room boundaries](EVIDENCE.md)
 
 `apksim-ios-linux --xcuitest TESTS APP` runs a UI test bundle that Xcode built, as it is, against its app. This says how, and why it
-is so. What works and what does not is listed in docs/ios.md.
+is so. What works and what does not is listed in [../../../README.md](../../../README.md).
 
 ## Two processes
 

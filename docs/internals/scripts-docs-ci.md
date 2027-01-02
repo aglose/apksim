@@ -289,6 +289,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `layout-check.py` tests a fake control socket and file handling. Add `--chrome PATH` for browser interaction.
 - The MCP [screen read](serve-and-beam.md) has a stand-in check in `mcp-state-check.py` and a real journey in
   `mcp-check.py`. The three stand-in checks above run in `run-quick-checks.py`. They need no APK.
+- `scripts/launch-both.py` launches an Android APK and an iOS bundle (via `ipasim/ipasim`) concurrently with
+  independent control ports, optional `--metro` routing, and sibling teardown on failure or signal.
+  `scripts/launch-both-check.py`, `ipasim/scripts/ios-launcher-check.py`, and `ipasim/scripts/ios-xctest-check.py`
+  run in `run-quick-checks.py` with no simulator or APK.
 - [Saved comparisons](../conformance.md#compare-saved-test-results-in-ci) use `scripts/conformance.py`
   to pair JUnit cases and produce Markdown and JSON. `--gate` requires every case to pass on both sides.
   `conformance-check.py` covers invalid, incomplete and failing reports without a device.

@@ -2,9 +2,9 @@
 
 Xcode builds the device binaries. The Linux toolchain builds them too, for local checks, but for Notebook and CheckSwiftDataModel, whose `@Model`
 is a macro that only Xcode has. From Xcode 16.4, 26.3 and 27.2 there are 104 packages: `tests/run.py` runs 100 of them and they
-pass, and the 4 of LayoutProbe have no check there and are for `tests/layouts.py`. `.github/workflows/ios-swift-fixtures.yml` runs Xcode on a Mac
-(started by hand, or by a push that changes this folder) and keeps the unsigned `.ipa` files as the artifact `swift-fixtures`. Put them into
-`build/swift-fixtures/`, and `python3 tests/run.py Counter-ios15` runs one, without a name all of them. On a Mac:
+pass, and the 4 of LayoutProbe have no check there and are for `tests/layouts.py`. On a Mac with Xcode (no GitHub workflow
+is wired in this preview yet), build the unsigned `.ipa` files and place them in `build/swift-fixtures/`, then run
+`python3 tests/run.py Counter-ios15` (or without a name for all of them). On a Mac:
 `python3 build.py [NAME...] --targets 15.0 17.0`. An app is built once for each deployment target that it can have (CheckCharts, which needs a
 newer one, for iOS 18; CheckMedia has not been built with Xcode yet), as the compiler
 calls other functions of the system's libraries for each. Counter and Layouts are built in Debug too (`Counter-ios15-debug.ipa`): such a

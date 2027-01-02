@@ -427,7 +427,7 @@ def _classify(macho, dt_platform_name, host_os, host_arch):
         host_supported = False
         host_note = (
             "iOS apps run on macOS (CoreSimulator for simulator builds, Apple Silicon macOS for arm64 .ipa). "
-            + ("On arm64 Linux an experimental runner takes unencrypted arm64 device and simulator builds (docs/ios.md). " if has_arm64 else "")
+            + ("On arm64 Linux an experimental runner takes unencrypted arm64 device and simulator builds (ipasim/README.md). " if has_arm64 else "")
             + "Use `apksim serve` on Linux with `apksim beam` on a Mac to stream this app."
         )
     elif backend == "uikitmac" and host_arch not in ("arm64", "aarch64"):
