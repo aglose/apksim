@@ -26,6 +26,8 @@
     <activity android:name=".Client$Turn" />
     <activity android:name=".Client$Quick" />
     <activity android:name=".Client$Still" />
+    <activity android:name=".Client$Sent" android:exported="true" android:taskAffinity=":sent" />
+    <activity android:name=".Client$Went" android:taskAffinity=":sent" />
     <activity android:name=".Client$Parent" />
     <activity android:name=".Client$TopParent" android:launchMode="singleTop" />
     <activity android:name=".Client$TaskParent" android:launchMode="singleTask" />

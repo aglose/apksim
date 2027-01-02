@@ -72,16 +72,16 @@ final class GuestAlarms {
   }
 
   // As in Restarts.alarmLine, only a one-time activity alarm close to the exit
-  // signals a restart. ART can relaunch the app's own launcher only.
+  // signals a restart. Of several activities (getActivities) it is the one on top. ART can relaunch the app's own launcher only.
   synchronized boolean restarts(Component launcher) {
     long wall = vm.currentTimeMillis(), elapsed = vm.framework.now();
     for (var entry : scheduled.entrySet()) {
       Alarm a = entry.getValue();
       if (a.every != 0 || !(entry.getKey() instanceof PendingIntents.Token token)
-          || !token.key.kind().equals("getActivity") || token.canceled) continue;
+          || !token.key.kind().startsWith("getActivit") || token.canceled) continue;
       long now = a.type < 2 ? wall : elapsed;
       if (a.trigger >= now - 1000 && a.trigger <= now + 5000
-          && launcher.equals(token.key.filters().get(0).component())) return true;
+          && launcher.equals(token.key.filters().get(token.key.filters().size() - 1).component())) return true;
     }
     return false;
   }

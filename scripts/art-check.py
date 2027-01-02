@@ -551,6 +551,8 @@ def app_facts(cmd):
     check(got == results["WAYS"], ("result-fixture's table of ways up", got, results["WAYS"]))
     got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.Client$Turned")
     check(got == results["TURNED"], ("result-fixture's calls of an activity that was made again", got, results["TURNED"]))
+    got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.Client$Sent")
+    check(got == results["SENT"], ("result-fixture's results of a PendingIntent", got, results["SENT"]))
 
 
 def device_probe(cmd):
@@ -928,6 +930,8 @@ def main():
         check(result.returncode == 0 and b"first-frame" in result.stderr, result.stderr)
         if not args.windows and sqlite:  # bash, Unix signals and a shared SQLite database
             subprocess.run([sys.executable, ROOT / "scripts/art-processes-check.py"], check=True, timeout=900)
+        if not args.windows:
+            subprocess.run([sys.executable, ROOT / "scripts/push-check.py", "--engine", "art"], check=True, timeout=300)
         facts(cmd)
         platform_facts(cmd)
         view_facts(cmd)

@@ -1505,6 +1505,10 @@ device_net_cache_crossapp() {
   cp "$ROOT/testapks/process-fixture/process-fixture.apk" "$OUT/process-fixture.apk"
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash -e APKSIM=apksim "$IMAGE" \
     /checks/app-processes-check.sh process-fixture.apk
+  # What a push finds, and what a tap on its notification and the app's icon start.
+  cp "$ROOT/testapks/push-fixture/push-fixture.apk" "$OUT/push-fixture.apk"
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+    /checks/push-check.py --engine apksim apksim
   # MediaPlayer is heard, each format at its own pitch (issue 1665).
   cp "$ROOT/testapks/sound-fixture/sound-fixture.apk" "$OUT/sound-fixture.apk"
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \

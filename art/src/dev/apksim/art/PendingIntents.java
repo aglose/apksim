@@ -80,10 +80,10 @@ final class PendingIntents {
     return token(kind, code, intents, f, null);
   }
 
-  /** startIntentSenderForResult of the activity CALLER, which asks for the one of PEER, or for the first of its several and hears of no result then. */
+  /** startIntentSenderForResult of the activity CALLER, which asks for the one of PEER, or for the first of its several (getActivities) and hears of no result then. */
   void starts(Obj caller, Obj peer, Obj fill, int request) {
     Obj[] intents = taken(peer, fill, true);
-    if (((Token) peer.data).key.kind.equals("getActivity")) Launches.start(vm, caller, intents[0], request);
+    if (intents.length == 1) Launches.start(vm, caller, intents[0], request);
     else Launches.several(vm, caller, intents);
   }
 
