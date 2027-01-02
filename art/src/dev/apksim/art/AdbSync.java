@@ -12,11 +12,13 @@ final class AdbSync {
   private static final String TMP = "/data/local/tmp", PERFETTO = "/data/misc/perfetto-traces", ROOT = "/data/user/0/adb";
   // A separate map keeps adb's staging area out of the app's view, its file observers and saved slots.
   private final GuestFiles scratch;
-  private final Vm vm;
+  private volatile Vm vm;
   AdbSync(Vm vm) {
     this.vm = vm;
     scratch = new GuestFiles(vm, "adb");
   }
+
+  void attach(Vm next) { this.vm = next; }
 
   // Release spilled files on shutdown, even if the VM is retained. Parents follow their children.
   void close() {

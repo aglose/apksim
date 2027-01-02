@@ -152,31 +152,37 @@ final class DeviceSettings {
 
   /** Settings changed through the simulated shell, separate from an app's own write permissions. */
   static String shell(Vm vm, List<String> words) throws IOException {
-    if (words.size() < 4 || !Set.of("system", "secure", "global").contains(words.get(2))
-        || !words.get(3).matches("[A-Za-z0-9_.-]+")) throw new IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
-    String table = words.get(2), name = words.get(3), key = table + "." + name, op = words.get(1);
+    int i = 1;
+    if (words.size() >= 3 && words.get(1).equals("--user")) {
+      if (!words.get(2).matches("0|current")) throw new IOException("unknown user");
+      i = 3;
+    }
+    if (words.size() < i + 3 || !Set.of("system", "secure", "global").contains(words.get(i + 1))
+        || !words.get(i + 2).matches("[A-Za-z0-9_.-]+")) throw new IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
+    String op = words.get(i), table = words.get(i + 1), name = words.get(i + 2), key = table + "." + name;
+    int valueIndex = i + 3;
     if (key.length() > MAX_KEY_BYTES) throw new IOException("invalid ART setting key");
     DeviceSettings state = of(vm);
-    if (op.equals("get") && words.size() == 4) return state.text(vm, table, name) + "\n";
+    if (op.equals("get") && words.size() == valueIndex) return state.text(vm, table, name) + "\n";
     if (key.equals("global.bluetooth_on") && !op.equals("get")) {
-      if (!op.equals("put") || words.size() != 5 || !words.get(4).matches("[01]"))
+      if (!op.equals("put") || words.size() != valueIndex + 1 || !words.get(valueIndex).matches("[01]"))
         throw new IOException("usage: settings put global bluetooth_on 0|1");
-      Commands.device(vm, "bluetooth", words.get(4));
+      Commands.device(vm, "bluetooth", words.get(valueIndex));
       return "";
     }
-    if (op.equals("put") && words.size() == 5 && (key.equals(ANIM) || key.equals(FONT))) {
+    if (op.equals("put") && words.size() == valueIndex + 1 && (key.equals(ANIM) || key.equals(FONT))) {
       float value;
-      try { value = scale(key, words.get(4)); }
+      try { value = scale(key, words.get(valueIndex)); }
       catch (IllegalArgumentException bad) { throw new IOException(bad.getMessage(), bad); }
       if (key.equals(ANIM)) vm.framework.animScale = value;
       else if (vm.instrumentation != null) InstrumentationApi.main(vm,
           () -> DisplayControls.command(vm.framework, "fontscale", Float.toString(value)));
       else DisplayControls.command(vm.framework, "fontscale", Float.toString(value));
     } else {
-      if (op.equals("put") && words.size() == 5) {
-        try { state.merge(Map.of(key, words.get(4)), false); }
+      if (op.equals("put") && words.size() == valueIndex + 1) {
+        try { state.merge(Map.of(key, words.get(valueIndex)), false); }
         catch (IllegalArgumentException bad) { throw new IOException(bad.getMessage(), bad); }
-      } else if (op.equals("delete") && words.size() == 4) state.remove(key);
+      } else if (op.equals("delete") && words.size() == valueIndex) state.remove(key);
       else throw new IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
     }
     if (vm.processes != null) vm.processes.settingChanged(words);

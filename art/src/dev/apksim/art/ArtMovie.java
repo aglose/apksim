@@ -30,17 +30,32 @@ final class ArtMovie implements AutoCloseable {
   private int frames, chunks;
   private long start;
   private ByteBuffer previous;
+  private boolean finished;
 
   ArtMovie(Path file, int width, int height, int fps) throws IOException {
-    if (width < 1 || height < 1 || width > 4096 || height > 4096 || width * height > 8 * 1024 * 1024)
-      throw new IOException("Invalid movie size " + width + "x" + height);
-    if (fps < 1 || fps > 30) throw new IOException("Invalid movie frame rate " + fps);
+    validate(width, height, fps);
     this.width = width;
     this.height = height;
     this.fps = fps;
     sizes = new int[MAX_SECONDS * fps];
     canvas = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-    out = FileChannel.open(file, CREATE_NEW, WRITE);
+    this.out = FileChannel.open(file, CREATE_NEW, WRITE);
+  }
+
+  ArtMovie(FileChannel out, int width, int height, int fps) throws IOException {
+    validate(width, height, fps);
+    this.width = width;
+    this.height = height;
+    this.fps = fps;
+    sizes = new int[MAX_SECONDS * fps];
+    canvas = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+    this.out = out;
+  }
+
+  private static void validate(int width, int height, int fps) throws IOException {
+    if (width < 1 || height < 1 || width > 4096 || height > 4096 || width * height > 8 * 1024 * 1024)
+      throw new IOException("Invalid movie size " + width + "x" + height);
+    if (fps < 1 || fps > 30) throw new IOException("Invalid movie frame rate " + fps);
   }
 
   long durationMillis() { return frames * 1000L / fps; }
@@ -123,23 +138,27 @@ final class ArtMovie implements AutoCloseable {
     while (data.hasRemaining()) out.write(data);
   }
 
+  void finish() throws IOException {
+    if (finished || !out.isOpen()) return;
+    finished = true;
+    ByteBuffer index = le(8 + 16 * frames);
+    index.put(tag("idx1")).putInt(16 * frames);
+    int offset = 4;  // relative to the movi fourcc
+    for (int i = 0; i < frames; i++) {
+      int n = sizes[i];
+      index.put(tag("00dc")).putInt(0x10).putInt(offset).putInt(n);
+      offset += 8 + n + (n & 1);
+    }
+    out.position(HEADER + chunks);
+    write(index.flip());
+    out.truncate(out.position());
+    out.position(0);
+    write(header());
+  }
+
   @Override public void close() throws IOException {
     if (!out.isOpen()) return;
-    try (out) {
-      ByteBuffer index = le(8 + 16 * frames);
-      index.put(tag("idx1")).putInt(16 * frames);
-      int offset = 4;  // relative to the movi fourcc
-      for (int i = 0; i < frames; i++) {
-        int n = sizes[i];
-        index.put(tag("00dc")).putInt(0x10).putInt(offset).putInt(n);
-        offset += 8 + n + (n & 1);
-      }
-      out.position(HEADER + chunks);
-      write(index.flip());
-      out.truncate(out.position());
-      out.position(0);
-      write(header());
-    }
+    try (out) { finish(); }
   }
 
   private ByteBuffer header() {

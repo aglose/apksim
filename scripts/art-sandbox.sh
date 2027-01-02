@@ -34,7 +34,7 @@ art_real() {
 }
 
 art_sandbox() {
-  local apk="$1" e shot="" shot_name="" trace="" trace_name="" rec="" rec_crash_dir="" slots="" adb="" control="" replay="" record="" fetch_out="" java="$JAVA" ro="" rw="" i sdk pkg
+  local apk="$1" e shot="" shot_name="" trace="" trace_name="" rec="" rec_crash_dir="" slots="" adb="" adb_emu="" adb_server_port="5037" console_token="" control="" replay="" record="" fetch_out="" java="$JAVA" ro="" rw="" i sdk pkg
   local -a files=()
   local processes="" binder="" storage="" instrument="" bundles="" coverage="" movies="" skin="" skins_dir="" skins_shared=""
   shift
@@ -55,7 +55,10 @@ art_sandbox() {
       -Dapksim.bundles=*) bundles="${e#*=}" ;;
       -Dapksim.coverage.dir=*) coverage="${e#*=}" ;;
       -Dapksim.testOutputs=*) storage="${e#*=}" ;;
+      -Dapksim.adb=emulator) adb=1; adb_emu=1 ;;
       -Dapksim.adb=*) adb=1 ;;
+      -Dapksim.adbServerPort=*) [[ "${e#*=}" =~ ^[0-9]+$ ]] && (( 10#${e#*=} >= 1 && 10#${e#*=} <= 65535 )) && adb_server_port="${e#*=}" ;;
+      -Dapksim.consoleTokenFile=*) console_token="${e#*=}" ;;
       -Dapksim.control=*) control=1 ;;
       -Dapksim.network=replay:*)
         replay=1
@@ -245,6 +248,16 @@ art_sandbox() {
       ro="$ro (subpath \"${ART_REAL[0]}\")"
     done
   fi
+  if [[ -n "$adb_emu" && -n "$console_token" ]]; then
+    [[ "$console_token" == /* && ! -L "$console_token" ]] || art_sandbox_die "--adb emulator: invalid console token path: $console_token"
+    local tok_name="${console_token##*/}" tok_dir="${console_token%/*}"
+    [[ -n "$tok_name" && "$tok_name" != *[\"\\]* && "$tok_name" != *$'\n'* && "$tok_name" != *$'\r'* ]] || art_sandbox_die "--adb emulator: invalid console token name: $tok_name"
+    [[ -d "${tok_dir:-/}" ]] || art_sandbox_die "--adb emulator: missing console token folder: ${tok_dir:-/}"
+    art_real "${tok_dir:-/}"
+    local tok_real="${ART_REAL[0]}"
+    [[ "$tok_real" == / ]] && tok_real=""
+    ro="$ro (literal \"$tok_real/$tok_name\")"
+  fi
   # A control client names its pictures, traces, recordings and UI exports: temporary folders and the state folder's own.
   [[ -z "$control" ]] || rw="$rw
 (allow file-write* (require-all (regex #\"([.](png|perfetto-trace|pftrace|apkrec|json|apksim-tmp)|/[.]apksim-(ui|rec)-[^/]+[.]tmp)\$\") (vnode-type REGULAR-FILE) (require-any
@@ -279,6 +292,8 @@ art_sandbox() {
   [[ -n "$replay" && -z "$fetch_out" ]] && net_off=1
   if [[ -n "$net_off" ]]; then
     net="(deny network-outbound)"
+    [[ -z "$adb_emu" ]] || net="$net
+(allow network-outbound (remote tcp \"localhost:$adb_server_port\"))"
     # nsurlsessiond makes connections for other processes. WebKit fails without it, and has a network process of its own.
     [[ -n "$ART_WEBVIEW" ]] || net="$net
 (deny mach-lookup (global-name-prefix \"com.apple.nsurlsession\"))"

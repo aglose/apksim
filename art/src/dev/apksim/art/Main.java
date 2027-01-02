@@ -57,6 +57,8 @@ public final class Main {
   private float fontScale = 1, animScale = 1;
   private final java.util.List<String> dataFiles = new java.util.ArrayList<>(), sdcardFiles = new java.util.ArrayList<>();
   private int adbPort = -1;
+  private boolean adbEmulator;
+  private AdbServer adbServer;
   private String exitTag = "";
   private final java.util.Set<Path> faces = new java.util.HashSet<>();
   private final java.util.List<Path> plugins = new java.util.ArrayList<>();
@@ -240,7 +242,16 @@ public final class Main {
             watchfaceApk = face.toString();
           }
           case "--plugin" -> plugins.add(Path.of(value).toAbsolutePath());
-          case "--adb" -> adbPort = value.equals("auto") ? 0 : number(value, 65535);
+          case "--adb" -> {
+            if (value.equals("emulator")) { adbEmulator = true; adbPort = 0; }
+            else { adbEmulator = false; adbPort = value.equals("auto") ? 0 : number(value, 65535); }
+          }
+          case "--avd" -> {
+            System.setProperty("apksim.avdName", value);
+            adbEmulator = true;
+            adbPort = 0;
+          }
+          case "--avd-path" -> System.setProperty("apksim.avdPath", value);
           case "--instrument" -> {
             if (testApk != null) throw new IllegalArgumentException("expected just one --instrument TEST.apk");
             testApk = Standby.testApk(value);
@@ -818,25 +829,43 @@ public final class Main {
             return;
           } catch (AppRestarts.Restart restart) {
             if (restart.getSuppressed().length != 0) throw restart; // closing or saving failed
-            control.restarted();
+            control.restarted(restarts.pendingForceStop());
             start = System.currentTimeMillis();
-            activity = null;
-            noActivity = false;
-            launchFlags.clear();
             dataFiles.clear();
             sdcardFiles.clear();
             broadcasts.clear();
-            System.err.println("[apksim] restart: launching the app again in a fresh ART guest");
+            if (restarts.pendingForceStop() == null) {
+              activity = null;
+              noActivity = false;
+              launchFlags.clear();
+              System.err.println("[apksim] restart: launching the app again in a fresh ART guest");
+            }
           }
         }
       } finally {
         anr.stop();
+        if (adbServer != null) {
+          try { adbServer.close(); }
+          finally { adbServer = null; }
+        }
       }
     }
   }
 
+  private String cannotForceStop(Vm vm) {
+    if (noRelaunch) return "--no-relaunch-on-exit";
+    if (once) return "--exit-after-first-frame";
+    if (allowNative) return "--allow-native";
+    if (nativeWebView) return "--webview";
+    if (!plugins.isEmpty()) return "plugins are loaded";
+    if (vm.processes != null) return "multiple processes";
+    if (recording != null || recordFile != null) return "network replay/record";
+    return null;
+  }
+
   private void launch(Apk archive, long start, Environment environment, Control control, AppRestarts restarts, ArtWatchdog anr) throws Exception {
     var manifest = archive.manifest();
+    boolean startStopped = restarts.consumeForceStopped();
     String target = noActivity ? null : archive.launchTarget(activity);
     Vm vm = new Vm(archive.files(), manifest.packageName());
     vm.framework.manifest = manifest;
@@ -902,6 +931,7 @@ public final class Main {
     Thread.setDefaultUncaughtExceptionHandler(threads(vm));
     Framework app = vm.framework;
     app.noActivity = noActivity;
+    app.stopped = startStopped;
     // The child received the current grant set through the launch pipe, including later revocations.
     if (!child || permissions.equals("deny")) app.prompts.policy(permissions);
     app.prompts.hasControl = child || port >= 0 || adbPort >= 0;
@@ -935,31 +965,43 @@ public final class Main {
               (Boolean.getBoolean("apksim.sandbox") ? "this account's access to the host, inside the sandbox" : "unrestricted access to this host"));
       }
       environment.apply(vm, restarts.restarted());
-      if (adbPort >= 0) AdbTests.configure(vm, apk, locale, device, permissions, environment.settings());
+      if (adbPort >= 0) {
+        AdbTests.configure(vm, apk, locale, device, permissions, environment.settings());
+        restarts.transferTests(vm);
+      }
       if (installed != null) {
         installed.faces.addAll(faces);
         installed.faces.add(apk.toAbsolutePath().normalize());
       }
       app.application(manifest.application());
       AppRestarts.check(vm);
-      boolean startAtLauncher = app.launcher.enabled() && (noActivity || (!app.profile.watch() && activity == null));
-      if (startAtLauncher) {
+      if (startStopped) {
         if (target != null) {
           app.launchDescriptor = target;
           app.launchFlags = launchFlags;
         }
-        app.launcher.startAtHome();
-      } else if (!noActivity) {
-        app.launch(target, launchFlags);
+      } else {
+        boolean startAtLauncher = app.launcher.enabled() && (noActivity || (!app.profile.watch() && activity == null));
+        if (startAtLauncher) {
+          if (target != null) {
+            app.launchDescriptor = target;
+            app.launchFlags = launchFlags;
+          }
+          app.launcher.startAtHome();
+        } else if (!noActivity) {
+          app.launch(target, launchFlags);
+        }
       }
       if (app.launcher.enabled() && watchfaceApk != null) {
         String wfRes = ArtWearWatchFaces.of(vm).command("show " + watchfaceApk);
         if (wfRes.startsWith("error:")) throw new IllegalArgumentException(wfRes);
       }
       AppRestarts.check(vm);
-      for (String b : broadcasts) {
-        Broadcasts.sendShell(vm, b);
-        AppRestarts.check(vm);
+      if (!startStopped) {
+        for (String b : broadcasts) {
+          Broadcasts.sendShell(vm, b);
+          AppRestarts.check(vm);
+        }
       }
       threads.checkFailure();
       if (app.finished()) return;
@@ -967,13 +1009,20 @@ public final class Main {
         control.listen(apk, device);
         listening = true;
       }
+      if (adbPort >= 0) {
+        if (adbServer == null) {
+          adbServer = adbEmulator ? AdbServer.listenEmulator(vm, control) : AdbServer.listen(adbPort, vm, control);
+        } else {
+          adbServer.attach(vm);
+        }
+      }
+      restarts.finishForceStop();
       Display.Options winOpts = new Display.Options(windowMode, windowX, floatOnTop);
-      try (AdbServer adb = AdbServer.listen(adbPort, vm, control);
-           Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
+      try (Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
           new Display(manifest.packageName(), control.requests, winOpts)) {
         activeWindow = window;
         Pickers.of(vm).window = window == null ? null : window.frame();
-        if (!noActivity || app.launcher.isShown()) {
+        if (!startStopped && (!noActivity || app.launcher.isShown())) {
           // The app can hold its first frame back until it has something to show.
           long hold = System.currentTimeMillis() + 15_000;
           while (app.held && !app.finished() && System.currentTimeMillis() < hold) {
@@ -1058,7 +1107,16 @@ public final class Main {
           held = LateTrees.of(vm).holds(vm, line) ? r : null;
           if (held != null) continue;
           String result;
-          if (line.equals("settle") || line.startsWith("settle ")) {
+          if (line.equals("force-stop")) {
+            String why = cannotForceStop(vm);
+            if (why != null) {
+              result = "error: apksim: force-stop is not supported here (" + why + ")";
+            } else if (app.stopped) {
+              result = "ok";
+            } else {
+              throw restarts.requestForceStop(r);
+            }
+          } else if (line.equals("settle") || line.startsWith("settle ")) {
             try {
               settling.add(new Settle(r, checked, line, app.frames()));
               continue;
@@ -1116,6 +1174,7 @@ public final class Main {
     if (line.equals("ping")) return "pong";
     if (line.equals("quit") || line.startsWith("quit ")) {
       quit = true;
+      if (line.length() > 5) System.err.println("[apksim] exit 0: " + line.substring(5).trim());
       return "ok";
     }
     if (line.equals("window") || line.startsWith("window ")) {

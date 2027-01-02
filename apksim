@@ -1403,6 +1403,20 @@ art_warm() {
   # optimizing compiler, which has other JVM options.
   ART_WARM="a$net${ART_BARE:+s}$control$native$test$window"
 }
+# --avd implies --adb emulator for both engines, before ART invokes art_sandbox and forwards emulator properties.
+if [[ -n "${AVD_NAME:-}" ]]; then
+  ADB_OPT=""
+  for i in "${!EXTRA[@]}"; do
+    [[ -z "${ART_JVM_ARG[i]:-}" ]] || continue
+    [[ "${EXTRA[i]}" == -Dapksim.adb=* ]] && ADB_OPT="${EXTRA[i]#*=}"
+  done
+  if [[ -z "$ADB_OPT" ]]; then
+    EXTRA+=("-Dapksim.adb=emulator" "-Dapksim.adbServerPort=${ANDROID_ADB_SERVER_PORT:-5037}")
+    [[ -n "${HOME:-}" ]] && EXTRA+=("-Dapksim.consoleTokenFile=$HOME/.emulator_console_auth_token")
+  elif [[ "$ADB_OPT" != emulator ]]; then
+    echo "--avd needs --adb emulator (it implies it), not --adb $ADB_OPT" >&2; exit 2
+  fi
+fi
 # ART on beam must pass through the beam profile below. Neither engine's ordinary standby has that profile.
 BEAM_ART=""
 if [[ "$ENGINE" == art && -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then
@@ -1500,6 +1514,12 @@ elif [[ -n "${ENGINE:-}" ]]; then
       ART_PROFILE_ARGS=() CONF_ARGS=()
       if [[ " ${EXTRA[*]-} " == *" -Dapksim.headless=true "* ]]; then REST=(--standby); else REST=(--standby windowed); fi
     fi
+    for i in "${!EXTRA[@]}"; do
+      [[ -z "${ART_JVM_ARG[i]:-}" ]] || continue
+      case "${EXTRA[i]}" in
+        -Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*) ART_PROPS+=("${EXTRA[i]}") ;;
+      esac
+    done
     if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
     "$ART_EXEC" ${ART_LISTEN[@]+"${ART_LISTEN[@]}"} ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} "$JAVA" "@$ROOT/art/jvm.options" ${ART_LIMIT[@]+"${ART_LIMIT[@]}"} ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} \
       ${ART_PROPS[@]+"${ART_PROPS[@]}"} ${ART_NATIVE:+"@$ROOT/art/jvm-native.options"} \
@@ -1559,16 +1579,6 @@ if [[ -z "${STANDBY_SOCK:-}" ]]; then
   fi
 fi
 [[ -n "${RECORD_MODE:-}" && -z "${RECORD_DIR:-}" ]] && { echo "--record needs --record-dir DIR" >&2; exit 2; }
-if [[ -n "${AVD_NAME:-}" ]]; then
-  ADB_OPT=""
-  for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == -Dapksim.adb=* ]] && ADB_OPT="${e#*=}"; done
-  if [[ -z "$ADB_OPT" ]]; then
-    EXTRA+=("-Dapksim.adb=emulator" "-Dapksim.adbServerPort=${ANDROID_ADB_SERVER_PORT:-5037}")
-    [[ -n "${HOME:-}" ]] && EXTRA+=("-Dapksim.consoleTokenFile=$HOME/.emulator_console_auth_token")
-  elif [[ "$ADB_OPT" != emulator ]]; then
-    echo "--avd needs --adb emulator (it implies it), not --adb $ADB_OPT" >&2; exit 2
-  fi
-fi
 # A debugger attached with --jvm (not only --debug) stops the main thread at a breakpoint: that is not an ANR.
 for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == *jdwp* ]] && { EXTRA+=("-Dapksim.anrTimeout=0"); break; }; done
 [[ -n "${NET_HOSTS:-}" ]] && EXTRA+=("-Dapksim.networkHost=$NET_HOSTS")
