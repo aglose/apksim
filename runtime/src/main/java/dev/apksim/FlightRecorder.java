@@ -569,7 +569,7 @@ final class FlightRecorder {
     if (a[0].equals("notifications") && (a[1].equals("watch") || a[1].equals("shell") || a[1].equals("actions")
         || a[1].equals("ongoing") && a.length == 2)) return;
     if (a[0].equals("skin") && a.length == 1) return;  // the status query
-    if (a[0].equals("screenreader") && (a.length == 1 || a[1].equals("status") || a[1].equals("focus")
+    if (a[0].equals("screenreader") && (a.length == 1 || a[1].equals("status") || a[1].equals("focus") && a.length == 2
         || a[1].equals("traversal") || a[1].equals("log") || a[1].equals("outline"))) return;  // read-only / visual queries
     // A click through the window: its DOWN and UP are recorded as input; repeating the command would tap twice.
     if (a[0].equals("window") && a.length > 1 && a[1].equals("click")) return;

@@ -443,15 +443,18 @@ emulators, which start a fresh boot in touch mode). `TouchModeInputTest` (9; all
 and one assertion gated to API 36: on API 31 setInTouchMode and a key reached only the focused window at once).
 An arrow or Tab no view takes moves the focus (issue 1221), through ViewRootImpl's own `performFocusNavigation`, which the
 direct dispatch also bypassed. Test runs do not move the focus yet. `scripts/focus-check.py` on `testapks/focus-fixture`.
-`screenreader [on|off|status|next|previous|first|last|focus|activate|traversal|log [N|clear]|outline on|off]` (`ScreenReader`,
+`screenreader [on|off|status|next [heading]|previous [heading]|first|last|focus [N]|activate|longclick|action LABEL|scroll forward|backward|traversal [json]|log [N|clear]|outline on|off]` (`ScreenReader`,
 issue 805): an opt-in screen reader for testing accessibility without a device. `on` makes AccessibilityManager report what it
 does under TalkBack (`isEnabled`, `isTouchExplorationEnabled`, one enabled spoken-feedback service, state and touch-exploration
 listeners called; Robolectric's `ShadowAccessibilityManager`), so apps and Compose publish their semantics as for a screen
 reader; `off` reverses it (not while a test's UiAutomation keeps accessibility on). `next`/`previous`/`first`/`last` move one
-focus through the topmost accessibility window's stops in tree order and reply `#index [l,t,r,b] "utterance"`; `activate` performs ACTION_CLICK on the focus (a double
-tap); `traversal` lists every stop (a missing label shows as "Unlabeled", a wrong order as the sequence). An utterance reads
+focus through the topmost accessibility window's stops in tree order (a filled field says its label after its text) and reply `#index [l,t,r,b] "utterance"`; with `heading`, `next` and
+`previous` stop at headings only; `focus N` goes to the traversal's Nth. `activate` performs ACTION_CLICK on the focus (a double
+tap), `longclick` ACTION_LONG_CLICK, `action LABEL` one of the actions the app named (Compose's `customActions`; any case) and `scroll forward|backward`
+scrolls what the focus is in, else the first thing that scrolls (the focus stays; it may be gone). `traversal` lists every stop, with `json` as
+`{"focus":N,"stops":[{id,bounds,label,says,unlabeled,heading,actions}]}` with each stop's `ui tree` id (a missing label shows as "Unlabeled", a wrong order as the sequence). An utterance reads
 as TalkBack's: label (content description, else text, else a field's hint, else merged children), role, state, then "double tap
-to activate". `log [N]` returns what was said and announced, each `#seq kind "text"` with kind focus, activate, announcement,
+to activate". `log [N]` returns what was said and announced, each `#seq kind "text"` with kind focus, activate, longclick, action (`LABEL on ...`), announcement,
 window (title change), toast or live (a live region changed: its event has no text, for a view as for a provider's node
 (Compose's), so the node is read once the call that sent the event is over; a view group with no label of its own says its
 views' labels, a provider's node only its own; a region hidden from accessibility says nothing, and one that says what it
@@ -467,9 +470,9 @@ views that are important for accessibility, as the system gives a service no oth
 marks important if it marks any (Compose, Flutter), else all (the links ExploreByTouchHelper makes of a text's spans, as
 React Native does, say nothing about it). `scripts/screenreader-check.py` on `testapks/reader-fixture`.
 No speech engine: utterances are text only. Simplified: no
-TalkBack sort of siblings by position, no gestures, headings/links navigation or reading controls, and a child that is off the screen does not count for the one
+TalkBack sort of siblings by position, no gestures, links navigation or reading controls, and a child that is off the screen does not count for the one
 around it. Test runs (`adb shell apksim`) do not
-route it yet.
+route it yet. `ui-inspect-check.py` goes through `apksim://reader` with it (`ReaderActivity`).
 `battery [LEVEL] [ac|usb|wireless|unplugged] [saver on|off]` (`Battery`): sets what is given and answers with the whole,
 `battery: 9%, unplugged, saver off`. The sticky ACTION_BATTERY_CHANGED, BatteryManager and `isPowerSaveMode` follow, and
 a checkpoint keeps it for a replay (`Battery.state`), and the app gets the broadcasts a device sends with it: POWER_CONNECTED/DISCONNECTED and CHARGING/DISCHARGING with the charger, BATTERY_LOW at 15% unplugged, BATTERY_OKAY

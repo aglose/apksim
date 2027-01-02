@@ -269,6 +269,43 @@ def live_regions():
     settle()
 
 
+def reader():
+    """`screenreader` on a Compose screen: a button is one stop with its text and role, headings are gone through by
+    themselves, and a long click, an action the app named and a scroll go to the app as accessibility actions."""
+    say("open apksim://reader")
+    settle()
+    say("screenreader on")
+    stops = ask("screenreader traversal json")
+    says = [s["says"] for s in stops["stops"]]
+    check(stops["focus"] == -1 and says[:2] == ["Inbox, heading", "Refresh, button, double tap to activate"],
+          f"a Compose button is one stop, read with its text and role ({says[:4]})")
+    check(any(s.startswith("Saving, button") for s in says), f"a button with a progress bar in it is still a button ({says})")
+    check(any(s.startswith("bob") and "User" in s and "Taken" in s for s in says), "a filled field is read with its label and supporting text")
+    letter = next((i for i, s in enumerate(stops["stops"]) if s["label"] == "Letter"), None)
+    check(letter is not None and stops["stops"][letter].get("actions") == ["Move to archive"], "a stop lists the actions that the app named")
+    if letter is None:
+        return
+    check('"Inbox, heading"' in say("screenreader next heading") and '"Older, heading, ' in say("screenreader next heading"), "`next heading` goes from heading to heading, one in a clickable row too")
+    check("no next heading" in say("screenreader next heading") and '"Inbox, heading"' in say("screenreader previous heading"), "it says when there is none, and `previous heading` goes back")
+    for command, did in (("activate", "opened"), ("longclick", "selected"), ("action move to archive", "archived")):
+        say(f"screenreader focus {letter}")
+        answer = say("screenreader " + command)
+        settle()
+        check(answer.startswith("ok") and ask(f"ui find text=Did: {did}")["count"] == 1, f"`screenreader {command}` reaches the app ({answer[:120]})")
+    check("has no action Burn (it has Move to archive)" in say("screenreader action Burn"), "an action that is not there is an error with those that are")
+    check("Move to archive on Letter" in say("screenreader log"), "the log has which action it was")
+    check("no element 999" in say("screenreader focus 999"), "so is a stop past the last")
+    row = next(i for i, s in enumerate(stops["stops"]) if s["label"] == "Old 0")
+    say(f"screenreader focus {row}")
+    check("scroll further backward" in say("screenreader scroll backward"), "a list at its top does not scroll backward")
+    check(say("screenreader scroll forward") == "ok", "and scrolls forward")
+    settle()
+    check(ask("ui find text=Old 0")["count"] == 0 and ask("ui find text=New 0")["count"] == 1, "the list that the focus is in, to its next page, and not the one before")
+    say("screenreader off")
+    say("back")
+    settle()
+
+
 def late_chart():
     """`wait until` for a node of a view that comes only after it is asked, and keeps its nodes to itself until accessibility is on."""
     say("open apksim://own-nodes?bars=late")
@@ -646,6 +683,7 @@ def main():
     taps_by_name()
     renamed_bar()
     live_regions()
+    reader()
     empty_beside()
     clipped_scroll()
     check("accessibility=on" not in say("screenreader status"), "an app of views and Compose is not told that its tree is read")

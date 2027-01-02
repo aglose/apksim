@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -30,7 +31,8 @@ import org.robolectric.util.ReflectionHelpers;
  * command. While on, AccessibilityManager reports what it does with TalkBack running (isEnabled, isTouchExplorationEnabled,
  * one enabled spoken-feedback service, listeners called when it changes), so an app and Compose build and publish their
  * semantics as they do for a screen reader. The reader keeps a focus on one element of the topmost accessibility window,
- * moves it in traversal order (`next`, `previous`), acts on it (`activate`: ACTION_CLICK, a double tap) and says what a
+ * moves it in traversal order (`next`, `previous`, also by headings), acts on it (`activate`: ACTION_CLICK, a double tap;
+ * `longclick`, `action LABEL`, `scroll`) and says what a
  * screen reader would announce: label, role, state and hint, and what the app announces itself (announcements, window
  * titles, toasts and live-region changes). Nothing is spoken aloud: the utterances are kept in
  * a log, read through the control API and echoed to stderr, so tests can assert on them. A focus outline can be drawn
@@ -38,13 +40,18 @@ import org.robolectric.util.ReflectionHelpers;
  *
  * <p>Simplified: the traversal is the tree's own order (a depth-first walk of what Nodes sees), not TalkBack's
  * top-to-bottom, left-to-right sort of siblings. Which nodes are stops is TalkBack's rule ({@link ScreenReaderTree}); a
- * Compose node arrives merged as Compose published it.
+ * stop is read with the labels, the heading and the role of what is below it and no stop of its own.
  */
 final class ScreenReader {
   private ScreenReader() {}
 
   /** One element a screen reader can land on, with what it says. */
-  private record Stop(Nodes.Node node, Rect bounds, String says) {}
+  private record Stop(Nodes.Node node, Rect bounds, String label, String says, boolean heading) {}
+
+  /** Compose gives the node with a node's role that node's id and this (SemanticsNode.roleFakeNodeId): an icon in a button is no role. */
+  private static final int COMPOSE_ROLE = 1_000_000_000;
+  private static final String USAGE = "usage: screenreader [on|off|status|next [heading]|previous [heading]|first|last|focus [N]|activate|longclick"
+      + "|action LABEL|scroll forward|backward|traversal [json]|log [N|clear]|outline on|off]";
 
   private static final String SERVICE_PACKAGE = "dev.apksim.screenreader";
   private static final String SERVICE_CLASS = "dev.apksim.screenreader.ScreenReaderService";
@@ -110,6 +117,14 @@ final class ScreenReader {
         List<Stop> stops = stops();
         if (stops.isEmpty()) return Answers.failed("error: nothing to focus");
         int at = indexOf(stops, focus);
+        if (a.length > 2) {
+          if (!a[2].equals("heading") || sub.equals("first") || sub.equals("last")) return Answers.failed(USAGE);
+          int step = sub.equals("next") ? 1 : -1;
+          int to = at < 0 && step < 0 ? stops.size() - 1 : at + step;
+          while (to >= 0 && to < stops.size() && !stops.get(to).heading()) to += step;
+          return to < 0 || to >= stops.size()
+              ? Answers.failed("error: no " + (step > 0 ? "next" : "previous") + " heading") : land(stops.get(to));
+        }
         int to = switch (sub) {
           case "first" -> 0;
           case "last" -> stops.size() - 1;
@@ -120,22 +135,48 @@ final class ScreenReader {
         return land(stops.get(to));
       }
       case "focus" -> {
-        if (focus == null) return "no focus";
         List<Stop> stops = stops();
+        if (a.length > 2) {
+          int to = parse(a[2], -1);
+          return to >= 0 && to < stops.size() ? land(stops.get(to))
+              : Answers.failed("error: no element " + a[2] + " (the traversal has " + stops.size() + ")");
+        }
+        if (focus == null) return "no focus";
         int at = indexOf(stops, focus);
         return at < 0 ? Answers.failed("error: the focused element is gone") : describe(at, stops.get(at));
       }
-      case "activate" -> {
+      case "activate", "longclick", "action" -> {
         if (focus == null) return Answers.failed("error: nothing focused (screenreader next)");
         List<Stop> stops = stops();
         int at = indexOf(stops, focus);
         if (at < 0) return Answers.failed("error: the focused element is gone");
         Stop s = stops.get(at);
-        boolean done = s.node().perform(AccessibilityNodeInfo.ACTION_CLICK, null);
-        record("activate", s.says() + (done ? "" : " (not actionable)"));
-        return done ? "ok: " + s.says() : Answers.failed("error: " + s.says() + " does not handle a click");
+        int action = sub.equals("activate") ? AccessibilityNodeInfo.ACTION_CLICK : AccessibilityNodeInfo.ACTION_LONG_CLICK;
+        String what = sub.equals("activate") ? "a click" : "a long click";
+        String did = s.says();
+        if (sub.equals("action")) {
+          // One of the actions the app named (TalkBack's Actions menu), by its label: the rest of the line.
+          String label = String.join(" ", Arrays.asList(a).subList(2, a.length));
+          if (label.isEmpty()) return Answers.failed(USAGE);
+          what = "the action " + label;
+          AccessibilityNodeInfo.AccessibilityAction found = null;
+          for (AccessibilityNodeInfo.AccessibilityAction one : s.node().info.getActionList()) {
+            if (one.getLabel() != null && label.equalsIgnoreCase(one.getLabel().toString())) found = one;
+          }
+          if (found == null) return Answers.failed("error: " + s.says() + " has no action " + label + actionsOf(s.node()));
+          action = found.getId();
+          did = found.getLabel() + " on " + did;
+        }
+        boolean done = s.node().perform(action, null);
+        record(sub, did + (done ? "" : " (not actionable)"));
+        return done ? "ok: " + s.says() : Answers.failed("error: " + s.says() + " does not handle " + what);
+      }
+      case "scroll" -> {
+        if (a.length != 3 || !a[2].matches("forward|backward")) return Answers.failed(USAGE);
+        return scroll(a[2].equals("forward"));
       }
       case "traversal" -> {
+        if (a.length > 2) return a[2].equals("json") ? json(stops()) : Answers.failed(USAGE);
         // Every stop in order, with its bounds and what is said: a missing label or a wrong order shows here.
         StringBuilder b = new StringBuilder();
         List<Stop> stops = stops();
@@ -143,9 +184,67 @@ final class ScreenReader {
         return stops.isEmpty() ? "empty" : b.toString();
       }
       default -> {
-        return Answers.failed("usage: screenreader [on|off|status|next|previous|first|last|focus|activate|traversal|log [N|clear]|outline on|off]");
+        return Answers.failed(USAGE);
       }
     }
+  }
+
+  /** Scrolls what the focus is in, else the first thing on the screen that scrolls, as a two-finger swipe does. */
+  private static String scroll(boolean forward) {
+    int action = forward ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+    List<Nodes.Node> nodes = new ArrayList<>();
+    List<Integer> depths = new ArrayList<>();
+    topWindow(nodes, depths);
+    Nodes.Node target = null;
+    int at = -1;
+    for (int i = 0; focus != null && i < nodes.size(); i++) if (same(nodes.get(i), focus)) at = i;
+    for (int i = at, depth = Integer.MAX_VALUE; i >= 0 && target == null; i--) {
+      if (depths.get(i) >= depth) continue;  // not around the focus
+      depth = depths.get(i);
+      if (scrolls(nodes.get(i))) target = nodes.get(i);
+    }
+    for (int i = 0; i < nodes.size() && target == null; i++) if (scrolls(nodes.get(i))) target = nodes.get(i);
+    if (target == null) return Answers.failed("error: nothing on the screen scrolls");
+    return target.perform(action, null) ? "ok"
+        : Answers.failed("error: it does not scroll further " + (forward ? "forward" : "backward"));
+  }
+
+  private static boolean scrolls(Nodes.Node n) {
+    return n.info.isScrollable() && n.info.isVisibleToUser() && !hidden(n.host);
+  }
+
+  /** The labels of the actions the app gave a node, for an answer that one of them is not there. */
+  private static String actionsOf(Nodes.Node n) {
+    List<String> named = named(n);
+    return named.isEmpty() ? "" : " (it has " + String.join(", ", named) + ")";
+  }
+
+  private static List<String> named(Nodes.Node n) {
+    List<String> out = new ArrayList<>();
+    for (AccessibilityNodeInfo.AccessibilityAction one : n.info.getActionList()) {
+      if (one.getLabel() != null && one.getLabel().length() > 0) out.add(one.getLabel().toString());
+    }
+    return out;
+  }
+
+  /** `traversal` for a program: each stop with its `ui tree` id, and which one has the focus (-1 for none). */
+  private static String json(List<Stop> stops) {
+    JsonOut j = new JsonOut(1024);
+    j.obj().kv("focus", indexOf(stops, focus)).key("stops").arr();
+    for (Stop s : stops) {
+      Rect r = s.bounds();
+      j.obj().kv("id", s.node().uiId()).ints("bounds", r.left, r.top, r.right, r.bottom).kv("label", s.label()).kv("says", s.says());
+      if (s.label().equals(UNLABELED)) j.kv("unlabeled", true);
+      if (s.heading()) j.kv("heading", true);
+      List<String> named = named(s.node());
+      if (!named.isEmpty()) {
+        j.key("actions").arr();
+        for (String label : named) j.str(label);
+        j.endArr();
+      }
+      j.endObj();
+    }
+    return j.endArr().endObj().toString();
   }
 
   private static int parse(String s, int fallback) {
@@ -325,10 +424,23 @@ final class ScreenReader {
   private static int indexOf(List<Stop> stops, Nodes.Node of) {
     if (of == null) return -1;
     for (int i = 0; i < stops.size(); i++) {
-      Nodes.Node n = stops.get(i).node();
-      if (n.host == of.host && n.virtualId == of.virtualId) return i;
+      if (same(stops.get(i).node(), of)) return i;
     }
     return -1;
+  }
+
+  private static boolean same(Nodes.Node a, Nodes.Node b) {
+    return a.host == b.host && a.virtualId == b.virtualId;
+  }
+
+  /** The nodes of the topmost accessibility window in tree order, and how deep each is. */
+  private static void topWindow(List<Nodes.Node> nodes, List<Integer> depths) {
+    List<View> reported = AccessibleWindows.reported(Host.rootViews());
+    if (reported.isEmpty()) return;
+    Nodes.walkDepth(List.of(reported.get(reported.size() - 1)), (n, d) -> {
+      nodes.add(n);
+      depths.add(d);
+    });
   }
 
   private static String sayNow(Nodes.Node n) {
@@ -341,8 +453,8 @@ final class ScreenReader {
 
   /** The elements of the topmost accessibility window a screen reader stops on, in traversal order. */
   private static List<Stop> stops() {
-    List<View> reported = AccessibleWindows.reported(Host.rootViews());
     List<Stop> out = new ArrayList<>();
+    List<View> reported = AccessibleWindows.reported(Host.rootViews());
     if (reported.isEmpty()) return out;
     ScreenReaderTree tree = new ScreenReaderTree(reported.get(reported.size() - 1));
     int[] with = tree.readWith();
@@ -352,12 +464,19 @@ final class ScreenReader {
       Rect r = Nodes.boundsInScreen(n.info, new Rect());
       if (r.width() <= 0 || r.height() <= 0) continue;
       List<String> inner = new ArrayList<>();  // the labels below it that are no stops of their own
+      String innerRole = "";
+      boolean heading = n.info.isHeading();
       for (int j = i + 1; j < with.length; j++) {
-        String t = with[j] == i ? label(tree.nodes.get(j)) : "";
+        if (with[j] != i) continue;
+        Nodes.Node c = tree.nodes.get(j);
+        String t = label(c);
         if (!t.isEmpty()) inner.add(t);
+        heading |= c.info.isHeading();
+        if (t.isEmpty() && c.host == n.host && c.virtualId == n.virtualId + COMPOSE_ROLE) innerRole = role(c.info);
       }
-      String says = says(n, inner);
-      out.add(new Stop(n, r, says.isEmpty() ? UNLABELED : says));
+      if (innerRole.isEmpty() && heading) innerRole = "heading";
+      String name = name(n, inner), says = says(n, inner, innerRole);
+      out.add(new Stop(n, r, says.isEmpty() ? UNLABELED : name, says.isEmpty() ? UNLABELED : says, heading));
     }
     return out;
   }
@@ -378,18 +497,29 @@ final class ScreenReader {
     return d.isEmpty() ? n.text() : d;  // a content description replaces the text, as TalkBack reads it
   }
 
-  /** What a screen reader says on landing on [n]: label, role, state, then the hint for what a double tap does. */
-  static String says(Nodes.Node n, List<String> inner) {
+  /** What [n] is called: its label, else what it merged ([inner]), else a field's hint; UNLABELED for a control with none. */
+  private static String name(Nodes.Node n, List<String> inner) {
     AccessibilityNodeInfo i = n.info;
-    List<String> parts = new ArrayList<>();
     String label = label(n);
     if (label.isEmpty() && !inner.isEmpty()) label = String.join(", ", inner);
     if (label.isEmpty() && i.isEditable() && !n.hint().isEmpty()) label = n.hint();
     if (label.isEmpty() && (i.isClickable() || i.isEditable() || i.isCheckable() || className(i).endsWith("ImageView"))) {
       label = UNLABELED;
     }
-    if (!label.isEmpty()) parts.add(label.replace('\n', ' '));
-    String role = role(i);
+    return label.replace('\n', ' ');
+  }
+
+  /** What a screen reader says on landing on [n]: label, role, state, then the hint for what a double tap does. */
+  static String says(Nodes.Node n, List<String> inner) {
+    return says(n, inner, "");
+  }
+
+  private static String says(Nodes.Node n, List<String> inner, String innerRole) {
+    AccessibilityNodeInfo i = n.info;
+    List<String> parts = new ArrayList<>();
+    String label = name(n, inner);
+    if (!label.isEmpty()) parts.add(label);
+    String role = role(i).isEmpty() ? innerRole : role(i);
     if (!role.isEmpty()) parts.add(role);
     CharSequence stateText = i.getStateDescription();
     if (stateText != null && stateText.length() > 0) parts.add(stateText.toString());
@@ -399,6 +529,8 @@ final class ScreenReader {
     if (range != null) parts.add(trim(range.getCurrent()));
     if (!i.isEnabled()) parts.add("disabled");
     if (i.isPassword()) parts.add("password");
+    // A filled field is called by its text: the label, supporting text and error that it merged come after.
+    if (i.isEditable() && !label(n).isEmpty()) for (String t : inner) parts.add(t.replace('\n', ' '));
     if (i.isEditable() && i.isFocusable() && !n.hint().isEmpty() && !n.text().isEmpty()) parts.add(n.hint());
     if (i.isEnabled() && i.isClickable()) parts.add("double tap to activate");
     else if (i.isEnabled() && i.isLongClickable()) parts.add("double tap and hold to long press");

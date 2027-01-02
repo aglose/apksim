@@ -339,6 +339,15 @@
                 <data android:scheme="apksim" android:host="own-nodes" />
             </intent-filter>
         </activity>
+        <!-- apksim://reader: buttons, headings, an action and a list for `screenreader` (scripts/ui-inspect-check.py). -->
+        <activity android:name=".ReaderActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="reader" />
+            </intent-filter>
+        </activity>
         <!-- apksim://login: a username and password form in front of the rest, for the crawler's autofill walks (docs/crawl.md). -->
         <activity android:name=".LoginActivity" android:exported="true">
             <intent-filter>
