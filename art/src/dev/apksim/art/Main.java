@@ -925,8 +925,7 @@ public final class Main {
          ArtProcesses others = vm.processes) { // they end before the data slot is saved
       if (guestPlugins != null) guestPlugins.attach(vm);
       // Share the control wait with guest loopers. A full queue already guarantees a wakeup.
-      Control.Request wake = new Control.Request(null);
-      vm.wakeup = () -> { if (!control.requests.contains(wake)) control.requests.offer(wake); };
+      vm.wakeup = control::wake;
       if (nativeMode != GuestNatives.Mode.OFF) {
         vm.natives.moveSharedData = moveSharedData;
         vm.natives.enable(archive.installed().libraries(), nativeMode);
@@ -968,9 +967,11 @@ public final class Main {
         listening = true;
       }
       Display.Options winOpts = new Display.Options(windowMode, windowX, floatOnTop);
+      ScriptInput script = new ScriptInput();
+      app.commands.script = script;
       try (AdbServer adb = AdbServer.listen(adbPort, vm, control);
            Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
-          new Display(manifest.packageName(), control.requests, winOpts)) {
+          new Display(manifest.packageName(), control, winOpts)) {
         activeWindow = window;
         Pickers.of(vm).window = window == null ? null : window.frame();
         if (!noActivity || app.launcher.isShown()) {
@@ -1024,6 +1025,10 @@ public final class Main {
         while (!quit && !app.finished()) {
           anr.turn(false);
           threads.checkFailure();
+          boolean handoff = control.processHandoffs(app, script);
+          if (handoff) held = failStaleWaits(control, held, settling);
+          if (window != null) window.updateInputControl(control.menuState(), handoff);
+          if (!control.hasHandoff()) script.step(app, this::answer);
           app.turn();
           if (app.finished()) break;
           control.stream.turn(app, shown != app.frames());
@@ -1033,7 +1038,7 @@ public final class Main {
             shown = app.frames();
           }
           if (vm.recorder != null) vm.recorder.maybeCheckpoint(app, false);
-          long waitNs = SignIn.tick(vm, ScreenStream.limit(app.nextDelayNanos()));
+          long waitNs = SignIn.tick(vm, ScreenStream.limit(Math.min(app.nextDelayNanos(), script.nextDelayNanos())));
           long waitMs = (waitNs + 999_999L) / 1_000_000L;
           long trimMs = trim.poll(waitMs);
           if (trimMs < waitMs) waitNs = trimMs * 1_000_000L;
@@ -1041,14 +1046,26 @@ public final class Main {
             settling.removeIf(pending -> pending.done(app));
             if (!settling.isEmpty()) waitNs = Math.min(waitNs, 8_000_000L);
           }
+          if (control.hasHandoff()) waitNs = 0;
           AppRestarts.check(vm);
           Control.Request r = held;
           anr.idle();
           if (held == null) r = control.poll(waitNs);
-          else Thread.sleep(Math.min(Math.max(1L, waitNs / 1_000_000L), 5L)); // the commands behind it wait too
+          else if (!control.hasHandoff()) Thread.sleep(Math.min(Math.max(1L, waitNs / 1_000_000L), 5L)); // the commands behind it wait too
           if (r == null) continue;
           anr.turn(false); // cancelling a gesture during a handoff can call the app
-          if (held == null && control.handled(r, app)) continue;
+          if (control.processHandoffs(app, script)) {
+            if (window != null) window.updateInputControl(control.menuState(), true);
+            boolean droppedHeld = held != null && control.stale(held);
+            held = failStaleWaits(control, held, settling);
+            if (droppedHeld) continue;
+          }
+          if (control.handled(r, app)) {
+            if (held == r) held = null;
+            held = failStaleWaits(control, held, settling);
+            if (window != null) window.updateInputControl(control.menuState(), false);
+            continue;
+          }
           String line = r.line();
           if (r.window() && app.behind.away && !app.launcher.isShown()) line = "resume"; // a click on the home screen's place
           else line = control.stream.input(app, line);
@@ -1066,13 +1083,20 @@ public final class Main {
               result = "error: usage: settle [MAX_MS] [QUIET_MS] [HORIZON_MS] [tree [MS]]";
             }
           } else {
-            int sp = line.indexOf(' ');
-            String verb = sp < 0 ? line : line.substring(0, sp);
-            boolean hostCmd = ArtWatchdog.hostOwned(verb);
-            if (hostCmd) anr.hold();
-            try { result = answer(vm, line); }
-            catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }
-            finally { if (hostCmd) anr.release(); }
+            String queued = script.tryHandle(r, checked, line, app);
+            if (queued == ScriptInput.DEFERRED) continue;
+            if (queued != null) {
+              result = queued;
+            } else {
+              int sp = line.indexOf(' ');
+              String verb = sp < 0 ? line : line.substring(0, sp);
+              if (verb.equals("restart")) script.clearForRestart(app);
+              boolean hostCmd = ArtWatchdog.hostOwned(verb);
+              if (hostCmd) anr.hold();
+              try { result = answer(vm, line); }
+              catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }
+              finally { if (hostCmd) anr.release(); }
+            }
           }
           AppRestarts.check(vm);
           r.answer().complete((checked ? (result.startsWith("error:") ? "failed " : "ok ") : "") + result);
@@ -1082,6 +1106,9 @@ public final class Main {
         anr.idle();
         saveCrashBundle(vm, e);
         throw e;
+      } finally {
+        script.clearForRestart(app);
+        app.commands.script = null;
       }
     } finally {
       anr.idle();
@@ -1096,6 +1123,20 @@ public final class Main {
       if (Boolean.getBoolean("apksim.art.exitStats"))
         System.err.println("[apksim] exit-stats " + answer(vm, "stats"));
     }
+  }
+
+  static Control.Request failStaleWaits(Control control, Control.Request held, java.util.List<Settle> settling) {
+    if (held != null && control.stale(held)) {
+      boolean heldChecked = held.line().startsWith("checked ");
+      held.answer().complete((heldChecked ? "failed " : "") + "error: dropped by an input handoff");
+      held = null;
+    }
+    settling.removeIf(s -> {
+      if (!control.stale(s.request())) return false;
+      s.fail("error: dropped by an input handoff");
+      return true;
+    });
+    return held;
   }
 
   private static Thread.UncaughtExceptionHandler threads(Vm vm) {

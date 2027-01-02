@@ -205,7 +205,7 @@ def test_jar(tmp):
         tests.append("WebViewTest")
     tests.append("StatesTest")
     tests += ["ShaderTest", "BitmapTest", "DrawingTest", "MeasuresTest", "PlatformDrawablesTest", "ScratchTest"]
-    tests += ["RouteTest", "ClassBytesTest", "StartupConformanceTest", "ToolingParityTest"]
+    tests += ["RouteTest", "ClassBytesTest", "StartupConformanceTest", "ToolingParityTest", "InputHandoffTest"]
     if COMPOSE.exists():
         tests.append("TimerTest")
     if sqlite:
@@ -308,30 +308,75 @@ def launch(command, apk, tmp, *, idle=0, cycles=0, home=False):
                 send("auth " + secret, "ok")
                 send("checked ping", "ok pong")
                 lease = send("claim", "ok ").split()[1]
-                send("touch down 10 10", "ok")
+                # Long edit + queued tap interrupted by a human takeover, while reads stay live.
+                send("type " + "x" * 200, "ok")
+                send("tap-text Check keyboard", "tapped")
                 with socket.create_connection(endpoint, 10) as tab, tab.makefile("rw", encoding="utf-8") as other:
                     def ask(line, expected):
                         other.write(line + "\n")
                         other.flush()
                         reply = other.readline().strip()
                         check(reply == expected, (line, expected, reply))
+                        return reply
+
+                    def ask_raw(line):
+                        other.write(line + "\n")
+                        other.flush()
+                        return other.readline().strip()
 
                     ask("auth " + secret, "ok")
                     ask("claim source", "busy")
+                    end = time.monotonic() + 5
+                    while "xxxx" not in (seen := ask_raw("nodes")):
+                        check(time.monotonic() < end, seen)
+                        time.sleep(0.01)
                     ask("checked claim human", "ok ok")
                     ask("claim source", "owned")
                     send("checked tap 10 10", "failed error: write lease")
                     send("claim --force", "error: write lease")
+                    send("a11y show", "error: write lease")
+                    send("frames", "error: write lease")
                     send("ping", "pong")
-                    ask("touch down 10 10", "ok")  # the old gesture was cancelled
+                    send("package", "dev.apksim.keyboardfixture")
+                    send("a11y", "")
+                    send("keyboard status", "software keyboard")
+                    check(ask_raw("settle 5000").startswith("settled"), "settle after takeover")
+                    after_edit = send("nodes", "xxxx")
+                    check("x" * 200 not in after_edit, "long edit was not interrupted: " + after_edit)
+                    check("ime: not checked" in after_edit, "queued tap landed after handoff: " + after_edit)
+                    ask("claim release", "ok")
+                    ask("claim source", "free")
+                send("claim use " + lease, "error:")
+                send("tap 10 10", "error: lease lost")
+                # Disconnect during a drag + queued tap releases control and cancels both.
+                send("claim", "ok ")
+                send("clear-text", "ok")
+                send("claim release", "ok")
+                with socket.create_connection(endpoint, 10) as tab, tab.makefile("rw", encoding="utf-8") as other:
+                    def ask(line, expected):
+                        other.write(line + "\n")
+                        other.flush()
+                        reply = other.readline().strip()
+                        check(reply == expected, (line, expected, reply))
+                        return reply
+
+                    ask("auth " + secret, "ok")
+                    ask("checked claim human", "ok ok")
+                    ask("claim source", "owned")
+                    ask("drag 100 900 100 950 2000", "ok")
+                    ask("tap 411 177", "ok")
+                    # Reads must not block behind the active 2000 ms drag.
+                    t_read = time.monotonic()
+                    send("nodes", "ime: not checked")
+                    check(time.monotonic() - t_read < 0.8, "read blocked during drag")
                 end = time.monotonic() + 5
                 while send("claim status", "") != "free":
                     check(time.monotonic() < end, "disconnected tab still holds input")
                     time.sleep(0.02)
-                send("claim use " + lease, "error:")
-                send("tap 10 10", "error: lease lost")
                 send("claim", "ok ")
-                send("touch down 10 10", "ok")
+                send("settle 5000", "settled")
+                send("nodes", "ime: not checked")
+                send("touch down 10 10", "ok")  # the old drag was cancelled
                 send("touch cancel 10 10", "ok")
                 send("claim release", "ok")
                 check(lease not in log.read_text(errors="replace"), "control log contains lease ID")

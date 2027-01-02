@@ -163,12 +163,13 @@ each snapping the window back to its stale size. Each resize keeps the last fram
 size's first frame is presented and the layer is that size (`pinnedForResize`): cleared at the resize, the window flashed black ten times a second. Activities get the configuration change as on a device in a freeform
 window: recreated, or resized in place when they declare `screenSize` in configChanges. Zoom only
 scales the window. A display bigger than the Mac's screen (desktop, TV) opens zoomed out to fit.
-In a default-engine window with `--control`, the Device menu shows whether control is shared,
-claimed by automation, held by a remote user or reserved for this Mac. Take Control and
-Return to Shared Control signal `Host` through `SimWindow.nativeInputControl` and wake the
-input thread. Ordinary menu events wait behind scripted input, so a takeover has its own
-pending request. Host processes it before selecting the next key or touch. The menu changes
-once Host has processed the handoff. The control channel's write gate and limits are described
+In a window with `--control`, the Device menu shows whether control is shared,
+claimed by automation, held by a remote user or reserved for this Mac/window. On the default engine,
+Take Control and Return to Shared Control signal `Host` through `SimWindow.nativeInputControl` and
+wake the input thread; on ART, `Display` exposes the same Device menu and signals `Control.requestWindowControl`.
+Ordinary menu events wait behind scripted input, so a takeover has its own
+pending request. The main loop processes it before selecting the next key or touch. The menu changes
+once the handoff has been processed. The control channel's write gate and limits are described
 in [Shared control and agent feedback](control-commands.md#shared-control-and-agent-feedback).
 
 Menus as in the iOS Simulator: File (Save Screen Cmd+S, Save Screen with Skin Cmd+Opt+S, Record Screen Cmd+R, Save Replay Cmd+Shift+S: the flight recorder), Device (Device Type > Phone/Foldable/

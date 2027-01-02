@@ -111,7 +111,7 @@ final class AdbShell {
       return app.command(line);
     }
     sent();
-    pending = new Control.Request(line);
+    pending = control.adbRequest(line);
     try {
       if (!control.requests.offer(pending)) throw new IOException("control queue full");
       return pending.answer().get(60, TimeUnit.SECONDS);

@@ -76,10 +76,14 @@ public final class WriteLease {
     if (owner != null && now - last >= IDLE) owner = null;
   }
 
-  /** The owner shown by the Cocoa menu. Reading it does not renew an automation lease. */
-  synchronized int menuState() {
+  /** The owner shown by the window menu. Reading it does not renew an automation lease. */
+  public synchronized int menuState() {
     expire(System.nanoTime());
     return human == MAC ? 3 : human != null ? 2 : owner != null ? 1 : 0;
+  }
+
+  public synchronized long generation() {
+    return generation;
   }
 
   public synchronized boolean holding(Client client) {
@@ -90,7 +94,7 @@ public final class WriteLease {
     return client.ticket != 0 && client.ticket != generation;
   }
 
-  synchronized boolean window(boolean take) {
+  public synchronized boolean window(boolean take) {
     if ((human == MAC) == take) return false;
     change(take ? MAC : null);
     return true;
@@ -113,12 +117,17 @@ public final class WriteLease {
 
   private static final String BUSY = "error: write lease held by another client (claim --force to take over)";
 
+  public static boolean isReadOnly(String[] a) {
+    return readOnly(a);
+  }
+
   // Default to a write. In particular, ui names, network rule and tabshell must not slip through as reads.
   private static boolean readOnly(String[] a) {
     String sub = a.length > 1 ? a[1] : "";
     return switch (a[0]) {
       case "ping", "nodes", "shot", "wshot", "activity", "stack", "windows", "viewtree", "ui-tree",
-          "stats", "config", "info", "display", "insets", "slop", "shaders", "services", "alarms" -> true;
+          "stats", "config", "info", "display", "insets", "slop", "shaders", "services", "alarms",
+          "package", "sysbars", "renderer" -> true;
       case "ui" -> switch (sub) {
         case "", "rev", "stats", "tree", "at", "node", "find" -> true;
         default -> false;
@@ -128,8 +137,9 @@ public final class WriteLease {
       case "network" -> a.length == 1 || a.length == 2 && (sub.equals("failures") || sub.equals("status"));
       case "notifications" -> a.length == 1 || sub.equals("actions") || sub.equals("ongoing") && a.length == 2;
       case "launcher" -> a.length == 1 || sub.equals("status") || sub.equals("list") || sub.equals("info");
-      case "device", "window", "keyboard", "permission", "jobs", "rec", "skin", "audio",
-          "video", "maxfps", "touchmode", "gaps" -> a.length == 1;
+      case "keyboard" -> a.length == 1 || a.length == 2 && sub.equals("status");
+      case "device", "window", "permission", "jobs", "rec", "skin", "audio",
+          "video", "maxfps", "touchmode", "gaps", "a11y" -> a.length == 1;
       default -> false;
     };
   }

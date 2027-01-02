@@ -20,16 +20,33 @@ final class Display extends JPanel implements AutoCloseable {
     }
   }
 
+  private final Control control;
   private final BlockingQueue<Control.Request> queue;
   private final Options options;
   private JFrame window;
+  private JMenuItem inputOwnerItem, inputActionItem;
+  private int shownOwner = -1;
   private BufferedImage frame;
   private ArtSkin.Layout skinLayout;
   private volatile boolean floatOnTop;
   private volatile boolean placed;
 
-  Display(String name, BlockingQueue<Control.Request> requests, Options options) throws Exception {
-    queue = requests;
+  static String ownerLabel(int owner) {
+    return switch (owner) {
+      case 3 -> dev.apksim.HostOs.MAC ? "Control: This Mac" : "Control: This Window";
+      case 2 -> "Control: Remote User";
+      case 1 -> "Control: Automation";
+      default -> "Control: Shared";
+    };
+  }
+
+  static String actionLabel(int owner) {
+    return owner == 3 ? "Return to Shared Control" : "Take Control";
+  }
+
+  Display(String name, Control control, Options options) throws Exception {
+    this.control = control;
+    queue = control.requests;
     this.options = options == null ? Options.DEFAULT : options;
     floatOnTop = this.options.floatOnTop;
     SwingUtilities.invokeAndWait(() -> {
@@ -38,6 +55,24 @@ final class Display extends JPanel implements AutoCloseable {
       window.setAlwaysOnTop(floatOnTop);
       if (this.options.mode.equals("nofocus") || this.options.mode.equals("background")) {
         window.setAutoRequestFocus(false);
+      }
+      if (control.hasServer()) {
+        int initial = control.menuState();
+        shownOwner = initial;
+        JMenuBar bar = new JMenuBar();
+        JMenu device = new JMenu("Device");
+        inputOwnerItem = new JMenuItem(ownerLabel(initial));
+        inputOwnerItem.setEnabled(false);
+        inputActionItem = new JMenuItem(actionLabel(initial));
+        inputActionItem.addActionListener(e -> {
+          inputActionItem.setEnabled(false);
+          boolean take = !inputActionItem.getText().equals("Return to Shared Control");
+          control.requestWindowControl(take);
+        });
+        device.add(inputOwnerItem);
+        device.add(inputActionItem);
+        bar.add(device);
+        window.setJMenuBar(bar);
       }
       window.addWindowListener(new WindowAdapter() {
         @Override public void windowClosing(WindowEvent e) { send("quit"); }
@@ -92,6 +127,17 @@ final class Display extends JPanel implements AutoCloseable {
           if (key != null) send(key);
         }
       });
+    });
+  }
+
+  /** Updates the Device menu indicator after an ownership change or window handoff. */
+  void updateInputControl(int owner, boolean forceRefresh) {
+    if (inputOwnerItem == null || (!forceRefresh && owner == shownOwner)) return;
+    shownOwner = owner;
+    SwingUtilities.invokeLater(() -> {
+      inputOwnerItem.setText(ownerLabel(owner));
+      inputActionItem.setText(actionLabel(owner));
+      inputActionItem.setEnabled(true);
     });
   }
 

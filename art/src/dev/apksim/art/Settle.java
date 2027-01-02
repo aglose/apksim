@@ -28,12 +28,19 @@ final class Settle {
     return n;
   }
 
+  Control.Request request() { return request; }
+
+  void fail(String reason) {
+    request.answer().complete((checked ? "failed " : "") + reason);
+  }
+
   boolean done(Framework app) {
     long elapsed = (System.nanoTime() - start) / 1_000_000L;
     boolean drew = frames != app.frames();
     frames = app.frames();
     boolean loading = app.vm.nativeWebView && dev.apksim.webview.Mac.loading();
-    boolean busy = loading || (!app.stack.isEmpty() && (app.dirty || app.held)) || app.nextSettleDelay() <= horizon;
+    boolean busy = loading || app.commands.scriptBusy()
+        || (!app.stack.isEmpty() && (app.dirty || app.held)) || app.nextSettleDelay() <= horizon;
     if (app.vm.processes != null && !app.vm.processes.isOther()) {
       for (Screen screen : app.stack) {
         if (screen.remote != null && !screen.remoteEnded && app.vm.processes.busy(screen, horizon)) busy = true;
@@ -46,7 +53,7 @@ final class Settle {
     if (since >= 0 && elapsed - since >= quiet) result = "settled in " + elapsed + " ms";
     else {
       // Only let a stable tree stand in for *continuing* frames, never an upcoming delayed action.
-      if (!loading && treeQuiet > 0 && drew && elapsed >= sample) {
+      if (!loading && !app.commands.scriptBusy() && treeQuiet > 0 && drew && elapsed >= sample) {
         String next = app.nodes();
         if (!next.equals(tree)) treeSince = elapsed;
         tree = next;
@@ -54,7 +61,7 @@ final class Settle {
         if (elapsed - treeSince >= treeQuiet) return finish("settled by tree in " + elapsed + " ms", app);
       }
       if (elapsed < max) return false;
-      result = "error: not settled after " + elapsed + " ms: " + (busy ? "a frame or callback is due" : "quiet interval incomplete");
+      result = "error: not settled after " + elapsed + " ms: " + (app.commands.scriptBusy() ? "input queued" : busy ? "a frame or callback is due" : "quiet interval incomplete");
     }
     return finish(result, app);
   }
