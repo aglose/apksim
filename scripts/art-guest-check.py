@@ -943,7 +943,8 @@ def suite(args, check):
                                "framesAndShadowRootsAreInIt aFormsFieldsMayHaveTheNamesOfItsProperties "
                                "aLargePageHasABoundedTree theTreeFollowsThePage whatIsScrolledAwayHasNoArea "
                                "anAccessibilityClickActivatesThePage actionsReachThePage uiAutomatorFindsAndTaps "
-                               "aNodeOfThePageBeforeIsNoneOfThisOne",
+                               "aNodeOfThePageBeforeIsNoneOfThisOne whatAScriptSetsIsRead theSpaceBetweenInlineElementsIsRead "
+                               "theFirstLegendOfADisabledFieldsetIsEnabled whatTheViewsParentCutsOffIsOffTheScreen",
         }, flags=("--webview", "offline", "-e", "webview", "true"))
         webview_files(check)
         check("WebView request interception", {

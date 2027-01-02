@@ -233,6 +233,16 @@ public final class FrameworkTest {
     if (f.context.permission(camera) == 0) throw new AssertionError("partial grant");
     expect(f.command("permission grant " + camera), "ok");
     expect(f.command("permission status"), "granted: CAMERA");
+    String request = "([Ljava/lang/String;I)V";
+    expect(f.command("permission reset"), "ok");
+    expect(f.command("permission policy ask"), "ask");
+    vm.call(f.stack.element().activity, "requestPermissions", request, new String[]{camera}, 1);
+    expect(f.command("nodes"), "take pictures");
+    expect(f.command("permission policy never"), "error: usage");
+    expect(f.command("permission policy grant"), "grant"); // the one on screen too
+    if (f.command("nodes").contains("take pictures")) throw new AssertionError("still asks");
+    expect(f.command("permission status"), "waiting: none; granted: CAMERA");
+    expect(f.command("permission policy"), "grant");
     expect(f.command("permission reset"), "ok");
     for (String policy : new String[]{"deny", "grant"}) {
       f.prompts.policy(policy);

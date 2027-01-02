@@ -663,10 +663,13 @@ final class PageScripts {
         const place = (r, o) => [r.left + o.x, r.top + o.y, r.right + o.x, r.bottom + o.y];
         const hasArea = b => b[2] > b[0] && b[3] > b[1];
         const words = kids => kids.map((k, i) => (i && (k.first || kids[i - 1].last) ? ' ' : '') + (k.t || k.d || words(k.c || []))).join('');
+        // White space alone between two inline elements: no node of its own, but a space in the words of what they are in.
+        const spaced = n => { if (n.data.trim() || !n.data) return false; const r = n.ownerDocument.createRange(); r.selectNodeContents(n); return r.getClientRects().length > 0; };
 
         function text(n, o) {
           const p = n.parentElement || n.getRootNode().host, s = p && getComputedStyle(p);
           if (!s || s.visibility !== 'visible') return [];
+          if (p.localName === 'details' && !p.hasAttribute('open')) return [];
           let t = /^(pre|break-spaces)/.test(s.whiteSpace) ? n.data : squeeze(n.data);
           if (!t.trim()) return [];
           const range = n.ownerDocument.createRange();
@@ -690,11 +693,16 @@ final class PageScripts {
             const summary = [...list].find(n => n.localName === 'summary');
             list = [...list].filter(n => n === summary || n.nodeType === 1 && n.checkVisibility());
           }
+          let gap = false;
           for (const n of list) {
             if (left <= 0) break;
+            const at = out.length;
             if (n.nodeType === 3) out.push(...text(n, o));
             else if (n.nodeType === 1) out.push(...element(n, o));
+            if (gap && out.length > at) { out[at].first = true; gap = false; }
+            if (n.nodeType === 3 && out.length === at && spaced(n)) gap = true;
           }
+          if (gap && out.length) out[out.length - 1].last = true;
           return out;
         }
         // A form's fields stand in the way of its own properties: with one named "title", form.title is that field.
@@ -733,7 +741,7 @@ final class PageScripts {
           } else if (!CLOSED.test(kind) || kind === 'button' || kind === 'toggleButton') kids = inside(e, inner);
           if (!seenHere) return kids;
 
-          const off = n !== 'form' && e.disabled === true || e.getAttribute('aria-disabled') === 'true' || !!e.closest('fieldset:disabled') && 'disabled' in e;
+          const off = n !== 'form' && e.disabled === true || e.getAttribute('aria-disabled') === 'true' || n !== 'form' && e.matches(':disabled');  // in a disabled fieldset, but for what is in its first legend
           const control = CONTROL.test(kind);
           const focusable = !off && ((n === 'form' ? -1 : e.tabIndex) >= 0 || e.hasAttribute('tabindex') || e.isContentEditable && kind === 'textField');
           const pointed = s.cursor === 'pointer' && (!e.parentElement || getComputedStyle(e.parentElement).cursor !== 'pointer');

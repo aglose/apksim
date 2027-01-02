@@ -741,8 +741,10 @@ elements without knowing of pages. It was one empty view before.
   A `display: contents` wrapper has no box to clip its children, even with `overflow: hidden`.
   A wrapper with no area takes the union of its visible children's clipped boxes. Otherwise the crawler would skip the
   whole subtree. Part `screen` checks nested wrappers, a link below the fold and that a paragraph there is not read with its visible group.
-  UiAutomation still receives the node so it can scroll it into view.
+  UiAutomation still receives the node so it can scroll it into view. So does a node that a parent of the WebView cuts off, and `tap-text` passes both by.
+- *Words*: white space alone between two inline elements is no node, but a space in the words of what they are in ("Sign in", not "Signin").
 - *When*: nothing runs in a page until somebody reads the screen. After that the page says once that it has changed (a `MutationObserver`), and is walked again at the next reading.
+  So it is when the last tree is older than 100 ms: a script that sets a field's value or a box's tick makes no mutation and no event.
   A control command waits (`LateTrees.waking`) for the page to have taken the input before it, then for a tree not older than 100 ms, 1 s at most. A test's reading does not
   wait, as on a device: it gets the last tree and asks for the next.
 - *UiAutomator's waits*: the page is another process, and a test's clock jumps. A wait of 10 s passed in 0.3 s, before the first page of a run had
@@ -754,7 +756,7 @@ elements without knowing of pages. It was one empty view before.
 - One element that throws is left out and its children stay: a form's fields hide the form's own properties (a field named `title` is `form.title`), which took the tree of a
   whole site. `inside` uses the DOM getters directly so fields named `childNodes` or `shadowRoot` cannot break that fallback.
 - An `input` of type `password` is always a text field with bullets, even with `contenteditable` or an ARIA role that would
-  expose its value as text or a number. `WebViewTreeTest` (12 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
+  expose its value as text or a number. `WebViewTreeTest` (16 tests, only with `-e webview true`), in part `tests` of `webview-check.py`.
 - Autofill skips the WebView's provider and visits native children added by the app. `autofill fill` still waits for Flutter, but never for a page.
   Part `cost` checks that a native field inside the WebView is filled (`?login=child`) and the first `PageTree$Node` comes
   only with a later `nodes` command. Part `screen` checks that
@@ -852,7 +854,7 @@ In the Linux Docker image (`docker/Dockerfile`, `ARG ENABLE_WEBVIEW=1`), `SimRun
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (30 tests, only with `-e webview true`), `WebViewInputTest` (67, the same), `WebViewNavigationTest` (34, the same),
-`WebViewInterceptTest` (24, the same), `WebViewMessageListenerTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (65, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (24, the same), `WebViewMessageListenerTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (16, the same), `WebViewNetworkTest` (65, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

@@ -613,6 +613,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.ShadowSimParcel")) ShadowSimParcel.resetSim();
       if (isLoaded(loader, "dev.apksim.OsEnv")) OsEnv.reset();
       if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
+      if (isLoaded(loader, "dev.apksim.LocationSim")) LocationSim.reset();
       if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
       if (isLoaded(loader, "dev.apksim.FoldExtensions")) FoldExtensions.reset();
       if (isLoaded(loader, "dev.apksim.CompatTable")) CompatTable.resetCounts();

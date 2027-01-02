@@ -5,6 +5,8 @@ import static org.robolectric.Shadows.shadowOf;
 import android.app.Application;
 import android.location.Location;
 import android.location.LocationManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,11 +18,10 @@ import java.util.regex.Pattern;
 import org.robolectric.shadows.ShadowLocationManager;
 
 /**
- * The device's location, as the iOS Simulator's Features > Location sets it: a fixed point, a moving route (run,
+ * The device's location, as the iOS Simulator's Features > Location sets it: a fixed point, a moving route (walk, run,
  * bicycle ride, freeway drive, or a GPX track), or none. Fixes go to the GPS, network and fused providers once a
  * second while moving. Apps that use Play Services' FusedLocationProviderClient are not covered by default (no Play
- * Services); an opt-in source-checkout pilot ({@code --experimental-gms-location}, #1011) observes fixes here for
- * {@code getLastLocation()}, {@code getCurrentLocation()} and {@code requestLocationUpdates()}.
+ * Services); an opt-in source-checkout pilot ({@code --experimental-gms-location}, #1011) and plugins observe fixes here.
  */
 public final class LocationSim {
   /** Apple Park, as the Simulator's default custom location; routes loop around it. */
@@ -35,12 +36,55 @@ public final class LocationSim {
   private double routeSeconds;
   private long routeStart;
   private long lastFix;
+  private boolean ticking;  // a test run's next tick is posted
 
   LocationSim(Application app) {
     manager = app.getSystemService(LocationManager.class);
     shadow = shadowOf(manager);
     String start = System.getProperty("apksim.location");  // --location LAT,LNG
-    if (start != null) run(("location " + start).split(" "));
+    if (start == null) return;
+    String r = run(("location " + start).split(" "));
+    if (Answers.isFailed(r)) System.err.println("[apksim] --location " + start + ": " + r);
+  }
+
+  /** The device's location in a test run, which has no Host to call {@link #tick}: from {@link #testRun} on. */
+  private static volatile LocationSim testRun;
+
+  /**
+   * `adb shell apksim location ...` in a test, until the next test's setup. Fixes come once a second from the main
+   * looper, as they do from Host's loop in a running instance.
+   */
+  static String testRunCommand(Application app, String[] a) {
+    LocationSim sim = testRun(app);
+    String answer = sim.run(a);
+    sim.tickLater();
+    return answer;
+  }
+
+  /** Started at --location, if any: by a test's first command, or as it is set up when a plugin observes the location. */
+  static LocationSim testRun(Application app) {
+    LocationSim sim = testRun;
+    if (sim == null) {
+      testRun = sim = new LocationSim(app);
+      sim.tickLater();
+    }
+    return sim;
+  }
+
+  /** Fixes go on while there is a location. Until then no message waits, which runToEndOfTasks would run for ever. */
+  private void tickLater() {
+    if (ticking || route == null && fixed == null) return;
+    ticking = true;
+    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+      ticking = false;
+      if (testRun != this) return;
+      tick();
+      tickLater();
+    }, 100);
+  }
+
+  static void reset() {
+    testRun = null;
   }
 
   void tick() {
@@ -98,7 +142,7 @@ public final class LocationSim {
     if (fixes != null) fixes.accept(l);
   }
 
-  /** location LAT LNG | location run|bike|drive | location gpx FILE | location none | location (current). */
+  /** location LAT LNG | location walk|run|bike|drive | location gpx FILE | location none | location (current). */
   String run(String[] a) {
     String op = a.length > 1 ? a[1] : "";
     switch (op) {
@@ -113,9 +157,9 @@ public final class LocationSim {
         observed(null);
         return "ok";
       }
-      case "run", "bike", "drive" -> {
-        // A loop around Apple Park at running (3 m/s), cycling (6 m/s) or freeway (30 m/s) speed.
-        double speed = op.equals("run") ? 3 : op.equals("bike") ? 6 : 30;
+      case "walk", "run", "bike", "drive" -> {
+        // A loop around Apple Park at walking (1.4 m/s), running (3 m/s), cycling (6 m/s) or freeway (30 m/s) speed.
+        double speed = op.equals("walk") ? 1.4 : op.equals("run") ? 3 : op.equals("bike") ? 6 : 30;
         double radius = op.equals("drive") ? 4000 : 800;
         List<double[]> points = new ArrayList<>();
         double circumference = 2 * Math.PI * radius;
@@ -147,7 +191,7 @@ public final class LocationSim {
           tick();
           return "ok";
         } catch (RuntimeException e) {
-          return Answers.failed("usage: location LAT LNG | run | bike | drive | gpx FILE | none");
+          return Answers.failed("usage: location LAT LNG | walk | run | bike | drive | gpx FILE | none");
         }
       }
     }

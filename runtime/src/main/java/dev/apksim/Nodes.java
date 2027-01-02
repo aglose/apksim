@@ -321,6 +321,7 @@ public final class Nodes {
     Rect r = new Rect();
     walk(roots, n -> {
       if (hits[0] != null) return;
+      if (n.host instanceof android.webkit.WebView && !n.onScreen()) return;  // scrolled away in a page: something else is there
       int rank = named(n.text()).equals(want) || named(n.description()).equals(want) ? 0
           : hits[1] == null && (hasLine(n.text(), want) || hasLine(n.description(), want)) ? 1
           : hits[2] == null && named(n.hint()).equals(want) ? 2 : -1;

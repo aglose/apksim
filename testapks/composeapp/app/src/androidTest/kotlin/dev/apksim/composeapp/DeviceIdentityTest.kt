@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertArrayEquals
@@ -83,6 +84,8 @@ class DeviceIdentityTest {
     assumeTrue("run with -e model M and --build MODEL=M", model != null)
     assertEquals(model, Build.MODEL)
     assertEquals(model, ComposeApp.modelAtCreate)
+    val shell = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("getprop ro.product.model")
+    assertEquals("and the shell says so", model, ParcelFileDescriptor.AutoCloseInputStream(shell).use { it.readBytes().decodeToString() }.trim())
   }
 
   /**

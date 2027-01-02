@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.location.LocationManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -22,6 +23,8 @@ import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -212,5 +215,23 @@ class WallClockTest {
     } finally {
       context.unregisterReceiver(receiver)
     }
+  }
+
+  /** `apksim location` moves the device in a test run too, where it stays, a fix a second. */
+  @Test
+  fun locationCommandMovesTheDevice() {
+    assumeTrue("the device is moved with apksim's `location` command", onApksim)
+    fun location(arguments: String) = InstrumentationRegistry.getInstrumentation().uiAutomation
+      .executeShellCommand("apksim location $arguments")
+      .let { pfd -> ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().decodeToString() }.trim() }
+    val manager = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(LocationManager::class.java)
+    assertEquals("ok", location("51.5007 -0.1246"))
+    val first = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)!!
+    assertEquals(51.5007, first.latitude, 1e-6)
+    CountDownLatch(1).await(1500, TimeUnit.MILLISECONDS)
+    val second = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)!!
+    assertTrue(second.elapsedRealtimeNanos > first.elapsedRealtimeNanos)
+    assertEquals("ok", location("none"))
+    assertTrue(!manager.isProviderEnabled(LocationManager.GPS_PROVIDER))
   }
 }

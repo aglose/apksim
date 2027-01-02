@@ -214,6 +214,42 @@ class WebViewTreeTest {
     node("in") { it.text == "changed" }
   }
 
+  /** A script that sets a property says nothing: no mutation and no event. */
+  @Test fun whatAScriptSetsIsRead() = page("<input id=field value=old><input id=box type=checkbox>") {
+    node("field") { it.text == "old" }
+    pace(300)
+    instrumentation.runOnMainSync { web.evaluateJavascript("field.value = 'new'; box.checked = true", null) }
+    node("field") { it.text == "new" }
+    node("box") { it.isChecked }
+  }
+
+  @Test fun theSpaceBetweenInlineElementsIsRead() = page(
+    "<button id=a><span>Sign</span> <span>in</span></button><button id=b><b>Sign </b> <i>out</i></button><button id=c><b>on</b><i>line</i></button><button id=d><span>a<span> <b>b</b> </span>c</span></button>",
+  ) {
+    assertEquals(listOf("Sign in", "Sign out", "online", "a b c"), listOf("a", "b", "c", "d").map { node(it).text.toString() })
+  }
+
+  @Test fun theFirstLegendOfADisabledFieldsetIsEnabled() = page(
+    "<fieldset disabled><legend><input id=on type=checkbox></legend><input id=off><legend><input id=second type=checkbox></legend></fieldset>",
+  ) {
+    assertEquals(listOf(true, false, false), listOf("on", "off", "second").map { node(it).isEnabled })
+    node("on").act(AccessibilityAction.ACTION_CLICK)
+    node("on") { it.isChecked }
+  }
+
+  /** The view goes on below what it is in. */
+  @Test fun whatTheViewsParentCutsOffIsOffTheScreen() = page("<button id=top style='display:block;height:40px'>top</button><div style='height:200px'></div><button id=low style='display:block;height:40px'>low</button>") {
+    instrumentation.runOnMainSync {
+      val parent = web.parent as android.view.ViewGroup
+      val density = web.resources.displayMetrics.density
+      val at = web.layoutParams
+      parent.removeView(web)
+      parent.addView(android.widget.FrameLayout(web.context).apply { addView(web, android.widget.FrameLayout.LayoutParams(-1, (400 * density).toInt())) }, 0, at.apply { height = (100 * density).toInt() })
+    }
+    node("low") { bounds(it).isEmpty && it.extras.getBoolean("AccessibilityNodeInfo.offscreen") }
+    node("top") { !bounds(it).isEmpty }
+  }
+
   @Test fun whatIsScrolledAwayHasNoArea() = page(
     "<div id=list style='height:100px;overflow:auto'><p id=top style='margin:0;height:40px'>top</p><div style='height:600px'></div><p id=end>end</p></div><div style='height:3000px'></div><button id=below onclick=\"this.textContent = 'clicked'\">below</button>",
   ) {

@@ -161,7 +161,7 @@ and 4 MiB of combined key and value bytes. Older ART builds cannot open a slot s
 settings.
 
 Use `--location LAT,LNG` for a simulated fix before application startup. Over control, use
-`location LAT LNG`, `location run`, `location bike`, `location drive`, `location` or `location none`.
+`location LAT LNG`, `location walk`, `location run`, `location bike`, `location drive`, `location` or `location none`.
 The phone starts with GPS and passive providers enabled and no coordinates. A request for the
 current location can wait up to 30 seconds for the first simulated fix. Supplying coordinates
 also enables the network and fused providers. The app still needs location permission.

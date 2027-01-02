@@ -6,7 +6,8 @@ the system without Activity.requestPermissions, where apksim looked for requests
 the app waited for ever. On a running test app (scripts/ci-smoke.sh starts one) this opens apksim://permissions
 (PermissionsActivity) and checks what `permission` says is waiting and what each asker hears: a denied and an allowed
 request, two at once (one after the other, in order), and requests a `recreate`, a `process-death` and a `restart`
-interrupt: the first two reach the new instance, the last are gone; and one a `permission reset` meets is asked again.
+interrupt: the first two reach the new instance, the last are gone; and one a `permission reset` or a `permission policy` meets is
+asked again.
 A permission allowed once is not asked for again. It ends on the app's start screen, permissions reset.
 
 Usage: permission-request-check.py PORT
@@ -105,6 +106,15 @@ waiting("then the one behind it", "RECORD_AUDIO")
 say("permission deny")
 heard("the activity hears it was denied", "activity", "RECORD_AUDIO denied (request 8, instance 4)")
 waiting("and no more", "none")
+
+say("permission reset")
+ask("Ask from both")
+waiting("asked before the policy changes", "CAMERA")
+until("`permission policy grant` is how requests are answered now", lambda: say("permission policy grant"), "grant")
+heard("the one waiting too, and the activity's after it", "activity", "RECORD_AUDIO granted (request 8, instance 4)")
+waiting("so nothing is asked any more", "none")
+until("a policy nobody knows is an error, and changes nothing", lambda: (say("permission policy never")[:5], say("permission policy")), ("usage", "grant"))
+say("permission policy ask")
 
 say("permission reset")
 ask("Ask from both")
