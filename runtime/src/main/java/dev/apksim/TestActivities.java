@@ -983,22 +983,30 @@ public final class TestActivities {
     /**
      * With the sender's fill-in intent, which Robolectric keeps for a test to read and does not send: a widget's or a
      * notification's list row says with it which row was tapped. As there, the flags to set and clear are not applied.
+     * A device asks for no result when the sender starts several activities in one go (getActivities), and for one when it is of one.
      */
     @Implementation
     @Override
     public void startIntentSenderForResult(android.content.IntentSender sender, int requestCode, Intent fillIn, int flagsMask, int flagsValues,
         int extraFlags, Bundle options) throws android.content.IntentSender.SendIntentException {
+      int request = starts(sender) > 1 ? -1 : requestCode;
       if (!Main.HAS_PLUGINS) {
-        AppTasks.sent(realActivity, () -> sendForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options));
+        AppTasks.sent(realActivity, () -> sendForResult(sender, request, fillIn, flagsMask, flagsValues, extraFlags, options));
         return;
       }
       Activity before = ServicePlugins.SENDING.get();
       ServicePlugins.SENDING.set(realActivity);
       try {
-        AppTasks.sent(realActivity, () -> sendForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options));
+        AppTasks.sent(realActivity, () -> sendForResult(sender, request, fillIn, flagsMask, flagsValues, extraFlags, options));
       } finally {
         ServicePlugins.SENDING.set(before);
       }
+    }
+
+    /** How many intents SENDER has, 0 for one that Robolectric did not make. */
+    private static int starts(android.content.IntentSender sender) {
+      return sender instanceof org.robolectric.fakes.RoboIntentSender robo
+          ? ((org.robolectric.shadows.ShadowPendingIntent) Shadow.extract(robo.getPendingIntent())).getSavedIntents().length : 0;
     }
 
     private void sendForResult(android.content.IntentSender sender, int requestCode, Intent fillIn, int flagsMask, int flagsValues,

@@ -570,7 +570,8 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   first is asked for by the one before it (`AppTasks.several`, hooked at the `startActivities` of an activity and of `ContextImpl`, because androidx.test's Instrumentation starts each by itself). No
   activity asks for what the application, a service or a sent `PendingIntent` starts, whichever context that one was made with: a device adds `NEW_TASK` then, to the first of several only. An activity
   that starts an `IntentSender` does ask for it (`AppTasks.sent`, which a tap on a notification goes through too; ART's `Launches.background` and
-  `PendingIntents.starts`). On the default engine the intent that the activity gets is without that flag. Not done: a `PendingIntent` with the very
+  `PendingIntents.starts`). When it asks for a result and the sender is of several (`getActivities`), nobody hears of one, and with a `getActivities` of a single intent
+  it does, as on the emulator (`Client$Sent` of the results fixture). On the default engine the intent that the activity gets is without that flag. Not done: a `PendingIntent` with the very
   intent that the task was started with only brings the task to the front on a device, and makes another activity here; a test run on the default engine
   records the start of a `PendingIntent` and makes no activity; a process of its own with no activity gives `NEW_TASK` to each of several. Two without an affinity
   (`taskAffinity=""`) count as alike in one task, as on the emulator. Before this, all were in one task, so `finishAffinity` in a `singleInstance` screen closed the app. Only these two calls and `navigateUpTo` know of it: ids, `isTaskRoot`, `AppTask`'s

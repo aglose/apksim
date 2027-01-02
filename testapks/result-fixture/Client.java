@@ -436,7 +436,8 @@ public class Client extends Activity {
     /**
      * After a name: n NEW_TASK, m MULTIPLE_TASK, d NEW_DOCUMENT, w FORWARD_RESULT, r for a result, x the one that starts it
      * has finished just before, s it and the next are started in one go (of which a device makes only the one on top), b the
-     * same by the application, p by a PendingIntent, i it and the next by one, l by the one that starts it with its IntentSender.
+     * same by the application, p by a PendingIntent, i it and the next by one, l by the one that starts it with its IntentSender,
+     * j it and the next with one's, for a result, o the same as l for a result, but with a getActivities of it alone.
      */
     static final String[] CASES = {
         "Plain Plain:1a", "Plain Solo:1a", "Plain Solo:0r", "Plain Solo Plain:2a", "Plain Solo Plain:0r", "Plain Solo/r:1a",
@@ -458,6 +459,10 @@ public class Client extends Activity {
         "Plain Plain/i Plain:2a", "Plain Other/i Other:2a", "Plain Other/i Plain:2a", "Plain Plain/i Other:2a", "Plain Solo Plain/i Other:3a", "Plain Solo Plain/i Plain:3a",
         "Plain None/i None:2a", "Plain Plain/i Solo:2a", "Plain Solo/i Plain:2a",
         "Plain Plain/nb Plain:2a", "Plain Other/nb Other:2a", "Plain Other/nb Plain:2a", "Plain Plain/nb Other:2a", "Plain Solo Plain/nb Other:3a", "Plain Solo Plain/nb Plain:3a", "Plain None/nb None:2a", "Plain Solo/nb Plain:2a",
+        "Plain Plain/j Plain:2a", "Plain Plain/j Plain:0r", "Plain Other/j Plain:2a", "Plain Other/j Other:2a", "Plain Other/nj Plain:2a", "Plain Plain/nj Plain:2a",
+        "Plain Plain/j Other/n:2a", "Plain Plain/j Solo:2a", "Plain Solo/j Plain:2a", "Plain Paper/j Plain:2a", "Plain Single/j Plain:2a", "Plain Each/j Plain:2a",
+        "Plain None/j None:2a", "Plain Solo Plain/j Plain:3a", "Plain Solo Plain/j Other:3a", "Plain Plain/nm Plain/j Plain:3a",
+        "Plain Plain/o:1a", "Plain Other/o:1a", "Plain Other/no:1a", "Plain Solo/o:1a", "Plain Single/o:1a", "Plain Solo Plain/o:2a",
         "Plain Plain:1t", "Plain Plain:0q", "Plain Plain:1q", "Plain Solo Plain:2t", "Plain Solo Plain:0q", "Plain Plain Plain:2t", "Plain Plain Plain:0q"};
     static final java.util.List<Link> made = new java.util.ArrayList<>();
     static final StringBuilder heard = new StringBuilder();
@@ -499,20 +504,21 @@ public class Client extends Activity {
     static void start(Activity by, int i) {
       asked = i + 1;
       char how = chain[i].charAt(chain[i].length() - 1);
-      if (chain[i].contains("/") && (how == 's' || how == 'b' || how == 'i')) {
+      if (chain[i].contains("/") && (how == 's' || how == 'b' || how == 'i' || how == 'j')) {
         asked++;
         Intent[] both = {intent(by, i), intent(by, i + 1)};
         if (how == 's') by.startActivities(both);
         else if (how == 'b') by.getApplicationContext().startActivities(both);
+        else if (how == 'j') send(by, android.app.PendingIntent.getActivities(by, i, both, SENT), i);
         else send(android.app.PendingIntent.getActivities(by, i, both, SENT));
         return;
       }
       if (chain[i].endsWith("/l") || chain[i].endsWith("/lr")) {
-        try {
-          by.startIntentSenderForResult(android.app.PendingIntent.getActivity(by, i, intent(by, i), SENT).getIntentSender(), chain[i].endsWith("r") ? i : -1, null, 0, 0, 0);
-        } catch (android.content.IntentSender.SendIntentException e) {
-          throw new IllegalStateException(e);
-        }
+        send(by, android.app.PendingIntent.getActivity(by, i, intent(by, i), SENT), chain[i].endsWith("r") ? i : -1);
+        return;
+      }
+      if (chain[i].contains("/") && how == 'o') {
+        send(by, android.app.PendingIntent.getActivities(by, i, new Intent[] {intent(by, i)}, SENT), i);
         return;
       }
       if (chain[i].endsWith("/p")) {
@@ -527,6 +533,14 @@ public class Client extends Activity {
     }
 
     private static final int SENT = android.app.PendingIntent.FLAG_CANCEL_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE;
+
+    private static void send(Activity by, android.app.PendingIntent intent, int request) {
+      try {
+        by.startIntentSenderForResult(intent.getIntentSender(), request, null, 0, 0, 0);
+      } catch (android.content.IntentSender.SendIntentException e) {
+        throw new IllegalStateException(e);
+      }
+    }
 
     private static void send(android.app.PendingIntent intent) {
       try {
@@ -802,6 +816,76 @@ public class Client extends Activity {
   }
 
   public static class Still extends Activity {}
+
+  /** Starts the IntentSender of a PendingIntent for a result, of one activity or of two in one go, in each way. */
+  public static class Sent extends Activity {
+    /** "one of several" is a getActivities with a single intent. */
+    private static final String[] WAYS = {"one", "one of several", "two", "one, filled in", "one of several, filled in", "two, filled in", "two, fixed and filled in",
+        "two, new task", "one of several, once", "two, once", "two, cancelled", "two, no result"};
+    static final java.util.TreeSet<String> went = new java.util.TreeSet<>();
+    static final StringBuilder heard = new StringBuilder();
+    private final Handler main = new Handler();
+    private final Runnable next = this::next;
+    private int step = -1;
+
+    @Override protected void onResume() {
+      super.onResume();
+      main.postDelayed(next, 500);
+    }
+
+    @Override protected void onPause() {
+      super.onPause();
+      main.removeCallbacks(next);
+    }
+
+    private void next() {
+      if (step >= 0) note(WAYS[step] + ": went " + went + heard);
+      went.clear();
+      heard.setLength(0);
+      if (++step == WAYS.length) {
+        note("sent done");
+        finish();
+        return;
+      }
+      main.postDelayed(next, 1000);  // unless something comes up
+      send(WAYS[step]);
+    }
+
+    private void send(String way) {
+      Intent[] all = new Intent[way.startsWith("two") ? 2 : 1];
+      for (int i = 0; i < all.length; i++) all[i] = new Intent(this, Went.class).setData(android.net.Uri.parse("went:" + (i + 1)));
+      if (way.contains("new task")) all[0].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      int flags = PendingIntent.FLAG_CANCEL_CURRENT | (way.contains("fixed") ? PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_MUTABLE)
+          | (way.contains("once") ? PendingIntent.FLAG_ONE_SHOT : 0);
+      PendingIntent sent = way.matches("one(,.*)?") ? PendingIntent.getActivity(this, 1, all[0], flags) : PendingIntent.getActivities(this, 2, all, flags);
+      if (way.contains("cancelled")) sent.cancel();
+      Intent fill = way.contains("filled in") ? new Intent().putExtra("filled", true) : null;
+      int request = way.contains("no result") ? -1 : 5;
+      try {
+        for (int i = way.contains("once") ? 2 : 1; i > 0; i--) {
+          startIntentSenderForResult(sent.getIntentSender(), request, fill, 0, 0, 0);
+        }
+      } catch (IntentSender.SendIntentException e) {
+        heard.append(", refused");
+      }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      heard.append(", heard ").append(request).append(' ').append(result);
+    }
+  }
+
+  /** Ends as it comes up, with a result of its own: 10 and its number. */
+  public static class Went extends Activity {
+    @Override protected void onResume() {
+      super.onResume();
+      String number = getIntent().getData().getSchemeSpecificPart();
+      Sent.went.add(number + (getIntent().hasExtra("filled") ? " filled" : ""));
+      setResult(10 + Integer.parseInt(number));
+      finish();
+    }
+  }
 
   public static class Quick extends Activity {
     @Override protected void onCreate(Bundle saved) {

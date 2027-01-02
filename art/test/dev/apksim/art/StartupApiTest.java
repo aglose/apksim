@@ -326,6 +326,17 @@ public final class StartupApiTest {
     vm.call(manager, "set", schedule, 2, 550L, pending);
     expect(true, alarms.restarts(launcher));
     expect(false, alarms.restarts(new Component(vm.framework.context.pkg, "other.Activity")));
+    vm.call(manager, "cancel", "(" + PendingIntents.TYPE + ")V", pending);
+    // Of several activities, the one on top is the one that counts.
+    Object other = vm.construct(Extras.INTENT);
+    vm.call(other, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", vm.framework.context.pkg, "other.Activity");
+    for (var intents : List.of(new Vm.Obj[] {(Vm.Obj) intent}, new Vm.Obj[] {(Vm.Obj) other, (Vm.Obj) intent}, new Vm.Obj[] {(Vm.Obj) intent, (Vm.Obj) other})) {
+      Object several = vm.callStatic(PendingIntents.TYPE, "getActivities", make.replace("ILandroid", "I[Landroid"), context, 3, intents, flags);
+      vm.call(manager, "set", schedule, 2, 550L, several);
+      expect(intents[intents.length - 1] == intent, alarms.restarts(launcher));
+      vm.call(manager, "cancel", "(" + PendingIntents.TYPE + ")V", several);
+    }
+    vm.call(manager, "set", schedule, 2, 550L, pending);
     vm.clockOffset = 86400000;
     vm.call(manager, "set", schedule, 1, vm.currentTimeMillis() + 100, pending);
     expect(true, alarms.restarts(launcher));

@@ -53,6 +53,13 @@ TURNED = [
     "-- child", "Turn made", "Turn made again", "Turn result 92 0", "Turn is the new one", "result 7 7",
     "-- end", "Turn made", "Turn made again", "result 8 0", "done",
 ]
+# Who hears of a result when a PendingIntent's IntentSender is started for one: nobody, when it starts two activities in one go. As an API 37 emulator has it.
+SENT = [
+    "one: went [1], heard 5 11", "one of several: went [1], heard 5 11", "two: went [1, 2]", "one, filled in: went [1 filled], heard 5 11",
+    "one of several, filled in: went [1 filled], heard 5 11", "two, filled in: went [1, 2 filled]", "two, fixed and filled in: went [1, 2]",
+    "two, new task: went [1, 2]", "one of several, once: went [1], refused, heard 5 11", "two, once: went [1, 2], refused",
+    "two, cancelled: went [], refused", "two, no result: went [1, 2]", "sent done",
+]
 # navigateUpTo, by the flags of its intent (hexadecimal) and what else is special; see Client$Ups.
 UPS = [
     "-- 0 ", "Parent made", "Leaf up true", "Parent made again", "Parent is back", "result 1 0",
@@ -99,7 +106,14 @@ TASKS = ["Plain Plain:1a left", "Plain Solo:1a left 0", "Plain Solo:0r left 1", 
          "Plain Solo Plain/i Plain:3a left 1", "Plain None/i None:2a left 0", "Plain Plain/i Solo:2a left 0 1",
          "Plain Solo/i Plain:2a left 1", "Plain Plain/nb Plain:2a left", "Plain Other/nb Other:2a left 0",
          "Plain Other/nb Plain:2a left 0 1", "Plain Plain/nb Other:2a left 0 1", "Plain Solo Plain/nb Other:3a left 0 1 2",
-         "Plain Solo Plain/nb Plain:3a left 1", "Plain None/nb None:2a left 0", "Plain Solo/nb Plain:2a left 1", "Plain Plain:1t left",
+         "Plain Solo Plain/nb Plain:3a left 1", "Plain None/nb None:2a left 0", "Plain Solo/nb Plain:2a left 1",
+         "Plain Plain/j Plain:2a left", "Plain Plain/j Plain:0r left", "Plain Other/j Plain:2a left 0 1", "Plain Other/j Other:2a left 0",
+         "Plain Other/nj Plain:2a left 0 1", "Plain Plain/nj Plain:2a left", "Plain Plain/j Other/n:2a left 0 1", "Plain Plain/j Solo:2a left 0 1",
+         "Plain Solo/j Plain:2a left 1", "Plain Paper/j Plain:2a left 0", "Plain Single/j Plain:2a left 0 1", "Plain Each/j Plain:2a left 0",
+         "Plain None/j None:2a left 0", "Plain Solo Plain/j Plain:3a left 1", "Plain Solo Plain/j Other:3a left 0 1 2",
+         "Plain Plain/nm Plain/j Plain:3a left 0", "Plain Plain/o:1a left", "Plain Other/o:1a left 0, 0 waiting heard 0",
+         "Plain Other/no:1a left 0, 0 waiting heard 0", "Plain Solo/o:1a left", "Plain Single/o:1a left 0, 0 waiting heard 0",
+         "Plain Solo Plain/o:2a left 0", "Plain Plain:1t left",
          "Plain Plain:0q left", "Plain Plain:1q left 0", "Plain Solo Plain:2t left 1", "Plain Solo Plain:0q left 1",
          "Plain Plain Plain:2t left", "Plain Plain Plain:0q left",
          "tasks done"]
@@ -224,10 +238,11 @@ def main():
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Ways", apk], cwd, env, WAYS, limit=180)  # 20 s on a Mac
     # A call of an activity from before it was made again is one of the activity in its place, and so is a finish() in the onDestroy of that.
     check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Turned", apk], cwd, env, TURNED)
+    check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Sent", apk], cwd, env, SENT)
     if not os.environ.get("APKSIM"):  # its control port is not to be reached in a container
         peered(launcher, apk, cwd, env)
     print("Activity results: finish-time data and callback order passed, including dialog focus, nested finish, two starts at once, "
-          "a start of a running activity, intents used again after a start, the ways to end several activities, in one task and in several, the way up, what a start with CLEAR_TOP ends, and calls of an activity that was made again.")
+          "a start of a running activity, intents used again after a start, the ways to end several activities, in one task and in several, the way up, what a start with CLEAR_TOP ends, calls of an activity that was made again, and who hears of a PendingIntent's result.")
 
 
 if __name__ == "__main__":
