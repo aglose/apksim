@@ -393,7 +393,7 @@ public final class FrameworkCompatibilityTest {
     mimeBySegment.put("clip.mp4", "video/mp4");
     mimeBySegment.put("missing.png", "image/png");
 
-    java.nio.file.Path providerDir = java.nio.file.Files.createTempDirectory("apksim-view-test-");
+    java.nio.file.Path providerDir = java.nio.file.Files.createTempDirectory("apksim-view-test-").toRealPath();
     int[] version = {1};
     Obj provider = new Obj("Ljava/lang/Object;");
     provider.data = new Dynamic.Target() {
@@ -490,7 +490,9 @@ public final class FrameworkCompatibilityTest {
         String prefix = "[apksim] viewed: " + c[2] + " ";
         if (!line.startsWith(prefix)) throw new AssertionError("expected " + prefix + ", got " + line);
         String path = line.substring(prefix.length());
-        if (!path.endsWith(c[3])) throw new AssertionError("expected suffix " + c[3] + ", got " + path);
+        String expectedName = c[3].startsWith("/") ? c[3].substring(1) : c[3];
+        if (!expectedName.equals(java.nio.file.Path.of(path).getFileName().toString()))
+          throw new AssertionError("expected filename " + expectedName + ", got " + path);
         expect("v1:" + c[0], java.nio.file.Files.readString(java.nio.file.Path.of(path)));
         pathsByUri.put(c[0], path);
       }
