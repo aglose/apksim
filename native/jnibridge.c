@@ -130,6 +130,9 @@ uint64_t jni_from_elf(int idx, Saved *r, char *overflow) {
   offset = idx - family;
   int is_v = offset % 3 == 1;
   jmethodID mid = (jmethodID)r->x[fixed - 1];
+  // The assembly stub has already checked that the caller is in the ELF arena.
+  if ((family == CALL_METHOD || family == CALL_NONVIRTUAL) && offset < 2 && mid == jni_load.class_get_loader)
+    return (uint64_t)jni_class_loader(env, (jobject)r->x[1]);
   AVaList local;
   AVaList *list;
   if (is_v) {
@@ -149,8 +152,11 @@ uint64_t jni_from_elf(int idx, Saved *r, char *overflow) {
       jni_names_load(env, (jobject)r->x[1], mid, family == CALL_NONVIRTUAL, args, &found)) {
     return (uint64_t)found;
   }
-  if (family == CALL_STATIC && offset < 2 && mid == jni_load.system_map)
-    return (uint64_t)jni_orig->CallStaticObjectMethodA(env, jni_load.natives, jni_load.map, args);
+  if (family == CALL_STATIC && offset < 2) {
+    jclass owner;
+    jmethodID target = jni_static_object_target(mid, &owner);
+    if (target) return (uint64_t)jni_orig->CallStaticObjectMethodA(env, owner, target, args);
+  }
   if ((family == CALL_METHOD || family == CALL_NONVIRTUAL) && offset / 3 == 9) {
     jmethodID target = runtime_load_target(mid);
     if (target) {
@@ -391,12 +397,16 @@ static jint s_register_natives(JNIEnv *env, jclass c, const JNINativeMethod *met
 // The A forms already have a jvalue array, but need the same Android class-name handling.
 static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
   jobject found;
+  if (m == jni_load.class_get_loader && jni_guest_call(env, __builtin_return_address(0)))
+    return jni_class_loader(env, o);
   if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args, &found)) return found;
   return jni_orig->CallObjectMethodA(env, o, m, args);
 }
 
 static jobject JNICALL s_call_nonvirtual_object_method_a(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *args) {
   jobject found;
+  if (m == jni_load.class_get_loader && jni_guest_call(env, __builtin_return_address(0)))
+    return jni_class_loader(env, o);
   if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args, &found)) return found;
   return jni_orig->CallNonvirtualObjectMethodA(env, o, c, m, args);
 }

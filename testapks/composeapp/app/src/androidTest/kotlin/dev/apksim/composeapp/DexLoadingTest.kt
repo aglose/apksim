@@ -92,6 +92,13 @@ class DexLoadingTest {
   }
 
   @Test
+  fun jniKeepsThePluginsDefiningLoader() {
+    val loader = DexClassLoader(pluginApk().path, null, null, host)
+    val type = loader.loadClass(GREETER)
+    for (form in 0..5) assertSame("form $form", loader, ClassLoaderFixture.loaderOf(type, form))
+  }
+
+  @Test
   fun pathClassLoaderLoadsAnApk() {
     assertEquals(GREETING, greet(PathClassLoader(pluginApk().path, host)))
   }

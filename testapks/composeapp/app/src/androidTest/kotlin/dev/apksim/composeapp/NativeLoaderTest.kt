@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -407,6 +408,31 @@ class NativeLoaderTest {
 
   @Test fun nativeEntryRebuildsStackArguments() {
     assertEquals(-41, LoaderFixture.stackArgs(1, 2, 3, 4, 5, 6, -7, 8))
+  }
+
+  @Test fun jniSeesTheAppClassLoaderAndItsLibraries() {
+    val appLoader = InstrumentationRegistry.getInstrumentation().targetContext.classLoader
+    for (form in 0..5) {
+      val loader = ClassLoaderFixture.loaderOf(MainActivity::class.java, form)
+      assertSame("app loader, form $form", appLoader, loader)
+      assertTrue((loader as dalvik.system.BaseDexClassLoader).findLibrary("classloaderfixture") != null)
+      val boot = ClassLoaderFixture.loaderOf(String::class.java, form)
+      assertSame("boot class, form $form", String::class.java.classLoader, boot)
+    }
+  }
+
+  @Test fun jniCreatesAProxyOfANonPublicAppInterface() {
+    val hidden = Class.forName("dev.apksim.composeapp.HiddenInterface")
+    val value = hidden.getMethod("value").apply { isAccessible = true }
+    val handler = java.lang.reflect.InvocationHandler { _, _, _ -> "proxied" }
+    val appLoader = InstrumentationRegistry.getInstrumentation().targetContext.classLoader
+    for (form in 0..2) {
+      val loader = ClassLoaderFixture.loaderOf(hidden, form)!!
+      assertSame("interface loader, form $form", appLoader, loader)
+      val proxy = ClassLoaderFixture.proxy(loader, arrayOf(hidden), handler, form)
+      assertTrue(hidden.isInstance(proxy))
+      assertEquals("proxy, form $form", "proxied", value.invoke(proxy))
+    }
   }
 
   @Test fun tailCallFromNativeToClassLoader() {

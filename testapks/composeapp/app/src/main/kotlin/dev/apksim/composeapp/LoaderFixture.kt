@@ -1,6 +1,18 @@
 package dev.apksim.composeapp
 
 import android.content.res.AssetManager
+import java.lang.reflect.InvocationHandler
+
+object ClassLoaderFixture {
+  init {
+    System.loadLibrary("classloaderfixture")
+  }
+
+  /** Direct, V and A calls, then the same three nonvirtual calls. */
+  external fun loaderOf(type: Class<*>, form: Int): ClassLoader?
+
+  external fun proxy(loader: ClassLoader, interfaces: Array<Class<*>>, handler: InvocationHandler, form: Int): Any
+}
 
 /**
  * The native library testapks/loader-fixture builds (libloaderfixture.so): checks of what apksim's ELF loader and

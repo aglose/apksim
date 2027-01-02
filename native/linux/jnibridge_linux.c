@@ -232,12 +232,16 @@ static jobject(JNICALL *call_nonvirtual_object_method_a)(JNIEnv *, jobject, jcla
 
 static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
   jobject found;
+  if (m == jni_load.class_get_loader && jni_guest_call(env, __builtin_return_address(0)))
+    return jni_class_loader(env, o);
   if (jni_names_loads(m) && jni_names_load(env, o, m, 0, args, &found)) return found;
   return call_object_method_a(env, o, m, args);
 }
 
 static jobject JNICALL s_call_nonvirtual_object_method_a(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *args) {
   jobject found;
+  if (m == jni_load.class_get_loader && jni_guest_call(env, __builtin_return_address(0)))
+    return jni_class_loader(env, o);
   if (jni_names_loads(m) && jni_names_load(env, o, m, 1, args, &found)) return found;
   return call_nonvirtual_object_method_a(env, o, c, m, args);
 }
@@ -252,22 +256,32 @@ static int load_v(JNIEnv *env, jobject o, jmethodID m, int nonvirtual, va_list a
   return jni_names_load(env, o, m, nonvirtual, values, found);
 }
 
-static jobject JNICALL s_call_object_method_v(JNIEnv *env, jobject o, jmethodID m, va_list args) {
+static jobject s_call_object_method_from(JNIEnv *env, jobject o, jmethodID m, va_list args, const void *caller) {
+  if (m == jni_load.class_get_loader && jni_guest_call(env, caller)) return jni_class_loader(env, o);
   jobject found;
   if (jni_names_loads(m) && load_v(env, o, m, 0, args, &found)) return found;
   return call_object_method_v(env, o, m, args);
 }
 
-static jobject JNICALL s_call_nonvirtual_object_method_v(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list args) {
+static jobject JNICALL s_call_object_method_v(JNIEnv *env, jobject o, jmethodID m, va_list args) {
+  return s_call_object_method_from(env, o, m, args, __builtin_return_address(0));
+}
+
+static jobject s_call_nonvirtual_object_method_from(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list args, const void *caller) {
+  if (m == jni_load.class_get_loader && jni_guest_call(env, caller)) return jni_class_loader(env, o);
   jobject found;
   if (jni_names_loads(m) && load_v(env, o, m, 1, args, &found)) return found;
   return call_nonvirtual_object_method_v(env, o, c, m, args);
 }
 
+static jobject JNICALL s_call_nonvirtual_object_method_v(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list args) {
+  return s_call_nonvirtual_object_method_from(env, o, c, m, args, __builtin_return_address(0));
+}
+
 static jobject JNICALL s_call_object_method(JNIEnv *env, jobject o, jmethodID m, ...) {
   va_list args;
   va_start(args, m);
-  jobject r = s_call_object_method_v(env, o, m, args);
+  jobject r = s_call_object_method_from(env, o, m, args, __builtin_return_address(0));
   va_end(args);
   return r;
 }
@@ -275,7 +289,7 @@ static jobject JNICALL s_call_object_method(JNIEnv *env, jobject o, jmethodID m,
 static jobject JNICALL s_call_nonvirtual_object_method(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) {
   va_list args;
   va_start(args, m);
-  jobject r = s_call_nonvirtual_object_method_v(env, o, c, m, args);
+  jobject r = s_call_nonvirtual_object_method_from(env, o, c, m, args, __builtin_return_address(0));
   va_end(args);
   return r;
 }
@@ -303,8 +317,9 @@ static void JNICALL s_call_static_void(JNIEnv *env, jclass cls, jmethodID method
 static jobject (JNICALL *original_StaticObject)(JNIEnv *env, jclass cls, jmethodID method, va_list args);
 
 static jobject guest_StaticObject(JNIEnv *env, jclass cls, jmethodID method, va_list args, const void *caller) {
-  if (method == jni_load.system_map && jni_guest_call(env, caller))
-    return original_StaticObject(env, jni_load.natives, jni_load.map, args);
+  jclass owner;
+  jmethodID target = jni_static_object_target(method, &owner);
+  if (target && jni_guest_call(env, caller)) return original_StaticObject(env, owner, target, args);
   return original_StaticObject(env, cls, method, args);
 }
 
