@@ -421,6 +421,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The test app's `apksim://order?order1.resume=clear,finish` (`OrderActivity`) says in the log what each activity got;
   checked by `LifecycleOrderTest` on both engines, by `ci-smoke.sh` in a running app, by `LauncherTest` on ART for a tap on the icon or a notification and an intent behind the lock screen, and
   for a new intent in another process by `app-processes-check.sh` on the default engine and `art-processes-check.py` on ART.
+  In the smoke check, each `open` in the log starts a case. The driver waits for the app to settle between actions and for
+  `logcat off` to reach the Docker log before comparing the whole sequence. A timed read once stopped at the old instance's
+  `destroy*` and counted the new instance's callbacks against the next case.
 - `TimeTick`: ACTION_TIME_TICK (registered receivers only) from Host's loop at each minute of `SimClock`'s clock; not under `--snapshot` (issue 109).
 - `Crashes`: uncaught exceptions in running instances, as RuntimeInit's KillApplicationHandler (issue 104). The JVM
   had no default handler, so ThreadGroup printed "Exception in thread" and the app ran on: kotlinx.coroutines hands a
