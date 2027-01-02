@@ -89,4 +89,3 @@ func closures() {
   let many: (Int, Int, Int, Int, Int, Int, Int, Int, Int, Double, String) -> String = { "\($0 + $1 + $2 + $3 + $4 + $5 + $6 + $7 + $8) \($9) \($10)" }; expect(many(1, 2, 3, 4, 5, 6, 7, 8, 9, 0.5, "z"), "45 0.5 z")
   struct Big { var a = 1, b = 2, c = 3, d = 4, e = 5.0, f = "six" }; func big() -> Big { Big() }; expect(big().f + "\(big().e)", "six5.0")
 }
-

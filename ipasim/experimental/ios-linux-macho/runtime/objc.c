@@ -2145,4 +2145,3 @@ const ApxSym apx_syms_objc[] = {
     {"_objc_debug_isa_class_mask", (void *)&isa_class_mask}, {"__objc_empty_cache", &empty_cache}, {"__objc_empty_vtable", &empty_cache},
     // SYMBOLS-END
     {NULL, NULL}};
-

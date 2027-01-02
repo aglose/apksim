@@ -187,5 +187,3 @@ extension Path {
 }
 struct _ApxNoWidget: Widget { init() {}; var body: some WidgetConfiguration { EmptyWidgetConfiguration() } }
 // MARK: Inside types that are elsewhere
-
-

@@ -207,4 +207,3 @@ func _apxAnimate<M>(_ n: _ApxNode, _ key: Int, from old: M, to new: M, _ apply: 
   guard n.context.host.mayAnimate || _ApxAnimator.shared.find(n, key) != nil, let a = old as? any Animatable else { return false }
   return go(a)
 }
-
