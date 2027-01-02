@@ -891,6 +891,17 @@ static inline void sampleBilinear(const uint8_t *data, int w, int h, int stride,
   out[2] = ((p00 & 255) * w00 + (p10 & 255) * w10 + (p01 & 255) * w01 + (p11 & 255) * w11) / 255.0f;
 }
 
+// Sampling and painting must use the same outline, even for a path outside the bounds.
+static void clipBackdrop(cairo_t *cr, CALayer *p) {
+  if ([p isKindOfClass:[CAShapeLayer class]] && ((CAShapeLayer *)p).path) {
+    cairo_new_path(cr);
+    ApxCairoAddPath(cr, ((CAShapeLayer *)p).path);
+  } else {
+    addOutline(cr, p->_v.bounds, &p->_v, 0);
+  }
+  cairo_clip(cr);
+}
+
 // CPU Liquid Glass: bevel lens refraction + wide backdrop blur + Apple colour response + directional rim light.
 static void drawGlassBackdrop(Pen *pen, CALayer *p, NSArray<NSNumber *> *glass, double alpha, cairo_surface_t *under) {
   cairo_t *cr = pen->cr;
@@ -909,13 +920,7 @@ static void drawGlassBackdrop(Pen *pen, CALayer *p, NSArray<NSNumber *> *glass, 
   CGRect b = p->_v.bounds;
   if (b.size.width <= 0 || b.size.height <= 0) return;
   cairo_save(cr);
-  if ([p isKindOfClass:[CAShapeLayer class]] && ((CAShapeLayer *)p).path) {
-    cairo_new_path(cr);
-    ApxCairoAddPath(cr, ((CAShapeLayer *)p).path);
-  } else {
-    addOutline(cr, b, &p->_v, 0);
-  }
-  cairo_clip(cr);
+  clipBackdrop(cr, p);
   cairo_identity_matrix(cr);
   double x0, y0, x1, y1;
   cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
@@ -1140,7 +1145,7 @@ static void drawBackdrop(Pen *pen, CALayer *p, double alpha) {
         // Clear glass reads the bevel. Regular glass also samples a 15 pt blur.
         double pad = ceil(fmax(5 * scale, e[1].intValue == 0 ? fmin(45 * scale, 240) : 0)) + 8;
         cairo_save(cr);
-        clipTo(cr, p->_v.bounds);
+        clipBackdrop(cr, p);
         cairo_identity_matrix(cr);
         cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
         cairo_restore(cr);
@@ -1155,13 +1160,7 @@ static void drawBackdrop(Pen *pen, CALayer *p, double alpha) {
   cairo_get_matrix(cr, &m);
   double scale = sqrt(fabs(m.xx * m.yy - m.xy * m.yx)), x0, y0, x1, y1;
   cairo_save(cr);
-  if ([p isKindOfClass:[CAShapeLayer class]] && ((CAShapeLayer *)p).path) {
-    cairo_new_path(cr);
-    ApxCairoAddPath(cr, ((CAShapeLayer *)p).path);
-  } else {
-    addOutline(cr, p->_v.bounds, &p->_v, 0);
-  }
-  cairo_clip(cr);
+  clipBackdrop(cr, p);
   cairo_identity_matrix(cr);
   cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
   int w = (int)(ceil(x1) - floor(x0)), h = (int)(ceil(y1) - floor(y0));
