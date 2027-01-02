@@ -209,6 +209,7 @@ FROM scratch AS plugin-web
 COPY --from=web-checked /plugins/ /
 
 FROM runtime AS runner
+COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /opt/apksim-ios-linux/
 COPY --from=host /src/experimental/ios-linux-macho/build/apksim-ios-linux /opt/apksim-ios-linux/
 COPY --from=macho /src/experimental/ios-linux-macho/build/ApksimKit*.dylib /opt/apksim-ios-linux/
 COPY --from=cxx /src/experimental/ios-linux-macho/build/libc++.1.dylib /opt/apksim-ios-linux/

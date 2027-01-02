@@ -427,8 +427,10 @@ ApxLinkPage *ApxLinkRead(NSString *html, NSURL *base) {
   if (data.length <= room) return [_data appendData:data];
   if (_needsAll) _data = [NSMutableData data];
   else [_data appendData:[data subdataWithRange:NSMakeRange(0, room)]];
-  [self end:nil];
+  // end parses the page synchronously. Stop the network worker before it can
+  // download the rest while we parse. This task's delegate callbacks are serial.
   [task cancel];
+  [self end:nil];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error { [self end:error]; }
 @end
