@@ -65,6 +65,7 @@ final class PlatformCall {
     } else if (receiver == null && vm.absent(owner)) return known;
     if (owner == null || vm.instrumentation != null && InstrumentationApi.handles(owner)) return known;
     if (owner.equals(SystemManagers.INFLATER)) owner = Layouts.INFLATER;
+    if (vm.framework.guestPlugins != null && vm.framework.guestPlugins.hear(owner, k)) return known; // dispatch tells them
     Core.Op op = null;
     if (!Vm.framework(owner)) {
       // The loader of the calling class matters to these.

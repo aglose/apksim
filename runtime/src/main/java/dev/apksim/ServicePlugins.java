@@ -126,6 +126,7 @@ final class ServicePlugins {
           throw new IOException("missing plugin class: " + entry);
         }
         specs.add(new Spec(id, entry, path.toUri().toURL(), lasts.equals("true"), PluginShares.read(p)));
+        PluginCalls.add(id, PluginCalls.read(p));
       } catch (IOException | IllegalArgumentException e) {
         throw new IOException("--plugin " + file + ": " + e.getMessage(), e);
       }
@@ -232,6 +233,7 @@ final class ServicePlugins {
   static synchronized void install(Application app) {
     if (!active.isEmpty()) throw new IllegalStateException("service plugins already installed");
     Set<ComponentName> components = new HashSet<>();
+    PluginCalls.installing();
     for (Spec spec : specs) {
       try {
         Loader loader;
@@ -248,6 +250,7 @@ final class ServicePlugins {
         Context context = new Context(spec.id, loader, app, components, spec.lasting, active);
         try {
           plugin.onInstall(context);
+          PluginCalls.add(spec.id, plugin::onCall);
         } finally {
           context.installing = false;
           if (spec.lasting) {  // after a failed install too: what it had registered must not wait for the next test
@@ -263,6 +266,7 @@ final class ServicePlugins {
         throw new IllegalStateException("cannot install service plugin " + spec.id, e);
       }
     }
+    PluginCalls.installed();
   }
 
   // Called by the shared desktop's plugin as it is installed.
@@ -454,6 +458,7 @@ final class ServicePlugins {
     rebuilt.clear();
     commands.clear();
     WearManagers.clear();
+    PluginCalls.clear();
     packages.clear();
     joined.clear();
     systemServices.clear();

@@ -423,6 +423,7 @@ public class SimRunner extends RobolectricTestRunner {
     public void setUpApplicationState(String testName, ConfigurationStrategy.Configuration config, AndroidManifest manifest) {
       ThreadQos.ui();  // the Android main thread, before the app's first code (Application.onCreate) runs on it
       Timing.detail("setup-app-state");
+      if (PluginCalls.on) PluginCalls.starting();
       // Android 17's lock-free queue leaves mMessages empty, which Host (settle's due messages), RealTimeClock (barriers)
       // and Uia read: the older one, which 17 still has, before the first Looper is made. The first call decides.
       android.os.MessageQueue.setUseDeliQueue(false);

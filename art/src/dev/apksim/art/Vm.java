@@ -796,6 +796,7 @@ final class Vm {
       }
     }
     if (framework(owner)) {
+      if (framework.guestPlugins != null && framework.guestPlugins.hear(owner, k)) framework.guestPlugins.called(owner, k, args);
       try { return framework.invoke(owner, k, receiver, args); }
       catch (UnsupportedOperationException e) {
         // Every object prints as something. Platform classes with text of their own answer before this.

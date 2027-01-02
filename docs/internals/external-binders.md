@@ -141,6 +141,23 @@ test's shell. The flight recorder doesn't keep them.
 `check_wear_manager` in `scripts/art_plugin_check.py` has a watch app call such a manager on both engines. Not done: shared resources or native
 libraries, a host plugin on ART (`art=dex` only), and the app's other processes.
 
+**Calls of framework methods (`calls=CLASS.METHOD[,...]` in the descriptor, `ApksimPlugin.onCall`).** A plugin that says which code reads an app's
+contacts or location, say, hears of each call of the methods it names, all overloads, before it runs, on the caller's thread and with the stack. The
+arguments are the caller's own objects, in an array of the plugin's: it must only read them, and can't put others in their place or change the answer. In the descriptor, as a launch binds a method's call sites for good at their first call: `PluginCalls.watched` puts a
+handle in front of what `InvokeDynamicSupport` binds, for the named methods only. A launch without `calls` reads one static boolean for each method it binds.
+On ART `GuestPlugins.hear` is asked at each call that the framework answers, and keeps named ones out of the call sites' caches and generated code; without
+an `art=dex` plugin that is a null check.
+- Name the class that has the method's body, and calls on its subclasses are told too: `android.app.ApplicationPackageManager` and `android.app.ContextImpl`,
+  which ART takes for its `PackageManager` and `Context`. A nested class is written with its `$`: `android.provider.Settings$Secure.getString`.
+- What the app called before `onInstall` (`attachBaseContext`) is kept, and told right after it with the stack it had. What plugins call in `onInstall`
+  and `onCall` is told to nobody, nor what runs between two tests. apksim's own calls are told too: no frame of the app is in their stack.
+- On the default engine only a method that is native, or that Robolectric or apksim has a shadow of: `android-all-flat.jar` calls the others
+  directly. On ART only one that the engine answers itself, not one of the kit's classes. A name that matches nothing is not reported.
+- What `onCall` throws is logged by its type, as the message may quote an argument.
+
+`check_framework_calls` (`scripts/art_plugin_check.py`) counts the calls of an app on both engines, from two threads and often enough to be compiled.
+Not done: a host plugin on ART, which is refused, and the app's other processes.
+
 `scripts/build.sh` writes the API classes to `work/plugin-api.jar` for plugin authors. See the
 [example](../../examples/service-plugin/) for the format, build and `scripts/service-plugin-check.sh`.
 

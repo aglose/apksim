@@ -19,7 +19,7 @@ import java.util.jar.JarFile;
  * A plugin reaches what the app reaches and no more: no host class, file or connection.
  */
 final class GuestPlugins {
-  private record Spec(String id, String entry, List<byte[]> code, Map<String, List<String>> services, List<String> shares) {}
+  private record Spec(String id, String entry, List<byte[]> code, Map<String, List<String>> services, List<String> shares, List<String> calls) {}
   private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
   private static final String S = "Ljava/lang/String;", INTENT = Intents.TYPE, INFO = "Landroid/content/pm/PackageInfo;",
       IN_MEMORY = "Ldalvik/system/InMemoryDexClassLoader;", LOADER = "Ljava/lang/ClassLoader;";
@@ -43,6 +43,7 @@ final class GuestPlugins {
         String how = p.getProperty("art", "host");
         String id = p.getProperty("id", "");
         if (how.equals("host")) {
+          if (!dev.apksim.PluginCalls.read(p).isEmpty()) throw new IOException("calls needs art=dex on this engine");
           ids.add(id);
           continue;
         }
@@ -51,6 +52,7 @@ final class GuestPlugins {
         if (manifest != null && manifest.getMainAttributes().getValue("Class-Path") != null)
           throw new IOException("bundle dependencies in the JAR, manifest Class-Path is unsupported");
         String entry = p.getProperty("class", "");
+        List<String> calls = dev.apksim.PluginCalls.read(p);
         if (!"1".equals(p.getProperty("api"))) throw new IOException("expected api=1");
         if (!id.matches("[a-z][a-z0-9.-]*")) throw new IOException("invalid plugin id: " + id);
         if (entry.isEmpty()) throw new IOException("missing plugin class");
@@ -64,7 +66,7 @@ final class GuestPlugins {
         Map<String, List<String>> services = new HashMap<>();
         for (var e : java.util.Collections.list(jar.entries())) if (e.getName().startsWith("META-INF/services/") && !e.isDirectory())
           try (var in = jar.getInputStream(e)) { services.put(e.getName(), GuestLoaders.providers(in)); }
-        spec = new Spec(id, entry, code, services, dev.apksim.PluginShares.read(p));
+        spec = new Spec(id, entry, code, services, dev.apksim.PluginShares.read(p), calls);
       } catch (java.util.zip.ZipException e) {
         continue;
       } catch (IOException | IllegalArgumentException e) {
@@ -88,13 +90,87 @@ final class GuestPlugins {
     private String plugins; // the type of the guest's half, once it is loaded
     private final Map<Obj, Spec> loaders = new java.util.concurrent.ConcurrentHashMap<>();
 
-    private Installed(Vm vm) { this.vm = vm; }
+    /** What plugins listen to (calls=): by the type and then the method, each plugin's id with the class as it wrote it. */
+    private final Map<String, Map<String, List<String[]>>> listeners = new HashMap<>();
+    private final Map<String, Map<String, List<String[]>>> heard = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Calls of those from before the plugins are there, or null when they are, and the thread that installs them. */
+    private volatile List<Runnable> early = new ArrayList<>();
+    private volatile Thread installer;
+
+    private Installed(Vm vm) {
+      this.vm = vm;
+      for (Spec spec : specs) for (String call : spec.calls) {
+        int dot = call.lastIndexOf('.');
+        String name = call.substring(0, dot);
+        // Android's own subclasses, which the package manager and the contexts here are not.
+        String type = switch (name) {
+          case "android.app.ApplicationPackageManager" -> "Landroid/content/pm/PackageManager;";
+          case "android.app.ContextImpl" -> "Landroid/content/Context;";
+          default -> "L" + name.replace('.', '/') + ";";
+        };
+        listeners.computeIfAbsent(type, k -> new HashMap<>()).computeIfAbsent(call.substring(dot + 1), k -> new ArrayList<>()).add(new String[] {spec.id, name});
+      }
+    }
+
+    boolean hear(String owner, MethodKey key) { return !listeners.isEmpty() && !of(owner, key.name).isEmpty(); }
+
+    /** Who listens to the method NAME of OWNER, which may have it from one of its superclasses. */
+    private List<String[]> of(String owner, String name) {
+      return heard.computeIfAbsent(owner, k -> new java.util.concurrent.ConcurrentHashMap<>()).computeIfAbsent(name, k -> {
+        List<String[]> found = new ArrayList<>();
+        for (String type = owner; type != null; type = vm.superType(type)) {
+          for (String[] one : listeners.getOrDefault(type, Map.of()).getOrDefault(name, List.of())) {
+            if (found.stream().noneMatch(f -> f[0].equals(one[0]))) found.add(one); // a plugin hears of a call once, whatever it named
+          }
+        }
+        return List.copyOf(found);
+      });
+    }
+
+    /** Tells the plugins that listen to it of a call with the values ARGS, which is about to run. */
+    void called(String owner, MethodKey key, Object[] args) {
+      if (Thread.currentThread() == installer) return;
+      Obj at = vm.construct("Ljava/lang/Throwable;", "()V");
+      List<Runnable> before = early;
+      if (before != null) {
+        synchronized (before) {
+          if (early != null) {
+            before.add(() -> called(owner, key, args, at));
+            return;
+          }
+        }
+      }
+      called(owner, key, args, at);
+    }
+
+    private void called(String owner, MethodKey key, Object[] args, Obj at) {
+      for (String[] one : of(owner, key.name)) {
+        Object[] own = new Object[args.length];
+        for (int i = 0; i < args.length; i++) {
+          own[i] = GuestMember.box(args[i], key.params[i]);
+          if (own[i] instanceof Obj o) own[i] = Bridge.value(o);
+        }
+        ask("called", "(" + S + S + S + "[Ljava/lang/Object;Ljava/lang/Throwable;)V", one[0], one[1], key.name, own, at);
+      }
+    }
 
     private Object ask(String name, String descriptor, Object... args) {
       return plugins == null ? null : vm.callStatic(plugins, name, descriptor, args);
     }
 
     void install() {
+      installer = Thread.currentThread(); // what a plugin calls in onInstall is told to nobody
+      installAll();
+      List<Runnable> before = early;
+      synchronized (before) {
+        early = null;
+        installer = null;
+      }
+      before.forEach(Runnable::run);
+    }
+
+    private void installAll() {
       Obj loader = vm.construct(IN_MEMORY, "(Ljava/nio/ByteBuffer;" + LOADER + ")V", JarFiles.plugin(), vm.loaders.boot());
       plugins = ((Vm.Type) vm.call(loader, "loadClass", "(" + S + ")Ljava/lang/Class;", "dev.apksim.artguest.Plugins")).descriptor();
       for (Spec spec : specs) {

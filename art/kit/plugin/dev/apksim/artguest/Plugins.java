@@ -46,7 +46,11 @@ public final class Plugins {
   private record Screen(Predicate<Intent> matches, ActivityHandler handler, ClassLoader loader) {}
   private record Replies(Function<Intent, PluginContext.ActivityReply> handler, ClassLoader loader) {}
 
-  private static final List<Plugin> plugins = new ArrayList<>();
+  private static final List<Plugin> plugins = new java.util.concurrent.CopyOnWriteArrayList<>();
+  /** Those that onCall may reach: installed, and not closed. */
+  private static final Map<String, ApksimPlugin> listening = new java.util.concurrent.ConcurrentHashMap<>();
+  /** Set while a thread is in an onCall: what a plugin calls there is told to nobody. */
+  private static final ThreadLocal<Boolean> telling = new ThreadLocal<>();
   private static final Map<String, PackageInfo> packages = new LinkedHashMap<>();
   private static final Map<String, List<ClassLoader>> loaders = new HashMap<>();
   private static final Map<ComponentName, ServiceInfo> services = new LinkedHashMap<>();
@@ -71,13 +75,29 @@ public final class Plugins {
     Registration registration = new Registration(app, id, loader, control);
     try {
       plugin.onInstall(registration);
+      listening.put(id, plugin);
     } finally {
       registration.installing = false;
     }
   }
 
+  /** METHOD of Android's CLASSNAME, which the plugin ID listens to (calls=), is about to run. */
+  public static void called(String id, String className, String method, Object[] args, Throwable at) {
+    ApksimPlugin plugin = listening.get(id);
+    if (plugin == null || telling.get() != null) return;
+    telling.set(true);
+    try {
+      plugin.onCall(className, method, args, at);
+    } catch (Throwable e) { // the plugin's failure, not the caller's. Without the message, which may quote an argument.
+      System.err.println("[apksim] service plugin " + id + " failed in onCall for " + className + "." + method + ": " + e.getClass().getName());
+    } finally {
+      telling.remove();
+    }
+  }
+
   /** The end of the run or of a test, the last plugin first. */
   public static void close() {
+    listening.clear();
     for (int i = plugins.size() - 1; i >= 0; i--) {
       try {
         plugins.get(i).instance.close();

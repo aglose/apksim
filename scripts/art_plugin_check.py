@@ -183,6 +183,32 @@ def check_wear_manager(tmp, launchers):
         print("a plugin's Wear SDK manager passed", command)
 
 
+def check_framework_calls(tmp, launchers):
+    """A plugin hears each call of the framework methods it names (calls=), with the arguments and the app's stack, and what it does there changes nothing."""
+    folder = Path("testapks/guest-plugin")
+    for command in launchers:
+        result = subprocess.run([*command, "--headless", "--no-network", "--timeout", "40", "--plugin", folder / "guest-listener.jar",
+                                 "--exit-after-first-frame", folder / "guest-reader.apk"], capture_output=True, text=True, timeout=60)
+        log = result.stdout + result.stderr
+        heard = [line for line in log.splitlines() if line.startswith("listener: ") and " from nobody" not in line]
+        want = ["listener: ApplicationPackageManager.getInstalledPackages from onCreate 64, 1",
+                "listener: ApplicationPackageManager.getSystemAvailableFeatures from onCreate, 1",
+                "listener: ClipboardManager.getPrimaryClip from elsewhere, 1",
+                "listener: ContextImpl.sendBroadcast from onCreate Intent { act=example.reader.SENT }, 1",
+                "listener: Settings$Secure.getString from attachBaseContext android_id, 1", "listener: Settings$Secure.getString from read android_id, 200",
+                "listener: View.performHapticFeedback from onCreate 0, 100"]
+        failed = "service plugin guest.listener failed in onCall for android.app.ApplicationPackageManager.getSystemAvailableFeatures: java.lang.IllegalStateException\n"
+        if result.returncode or heard != want or "reader: read" not in log or failed not in log or "trouble" in log:
+            raise AssertionError((command, "calls that a plugin listens to", heard, log[-2500:]))
+        app = "testapks/manifest-fixture/manifest-fixture.apk"
+        result = subprocess.run([*command, "--headless", "--no-network", "--timeout", "40", "--plugin", folder / "guest-listener.jar", "--instrument",
+                                 app.replace(".apk", "-test.apk"), "-e", "fixture", "given", app], capture_output=True, text=True, timeout=60)
+        log = result.stdout + result.stderr
+        if result.returncode or "OK (5 tests)" not in log or " closing" in log:
+            raise AssertionError((command, "a call between two tests", log[-2500:]))
+        print("calls that a plugin listens to passed", command)
+
+
 def check_guest_plugins(tmp, launchers):
     """One JAR for both engines. On ART it runs in the guest (art=dex), where the app gets its classes from a context of its package too."""
     folder = Path("testapks/guest-plugin")
@@ -285,7 +311,8 @@ def check_guest_plugins(tmp, launchers):
         code, log = run(command, jars[1:], ["--exit-after-first-frame"])
         if not code or "cannot install service plugin guest.client" not in log:
             raise AssertionError(("a failed install", log[-2500:]))
-        for name, descriptor, why in [("no-dex", "art=dex", "needs classes.dex"), ("how", "art=guest", "art is host or dex")]:
+        for name, descriptor, why in [("no-dex", "art=dex", "needs classes.dex"), ("how", "art=guest", "art is host or dex"),
+                                      ("host-calls", "calls=android.os.Build.getSerial", "calls needs art=dex"), ("calls", "art=dex\ncalls=getSerial", "calls: not a method")]:
             path = tmp / (name + ".jar")
             with zipfile.ZipFile(path, "w") as jar:
                 jar.writestr("META-INF/apksim-plugin.properties", f"api=1\nid=broken\nclass=check.None\n{descriptor}\n")
@@ -313,3 +340,4 @@ if __name__ == "__main__":
         check_plugins(Path(tmp), launchers, os.pathsep.join([str(engine), tmp]))
         check_guest_plugins(Path(tmp), launchers)
         check_wear_manager(Path(tmp), launchers)
+        check_framework_calls(Path(tmp), launchers)
