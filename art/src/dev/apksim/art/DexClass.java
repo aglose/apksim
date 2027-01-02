@@ -315,8 +315,11 @@ final class DexClass {
 
     void collect(Map<String, Integer> out, boolean includeCode) {
       for (int i = 0; i < table.length; i += STRIDE) {
+        if (table[i + 1] == 0) continue;
         int flags = table[i + 2];
-        if ((flags & 0x100) != 0 || includeCode && table[i + 3] != 0) out.put(resolve(i).key.text(), flags);
+        // JNI peers need abstract interface methods too: they have neither native flags nor code.
+        if ((flags & 0x100) != 0 || includeCode && (table[i + 3] != 0 || (flags & 0x400) != 0))
+          out.put(resolve(i).key.text(), flags);
       }
     }
 

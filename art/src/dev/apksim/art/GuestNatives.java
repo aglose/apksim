@@ -164,13 +164,8 @@ final class GuestNatives {
       return;
     }
     // Also by its place in nativeLibraryDir, which is where the system extracts a compressed library to.
-    String prefix = vm.framework.context.sourceDir().replaceFirst("/[^/]*$", "/lib/arm64/lib");
-    if (path.contains("!")) {
-      String apk = path.substring(0, path.indexOf('!'));
-      if (!apk.equals(vm.framework.context.sourceDir()) && vm.resources.archive(apk) == null)
-        throw failure("expected an ARM64 library inside the installed APK");
-      prefix = apk + "!/lib/arm64-v8a/lib";
-    }
+    String prefix = path.contains("!") ? vm.framework.context.sourceDir() + "!/lib/arm64-v8a/lib"
+        : vm.framework.context.sourceDir().replaceFirst("/[^/]*$", "/lib/arm64/lib");
     if (!translates() || !path.startsWith(prefix) || !path.endsWith(".so") || path.length() <= prefix.length() + 3)
       throw failure("expected an ARM64 library inside the installed APK");
     load(path.substring(prefix.length(), path.length() - 3));
@@ -209,6 +204,9 @@ final class GuestNatives {
     public static void from(String path) { System.load(path); }
   }
 
+  /** Token for the peer wrapper constructor, defined in each app's JNI loader. */
+  public static final class Mark {}
+
   static String hostEntry(String name) {
     String os = System.getProperty("os.name");
     String arch = switch (System.getProperty("os.arch")) {
@@ -228,14 +226,12 @@ final class GuestNatives {
     // Created on the app looper, even when a worker makes the first load request.
     private final int mainTid = GuestThreads.kernelTid();
     private final MethodHandle load;
+    private final Class<?> mark;
     private MethodHandle elf;
     private Path elfDirectory;
     private final Set<String> loaded = new HashSet<>();
     private final Map<String, Target> targets = new ConcurrentHashMap<>();
     private final Set<String> loading = new HashSet<>();
-    private static final String VALUE = "\\[*(?:[ZBCSIJFD]|Ljava/lang/String;)";
-    private static final java.util.regex.Pattern CALLBACK =
-        java.util.regex.Pattern.compile("\\((?:" + VALUE + ")*+\\)(?:V|" + VALUE + ")");
 
     Libraries(Vm vm, Path apk) throws IOException {
       super(ClassLoader.getPlatformClassLoader());
@@ -243,6 +239,7 @@ final class GuestNatives {
       this.apk = apk;
       try {
         Class<?> helper = helper(Load.class.getName());
+        mark = helper(Mark.class.getName());
         load = MethodHandles.publicLookup().findStatic(helper, "from", MethodType.methodType(void.class, String.class));
       } catch (ReflectiveOperationException e) {
         throw new IOException(e);
@@ -370,33 +367,47 @@ final class GuestNatives {
       Map<String, Integer> methods = elf != null && owner.equals(ASSET_MANAGER)
           ? Map.of("$apksim$configuration()[I", 0) : vm.bridgeMethods(owner);
       if (methods == null) throw new ClassNotFoundException(name);
+      DexClass defined = vm.definition(owner);
+      boolean isInterface = defined != null && defined.isInterface;
+      // HotSpot rejects ACC_NATIVE on an interface method, including a native <clinit>.
+      boolean jvmInterface = isInterface && methods.values().stream().noneMatch(Modifier::isNative);
+      String superclass = jvmInterface ? "java/lang/Object" : hostSuper(defined);
+      String[] interfaces = jvmInterface ? new String[0] : peerInterfaces(defined);
       Map<String, MethodType> signatures = new LinkedHashMap<>();
-      List<MethodHandle> callbacks = new ArrayList<>();
-      // Never resolve arbitrary guest classes while generating the peer, nor attach a guest
-      // finalizer to a JVM object. Native declarations keep their original descriptors.
+      List<String> pending = new ArrayList<>();
+      // Native declarations keep their original descriptors. Guest constructors allocate the
+      // interpreter object so NewObject and Throw can use the peer. Skip the class initializer.
+      // Emit from erased types first: resolving a self-typed signature would re-enter findClass.
       for (var it = methods.entrySet().iterator(); it.hasNext();) {
         var method = it.next();
         String key = method.getKey();
+        String descriptor = key.substring(key.indexOf('('));
+        if (key.equals("finalize()V")) { it.remove(); continue; }
+        boolean nativeInitializer = NativeClass.isNativeInitializer(key, method.getValue());
+        if (key.equals("<clinit>()V") && !nativeInitializer) { it.remove(); continue; }
+        if (isInterface && key.startsWith("<init>")) { it.remove(); continue; }
+        if (isInterface && !Modifier.isAbstract(method.getValue()) && !nativeInitializer) { it.remove(); continue; }
+        if (Modifier.isNative(method.getValue())) continue;
+        if (!peerDescriptor(descriptor) || !peerSignature(descriptor)) { it.remove(); continue; }
+        // Only an interface peer keeps a method abstract. A class peer forwards it, so the peer can be constructed.
+        if (jvmInterface && Modifier.isAbstract(method.getValue())) continue;
+        MethodType erased = erasedType(descriptor);
+        signatures.put(key, key.startsWith("<init>") ? erased.changeReturnType(Object.class) : erased);
+        pending.add(key);
+      }
+      byte[] bytes = NativeClass.emit(internal, superclass, interfaces, jvmInterface, methods, signatures);
+      Class<?> peer = defineClass(name, bytes, 0, bytes.length);
+      if (pending.isEmpty()) return peer;
+      List<MethodHandle> callbacks = new ArrayList<>();
+      for (String key : pending) {
         int at = key.indexOf('(');
         String descriptor = key.substring(at);
-        int flags = method.getValue();
-        if (key.equals("finalize()V")) { it.remove(); continue; }
-        if (key.startsWith("<")) {
-          if (!NativeClass.isNativeInitializer(key, flags)) it.remove();
-          continue;
-        }
-        if (Modifier.isNative(flags)) continue;
-        if (!CALLBACK.matcher(descriptor).matches()) { it.remove(); continue; }
-        MethodType type = MethodType.fromMethodDescriptorString(descriptor, this);
-        int slots = 0;
-        for (Class<?> param : type.parameterArray()) slots += param == long.class || param == double.class ? 2 : 1;
-        if (slots > 252) { it.remove(); continue; }
-        signatures.put(key, type);
-        callbacks.add(new Callback(vm, owner, key.substring(0, at), descriptor, type,
+        MethodType type = signatures.get(key);
+        int flags = methods.get(key);
+        if (key.startsWith("<init>")) callbacks.add(new Constructor(this, owner, descriptor, type.changeReturnType(void.class)).handle());
+        else callbacks.add(new Callback(this, owner, key.substring(0, at), descriptor, type,
             Modifier.isStatic(flags)).handle());
       }
-      byte[] bytes = NativeClass.emit(internal, methods, signatures);
-      Class<?> peer = defineClass(name, bytes, 0, bytes.length);
       try {
         MethodHandles.privateLookupIn(peer, MethodHandles.lookup())
             .findStaticVarHandle(peer, "$apksim$callbacks", MethodHandle[].class).set(callbacks.toArray(MethodHandle[]::new));
@@ -404,6 +415,118 @@ final class GuestNatives {
         throw new ClassNotFoundException(name, e);
       }
       return peer;
+    }
+
+    private static MethodType erasedType(String descriptor) {
+      int end = descriptor.indexOf(')');
+      List<Class<?>> params = new ArrayList<>();
+      for (int i = 1; i < end;) {
+        int start = i;
+        while (descriptor.charAt(i) == '[') i++;
+        if (descriptor.charAt(i) == 'L') i = descriptor.indexOf(';', i) + 1;
+        else i++;
+        String part = descriptor.substring(start, i);
+        params.add(switch (part) {
+          case "Z" -> boolean.class;
+          case "B" -> byte.class;
+          case "S" -> short.class;
+          case "C" -> char.class;
+          case "I" -> int.class;
+          case "J" -> long.class;
+          case "F" -> float.class;
+          case "D" -> double.class;
+          default -> part.equals("Ljava/lang/String;") ? String.class : Object.class;
+        });
+      }
+      String ret = descriptor.substring(end + 1);
+      Class<?> returns = switch (ret) {
+        case "V" -> void.class;
+        case "Z" -> boolean.class;
+        case "B" -> byte.class;
+        case "S" -> short.class;
+        case "C" -> char.class;
+        case "I" -> int.class;
+        case "J" -> long.class;
+        case "F" -> float.class;
+        case "D" -> double.class;
+        default -> ret.equals("Ljava/lang/String;") ? String.class : Object.class;
+      };
+      return MethodType.methodType(returns, params);
+    }
+
+    private static boolean peerDescriptor(String descriptor) {
+      int end = descriptor.indexOf(')');
+      if (end < 1) return false;
+      int slots = 0;
+      for (int i = 1; i < end;) {
+        char c = descriptor.charAt(i);
+        if (c == 'J' || c == 'D') slots += 2;
+        else slots++;
+        if (c == '[') { while (descriptor.charAt(i) == '[') i++; }
+        if (descriptor.charAt(i) == 'L') i = descriptor.indexOf(';', i) + 1;
+        else i++;
+        if (slots > 252) return false;
+      }
+      return true;
+    }
+
+    private String[] peerInterfaces(DexClass defined) throws ClassNotFoundException {
+      if (defined == null) return new String[0];
+      List<String> out = new ArrayList<>();
+      for (String iface : defined.interfaces) {
+        if (vm.definition(iface) != null) {
+          Class<?> peer = loadClass(iface.substring(1, iface.length() - 1).replace('/', '.'));
+          if (peer.isInterface()) out.add(iface.substring(1, iface.length() - 1));
+        } else {
+          Class<?> host = HostApi.type(iface);
+          if (host != null && host.isInterface()) out.add(host.getName().replace('.', '/'));
+        }
+      }
+      return out.toArray(String[]::new);
+    }
+
+    private String hostSuper(DexClass defined) {
+      // Only a Throwable peer needs the host superclass, so IsInstanceOf and Throw see the app's type.
+      // An app class that extends ArrayList stays an Object peer: an empty ArrayList would be a wrong answer.
+      for (String parent = defined == null ? null : defined.parent; parent != null; parent = vm.superType(parent)) {
+        if (vm.definition(parent) != null) continue;
+        Class<?> host = HostApi.type(parent);
+        if (host == null || !Throwable.class.isAssignableFrom(host)) continue;
+        try {
+          host.getConstructor();
+          return host.getName().replace('.', '/');
+        } catch (NoSuchMethodException ignored) {}
+      }
+      return "java/lang/Object";
+    }
+
+    private boolean peerFieldType(String type) {
+      while (type.startsWith("[")) type = type.substring(1);
+      if (type.length() == 1) return true;
+      if (type.equals("Ljava/lang/String;") || type.equals("Ljava/lang/Object;")) return true;
+      if (HostApi.boot(type)) return HostApi.type(type) != null;
+      // Arrays of app classes stay off the peer, as on main.
+      return false;
+    }
+
+    private boolean peerSignature(String descriptor) {
+      int end = descriptor.indexOf(')');
+      for (int i = 1; i < end;) {
+        int start = i;
+        while (descriptor.charAt(i) == '[') i++;
+        if (descriptor.charAt(i) == 'L') i = descriptor.indexOf(';', i) + 1;
+        else i++;
+        if (!peerArgType(descriptor.substring(start, i))) return false;
+      }
+      return peerArgType(descriptor.substring(end + 1));
+    }
+
+    private boolean peerArgType(String type) {
+      if (type.startsWith("[")) return peerFieldType(type);
+      if (type.length() == 1) return true;
+      if (type.equals("Ljava/lang/String;") || type.equals("Ljava/lang/Object;")) return true;
+      if (HostApi.boot(type)) return HostApi.type(type) != null;
+      return vm.definition(type) != null;
     }
 
     Target target(String owner, String key, int flags) throws ReflectiveOperationException {
@@ -414,24 +537,68 @@ final class GuestNatives {
       if (type.getClassLoader() != this) throw failure("unexpected JNI owner " + owner);
       int start = key.indexOf('(');
       boolean isStatic = Modifier.isStatic(flags);
-      String name = NativeClass.peerMethodName(key.substring(0, start), isStatic);
+      String name = NativeClass.peerMethodName(key.substring(0, start), isStatic, Modifier.isNative(flags));
       MethodType signature = MethodType.fromMethodDescriptorString(key.substring(start), this);
       for (Class<?> param : signature.parameterArray()) {
         if (elf != null && param.getClassLoader() == this && param.descriptorString().equals(ASSET_MANAGER)) continue;
         supported(param);
       }
       supported(signature.returnType());
-      MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-      MethodHandle handle = isStatic ? lookup.findStatic(type, name, signature) : lookup.findVirtual(type, name, signature);
+      MethodHandle handle;
+      if (isStatic) handle = MethodHandles.publicLookup().findStatic(type, name, signature);
+      else {
+        // Bind the declaring class, including a private native method, so a subclass peer cannot steal the call.
+        MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(type, MethodHandles.lookup());
+        handle = lookup.findSpecial(type, name, signature, type);
+      }
       Target target = new Target(handle, isStatic ? null : type, signature);
       targets.put(id, target);
       return target;
     }
 
     private static void supported(Class<?> type) {
-      while (type.isArray()) type = type.getComponentType();
-      if (!type.isPrimitive() && type != String.class)
+      if (!type.isArray()) return;
+      Class<?> element = type;
+      while (element.isArray()) element = element.getComponentType();
+      if (!element.isPrimitive() && element != String.class)
         throw failure("unsupported JNI parameter or return type " + type.getTypeName());
+    }
+
+    Object host(Object value, String descriptor) throws ReflectiveOperationException {
+      value = Vm.ref(value);
+      if (value == null || !Vm.reference(descriptor)) return value == null ? null : Core.host(value, descriptor);
+      if (descriptor.equals("Ljava/lang/String;") || descriptor.startsWith("[")) return value;
+      if (value instanceof Vm.Obj object) {
+        String type = descriptor;
+        DexClass defined = descriptor.startsWith("L") ? vm.definition(descriptor) : null;
+        // An interface peer cannot be constructed. The object's own class implements it.
+        if (defined != null && defined.isInterface && object.type != null) type = object.type;
+        if (type.startsWith("L")) {
+          Class<?> peer = loadClass(type.substring(1, type.length() - 1).replace('/', '.'));
+          if (peer.getClassLoader() == this) return peer(object, peer);
+        }
+      }
+      return vm.bridge.toHost(value, Object.class);
+    }
+
+    Object guest(Object value, String descriptor) {
+      if (value == null) return null;
+      if (!Vm.reference(descriptor) || descriptor.equals("Ljava/lang/String;") || descriptor.startsWith("["))
+        return Core.guest(vm, value, descriptor);
+      Object unwrapped = unwrap(value);
+      return unwrapped != null ? unwrapped : Core.guest(vm, value, descriptor);
+    }
+
+    Object unwrap(Object value) {
+      if (value == null || value instanceof Vm.Obj || value instanceof String) return value;
+      if (value.getClass().getClassLoader() != this) return vm.bridge.toGuest(value);
+      try {
+        java.lang.reflect.Field receiver = value.getClass().getDeclaredField("$apksim$receiver");
+        receiver.setAccessible(true);
+        return receiver.get(value);
+      } catch (ReflectiveOperationException e) {
+        return vm.bridge.toGuest(value);
+      }
     }
 
     private Object peer(Vm.Obj object, Class<?> type) throws ReflectiveOperationException {
@@ -442,7 +609,7 @@ final class GuestNatives {
         if (object.fields == null) object.fields = Collections.synchronizedMap(new HashMap<>());
         Object peer = object.fields.get(key);
         if (peer == null) {
-          peer = type.getConstructor(Object.class).newInstance(object);
+          peer = type.getConstructor(Object.class, mark).newInstance(object, null);
           object.fields.put(key, peer);
         }
         return peer;
@@ -450,14 +617,32 @@ final class GuestNatives {
     }
   }
 
+  private static String[] parameterDescriptors(String descriptor) {
+    int end = descriptor.indexOf(')');
+    List<String> params = new ArrayList<>();
+    for (int i = 1; i < end;) {
+      int start = i;
+      while (descriptor.charAt(i) == '[') i++;
+      if (descriptor.charAt(i) == 'L') i = descriptor.indexOf(';', i) + 1;
+      else i++;
+      params.add(descriptor.substring(start, i));
+    }
+    return params.toArray(String[]::new);
+  }
+
   /** All that native code ends with is the app's, whoever made it, but for the engine's own failure in a call that it made. */
   private static RuntimeException ended(Vm vm, Throwable t) {
+    if (t != null && t.getClass().getClassLoader() instanceof Libraries libraries) {
+      Object guest = libraries.unwrap(t);
+      if (guest instanceof Vm.Obj obj && obj.data instanceof Throwable host) t = host;
+      else if (guest instanceof Throwable host) t = host;
+    }
     if (!Boolean.TRUE.equals(vm.stack.failure(t))) return vm.bridge.app(t);
     if (t instanceof Error own) throw own;
     return (RuntimeException) t;
   }
 
-  private record Callback(Vm vm, String owner, String name, String descriptor, MethodType type, boolean isStatic) {
+  private record Callback(Libraries libraries, String owner, String name, String descriptor, MethodType type, boolean isStatic) {
     MethodHandle handle() {
       try {
         return MethodHandles.lookup().findVirtual(Callback.class, "call",
@@ -469,8 +654,10 @@ final class GuestNatives {
     }
 
     private Object call(Object receiver, Object[] args) throws Throwable {
+      Vm vm = libraries.vm;
+      String[] params = parameterDescriptors(descriptor);
       for (int i = 0; i < args.length; i++)
-        args[i] = Core.guest(vm, args[i], type.parameterType(i).descriptorString());
+        args[i] = libraries.guest(args[i], params[i]);
       try {
         if (owner.equals(ASSET_MANAGER) && name.equals("$apksim$configuration") && receiver instanceof Vm.Obj manager)
           return ArtConfiguration.snapshot(vm, manager);
@@ -478,10 +665,41 @@ final class GuestNatives {
         if (isStatic) result = vm.callStatic(owner, name, descriptor, args);
         else if (receiver instanceof Vm.Obj peer) result = vm.call(peer, name, descriptor, args);
         else throw failure("JNI receiver was not created by the interpreter");
-        String ret = type.returnType().descriptorString();
-        return Vm.reference(ret) ? Vm.ref(result) : ret.equals("V") ? null : Core.host(result, ret);
+        String ret = descriptor.substring(descriptor.indexOf(')') + 1);
+        if (ret.equals("V")) return null;
+        return Vm.reference(ret) ? libraries.host(result, ret) : Core.host(result, ret);
       } catch (Vm.Thrown thrown) {
         // Native code sees the actual platform exception and can use ExceptionCheck and clear it.
+        if (thrown.value instanceof Throwable error) throw error;
+        throw thrown;
+      } catch (RuntimeException | Error own) {
+        vm.stack.failed(own);
+        throw own;
+      } catch (ReflectiveOperationException e) {
+        throw new ClassCastException(e.toString());
+      }
+    }
+  }
+
+  private record Constructor(Libraries libraries, String owner, String descriptor, MethodType type) {
+    MethodHandle handle() {
+      try {
+        return MethodHandles.lookup().findVirtual(Constructor.class, "call",
+            MethodType.methodType(Object.class, Object[].class)).bindTo(this)
+            .asCollector(Object[].class, type.parameterCount()).asType(type.changeReturnType(Object.class));
+      } catch (ReflectiveOperationException e) {
+        throw new AssertionError(e);
+      }
+    }
+
+    private Object call(Object[] args) throws Throwable {
+      Vm vm = libraries.vm;
+      String[] params = parameterDescriptors(descriptor);
+      for (int i = 0; i < args.length; i++)
+        args[i] = libraries.guest(args[i], params[i]);
+      try {
+        return vm.construct(owner, descriptor, args);
+      } catch (Vm.Thrown thrown) {
         if (thrown.value instanceof Throwable error) throw error;
         throw thrown;
       } catch (RuntimeException | Error own) {
@@ -502,7 +720,7 @@ final class GuestNatives {
         if (desc.equals(ASSET_MANAGER) && Vm.ref(value) != null) {
           if (!(value instanceof Vm.Obj manager) || !manager.type.equals(ASSET_MANAGER)) throw failure("expected AssetManager");
           args[index++] = l.peer(manager, signature.parameterType(i));
-        } else args[index++] = Vm.reference(desc) ? Vm.ref(value) : Core.host(value, desc);
+        } else args[index++] = Vm.reference(desc) ? l.host(value, desc) : Core.host(value, desc);
         word += Vm.wide(desc) ? 2 : 1;
       }
       Object result;
@@ -511,7 +729,8 @@ final class GuestNatives {
       } catch (Throwable t) {
         throw ended(l.vm, t);
       }
-      return Core.guest(l.vm, result, signature.returnType().descriptorString());
+      String ret = signature.returnType().descriptorString();
+      return Vm.reference(ret) ? l.guest(result, ret) : Core.guest(l.vm, result, ret);
     }
   }
 }

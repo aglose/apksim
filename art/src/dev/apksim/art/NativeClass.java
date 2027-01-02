@@ -5,11 +5,17 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * A JNI peer contains native declarations and small forwarding methods only. A forwarding method
  * calls a typed MethodHandle with the original receiver and parameters. DEX still runs in Vm.
+ * Guest constructors allocate the interpreter object. Interface peers declare abstract methods
+ * only. A class peer implements those interfaces so a method ID looked up on the interface can
+ * be called on an implementor. Reference results are cast back to the declared type.
  */
 final class NativeClass {
   /** HotSpot rejects native {@code <clinit>} and {@code <init>} in verified peer classes, so peers declare them under these names. */
@@ -23,60 +29,104 @@ final class NativeClass {
         || key.startsWith("<init>(") && !Modifier.isStatic(flags));
   }
 
-  static String peerMethodName(String name, boolean isStatic) {
+  static String peerMethodName(String name, boolean isStatic, boolean nativeMethod) {
     if (isStatic && name.equals("<clinit>")) return CLINIT;
-    if (!isStatic && name.equals("<init>")) return INIT;
+    if (nativeMethod && !isStatic && name.equals("<init>")) return INIT;
     return name;
   }
 
-  private static void utf(DataOutputStream out, String text) throws IOException {
-    out.writeByte(1);
-    out.writeUTF(text);
+  /** Second argument of the peer wrapper constructor. Guest code cannot name this type. */
+  static final String MARK = "dev/apksim/art/GuestNatives$Mark";
+  static final String WRAPPER = "(Ljava/lang/Object;L" + MARK + ";)V";
+
+  private static final class Pool {
+    private final List<Object> items = new ArrayList<>();
+    private final Map<String, Integer> utf = new LinkedHashMap<>();
+    Pool() { items.add(null); }
+
+    int utf(String text) {
+      Integer known = utf.get(text);
+      if (known != null) return known;
+      int index = items.size();
+      items.add(text);
+      utf.put(text, index);
+      return index;
+    }
+
+    int cls(String name) {
+      int nameIndex = utf(name);
+      int index = items.size();
+      items.add(new int[]{7, nameIndex});
+      return index;
+    }
+
+    int nameType(String name, String descriptor) {
+      int n = utf(name), d = utf(descriptor);
+      int index = items.size();
+      items.add(new int[]{12, n, d});
+      return index;
+    }
+
+    int ref(int tag, String owner, String name, String descriptor) {
+      int c = cls(owner), nt = nameType(name, descriptor);
+      int index = items.size();
+      items.add(new int[]{tag, c, nt});
+      return index;
+    }
+
+    void write(DataOutputStream out) throws IOException {
+      out.writeShort(items.size());
+      for (int i = 1; i < items.size(); i++) {
+        Object item = items.get(i);
+        if (item instanceof String text) {
+          out.writeByte(1);
+          out.writeUTF(text);
+        } else {
+          int[] entry = (int[]) item;
+          out.writeByte(entry[0]);
+          out.writeShort(entry[1]);
+          if (entry[0] != 7) out.writeShort(entry[2]);
+        }
+      }
+    }
   }
 
-  private static void entry(DataOutputStream out, int tag, int... indices) throws IOException {
-    out.writeByte(tag);
-    for (int index : indices) out.writeShort(index);
+  private static void u2(ByteArrayOutputStream out, int value) {
+    out.write(value >> 8);
+    out.write(value);
   }
 
-  private static void code(DataOutputStream out, int stack, int locals, byte[] instructions) throws IOException {
-    out.writeShort(1); // one Code attribute
-    out.writeShort(7);
+  private static void code(DataOutputStream out, int codeAttr, int stack, int locals, byte[] instructions) throws IOException {
+    out.writeShort(1);
+    out.writeShort(codeAttr);
     out.writeInt(12 + instructions.length);
     out.writeShort(stack);
     out.writeShort(locals);
     out.writeInt(instructions.length);
     out.write(instructions);
-    out.writeShort(0); // exceptions
-    out.writeShort(0); // Code attributes
+    out.writeShort(0);
+    out.writeShort(0);
   }
 
-  private static void forward(DataOutputStream out, boolean isStatic, MethodType type, int invoke, int number)
-      throws IOException {
-    var bytes = new ByteArrayOutputStream();
-    var body = new DataOutputStream(bytes);
-    entry(body, 0xb2, 13); // getstatic callbacks
-    entry(body, 0x11, number); // sipush
-    body.writeByte(0x32); // aaload
-    if (isStatic) body.writeByte(1); // aconst_null
-    else {
-      body.writeByte(0x2a); // aload_0
-      entry(body, 0xb4, 17); // getfield receiver
-    }
-    int local = isStatic ? 0 : 1;
-    for (Class<?> param : type.parameterArray()) {
-      body.writeByte(switch (param.descriptorString().charAt(0)) {
-        case 'L', '[' -> 0x19;
-        case 'J' -> 0x16;
-        case 'F' -> 0x17;
-        case 'D' -> 0x18;
-        default -> 0x15;
-      });
-      body.writeByte(local);
-      local += param == long.class || param == double.class ? 2 : 1;
-    }
-    entry(body, 0xb6, invoke); // invokevirtual MethodHandle.invokeExact
-    body.writeByte(switch (type.returnType().descriptorString().charAt(0)) {
+  private static int slots(MethodType type, boolean receiver) {
+    int n = receiver ? 1 : 0;
+    for (Class<?> param : type.parameterArray()) n += param == long.class || param == double.class ? 2 : 1;
+    return n;
+  }
+
+  private static void load(ByteArrayOutputStream body, Class<?> param, int local) {
+    body.write(switch (param.descriptorString().charAt(0)) {
+      case 'L', '[' -> 0x19;
+      case 'J' -> 0x16;
+      case 'F' -> 0x17;
+      case 'D' -> 0x18;
+      default -> 0x15;
+    });
+    body.write(local);
+  }
+
+  private static void ret(ByteArrayOutputStream body, Class<?> type) {
+    body.write(switch (type.descriptorString().charAt(0)) {
       case 'V' -> 0xb1;
       case 'L', '[' -> 0xb0;
       case 'J' -> 0xad;
@@ -84,84 +134,183 @@ final class NativeClass {
       case 'D' -> 0xaf;
       default -> 0xac;
     });
-    code(out, local + 2, local, bytes.toByteArray());
   }
 
-  static byte[] emit(String internal, Map<String, Integer> methods, Map<String, MethodType> callbacks) {
-    int size = 22 + methods.size() * 2 + callbacks.size() * 3;
-    if (size > 65535) throw new ClassFormatError("too many JNI methods");
+  private static String referenceName(String descriptor) {
+    if (descriptor.startsWith("[")) return descriptor;
+    if (descriptor.startsWith("L") && descriptor.endsWith(";")) return descriptor.substring(1, descriptor.length() - 1);
+    return null;
+  }
+
+  private static byte[] forward(boolean isStatic, MethodType type, String returns, int callbacks, int invoke,
+      int receiver, int number, Integer cast) {
+    var bytes = new ByteArrayOutputStream();
+    bytes.write(0xb2);
+    u2(bytes, callbacks);
+    bytes.write(0x11);
+    u2(bytes, number);
+    bytes.write(0x32);
+    if (isStatic) bytes.write(1);
+    else {
+      bytes.write(0x2a);
+      bytes.write(0xb4);
+      u2(bytes, receiver);
+    }
+    int local = isStatic ? 0 : 1;
+    for (Class<?> param : type.parameterArray()) {
+      load(bytes, param, local);
+      local += param == long.class || param == double.class ? 2 : 1;
+    }
+    bytes.write(0xb6);
+    u2(bytes, invoke);
+    if (cast != null) {
+      bytes.write(0xc0);
+      u2(bytes, cast);
+    }
+    bytes.write(switch (returns.charAt(0)) {
+      case 'V' -> 0xb1;
+      case 'L', '[' -> 0xb0;
+      case 'J' -> 0xad;
+      case 'F' -> 0xae;
+      case 'D' -> 0xaf;
+      default -> 0xac;
+    });
+    return bytes.toByteArray();
+  }
+
+  private static byte[] construct(MethodType type, int superInit, int callbacks, int invoke, int receiver, int number) {
+    var bytes = new ByteArrayOutputStream();
+    bytes.write(0x2a);
+    bytes.write(0xb7);
+    u2(bytes, superInit);
+    bytes.write(0x2a);
+    bytes.write(0xb2);
+    u2(bytes, callbacks);
+    bytes.write(0x11);
+    u2(bytes, number);
+    bytes.write(0x32);
+    int local = 1;
+    for (Class<?> param : type.parameterArray()) {
+      load(bytes, param, local);
+      local += param == long.class || param == double.class ? 2 : 1;
+    }
+    bytes.write(0xb6);
+    u2(bytes, invoke);
+    bytes.write(0xb5);
+    u2(bytes, receiver);
+    bytes.write(0xb1);
+    return bytes.toByteArray();
+  }
+
+  static byte[] emit(String internal, String superclass, String[] interfaces, boolean isInterface,
+      Map<String, Integer> methods, Map<String, MethodType> callbacks) {
+    Pool pool = new Pool();
+    int self = pool.cls(internal);
+    int parent = pool.cls(superclass);
+    int[] ifaceIdx = new int[interfaces.length];
+    for (int i = 0; i < interfaces.length; i++) ifaceIdx[i] = pool.cls(interfaces[i]);
+    int superInit = isInterface ? 0 : pool.ref(10, superclass, "<init>", "()V");
+    int code = pool.utf("Code");
+    int callbacksField = pool.ref(9, internal, "$apksim$callbacks", "[Ljava/lang/invoke/MethodHandle;");
+    int receiverField = isInterface ? 0 : pool.ref(9, internal, "$apksim$receiver", "Ljava/lang/Object;");
+    pool.cls("java/lang/invoke/MethodHandle");
+    Map<String, Integer> invokes = new LinkedHashMap<>();
+    Map<String, Integer> names = new LinkedHashMap<>();
+    Map<String, Integer> descriptors = new LinkedHashMap<>();
+    Map<String, Integer> casts = new LinkedHashMap<>();
+    boolean needsCallbacks = false;
+    for (var method : methods.entrySet()) {
+      String key = method.getKey();
+      int args = key.indexOf('(');
+      names.put(key, pool.utf(peerMethodName(key.substring(0, args), Modifier.isStatic(method.getValue()),
+          Modifier.isNative(method.getValue()))));
+      descriptors.put(key, pool.utf(key.substring(args)));
+      MethodType type = callbacks.get(key);
+      if (type != null) {
+        needsCallbacks = true;
+        String desc = key.startsWith("<init>") ? type.descriptorString()
+            : type.insertParameterTypes(0, Object.class).descriptorString();
+        invokes.put(key, pool.ref(10, "java/lang/invoke/MethodHandle", "invokeExact", desc));
+        String returns = key.substring(key.indexOf(')') + 1);
+        String named = key.startsWith("<init>") ? null : referenceName(returns);
+        if (named != null) casts.put(key, pool.cls(named));
+      }
+    }
+    int wrapperName = pool.utf("<init>");
+    int wrapperDesc = pool.utf(WRAPPER);
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (DataOutputStream out = new DataOutputStream(bytes)) {
       out.writeInt(0xcafebabe);
-      out.writeInt(52); // JVM 8
-      out.writeShort(size);
-      utf(out, internal);                              // 1
-      entry(out, 7, 1);                                // 2 this class
-      utf(out, "java/lang/Object");                    // 3
-      entry(out, 7, 3);                                // 4 Object
-      utf(out, "<init>");                              // 5
-      utf(out, "()V");                                 // 6
-      utf(out, "Code");                                // 7
-      entry(out, 12, 5, 6);                            // 8 <init>()V
-      entry(out, 10, 4, 8);                            // 9 Object.<init>()V
-      utf(out, "$apksim$callbacks");                           // 10
-      utf(out, "[Ljava/lang/invoke/MethodHandle;");    // 11
-      entry(out, 12, 10, 11);
-      entry(out, 9, 2, 12);                            // 13 this.callbacks
-      utf(out, "$apksim$receiver");                            // 14
-      utf(out, "Ljava/lang/Object;");                  // 15
-      entry(out, 12, 14, 15);
-      entry(out, 9, 2, 16);                            // 17 this.receiver
-      utf(out, "java/lang/invoke/MethodHandle");       // 18
-      entry(out, 7, 18);
-      utf(out, "invokeExact");                         // 20
-      utf(out, "(Ljava/lang/Object;)V");               // 21
-      int index = 22;
+      out.writeInt(52);
+      pool.write(out);
+      int access = Modifier.PUBLIC | (isInterface ? Modifier.INTERFACE | Modifier.ABSTRACT : 0x0020);
+      out.writeShort(access);
+      out.writeShort(self);
+      out.writeShort(parent);
+      out.writeShort(interfaces.length);
+      for (int idx : ifaceIdx) out.writeShort(idx);
+      int fieldCount = isInterface ? 0 : 1 + (needsCallbacks ? 1 : 0);
+      out.writeShort(fieldCount);
+      if (!isInterface && needsCallbacks) {
+        out.writeShort(Modifier.STATIC | Modifier.PRIVATE);
+        out.writeShort(pool.utf("$apksim$callbacks"));
+        out.writeShort(pool.utf("[Ljava/lang/invoke/MethodHandle;"));
+        out.writeShort(0);
+      }
+      if (!isInterface) {
+        out.writeShort(Modifier.FINAL | Modifier.PRIVATE);
+        out.writeShort(pool.utf("$apksim$receiver"));
+        out.writeShort(pool.utf("Ljava/lang/Object;"));
+        out.writeShort(0);
+      }
+      int methodCount = isInterface ? 0 : 1;
       for (var method : methods.entrySet()) {
         String key = method.getKey();
-        int args = key.indexOf('(');
-        utf(out, peerMethodName(key.substring(0, args), Modifier.isStatic(method.getValue())));
-        utf(out, key.substring(args));
-        index += 2;
-        if (callbacks.containsKey(key)) {
-          utf(out, callbacks.get(key).insertParameterTypes(0, Object.class).descriptorString());
-          entry(out, 12, 20, index);
-          entry(out, 10, 19, index + 1);
-          index += 3;
-        }
+        if (key.equals("<clinit>()V") && !Modifier.isNative(method.getValue())) continue;
+        if (isInterface && key.startsWith("<init>")) continue;
+        methodCount++;
       }
-      out.writeShort(0x21); // public, super
-      out.writeShort(2);
-      out.writeShort(4);
-      out.writeShort(0); // interfaces
-      out.writeShort(2); // fields
-      out.writeShort(Modifier.STATIC | Modifier.PRIVATE);
-      out.writeShort(10);
-      out.writeShort(11);
-      out.writeShort(0);
-      out.writeShort(Modifier.FINAL | Modifier.PRIVATE);
-      out.writeShort(14);
-      out.writeShort(15);
-      out.writeShort(0);
-      out.writeShort(methods.size() + 1);
-      out.writeShort(Modifier.PUBLIC);
-      out.writeShort(5);
-      out.writeShort(21);
-      code(out, 2, 2, new byte[]{0x2a, (byte) 0xb7, 0, 9, 0x2a, 0x2b, (byte) 0xb5, 0, 17, (byte) 0xb1});
-      index = 22;
+      out.writeShort(methodCount);
+      if (!isInterface) {
+        out.writeShort(Modifier.PUBLIC);
+        out.writeShort(wrapperName);
+        out.writeShort(wrapperDesc);
+        byte[] wrap = new byte[]{0x2a, (byte) 0xb7, (byte) (superInit >> 8), (byte) superInit, 0x2a, 0x2b,
+            (byte) 0xb5, (byte) (receiverField >> 8), (byte) receiverField, (byte) 0xb1};
+        code(out, code, 2, 3, wrap);
+      }
       int number = 0;
       for (var method : methods.entrySet()) {
+        String key = method.getKey();
+        if (key.equals("<clinit>()V") && !Modifier.isNative(method.getValue())) continue;
+        if (isInterface && key.startsWith("<init>")) continue;
         int flags = method.getValue();
-        out.writeShort(Modifier.PUBLIC | (flags & (Modifier.STATIC | Modifier.NATIVE)));
-        out.writeShort(index++);
-        out.writeShort(index++);
-        if (Modifier.isNative(flags)) out.writeShort(0);
-        else {
-          forward(out, Modifier.isStatic(flags), callbacks.get(method.getKey()), index + 2, number++);
-          index += 3;
+        boolean isStatic = Modifier.isStatic(flags);
+        boolean isNative = Modifier.isNative(flags);
+        boolean isAbstract = isInterface && !isNative;
+        boolean ctor = key.startsWith("<init>");
+        out.writeShort(Modifier.PUBLIC | (isStatic ? Modifier.STATIC : 0) | (isNative ? Modifier.NATIVE : 0)
+            | (isAbstract ? Modifier.ABSTRACT : 0));
+        out.writeShort(names.get(key));
+        out.writeShort(descriptors.get(key));
+        if (isNative || isAbstract) {
+          out.writeShort(0);
+          continue;
+        }
+        MethodType type = callbacks.get(key);
+        int invoke = invokes.get(key);
+        if (ctor) {
+          byte[] body = construct(type, superInit, callbacksField, invoke, receiverField, number++);
+          int locals = 1 + slots(type, false);
+          code(out, code, locals + 3, locals, body);
+        } else {
+          byte[] body = forward(isStatic, type, key.substring(key.indexOf(')') + 1), callbacksField, invoke,
+              receiverField, number++, casts.get(key));
+          int locals = slots(type, !isStatic);
+          code(out, code, locals + 3, locals, body);
         }
       }
-      out.writeShort(0); // class attributes
+      out.writeShort(0);
     } catch (IOException e) {
       throw new ClassFormatError(e.toString());
     }
