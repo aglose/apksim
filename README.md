@@ -193,7 +193,7 @@ See [building and contributing](https://apksim.dev/latest/building-and-contribut
 
 ## Experimental iOS preview (`ipasim/`)
 
-An early source-only iOS runner preview lives in [ipasim/](https://github.com/aglose/apksim/blob/main/ipasim/README.md) (source checkout only; not included in packaged releases) for contributors testing CoreSimulator, UIKitForMac, and the experimental Linux arm64 runner. Android builds, releases, and installations stay independent. See [ipasim/README.md](https://github.com/aglose/apksim/blob/main/ipasim/README.md) to build from source, run paired Android + iOS sessions (`scripts/launch-both.py`), or drive iOS bundles through `apksim mcp`.
+An early source-only iOS runner preview lives in [ipasim/](https://github.com/aglose/apksim/blob/main/ipasim/README.md) (source checkout only; not included in packaged releases) for contributors testing CoreSimulator, UIKitForMac, and the experimental Linux arm64 runner. Android builds, releases, and installations stay independent. From a source checkout root, `bin/appsim` dispatches `.apk` (`bin/apksim`), `.ipa`/`.app` (`bin/ipasim`), paired runs (`bin/appsim both`), `compat`, `drive`, and dual-platform `mcp`. See [ipasim/README.md](https://github.com/aglose/apksim/blob/main/ipasim/README.md) to build from source and try both platforms together.
 
 ## License
 

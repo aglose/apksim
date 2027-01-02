@@ -295,6 +295,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `layout-check.py` tests a fake control socket and file handling. Add `--chrome PATH` for browser interaction.
 - The MCP [screen read](serve-and-beam.md) has a stand-in check in `mcp-state-check.py` and a real journey in
   `mcp-check.py`. The three stand-in checks above run in `run-quick-checks.py`. They need no APK.
+- `scripts/app_targets.py` holds the shared target classifier (`.apk`/`.apks`/`.xapk`/`.apkm` and split-APK folders vs
+  `.ipa`/`.app`/`.app.zip` and iOS bundle directories), launcher lookup, and option tables used by both
+  `scripts/appsim.py` (linked at `bin/appsim`) and `scripts/launch-both.py`. `bin/appsim` dispatches single-platform
+  runs to `apksim/apksim` (`bin/apksim`) or `ipasim/ipasim` (`bin/ipasim`), routes `compat` by target type, forwards
+  `both`, `mcp`, `drive` and `xctest`, and refuses mixed Android/iOS flags on a single-target launch; `scripts/appsim-cli-check.py`
+  runs in `run-quick-checks.py` with no simulator or APK.
 - `scripts/launch-both.py` launches an Android APK and an iOS bundle (via `ipasim/ipasim`) concurrently with
   independent control ports, optional `--metro` routing, and sibling teardown on failure or signal.
   `scripts/launch-both-check.py`, `ipasim/scripts/ios-launcher-check.py`, and `ipasim/scripts/ios-xctest-check.py`

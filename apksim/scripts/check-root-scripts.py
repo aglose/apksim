@@ -14,6 +14,9 @@ ROOT_SCRIPTS = os.path.join(REPO_ROOT, "scripts")
 
 ALLOWED = {
     "agent-review.py",
+    "app_targets.py",
+    "appsim-cli-check.py",
+    "appsim.py",
     "art-followups-check.py",
     "art-followups.py",
     "art-support.py",

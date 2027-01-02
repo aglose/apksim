@@ -52,15 +52,16 @@ unless you explicitly request `--ios-profile` or `--ios-keep`.
 Build both projects first. From the repository root on an Apple Silicon Mac, run
 
 ```bash
-python3 scripts/launch-both.py --headless --json path/to/app.apk path/to/app.ipa
+./bin/appsim both --headless --json path/to/app.apk path/to/app.ipa
 ```
 
-The JSON line lists a control port for each app. Use `python3 scripts/drive.py PORT 'nodes'`
+You can also run a single target from the repository root with `./bin/appsim path/to/app.ipa` (or `./bin/ipasim`),
+inspect an archive with `./bin/appsim compat path/to/app.ipa`, or drive both `.apk` and `.ipa`/`.app`/`.app.zip` builds
+through the MCP server (`./bin/appsim mcp --apps DIR`, see [docs/mcp.md](../docs/mcp.md)).
+
+The JSON line lists a control port for each app. Use `./bin/appsim drive PORT 'nodes'` (or `python3 scripts/drive.py PORT 'nodes'`)
 with either port. Press Ctrl+C in the launch terminal to stop both. If one app fails to start,
 the launcher stops the other.
-
-You can also drive both `.apk` and `.ipa`/`.app`/`.app.zip` builds through the MCP server
-(`./bin/apksim mcp --apps DIR`, see [docs/mcp.md](../docs/mcp.md)).
 
 ## Try it in a Linux container
 

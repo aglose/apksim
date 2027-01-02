@@ -19,6 +19,8 @@
     "scripts/hooks/*",
     "apksim/scripts/hooks",
     "scripts/agent-review.py",
+    "scripts/app_targets.py",
+    "scripts/appsim.py",
     "scripts/outside-approval.py",
     "scripts/art-support.py",
     "apksim/scripts/check-sandbox-writes.sh",
@@ -49,6 +51,8 @@
     "install.sh",
     "website/root/contribute/tasks.mjs",
     "bin/apksim",
+    "bin/appsim",
+    "bin/ipasim",
     "apksim.ps1"
   ]
 }

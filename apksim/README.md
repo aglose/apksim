@@ -13,7 +13,8 @@ scripts/train.sh --headless
 ```
 
 If setup downloaded the test APK because the Android SDK is absent, use `work/testapp.apk` instead.
-From the repository root, `bin/apksim` runs this same launcher. APK paths are relative to your current directory.
+From the repository root, `bin/apksim` runs this same launcher, and `bin/appsim` dispatches either an Android APK or an
+iOS build (`bin/ipasim`) plus `both`, `mcp`, `compat`, and `drive`. APK paths are relative to your current directory.
 Use the port printed at startup to drive the app from another terminal in this directory.
 
 ```bash

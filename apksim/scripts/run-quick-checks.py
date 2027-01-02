@@ -48,6 +48,7 @@ CHECKS = [
     ("Offline layout inspector", [sys.executable, "scripts/layout-check.py"]),
     ("MCP screen state", [sys.executable, "scripts/mcp-state-check.py"]),
     ("iOS visual parity harness checks", [sys.executable, "../ipasim/scripts/ios-parity-unit-check.py"]),
+    ("Unified appsim CLI dispatcher", [sys.executable, "../scripts/appsim-cli-check.py"]),
     ("Paired Android and iOS launcher", [sys.executable, "../scripts/launch-both-check.py"]),
     ("iOS launcher option checks", [sys.executable, "../ipasim/scripts/ios-launcher-check.py"]),
     ("iOS Xcode test command checks", [sys.executable, "../ipasim/scripts/ios-xctest-check.py"]),

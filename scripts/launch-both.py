@@ -23,79 +23,22 @@ import sys
 import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if os.path.join(ROOT, "scripts") not in sys.path:
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+import app_targets
+
 CONTROL_RE = re.compile(r"\[apksim\]\s+control port (\d+)")
 
-ANDROID_EXTS = (".apk", ".apks", ".xapk", ".apkm")
-IOS_EXTS = (".ipa", ".app", ".app.zip")
+ANDROID_EXTS = app_targets.ANDROID_EXTS
+IOS_EXTS = app_targets.IOS_EXTS
 
-SHARED_FLAGS = {"--headless", "--fresh", "--no-network", "--exit-after-first-frame"}
-SHARED_VALUES = {
-    "--appearance",
-    "--locale",
-    "--timezone",
-    "--location",
-    "--max-fps",
-    "--permissions",
-    "--biometrics",
-    "--timeout",
-    "--window",
-    "--control-bind",
-    "--control-token-file",
-}
-IOS_VALUES = {
-    "--ios-backend",
-    "--ios-profile",
-    "--ios-keep",
-    "--ios-device",
-    "--ios-udid",
-    "--ios-device-set",
-    "--ios-net-proxy",
-    "--ios-ca-cert",
-}
-ANDROID_FLAGS = {
-    "--no-sandbox",
-    "--no-autofill",
-    "--soft-keyboard",
-    "--no-relaunch-on-exit",
-    "--no-activity",
-    "--float-on-top",
-    "--netrc",
-    "--move-shared-data",
-}
-ANDROID_VALUES = {
-    "--adb",
-    "--device",
-    "--activity",
-    "--font-scale",
-    "--engine",
-    "--data-slots",
-    "--network-profile",
-    "--network-host",
-    "--prop",
-    "--setting",
-    "--build",
-    "--feature",
-    "--debug",
-    "--jvm",
-    "--peer",
-    "--rec",
-    "--ui-inspect",
-    "--status-bar",
-    "--nav-bar",
-    "--bluetooth",
-    "--camera",
-    "--video",
-    "--audio",
-    "--clock",
-    "--anim-scale",
-    "--serial",
-    "--wifi",
-    "--cellular",
-    "--wifi-signal",
-    "--sdcard-file",
-    "--data-file",
-}
+SHARED_FLAGS = app_targets.SHARED_FLAGS
+SHARED_VALUES = app_targets.SHARED_VALUES
+IOS_VALUES = app_targets.IOS_VALUES
+ANDROID_FLAGS = app_targets.BOTH_ANDROID_FLAGS
+ANDROID_VALUES = app_targets.BOTH_ANDROID_VALUES
 
 
 def usage() -> str:
@@ -116,12 +59,7 @@ def usage() -> str:
 
 
 def classify_target(path: str) -> str | None:
-    low = path.rstrip("/").lower()
-    if any(low.endswith(ext) for ext in IOS_EXTS):
-        return "ios"
-    if any(low.endswith(ext) for ext in ANDROID_EXTS):
-        return "android"
-    return None
+    return app_targets.classify_target(path)
 
 
 def parse_args(argv: list[str]):
@@ -386,12 +324,8 @@ class Child:
 def main(argv: list[str]) -> int:
     # An explicit override can be a single dispatcher. In a checkout each
     # simulator owns its launcher and runtime.
-    launcher = os.environ.get("APKSIM_LAUNCHER")
-    android_entry = os.path.join(ROOT, "bin", "apksim")
-    if not os.path.isfile(android_entry) and os.path.isfile(os.path.join(ROOT, "apksim")):
-        android_entry = os.path.join(ROOT, "apksim")
-    apk_launcher = os.environ.get("APKSIM_ANDROID_LAUNCHER") or launcher or os.path.realpath(android_entry)
-    ipa_launcher = os.environ.get("APKSIM_IOS_LAUNCHER") or launcher or os.path.realpath(os.path.join(ROOT, "ipasim", "ipasim"))
+    apk_launcher = app_targets.find_android_launcher(ROOT, allow_shared_env=True)
+    ipa_launcher = app_targets.find_ios_launcher(ROOT, allow_shared_env=True)
     try:
         cfg = parse_args(argv)
     except ValueError as e:
