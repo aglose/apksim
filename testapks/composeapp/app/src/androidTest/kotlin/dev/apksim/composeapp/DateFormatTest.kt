@@ -31,5 +31,18 @@ class DateFormatTest {
   fun aSubclassPassesItOn() {
     class Days : SimpleDateFormat("cccc", Locale.US)
     assertEquals("Thursday", Days().of(thursday))
+    assertEquals("Thu", Days().apply { applyPattern("ccc") }.of(thursday))
+    class Told(val patterns: MutableList<String>) : SimpleDateFormat("yyyy", Locale.US) {
+      override fun applyPattern(pattern: String) { patterns += pattern; super.applyPattern(pattern) }
+    }
+    val patterns = mutableListOf<String>()
+    assertEquals("Thu 1", Told(patterns).apply { applyPattern("ccc d") }.of(thursday))
+    assertEquals(1, patterns.size)
+  }
+
+  /** The part of the day, which Android's takes and writes nothing for. */
+  @Test
+  fun thePartOfTheDayIsLeftOut() {
+    assertEquals("12 | 'b'", SimpleDateFormat("h |bB '''b'''", Locale.US).of(thursday))
   }
 }

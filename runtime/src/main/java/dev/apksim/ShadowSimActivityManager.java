@@ -133,7 +133,7 @@ public class ShadowSimActivityManager extends ShadowActivityManager {
         app.getApplicationInfo().processName, Process.myPid(), new String[] {app.getPackageName()});
     only.uid = Process.myUid();
     only.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
-    return List.of(only);
+    return new ArrayList<>(List.of(only));  // the caller's to change, as the others
   }
 
   private static ActivityManager.RunningAppProcessInfo copyOf(ActivityManager.RunningAppProcessInfo p) {

@@ -129,7 +129,8 @@ final class PendingIntents {
     else deliver.run(); // an alarm, already on its own turn of the main queue
   }
 
-  private static Obj peer(Obj peer, String as) {
+  /** PEER as a PendingIntent or an IntentSender, as AS says: two types for one token. */
+  static Obj peer(Obj peer, String as) {
     if (peer.type.equals(as)) return peer;
     Obj out = new Obj(as);
     out.data = peer.data;

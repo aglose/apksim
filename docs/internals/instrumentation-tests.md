@@ -1148,7 +1148,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   provider allows it (`Ciphers`: unsafe, but what the app gets on a device); PKCS #5 v1.5's password-based ciphers and
   their key factories (`PBEWithMD5AndDES` and the like) are Bouncy Castle's, which takes a salt of any length where the JDK's
   takes 8 bytes (`Ciphers`; a name in OID form is not looked for); `SimpleDateFormat` takes Android's pattern letter `c`
-  (`DatePatterns`; a pattern that framework code or reflection passes is not changed); `android.net.ssl.SSLSockets` supports
+  (`DatePatterns`, which also leaves `b` and `B` out, as Android writes nothing for them; a pattern that framework code or reflection passes is not changed); `android.net.ssl.SSLSockets` supports
   the JDK's TLS sockets, so OkHttp's Android platform sets ALPN and offers HTTP/2 (`ShadowSimSSLSockets`);
   `android.net.http.X509TrustManagerExtensions` wraps the JDK's default trust manager, which the framework's refused
   (IllegalArgumentException: it wants Conscrypt's or a `checkServerTrusted(chain, authType, host)` overload; #815):

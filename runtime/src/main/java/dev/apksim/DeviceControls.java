@@ -923,11 +923,9 @@ final class DeviceControls {
           default -> ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL;
         };
         Crashes.app(() -> {
-          for (ComponentCallbacks2 c : components(app)) c.onTrimMemory(trim);
-          for (ActivityController<? extends Activity> c : stack) c.get().onTrimMemory(trim);
+          for (ComponentCallbacks2 c : all(app)) c.onTrimMemory(trim);
           if (trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-            for (ComponentCallbacks2 c : components(app)) c.onLowMemory();
-            for (ActivityController<? extends Activity> c : stack) c.get().onLowMemory();
+            for (ComponentCallbacks2 c : all(app)) c.onLowMemory();
           }
         });
         return "ok";
@@ -1519,7 +1517,7 @@ final class DeviceControls {
       if (desktop != null) desktop.arrange(true);
       else Host.arrange(new java.util.ArrayList<>(stack), true);  // every visible one stopped and hidden
       Host.dropGuideRequest();
-      if (goesHome) for (ComponentCallbacks2 c : components(app)) c.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+      if (goesHome) for (ComponentCallbacks2 c : all(app)) c.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     });
     behind(why);
     if (own) {
@@ -2307,6 +2305,14 @@ final class DeviceControls {
     l.addAll(BoundServices.of(app).running());
     l.addAll(BackgroundWork.running(app));
     l.addAll(InstallState.providers());
+    return l;
+  }
+
+  /** What hears that memory is short: those, with the activities after the Application, as in ActivityThread. */
+  private java.util.List<ComponentCallbacks2> all(Application app) {
+    java.util.List<ComponentCallbacks2> l = components(app);
+    int at = 1;
+    for (ActivityController<? extends Activity> c : stack) l.add(at++, c.get());
     return l;
   }
 

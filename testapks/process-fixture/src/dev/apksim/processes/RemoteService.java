@@ -49,6 +49,14 @@ public class RemoteService extends Service {
       sendBroadcast(new Intent("dev.apksim.processes.BACK").setPackage(getPackageName())
           .putExtra("text", "from " + App.getProcessName()));
     }
+    android.content.IntentSender sender = i.getParcelableExtra("sender");
+    if (sender != null) {
+      try {
+        sender.sendIntent(this, 0, null, null, null);
+      } catch (android.content.IntentSender.SendIntentException e) {
+        android.util.Log.i("processes", "FAIL an IntentSender", e);
+      }
+    }
     if ("notify".equals(started)) {
       NotificationManager m = getSystemService(NotificationManager.class);
       m.createNotificationChannel(new NotificationChannel("remote", "Remote", NotificationManager.IMPORTANCE_HIGH));

@@ -262,6 +262,9 @@ public class MainActivity extends Activity {
         if (n.getId() == 7) n.getNotification().contentIntent.send();
       }
       becomes("the PendingIntent of one, sent here", "tapped", () -> back);
+      startService(new Intent(this, RemoteService.class).putExtra("text", "send").putExtra("sender", PendingIntent.getBroadcast(this, 2,
+          new Intent("dev.apksim.processes.BACK").setPackage(pkg).putExtra("text", "from a sender"), PendingIntent.FLAG_IMMUTABLE).getIntentSender()));
+      becomes("an IntentSender, sent there", "from a sender", () -> back);
       notifications.cancel("done", 8);
       notifications.notify(10, new Notification.Builder(this, "remote").setSmallIcon(android.R.drawable.ic_media_play)
           .setContentTitle("Main").build());

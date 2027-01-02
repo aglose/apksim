@@ -45,6 +45,11 @@ class ConfigurationActivity : Activity() {
     heard.clear()
   }
 
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    trimmed("activity")
+  }
+
   override fun onDestroy() {
     shown = null
     application.unregisterComponentCallbacks(registered)
@@ -56,7 +61,7 @@ class ConfigurationActivity : Activity() {
     private val heard = mutableListOf<String>()
     private var shown: ConfigurationActivity? = null
 
-    /** The device ran short of memory (`memory moderate`). */
+    /** The device ran short of memory (`memory moderate`), or the app went home. */
     fun trimmed(who: String) { shown?.status?.append(" trimmed: $who") }
 
     fun note(who: String, given: Configuration, own: Configuration) {

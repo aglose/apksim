@@ -5,6 +5,7 @@ import java.security.spec.AlgorithmParameterSpec;
 import java.util.Arrays;
 import java.util.List;
 import javax.crypto.*;
+import javax.crypto.interfaces.PBEKey;
 import javax.crypto.spec.*;
 
 /**
@@ -23,8 +24,7 @@ final class PasswordCiphers extends Provider {
         @Override public boolean supportsParameter(Object parameter) { return true; }
       });
       putService(new Service(this, "SecretKeyFactory", name, Keys.class.getName(), null, null) {
-        // What a password is as a key doesn't depend on the scheme.
-        @Override public Object newInstance(Object parameter) { return new Keys(name); }
+        @Override public Object newInstance(Object parameter) { return new Keys(hash, block); }
       });
     }
   }
@@ -35,30 +35,52 @@ final class PasswordCiphers extends Provider {
     return ALL.getService(type, slash < 0 ? transformation : transformation.substring(0, slash)) == null ? null : ALL;
   }
 
-  private record Password(String algorithm, byte[] bytes) implements SecretKey {
-    @Override public String getAlgorithm() { return algorithm; }
+  /** The password's BYTES, and the SALT and COUNT that may come with it, which a cipher then uses; without them SALT is null. */
+  private record Password(String hash, String block, byte[] bytes, byte[] salt, int count) implements PBEKey {
+    @Override public String getAlgorithm() { return "PBEWith" + hash + "And" + block; }
     @Override public String getFormat() { return "RAW"; }
-    @Override public byte[] getEncoded() { return bytes.clone(); }
+    @Override public char[] getPassword() {
+      char[] text = new char[bytes.length];
+      for (int i = 0; i < text.length; i++) text[i] = (char) (bytes[i] & 0xff);
+      return text;
+    }
+    @Override public byte[] getSalt() { return salt == null ? null : salt.clone(); }
+    @Override public int getIterationCount() { return count; }
+    /** The cipher's key where the salt is known, else the password. */
+    @Override public byte[] getEncoded() {
+      if (salt == null) return bytes.clone();
+      byte[] key = Arrays.copyOf(derive(hash, bytes, salt, count), 8);
+      if (block.equals("DES")) for (int i = 0; i < 8; i++) key[i] = (byte) (key[i] & 0xfe | Integer.bitCount(key[i] & 0xfe) + 1 & 1); // odd parity
+      return key;
+    }
+  }
+
+  private static byte[] derive(String hash, byte[] password, byte[] salt, int count) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance(hash);
+      digest.update(password);
+      byte[] made = digest.digest(salt);
+      for (int i = 1; i < count; i++) made = digest.digest(made);
+      return made;
+    } catch (NoSuchAlgorithmException e) { throw new ProviderException(e); }
   }
 
   private static final class Keys extends SecretKeyFactorySpi {
-    private final String name;
-    Keys(String name) { this.name = name; }
+    private final String hash, block;
+    Keys(String hash, String block) { this.hash = hash; this.block = block; }
     @Override protected SecretKey engineGenerateSecret(java.security.spec.KeySpec spec) throws java.security.spec.InvalidKeySpecException {
       if (!(spec instanceof PBEKeySpec password)) throw new java.security.spec.InvalidKeySpecException("Invalid KeySpec");
       char[] text = password.getPassword();
       byte[] bytes = new byte[text.length];
       for (int i = 0; i < text.length; i++) bytes[i] = (byte) text[i];
-      return new Password(name, bytes);
+      return new Password(hash, block, bytes, password.getSalt(), password.getIterationCount());
     }
     @Override protected java.security.spec.KeySpec engineGetKeySpec(SecretKey key, Class<?> type) throws java.security.spec.InvalidKeySpecException {
       if (type == null || !type.isAssignableFrom(PBEKeySpec.class)) throw new java.security.spec.InvalidKeySpecException("Invalid KeySpec");
-      byte[] bytes = key.getEncoded();
-      char[] text = new char[bytes.length];
-      for (int i = 0; i < text.length; i++) text[i] = (char) (bytes[i] & 0xff);
-      return new PBEKeySpec(text);
+      if (!(key instanceof PBEKey p)) throw new java.security.spec.InvalidKeySpecException("Invalid KeySpec");
+      return p.getSalt() == null ? new PBEKeySpec(p.getPassword()) : new PBEKeySpec(p.getPassword(), p.getSalt(), p.getIterationCount());
     }
-    @Override protected SecretKey engineTranslateKey(SecretKey key) { return new Password(name, key.getEncoded()); }
+    @Override protected SecretKey engineTranslateKey(SecretKey key) { return key instanceof PBEKey ? key : new Password(hash, block, key.getEncoded(), null, 0); }
   }
 
   /** The key and the first block come from the password and the salt, hashed as often as asked. */
@@ -88,11 +110,8 @@ final class PasswordCiphers extends Provider {
     }
 
     @Override protected void engineInit(int mode, Key key, SecureRandom random) throws InvalidKeyException {
-      if (mode == Cipher.DECRYPT_MODE || mode == Cipher.UNWRAP_MODE) throw new InvalidKeyException("PBE requires PBE parameters to be set.");
-      byte[] salt = new byte[8];
-      (random == null ? new SecureRandom() : random).nextBytes(salt);
-      try { engineInit(mode, key, new PBEParameterSpec(salt, 1024), random); }
-      catch (InvalidAlgorithmParameterException e) { throw new InvalidKeyException(e); }
+      try { engineInit(mode, key, (AlgorithmParameterSpec) null, random); }
+      catch (InvalidAlgorithmParameterException e) { throw new InvalidKeyException(e.getMessage()); }
     }
     @Override protected void engineInit(int mode, Key key, AlgorithmParameters p, SecureRandom random)
         throws InvalidKeyException, InvalidAlgorithmParameterException {
@@ -102,15 +121,14 @@ final class PasswordCiphers extends Provider {
     }
     @Override protected void engineInit(int mode, Key key, AlgorithmParameterSpec spec, SecureRandom random)
         throws InvalidKeyException, InvalidAlgorithmParameterException {
-      if (spec == null) { engineInit(mode, key, random); return; }
-      if (!(spec instanceof PBEParameterSpec p)) throw new InvalidAlgorithmParameterException("PBE requires PBE parameters to be set.");
-      byte[] password = key.getEncoded();
+      // A salt that came with the key goes before the one given here.
+      PBEParameterSpec p = key instanceof Password own && own.salt != null ? new PBEParameterSpec(own.salt, own.count)
+          : spec instanceof PBEParameterSpec given ? given : null;
+      if (p == null) throw new InvalidAlgorithmParameterException("PBE requires PBE parameters to be set.");
+      byte[] password = key instanceof Password own ? own.bytes : key.getEncoded();
       if (password == null) throw new InvalidKeyException("PBE requires a password");
       try {
-        MessageDigest digest = MessageDigest.getInstance(hash);
-        digest.update(password);
-        byte[] made = digest.digest(p.getSalt());
-        for (int i = 1; i < p.getIterationCount(); i++) made = digest.digest(made);
+        byte[] made = derive(hash, password, p.getSalt(), p.getIterationCount());
         byte[] first = Arrays.copyOfRange(made, 8, 16);
         cipher = Cipher.getInstance(block + "/CBC/PKCS5Padding");
         cipher.init(mode, new SecretKeySpec(made, 0, 8, block), block.equals("DES") ? new IvParameterSpec(first) : new RC2ParameterSpec(64, first));

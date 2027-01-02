@@ -676,7 +676,7 @@ def suite(args, check):
     check("Library calls that failed", {
         "DateFormatTest": "theDayOfTheWeekStandsAlone aSubclassPassesItOn",
         "IntentSenderParcelTest": "byItself inABundle none",
-        "MediaRoutesLastTest": "inOneTest andInTheNext",
+        "MediaRoutesLastTest": "inOneTest andInTheNext theProcessRunsInOneTest theProcessRunsInTheNext",
     })
     check("Bluetooth scans and permissions", {
         "BleTest": (

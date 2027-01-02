@@ -10,7 +10,6 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.fakes.RoboIntentSender;
 import org.robolectric.shadow.api.Shadow;
-import org.robolectric.shadows.ShadowPendingIntent;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
@@ -45,13 +44,14 @@ public class ShadowSimIntentSender {
 
   @Implementation
   protected static void writeIntentSenderOrNullToParcel(IntentSender sender, Parcel out) {
-    ShadowPendingIntent.writePendingIntentOrNullToParcel(
+    // PendingIntent's own methods, not Robolectric's shadow: an app of several processes has its say there (AppProcesses).
+    PendingIntent.writePendingIntentOrNullToParcel(
         sender instanceof RoboIntentSender robo ? robo.getPendingIntent() : null, out);
   }
 
   @Implementation
   protected static IntentSender readIntentSenderOrNullFromParcel(Parcel in) {
-    PendingIntent sent = ShadowPendingIntent.readPendingIntentOrNullFromParcel(in);
+    PendingIntent sent = PendingIntent.readPendingIntentOrNullFromParcel(in);
     return sent == null ? null : new RoboIntentSender(sent);
   }
 

@@ -420,9 +420,11 @@ final class ArtBinders implements AutoCloseable {
   private void encodeSideObject(DataOutputStream dos, Object value, List<Long> tokens) throws IOException {
     if (value instanceof Parcels.Held h) value = h.descriptor();
     if (value instanceof Obj obj) {
-      if (obj.type.equals(PendingIntents.TYPE)) {
+      boolean sender = obj.type.equals(PendingIntents.SENDER);
+      if (sender || obj.type.equals(PendingIntents.TYPE)) {
         PendingIntents.Token t = PendingIntents.of(obj);
         dos.writeByte(TAG_PENDING_INTENT);
+        dos.writeBoolean(sender);
         dos.writeUTF(t.key.kind());
         dos.writeInt(t.key.code());
         dos.writeInt(t.key.flags());
@@ -582,6 +584,7 @@ final class ArtBinders implements AutoCloseable {
         yield m;
       }
       case TAG_PENDING_INTENT -> {
+        boolean sender = dis.readBoolean();
         String kind = dis.readUTF();
         int code = dis.readInt(), flags = dis.readInt(), n = dis.readInt();
         if (n < 0 || n > 64) throw new IOException("invalid PendingIntent count");
@@ -598,7 +601,8 @@ final class ArtBinders implements AutoCloseable {
               intents[i] = (Obj) ip.readPlatform(vm, Intents.TYPE);
               ip.close(); // drop this intent's side table before decoding the next
             }
-            return PendingIntents.of(vm).fromRemote(kind, code, intents, flags);
+            Obj made = PendingIntents.of(vm).fromRemote(kind, code, intents, flags);
+            return sender ? PendingIntents.peer(made, PendingIntents.SENDER) : made;
           });
         }
       }

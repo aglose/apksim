@@ -33,6 +33,9 @@ final class PhoneDate extends SimpleDateFormat {
       ((SimpleDateFormat) ((Vm.Obj) self).data).setDateFormatSymbols((DateFormatSymbols) vm.bridge.toHost(Objects.requireNonNull(a[1]), DateFormatSymbols.class));
       return null;
     });
+    Core.Op apply = Core.library(SimpleDateFormat.class, type, "applyPattern", "(" + string + ")V");
+    t.on(type, "applyPattern(" + string + ")V", (vm, self, a) ->
+        apply.call(vm, self, self instanceof Vm.Obj made && made.data instanceof PhoneDate || a[0] == null ? a : new Object[]{known((String) a[0])}));
   }
   private static Object make(Vm vm, Object self, Object pattern, Object locale) throws Throwable {
     Vm.Obj made = (Vm.Obj) self;
