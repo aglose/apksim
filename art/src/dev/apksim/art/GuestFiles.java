@@ -590,31 +590,34 @@ final class GuestFiles {
    * app gave it: it can lead anywhere in the guest, or nowhere, and is only followed when the app uses it.
    * Stream spilled files and SQL databases in chunks so a snapshot need not fit on the heap. */
   synchronized void save(DataOutput out) throws IOException {
-    saveNodes(out, null);
+    saveNodes(out, null, Set.of());
   }
 
-  /** Live checkpoint snapshot of app-writable storage using the same layout as {@link #save}, checkpointing open SQLite databases in place. */
-  synchronized void saveLive(DataOutput out, Database database) throws IOException {
-    saveNodes(out, database);
+  /** Live checkpoint snapshot of app-writable storage using the same layout as {@link #save}, checkpointing open SQLite databases before locking storage. */
+  void saveLive(DataOutput out, Database database) throws IOException {
+    if (database == null) {
+      synchronized (this) { saveNodes(out, null, Set.of()); }
+      return;
+    }
+    database.withAllLiveSnapshots(heldHosts -> {
+      synchronized (this) { saveNodes(out, database, heldHosts); }
+    });
   }
 
-  private void saveNodes(DataOutput out, Database database) throws IOException {
+  private void saveNodes(DataOutput out, Database database, Set<java.nio.file.Path> heldHosts) throws IOException {
     byte[] buffer = new byte[64 * 1024];
     long[] total = new long[1];
     for (var entry : tree.entrySet()) {
       String path = entry.getKey();
       Node n = entry.getValue();
       if (!writable(path) || n.fixed) continue;
-      if (n.host != null) {
-        if (database != null) {
-          database.withLiveSnapshot(n.host, () -> writeSavedNode(out, path, n, buffer, total));
-        } else {
-          Database.recoverForSave(n.host);
-          writeSavedNode(out, path, n, buffer, total);
+      if (n.host != null && !heldHosts.contains(n.host)) {
+        if (database != null && database.hasOpen(n.host)) {
+          throw new IOException("cannot checkpoint busy SQLite database: " + path);
         }
-      } else {
-        writeSavedNode(out, path, n, buffer, total);
+        Database.recoverForSave(n.host);
       }
+      writeSavedNode(out, path, n, buffer, total);
     }
     out.writeUTF("");
   }

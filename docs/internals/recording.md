@@ -49,7 +49,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   default-compatible `checkpoint/state.bin` (activity names with `-1` lengths, keeping `scripts/check-replay-art.sh`
   working) and `checkpoint/data.zip`. Manual checkpoints (`rec checkpoint now`) cycle visible activities through
   `onPause`/`onStop`/`onSaveInstanceState` and back up, flush in-memory SharedPreferences, snapshot `GuestFiles`
-  (`saveLive` with `Database.withLiveSnapshot` WAL truncation) and persistent `DeviceSettings`, and refuse unsupported
+  (`saveLive` with `Database.withAllLiveSnapshots` WAL truncation outside `GuestFiles`'s monitor) and persistent `DeviceSettings`, and refuse unsupported
   cases explicitly (empty stack, behind home/locked, touch down, multi-process, instrumentation, NativeActivity/embedded
   activities, unmarshallable Parcel values, or active SQLite transactions). `Parcels` also serializes `Widget.Saved`
   inside `BaseSavedState`/`AbsSavedState` so EditText and other platform widget state round-trips across VMs.

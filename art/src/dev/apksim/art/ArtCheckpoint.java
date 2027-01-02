@@ -368,7 +368,7 @@ final class ArtCheckpoint {
         throw new IOException("invalid ART checkpoint display size: " + width + "x" + height);
       if (dpi < 1 || dpi > 4096) throw new IOException("invalid ART checkpoint dpi: " + dpi);
       if (rotation < 0 || rotation > 3) throw new IOException("invalid ART checkpoint rotation: " + rotation);
-      if (nightMode != 1 && nightMode != 2) throw new IOException("invalid ART checkpoint night mode: " + nightMode);
+      if (nightMode < 0 || nightMode > 3) throw new IOException("invalid ART checkpoint night mode: " + nightMode);
       if (!Float.isFinite(fontScale) || fontScale <= 0 || fontScale > 10)
         throw new IOException("invalid ART checkpoint font scale: " + fontScale);
       if (!Float.isFinite(animScale) || animScale < 0)
@@ -450,7 +450,6 @@ final class ArtCheckpoint {
       }
       Intents parsedIntent = Intents.of(intent);
       String compName = a.manifestName.isEmpty() ? a.className : a.manifestName;
-      if (parsedIntent.component == null) parsedIntent.component = new Component(app.context.pkg, compName);
       if (parsedIntent.extras != null) parsedIntent.extras.loader = loader;
 
       Obj state;
@@ -467,7 +466,7 @@ final class ArtCheckpoint {
 
     for (int i = 0; i < cp.activities.size(); i++) {
       SavedActivity a = cp.activities.get(i);
-      app.restoreActivity(intents.get(i), infos.get(i), states.get(i), a.noHistory);
+      app.restoreActivity(a.className, intents.get(i), infos.get(i), states.get(i), a.noHistory);
     }
     app.finalizeRestoredStack();
   }

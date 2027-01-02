@@ -342,12 +342,10 @@ final class Framework {
   }
 
   /** Rebuild one activity from a versioned checkpoint without non-configuration retained state. */
-  Screen restoreActivity(Obj intent, ArtManifest.Info info, Obj saved, boolean noHistory) {
-    String name = Intents.of(intent).component.name();
-    if (info != null && info.target() != null) name = info.target();
-    String target = "L" + name.replace('.', '/') + ";";
+  Screen restoreActivity(String className, Obj intent, ArtManifest.Info info, Obj saved, boolean noHistory) {
+    String target = "L" + className.replace('.', '/') + ";";
     Intents.arrived(vm, intent, vm.loaders.app());
-    Obj activity = Factory.make(vm, ArtManifest.Kind.ACTIVITY, name, intent);
+    Obj activity = Factory.make(vm, ArtManifest.Kind.ACTIVITY, className, intent);
     if (!vm.isInstance(activity, ACTIVITY)) throw new IllegalArgumentException("Not an Activity: " + target);
     Screen screen = new Screen(this, activity, intent);
     screen.task = AppTask.join(this, screen, null);

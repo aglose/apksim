@@ -20,11 +20,12 @@ public final class ArtCheckpointTest {
     Path tmp = Files.createTempDirectory("apksim-art-checkpoint-test-");
     try {
       testSavedStackDataAndBranches(tmp);
+      testNightModeAndIntentHandling(tmp);
       testWidgetSavedStateRoundTrip();
       testUnsupportedCaptureCases(tmp);
       testFormatAndApkValidation(tmp);
       testCliOptionValidation(tmp);
-      System.out.println("ArtCheckpointTest: all 5 suites passed");
+      System.out.println("ArtCheckpointTest: all 6 suites passed");
     } finally {
       deleteTree(tmp);
     }
@@ -159,6 +160,56 @@ public final class ArtCheckpointTest {
           "(Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)" + Database.DB,
           "/data/user/0/" + pkg + "/databases/items.db", null, 0x30000000);
       check("from-checkpoint".equals(querySingle(branchB, dbBHandle, "SELECT name FROM items")), "branchB db isolated");
+    }
+  }
+
+  /** nightMode 0 (AUTO) and 3 (CUSTOM) round-trip; implicit intents keep component==null; mismatched intent.component instantiates validated className. */
+  private static void testNightModeAndIntentHandling(Path tmp) throws Exception {
+    Path apk = tmp.resolve("nm-intent.apk");
+    Files.copy(PLATFORM_APK, apk);
+    Apk archive = Apk.read(apk);
+    String pkg = archive.manifest().packageName();
+    String sha = ArtRecorder.sha256Hex(apk);
+
+    for (int mode : new int[]{0, 3}) {
+      byte[] raw;
+      Vm src = newVm(archive, apk);
+      try (Database db = src.framework.database; GuestThreads t = src.threads) {
+        src.framework.application(archive.manifest().application());
+        src.framework.launch("Ldev/apksim/platformfixture/Cycle;");
+        src.framework.context.nightMode = mode;
+        // Case mode==0: implicit intent (component == null). Case mode==3: mismatched non-Activity component in intent.
+        Screen top = src.framework.stack.peek();
+        Intents launched = Intents.of(top.launched);
+        if (mode == 0) {
+          launched.action = "dev.apksim.ACTION_IMPLICIT";
+          launched.component = null;
+        } else {
+          launched.action = "dev.apksim.ACTION_MISMATCH";
+          launched.component = new Component(pkg, "java.lang.Object");
+        }
+        raw = ArtCheckpoint.capture(src, src.framework, sha, mode + 1, 100, 50);
+        check(ArtCheckpoint.verify(src, raw).contains("Cycle"), "verify mode " + mode);
+      }
+
+      ArtCheckpoint.Snapshot snap = ArtCheckpoint.parse(raw, sha, pkg, true);
+      check(snap.device().nightMode() == mode, "parsed nightMode=" + mode);
+
+      Vm dst = newVm(archive, apk);
+      try (Database db = dst.framework.database; GuestThreads t = dst.threads) {
+        restoreInto(dst, archive, snap);
+        check(dst.framework.context.nightMode == mode, "restored nightMode=" + mode);
+        Screen top = dst.framework.stack.peek();
+        check("dev.apksim.platformfixture.Cycle".equals(top.name()), "instantiated validated className: " + top.name());
+        Intents got = Intents.of(top.intent);
+        if (mode == 0) {
+          check("dev.apksim.ACTION_IMPLICIT".equals(got.action), "implicit action preserved: " + got.action);
+          check(got.component == null, "implicit intent component stays null: " + got.component);
+        } else {
+          check("dev.apksim.ACTION_MISMATCH".equals(got.action), "mismatched action preserved: " + got.action);
+          check(got.component != null && "java.lang.Object".equals(got.component.name()), "intent left unmodified");
+        }
+      }
     }
   }
 
