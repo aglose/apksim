@@ -33,7 +33,7 @@ NOT_KEPT = {
     "com.apple.security.cs.debugger": "for jhsdb on a running process; jcmd, jstack and jdb do not use it",
     # Homebrew's openjdk has these two, for a package made with it; Temurin, which releases ship, has neither.
     "com.apple.security.get-task-allow": "lets a debugger attach to the JDK; Apple notarizes nothing that has it",
-    "com.apple.security.device.audio-input": "apksim has no microphone (KnownGaps)",
+    "com.apple.security.device.audio-input": "java does not open the Mac's microphone: what --mic gives an app is made here, a file, or another program's",
 }
 NEEDS_NONE = {
     "work/jre/lib/jspawnhelper": "starts a program for java and is replaced by it: no JVM, no library of anybody's",

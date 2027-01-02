@@ -149,7 +149,8 @@ class MicrophoneTest {
       repeat(20) { round ->
         r.startRecording()
         val reader = thread(name = "mic-read") { r.read(ShortArray(160_000), 0, 160_000) }
-        Thread.sleep(20)
+        // Until it is in the read: it waits there. (A device's is in native code then, which does not say so.)
+        for (i in 1..100) if (reader.state != Thread.State.WAITING && reader.state != Thread.State.TIMED_WAITING) Thread.sleep(1)
         r.stop()
         r.startRecording()
         reader.join(2_000)

@@ -1064,7 +1064,13 @@ class WebViewInputTest {
   @Test fun nextIsTheFieldTheTabKeyGoesTo() = page("") {
     val next = listOf("<input><input id=n>", "<input><select id=n><option>1</select>", "<input><textarea id=n></textarea>", "<input><div contenteditable id=n>x</div>", "<input type=url><input id=n>",
       "<input><button type=button>b</button><input id=n>", "<input><input type=checkbox><a href=x>a</a><input id=n>", "<input><form><input></form><input id=n>", "<form><input><button type=reset>r</button><input id=n></form>",
-      "<form id=f><input></form><input><input form=f id=n>", "<input disabled><input tabindex=1 class=first><input tabindex=3><input id=n tabindex=2>")
+      "<form id=f><input></form><input><input form=f id=n>", "<input disabled><input tabindex=1 class=first><input tabindex=3><input id=n tabindex=2>") +
+      // Within an editable element: a field, a button and the like are still on the way, and so is what a tabindex or a part that is not editable has.
+      listOf("<input id=n>", "<select id=n><option>1</select>", "<textarea id=n></textarea>", "<button type=button id=n>b</button>", "<details><summary id=n>s</summary>x</details>", "<input type=checkbox id=n>", "<span contenteditable tabindex=0 id=n>x</span>",
+        "<div contenteditable=false><div contenteditable id=n>x</div></div>").map { "<input><div contenteditable tabindex=-1>$it</div><input>" } +
+      // A link and what is only editable, too, are a part of it.
+      listOf("<a href=x>a</a>", "<span contenteditable>x</span>", "<span contenteditable=plaintext-only>x</span>").map { "<input><div contenteditable tabindex=-1>$it</div><input id=n>" } +
+      listOf("<input><div contenteditable=plaintext-only id=n>x</div><input>", "<div contenteditable><input><span contenteditable>x</span></div><input id=n>")
     val none = listOf("<input>", "<input><button>b</button><input>", "<form><input><button>b</button><input></form>", "<form><input><input type=image alt=i><input></form>", "<input><input disabled>", "<input><input readonly>",
       "<dialog><input><button type=button>b</button></dialog><input>", "<input><details><summary>s</summary><input></details><button>b</button>", "<input><input type=date>", "<input><input tabindex=-1>", "<input><input style='display:none'>", "<input><input style='visibility:hidden'>", "<form><input></form><input>", "<input><form><input></form>")
     for (html in next + none) {

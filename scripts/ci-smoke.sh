@@ -933,9 +933,10 @@ documents 'text="Replace trip report.txt?"' "the chooser about a name that is ta
 documents 'text="saved: #3 primary:Download/trip report.txt = 7 bytes"' "a file replaced in the chooser" 'tap-text Replace'
 documents 'text="/sdcard/My Trips"' "the chooser in the folder the app names" 'tap-text Pick a folder'
 documents 'text="/sdcard"' "the folder above it" 'tap-text ..'
-documents 'text="/sdcard/My Trips"' "a folder opened in the chooser, after a recreate" 'tap-text My Trips' 'wait 500' recreate
+# (The text asked for is there before the recreate, too: the tap after it must not come in between.)
+documents 'text="/sdcard/My Trips"' "a folder opened in the chooser, after a recreate" 'tap-text My Trips' 'wait 500' recreate 'wait 800'
 documents 'text="folder: #4 primary:My Trips has [new/, note (1).txt 2, note.txt 2], note hi"' "the chooser after a recreate" \
-  'tap-text Use this folder'
+  'wait until text=Use this folder present 10000' 'tap-text Use this folder'
 documents 'text="saved: #4 cancelled"' "Back in the chooser" 'tap-text Export report' 'wait 500' back
 documents 'text="/sdcard/My Trips/Made here"' "a folder made in the chooser" \
   'tap-text Pick a folder' 'wait 500' 'tap-text New folder' 'wait 500' 'type Made here' 'wait 300' 'tap-text CREATE'
@@ -952,9 +953,13 @@ shared="$(shares 'trip report words') $(shares 'from a thread') $(shares plain)"
 [[ "$shared" == "3 50 150" ]] || { echo "documents: 3, 50 and 150 shares, of which $shared reached the share menu" >&2; exit 1; }
 # A picture the app asks another app to view goes to the Mac (here, the log), named after its type and not the app's name for it.
 # One before it, whose provider throws when asked for the type, opens nothing and leaves the app running.
-documents 'text="View picture"' "a picture to view" 'tap-text View picture' 'wait 1000'
-# Two of one name from different addresses are two files.
-viewed="$(docker logs "$NAME" 2>&1 | sed -nE 's#^.*\[apksim\] viewed: image/png (.*/photo\.command\.png)$#\1#p' | sort -u | wc -l)"
+documents 'text="View picture"' "a picture to view" 'tap-text View picture'
+# Two of one name from different addresses are two files. They are the last, and so what is waited for.
+for _ in $(seq 40); do
+  viewed="$(docker logs "$NAME" 2>&1 | sed -nE 's#^.*\[apksim\] viewed: image/png (.*/photo\.command\.png)$#\1#p' | sort -u | wc -l)"
+  [[ "$viewed" -lt 2 ]] || break
+  sleep 0.25
+done
 [[ "$viewed" -eq 2 ]] || { echo "documents: of two pictures the app asked to view, $viewed were opened" >&2; exit 1; }
 for picture in shared.png png.png; do
   docker logs "$NAME" 2>&1 | grep -F "[apksim] viewed: image/png " | grep -F "/$picture" >/dev/null \

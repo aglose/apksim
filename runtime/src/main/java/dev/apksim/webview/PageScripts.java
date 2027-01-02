@@ -394,7 +394,8 @@ final class PageScripts {
         const reached = e => !e.matches(':disabled') && !e.closest('[inert]') && e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible' && (!e.checkVisibility || e.checkVisibility());
         // These have a picker on a device; to WebKit on a Mac they are fields for text.
         const picked = e => /^(color|date|datetime-local|month|time|week)$/i.test(e.getAttribute('type') || '');
-        const tab = e => e.isContentEditable && !e.hasAttribute('tabindex') ? 0 : e.tabIndex;
+        // Within an editable element, a link and one that is only editable, too, are a part of it. A field, a button and the like are not.
+        const tab = e => !e.isContentEditable || e.hasAttribute('tabindex') || e.matches('input,select,textarea,button,iframe,summary,audio,video') ? e.tabIndex : e.parentElement?.isContentEditable ? -1 : 0;
         const turn = e => tab(e) || Infinity;  // 1, 2 and so on come before all the others
         function beside(e, step) {
           const all = [...e.getRootNode().querySelectorAll(FOCUS)].filter(n => n === e || tab(n) >= 0);
