@@ -191,4 +191,4 @@ SEVERAL(MKMultiPolygon, Polygons, polygons)
 - (NSString *)title { return _title ?: @"My Location"; }
 @end
 
-\n
+
