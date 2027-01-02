@@ -99,14 +99,21 @@ class MediaFilesTest {
     assertArrayEquals(pcm.copyOfRange(at, at + n), ByteArray(n).also { buffer.position(0); buffer.get(it) })
 
     // The usual loop, for an app that does not look at what the track is: a device has a decoder for PCM.
+    val out = decode(e)
+    assertArrayEquals("out of the decoder", pcm, out)
+  }
+
+  /** An app's usual loop: a track from its start through the decoder for it. Releases the extractor. */
+  private fun decode(e: MediaExtractor): ByteArray {
+    e.selectTrack(0)
     e.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
     val format = e.getTrackFormat(0)
     assertTrue(android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format) != null)
-    val codec = android.media.MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+    val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
     codec.configure(format, null, null, 0)
     codec.start()
     val out = java.io.ByteArrayOutputStream()
-    val info = android.media.MediaCodec.BufferInfo()
+    val info = MediaCodec.BufferInfo()
     var fed = false
     for (turn in 0 until 10_000) {
       if (!fed) {
@@ -114,7 +121,7 @@ class MediaFilesTest {
         if (i >= 0) {
           val size = e.readSampleData(codec.getInputBuffer(i)!!, 0)
           fed = size < 0
-          codec.queueInputBuffer(i, 0, maxOf(size, 0), maxOf(e.sampleTime, 0), if (fed) android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+          codec.queueInputBuffer(i, 0, maxOf(size, 0), maxOf(e.sampleTime, 0), if (fed) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
           e.advance()
         }
       }
@@ -124,11 +131,95 @@ class MediaFilesTest {
       b.position(info.offset).limit(info.offset + info.size)
       out.write(ByteArray(info.size).also { b.get(it) })
       codec.releaseOutputBuffer(o, false)
-      if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+      if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
     }
     codec.release()
     e.release()
-    assertArrayEquals("out of the decoder", pcm, out.toByteArray())
+    return out.toByteArray()
+  }
+
+  /** Android's extractor gives an app 16-bit samples, whatever the WAV has: only its media server gets floats. */
+  @Test
+  fun anExtractorGivesAnyWavAsPcmOf16Bits() {
+    val want = ShortArray(20_000) { ((it * 37 and 0xff) - 128 shl 8).toShort() }
+    val pcm = ByteBuffer.allocate(want.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN).also { b -> want.forEach { b.putShort(it) } }.array()
+    for (bits in listOf(8, 16, 24, 32, -32)) { // the last of floats
+      val width = Math.abs(bits) / 8
+      val size = want.size * width
+      val b = ByteBuffer.allocate(44 + size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      b.put("RIFF".toByteArray()).putInt(36 + size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(if (bits < 0) 3 else 1).putShort(2)
+        .putInt(48_000).putInt(96_000 * width).putShort((2 * width).toShort()).putShort((8 * width).toShort()).put("data".toByteArray()).putInt(size)
+      for (s in want) when (bits) {
+        8 -> b.put(((s.toInt() shr 8) + 128).toByte())
+        -32 -> b.putFloat(s / 32768f)
+        else -> repeat(width) { b.put(if (it < width - 2) 0 else (s.toInt() shr (it - width + 2) * 8).toByte()) }
+      }
+      val f = File(context.cacheDir, "kind$bits.wav").apply { writeBytes(b.array()) }
+      val (sound) = read(f)
+      assertEquals("$bits", "audio/raw", sound.format.getString(MediaFormat.KEY_MIME))
+      assertEquals("$bits", android.media.AudioFormat.ENCODING_PCM_16BIT, sound.format.getInteger(MediaFormat.KEY_PCM_ENCODING))
+      assertEquals("$bits", 48_000, sound.format.getInteger(MediaFormat.KEY_SAMPLE_RATE))
+      assertEquals("$bits", 2, sound.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+      assertEquals("$bits", 208_333L, sound.format.getLong(MediaFormat.KEY_DURATION))
+      assertArrayEquals("$bits", pcm, sound.samples.fold(ByteArray(0)) { a, s -> a + s.bytes })
+      val e = MediaExtractor()
+      e.setDataSource(f.path)
+      e.selectTrack(0)
+      e.seekTo(100_000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      assertEquals("each sample can be sought", 100_000L, e.sampleTime)
+      assertArrayEquals("$bits, out of the decoder", pcm, decode(e))
+    }
+  }
+
+  /** As a FLAC file of many channels or long frames says it. */
+  @Test
+  fun aDecoderForPcmHasRoomForWhatTheFormatSays() {
+    val format = MediaFormat.createAudioFormat("audio/raw", 48_000, 2)
+    format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 200_000)
+    val codec = MediaCodec.createDecoderByType("audio/raw")
+    codec.configure(format, null, null, 0)
+    codec.start()
+    val pcm = ByteArray(200_000) { (it * 7).toByte() }
+    codec.getInputBuffer(codec.dequeueInputBuffer(1_000_000).also { assertEquals(0, it) })!!.put(pcm)
+    codec.queueInputBuffer(0, 0, pcm.size, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+    val info = MediaCodec.BufferInfo()
+    var i = -1
+    for (turn in 0 until 100) {
+      i = codec.dequeueOutputBuffer(info, 10_000)
+      if (i >= 0) break
+    }
+    assertEquals(pcm.size, info.size)
+    val out = ByteArray(info.size)
+    codec.getOutputBuffer(i)!!.also { it.position(info.offset) }.get(out)
+    assertArrayEquals(pcm, out)
+    codec.release()
+  }
+
+  @Test
+  fun anExtractorGivesAnMp3sAndAnAdtsFilesFrames() {
+    for (asset in listOf("mp3.mp3", "aac-lc.adts")) {
+      val f = file(asset)
+      val (sound) = read(f)
+      val mp3 = asset == "mp3.mp3"
+      assertEquals(if (mp3) "audio/mpeg" else "audio/mp4a-latm", sound.format.getString(MediaFormat.KEY_MIME))
+      assertEquals("an ADTS header's facts are in csd-0", !mp3, sound.format.containsKey("csd-0"))
+      if (!mp3) assertEquals(2, sound.format.getInteger(MediaFormat.KEY_AAC_PROFILE))
+      val rate = sound.format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+      val frame = if (mp3) 1152 else 1024
+      assertTrue(sound.samples.size > 10)
+      sound.samples.forEachIndexed { i, s ->
+        assertEquals("$asset $i", i * frame * 1_000_000L / rate, s.timeUs)
+        assertEquals("only an MP3's frame has its header", mp3, s.bytes[0] == 0xff.toByte() && s.bytes[1].toInt() and 0xe0 == 0xe0)
+      }
+      val e = MediaExtractor()
+      e.setDataSource(f.path)
+      if (android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).findDecoderForFormat(e.getTrackFormat(0)) == null) {
+        e.release()
+        continue
+      }
+      val out = decode(e).size / 2 / sound.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+      assertTrue("$asset: $out samples of ${sound.samples.size} frames", out in (sound.samples.size - 3) * frame..sound.samples.size * frame)
+    }
   }
 
   @Test

@@ -74,66 +74,31 @@ abstract class SoundReader implements Closeable {
   }
 
   private static final class Wav extends SoundReader {
-    private final MediaProbe.Source in;
-    private final int bytes;  // of one sample
-    private final boolean floats;
-    private final long from, to;
+    private final Pcm file;
     private long at;
 
-    private Wav(MediaProbe.Source in, int rate, int channels, int bytes, boolean floats, long from, long to) {
-      this.in = in;
-      this.rate = rate;
-      this.channels = channels;
-      this.bytes = bytes;
-      this.floats = floats;
-      this.from = at = from;
-      this.to = to;
+    private Wav(Pcm file) {
+      this.file = file;
+      rate = file.rate;
+      channels = file.channels;
     }
 
     static Wav of(MediaProbe.Source in) throws IOException {
-      long length = in.length();
-      byte[] h = new byte[8], f = null;
-      for (long p = 12; p + 8 <= length && Mp4.fill(in, p, h, 8); ) {
-        long size = le(h, 4, 4);
-        if (h[0] == 'f' && h[1] == 'm' && h[2] == 't') {
-          f = new byte[(int) Math.min(size, 40)];
-          if (f.length < 16 || !Mp4.fill(in, p + 8, f, f.length)) return null;
-        } else if (h[0] == 'd' && h[1] == 'a' && h[2] == 't' && h[3] == 'a') {
-          if (f == null) return null;
-          int format = (int) le(f, 0, 2);
-          if (format == 0xfffe && f.length >= 26) format = (int) le(f, 24, 2);  // extensible: the real one is in its GUID
-          int channels = (int) le(f, 2, 2), rate = (int) le(f, 4, 4), bits = (int) le(f, 14, 2);
-          boolean known = format == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32) || format == 3 && bits == 32;
-          if (!known || channels < 1 || channels > 8 || rate < 1000 || rate > 384000) return null;
-          int frame = bits / 8 * channels;
-          long end = size == 0 || size == 0xffffffffL ? length : Math.min(length, p + 8 + size);
-          return new Wav(in, rate, channels, bits / 8, format == 3, p + 8, end - (end - p - 8) % frame);
-        }
-        p += 8 + size + (size & 1);
-      }
-      return null;
+      Pcm p = Pcm.wav(in, true);
+      return p == null || !p.raw() || p.channels > 8 || p.rate < 1000 || p.rate > 384000 ? null : new Wav(p);
     }
 
     @Override
     short[] next() throws IOException {
-      int n = (int) Math.min(to - at, (long) Math.max(1, rate / 50) * bytes * channels);
-      if (n <= 0) return null;
-      byte[] b = new byte[n];
-      if (!Mp4.fill(in, at, b, n)) return null;
+      int n = (int) Math.min(file.frames - at, Math.max(1, rate / 50));
+      short[] out = n <= 0 ? null : file.samples(at, n);
       at += n;
-      short[] out = new short[n / bytes];
-      for (int i = 0; i < out.length; i++) {
-        int p = i * bytes;
-        out[i] = floats ? clip(Float.intBitsToFloat((int) le(b, p, 4)) * 32767f)
-            : bytes == 1 ? (short) ((b[p] & 0xff) - 128 << 8)
-            : (short) (b[p + bytes - 2] & 0xff | b[p + bytes - 1] << 8);
-      }
       return out;
     }
 
     @Override
     void seek(long ms) {
-      at = Math.min(to, from + ms * rate / 1000 * bytes * channels);
+      at = Math.min(file.frames, ms * rate / 1000);
     }
   }
 

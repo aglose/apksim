@@ -320,7 +320,7 @@ final class AudioMixer {
       if (reader.severalStreams(i)) return false;
       v.rate = (int) format.get("sample-rate");
       v.channels = (int) format.get("channel-count");
-      if (v.channels < 1 || v.channels > 2 || v.rate <= 0 || v.rate > 768000 || reader.pcmEncoding() == 0) return false;
+      if (v.channels < 1 || v.channels > 2 || v.rate <= 0 || v.rate > 768000 || mime.startsWith("audio/g711")) return false;
       if (!mime.equals("audio/raw")) {
         byte[] config = format.get("csd-0") instanceof ByteBuffer b ? b.array() : null;
         int skip = position == 0 && mime.equals("audio/opus") && config != null && config.length >= 12
@@ -351,6 +351,6 @@ final class AudioMixer {
     }
     int left = Math.min(bytes.length, reader.trim() * v.channels * 2);  // only Opus has any, and it is decoded to 16 bits at 48 kHz
     reader.advance();
-    return pcm(bytes, 0, bytes.length - left, reader.pcmEncoding());
+    return pcm(bytes, 0, bytes.length - left, 2);
   }
 }

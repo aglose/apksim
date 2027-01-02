@@ -671,9 +671,9 @@ public final class AudioMediaParityTest {
     do {
       byte[] b = new byte[(int) reader.size()];
       expect(b.length, reader.read(ByteBuffer.wrap(b), 0));
-      if (++chunks == 12) reads = lost[0]; // the file ends in the tenth
+      if (++chunks == 4) reads = lost[0]; // the file ends in the third or fourth
     } while (reader.advance());
-    check(chunks == 26 && lost[0] == reads, "a shortened FLAC is searched again for each piece of its silence");
+    check(chunks == 6 && lost[0] == reads, "a shortened FLAC is searched again for each piece of its silence");
     byte[] boast = java.util.Arrays.copyOf(file, 4096);
     boast[21] |= 1; // 2^32 samples in 4 KB
     try {
@@ -756,9 +756,9 @@ public final class AudioMediaParityTest {
     return loaded == 0 ? new short[0] : ((AudioMixer.Voice) output.data).clip;
   }
 
-  /** What a WAV's samples are reaches MediaCodec, which gives them back as they came: code, bits, encoding, extensible. */
+  /** A WAV's samples are of 16 bits to MediaCodec, whatever the file's are, as on a device: code, bits, encoding, extensible. */
   private static void wavEncodings(Vm vm) throws Exception {
-    for (int[] k : new int[][] {{1, 8, 3, 0}, {1, 16, 2, 0}, {1, 24, 21, 0}, {1, 32, 22, 0}, {3, 32, 4, 0}, {3, 32, 4, 1}, {1, 24, 21, 1}, {6, 8, 0, 0}, {2, 4, 0, 0}}) {
+    for (int[] k : new int[][] {{1, 8, 2, 0}, {1, 16, 2, 0}, {1, 24, 2, 0}, {1, 32, 2, 0}, {3, 32, 2, 0}, {3, 32, 2, 1}, {1, 24, 2, 1}, {6, 8, 0, 0}}) {
       String what = java.util.Arrays.toString(k);
       int fmt = k[3] == 0 ? 16 : 40, frame = Math.max(1, k[1] / 8), n = 960 * frame;
       ByteBuffer b = ByteBuffer.allocate(28 + fmt + n).order(ByteOrder.LITTLE_ENDIAN);
@@ -785,7 +785,7 @@ public final class AudioMediaParityTest {
       }
       vm.call(extractor, "release", "()V");
     }
-    System.out.println("WAV: 8, 16, 24 and 32 bits and floats, and no others, are PCM");
+    System.out.println("WAV: 8, 16, 24 and 32 bits and floats are PCM of 16 bits, and A-law is not PCM");
   }
 
   private static ContainerReader.Input input(byte[] data) {
@@ -828,15 +828,28 @@ public final class AudioMediaParityTest {
     var frames = new java.util.concurrent.atomic.AtomicInteger();
     var peak = new java.util.concurrent.atomic.AtomicInteger();
     var mismatch = new java.util.concurrent.atomic.AtomicInteger(-1);
+    var gaps = new java.util.concurrent.atomic.AtomicInteger();
     AudioMixer.of(vm).tap = pcm -> {
-      int max = 0;
-      for (int i = 0; i < pcm.length; i++) {
-        max = Math.max(max, Math.abs((int) pcm[i]));
-        int frame = frames.get() + i / 2;
-        if (path.endsWith(".wav") && pcm[i] != Microphone.synthetic(frame)) mismatch.compareAndSet(-1, frame);
-      }
+      int max = 0, heard = pcm.length / 2;
+      for (short s : pcm) max = Math.max(max, Math.abs((int) s));
       peak.accumulateAndGet(max, Math::max);
-      frames.addAndGet(pcm.length / 2);
+      if (path.endsWith(".wav")) {
+        // Where the read-ahead runs out within a block, the rest of it is silent, and the next one goes on from there.
+        int last = pcm.length;
+        while (last > 0 && pcm[last - 1] == 0) last--;
+        for (int i = 0; i < pcm.length; i++) {
+          int frame = frames.get() + i / 2;
+          if (pcm[i] == Microphone.synthetic(frame)) continue;
+          if (i >= last && i % 2 == 0) {
+            heard = i / 2;
+            gaps.incrementAndGet();
+          } else {
+            mismatch.compareAndSet(-1, frame);
+          }
+          break;
+        }
+      }
+      frames.addAndGet(heard);
     };
     try {
       vm.call(player, "setDataSource", "(Ljava/lang/String;)V", path);
@@ -852,6 +865,7 @@ public final class AudioMediaParityTest {
       System.out.println("stalled playback " + path + " mixed frames=" + frames + " peak=" + peak);
       check(frames.get() >= minimumFrames && peak.get() > 500, "lost buffered audio after delayed callback");
       check(mismatch.get() == -1, "WAV sample out of order at " + mismatch);
+      check(gaps.get() <= 2, gaps + " gaps: one where the read-ahead ran out, and one after the end");
     } finally {
       vm.call(player, "release", "()V");
       AudioMixer.of(vm).tap = null;

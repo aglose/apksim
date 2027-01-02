@@ -9,113 +9,20 @@ import java.util.Map;
 public final class ContainerReader {
   public interface Input extends MediaProbe.Source {}
   private final Mp4 file;
-  private final WavTrack wav;
+  private final Pcm wav; // or this, for a WAV or FLAC file
   private final String mime;
   private final boolean[] selected;
   private final int[] next;
-  private final long length;
-
-  private static final class WavTrack {
-    final Input input;
-    final int rate, channels, bits, blockAlign, encoding;
-    final long dataOffset, dataSize, durationUs;
-    final int sampleCount;
-    final int chunk;
-    final Flac flac; // or null: what it decodes to is read as a WAV's samples are, as Android's own extractor gives it
-
-    WavTrack(Input input, int rate, int channels, int bits, int encoding, long dataOffset, long dataSize, Flac flac) {
-      this.flac = flac;
-      this.input = input;
-      this.rate = rate;
-      this.channels = channels;
-      this.bits = bits;
-      this.encoding = encoding;
-      this.blockAlign = Math.max(1, channels * (bits / 8));
-      this.dataOffset = dataOffset;
-      this.dataSize = dataSize;
-      chunk = Math.max(1, 4096 / blockAlign) * blockAlign;
-      long frames = dataSize / blockAlign;
-      this.durationUs = rate > 0 ? frames * 1_000_000L / rate : 0;
-      this.sampleCount = (int) Math.max(1, (dataSize + chunk - 1) / chunk);
-    }
-
-    int read(int i, byte[] out) throws IOException {
-      if (flac == null) return readFully(input, dataOffset + (long) i * chunk, out, out.length);
-      flac.bytes((long) i * (chunk / blockAlign), out, 0, out.length);
-      return out.length; // a file that was cut short ends in silence
-    }
-
-    int chunkSize(int i) {
-      long pos = (long) i * chunk;
-      return (int) Math.max(0, Math.min(chunk, dataSize - pos));
-    }
-
-    long chunkTimeUs(int i) {
-      long frames = ((long) i * chunk) / blockAlign;
-      return rate > 0 ? frames * 1_000_000L / rate : 0;
-    }
-  }
-
-  private static WavTrack readWav(Input input) throws IOException {
-    long len = input.length();
-    if (len < 12) return null;
-    byte[] head = new byte[12];
-    if (readFully(input, 0, head, 12) < 12) return null;
-    if (head[0] != 'R' || head[1] != 'I' || head[2] != 'F' || head[3] != 'F'
-        || head[8] != 'W' || head[9] != 'A' || head[10] != 'V' || head[11] != 'E') return null;
-    int rate = 0, channels = 0, bits = 16, encoding = 2;
-    byte[] chunk = new byte[8];
-    byte[] fmt = new byte[26];
-    for (long at = 12; at + 8 <= len; ) {
-      if (readFully(input, at, chunk, 8) < 8) break;
-      long size = Integer.toUnsignedLong(ByteBuffer.wrap(chunk, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt());
-      long start = at + 8;
-      if (chunk[0] == 'f' && chunk[1] == 'm' && chunk[2] == 't' && chunk[3] == ' ' && size >= 16 && start + 16 <= len) {
-        int got = readFully(input, start, fmt, (int) Math.min(size, 26));
-        if (got < 16) break;
-        ByteBuffer fb = ByteBuffer.wrap(fmt).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        channels = fb.getShort(2) & 0xffff;
-        rate = fb.getInt(4);
-        bits = fb.getShort(14) & 0xffff;
-        int code = fb.getShort(0) & 0xffff;
-        if (code == 0xfffe && got == 26) code = fb.getShort(24) & 0xffff; // extensible: the real one is in its GUID
-        encoding = code == 3 && bits == 32 ? 4 : code != 1 ? 0 : switch (bits) {
-          case 8 -> 3; case 16 -> 2; case 24 -> 21; case 32 -> 22; default -> 0;
-        };
-      } else if (chunk[0] == 'd' && chunk[1] == 'a' && chunk[2] == 't' && chunk[3] == 'a') {
-        if (rate <= 0 || channels <= 0 || bits <= 0) return null;
-        long avail = Math.min(size, len - start);
-        return new WavTrack(input, rate, channels, bits, encoding, start, avail, null);
-      }
-      at = start + size + (size & 1);
-    }
-    return null;
-  }
-
-  private static int readFully(Input input, long pos, byte[] out, int len) throws IOException {
-    int total = 0;
-    while (total < len) {
-      int n = input.read(pos + total, out, total, len - total);
-      if (n <= 0) break;
-      total += n;
-    }
-    return total;
-  }
 
   public ContainerReader(Input input) throws IOException {
-    length = input.length();
-    WavTrack w = readWav(input);
-    Flac flac = w == null ? Flac.of(input) : null;
-    if (flac != null) w = new WavTrack(input, flac.rate, flac.channels, 16, 2, 0, flac.total * flac.channels * 2, flac);
-    if (w != null) {
-      wav = w;
+    wav = Pcm.of(input);
+    if (wav != null) {
       file = null;
-      mime = flac == null ? "audio/wav" : "audio/flac";
+      mime = wav.container();
       selected = new boolean[1];
       next = new int[1];
       return;
     }
-    wav = null;
     if (Mp4.looksLike(input)) {
       file = Mp4.read(input);
       mime = file.first(true) == null ? "audio/mp4" : "video/mp4";
@@ -124,7 +31,7 @@ public final class ContainerReader {
       mime = file != null && file.first(true) != null ? "video/webm" : "audio/webm";
     } else {
       Mp4 ogg = OggOpus.read(input);
-      file = ogg != null ? ogg : elementary(input);
+      file = ogg != null ? ogg : MediaProbe.extracted(input);
       mime = ogg != null ? "audio/ogg" : file == null ? null :
           file.tracks.get(0).mime.equals("audio/mpeg") ? "audio/mpeg" : "audio/aac";
     }
@@ -133,60 +40,15 @@ public final class ContainerReader {
     next = new int[selected.length];
   }
 
-  public int pcmEncoding() { return wav == null ? 2 : wav.encoding; }
-
-  /** Standalone Layer III and ADTS files. AudioToolbox takes whole MP3 frames but headerless AAC. */
-  private static Mp4 elementary(Input in) throws IOException {
-    byte[] h = new byte[10];
-    long at = 0, frames = 0, end = in.length();
-    if (Mp4.fill(in, 0, h, 10) && h[0] == 'I' && h[1] == 'D' && h[2] == '3')
-      at = 10 + ((h[6] & 127L) << 21 | (h[7] & 127L) << 14 | (h[8] & 127L) << 7 | h[9] & 127L);
-    Mp4.Track t = new Mp4.Track();
-    t.id = 1;
-    while (at + 7 <= end && Mp4.fill(in, at, h, 7)) {
-      int rate, channels, length, samples, header = 0;
-      if ((h[0] & 255) == 255 && (h[1] & 246) == 240) {
-        int index = (h[2] >> 2) & 15;
-        if (index >= MediaProbe.ADTS_RATES.length || (h[6] & 3) != 0) break;
-        rate = MediaProbe.ADTS_RATES[index];
-        channels = (h[2] & 1) << 2 | (h[3] >> 6) & 3;
-        header = (h[1] & 1) == 0 ? 9 : 7;
-        length = (h[3] & 3) << 11 | (h[4] & 255) << 3 | (h[5] >> 5) & 7;
-        samples = 1024;
-        if (t.count == 0) {
-          int asc = (((h[2] >> 6) & 3) + 1) << 11 | index << 7 | channels << 3;
-          t.csd.add(new byte[]{(byte) (asc >> 8), (byte) asc});
-        }
-      } else {
-        int[] f = MediaProbe.frame(h, 0);
-        if (f == null || f[4] != 3) break;
-        rate = f[1];
-        samples = f[2];
-        length = f[3];
-        channels = (h[3] & 192) == 192 ? 1 : 2;
-      }
-      if (length <= header || at + length > end || t.count >= Mp4.SAMPLES_MAX) break;
-      String type = header == 0 ? "audio/mpeg" : "audio/mp4a-latm";
-      if (t.count == 0) { t.mime = type; t.rate = rate; t.channels = channels; }
-      if (!type.equals(t.mime) || t.rate != rate || t.channels != channels) break;
-      t.add(at + header, length - header, frames * 1_000_000 / rate, true);
-      frames += samples;
-      at += length;
-    }
-    if (t.count == 0) return null;
-    t.durationUs = frames * 1_000_000 / t.rate;
-    return Mp4.of(in, t);
-  }
-
   /** Android's MediaMetadataRetriever keys, independent of track selection and decoder availability. */
   public String metadata(int key) {
     if (wav != null) {
       return switch (key) {
-        case 9 -> Long.toString(wav.durationUs / 1000);
+        case 9 -> Long.toString(wav.durationUs() / 1000);
         case 10 -> "1";
         case 12 -> mime;
         case 16 -> "yes";
-        case 20 -> wav.durationUs <= 0 ? null : Long.toString((wav.flac == null ? wav.dataSize : length) * 8_000_000L / wav.durationUs);
+        case 20 -> wav.durationUs() <= 0 ? null : Long.toString(wav.bytes * 8_000_000L / wav.durationUs());
         case 38 -> Integer.toString(wav.rate);
         default -> null;
       };
@@ -258,14 +120,13 @@ public final class ContainerReader {
     if (wav != null) {
       if (index != 0) throw new IllegalArgumentException("track " + index + " of 1");
       var fields = new LinkedHashMap<String, Object>();
-      boolean pcm = wav.encoding != 0; // not A-law or ADPCM, which a WAV can hold too
-      fields.put("mime", pcm ? "audio/raw" : "application/octet-stream");
-      if (pcm) fields.put("pcm-encoding", wav.encoding);
+      fields.put("mime", wav.mime);
+      if (wav.raw()) fields.put("pcm-encoding", 2);
       fields.put("track-id", 1);
-      fields.put("durationUs", wav.durationUs);
+      fields.put("durationUs", wav.durationUs());
       fields.put("sample-rate", wav.rate);
       fields.put("channel-count", wav.channels);
-      fields.put("max-input-size", wav.chunk);
+      fields.put("max-input-size", wav.most);
       return fields;
     }
     Mp4.Track t = track(index);
@@ -283,13 +144,14 @@ public final class ContainerReader {
     } else if (t.audio()) {
       fields.put("sample-rate", t.rate);
       fields.put("channel-count", t.channels);
+      if (t.aacProfile() > 0) fields.put("aac-profile", t.aacProfile());
     }
     for (int i = 0; i < t.csd.size(); i++) fields.put("csd-" + i, ByteBuffer.wrap(t.csd.get(i).clone()));
     return fields;
   }
 
   public int current() {
-    if (wav != null) return selected[0] && next[0] < wav.sampleCount ? 0 : -1;
+    if (wav != null) return selected[0] && wav.more() ? 0 : -1;
     int best = -1;
     for (int i = 0; i < count(); i++) {
       if (!selected[i] || next[i] >= track(i).count) continue;
@@ -301,7 +163,7 @@ public final class ContainerReader {
   public void select(int i, boolean enable) {
     if (wav != null) {
       if (i != 0) throw new IllegalArgumentException("track " + i + " of 1");
-      if (enable && !selected[0]) next[0] = 0;
+      if (enable && !selected[0]) wav.seek(0);
       selected[0] = enable;
       return;
     }
@@ -316,8 +178,7 @@ public final class ContainerReader {
   public void seek(long time, int mode) {
     if (mode < 0 || mode > 2) throw new IllegalArgumentException("seek mode " + mode);
     if (wav != null) {
-      long bytePos = Math.max(0, Math.min(wav.dataSize, (time * wav.rate / 1_000_000L) * wav.blockAlign));
-      next[0] = (int) Math.min(wav.sampleCount, bytePos / wav.chunk);
+      wav.seek(time);
       return;
     }
     for (int i = 0; i < count(); i++) {
@@ -335,7 +196,7 @@ public final class ContainerReader {
   public long time() {
     int i = current();
     if (i < 0) return -1;
-    return wav != null ? wav.chunkTimeUs(next[0]) : track(i).pts[next[i]];
+    return wav != null ? wav.timeUs() : track(i).pts[next[i]];
   }
   /** Whether track [i] is Opus of several streams, for which there is no decoder here. */
   public boolean severalStreams(int i) { return wav == null && track(i).severalStreams(); }
@@ -354,6 +215,7 @@ public final class ContainerReader {
   public boolean advance() {
     int i = current();
     if (i < 0) return false;
+    if (wav != null) return wav.advance();
     next[i]++;
     return current() >= 0;
   }
@@ -361,21 +223,20 @@ public final class ContainerReader {
   public long size() throws IOException {
     int i = current();
     if (i < 0) return -1;
-    return wav != null ? wav.chunkSize(next[0]) : file.sampleSize(track(i), next[i]);
+    return wav != null ? wav.size() : file.sampleSize(track(i), next[i]);
   }
 
   public int read(ByteBuffer out, int offset) throws IOException {
     int i = current();
     if (i < 0) return -1;
     if (wav != null) {
-      int bytes = wav.chunkSize(next[0]);
+      int bytes = wav.size();
       if (offset < 0 || offset > out.capacity() || bytes > out.capacity() - offset)
         throw new IllegalArgumentException("Not enough room for the sample");
-      byte[] buf = new byte[bytes];
-      int n = wav.read(next[0], buf);
-      if (n <= 0) return -1;
-      out.clear().position(offset).put(buf, 0, n).limit(offset + n).position(offset);
-      return n;
+      byte[] sample = wav.read();
+      if (sample == null) return -1;
+      out.clear().position(offset).put(sample).limit(offset + bytes).position(offset);
+      return bytes;
     }
     int bytes = track(i).size[next[i]];
     if (offset < 0 || offset > out.capacity() || bytes > out.capacity() - offset)

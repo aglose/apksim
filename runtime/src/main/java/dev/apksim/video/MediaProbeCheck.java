@@ -23,7 +23,8 @@ public final class MediaProbeCheck {
 
   public static void main(String[] args) throws Exception {
     expect("wav 2.5 s", wav(2500), 2500);
-    expect("flac 3.2 s", flac(44100, 141120), 3200);
+    expect("flac 0.6 s", java.nio.file.Files.readAllBytes(java.nio.file.Path.of("testapks/sound-fixture/files/stereo.flac")), 600);
+    expect("a flac of 3.2 s with no sound in it falls back", flac(44100, 141120), MediaProbe.UNKNOWN_MS);
     expect("mp4 2.75 s, moov after 400 KB of mdat", mp4(2750, 400_000), 2750);
     expect("ogg vorbis 1.5 s", ogg(48000, 72000), 1500);
     expect("mp3 CBR, 60 frames at 128 kbps", mp3(60), 60 * 417 * 8 / 128);
@@ -36,6 +37,7 @@ public final class MediaProbeCheck {
     vorbisTransform();
     vorbisSound();
     flacSound();
+    extracted();
     loops();
     decoded();
     if (failures > 0) {
@@ -60,6 +62,82 @@ public final class MediaProbeCheck {
       }
     }
     check("the inverse MDCT is as defined", worst < 1e-3, "off by " + worst);
+  }
+
+  /** What is left of a track, piece by piece. */
+  private static byte[] rest(Pcm p) throws java.io.IOException {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    for (; p.more(); p.advance()) out.write(p.read());
+    return out.toByteArray();
+  }
+
+  private static short[] shorts(byte[] b) {
+    short[] s = new short[b.length / 2];
+    ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(s);
+    return s;
+  }
+
+  /** What MediaExtractor gives for a WAV of each kind, an MP3 and an ADTS file, on both engines. */
+  private static void extracted() throws Exception {
+    short[] want = new short[40_000];
+    for (int i = 0; i < want.length; i++) want[i] = (short) ((i * 37 & 0xff) - 128 << 8);  // 8 bits hold it
+    for (int[] k : new int[][] {{1, 8, 0}, {1, 16, 0}, {1, 24, 0}, {1, 32, 0}, {3, 32, 0}, {3, 32, 1}}) {
+      int width = k[1] / 8, fmt = k[2] == 0 ? 16 : 40, bytes = want.length * width;
+      ByteBuffer b = le(28 + fmt + bytes);
+      b.put(ascii("RIFF")).putInt(20 + fmt + bytes).put(ascii("WAVEfmt ")).putInt(fmt).putShort((short) (k[2] == 0 ? k[0] : 0xfffe)).putShort((short) 2)
+          .putInt(48000).putInt(96000 * width).putShort((short) (2 * width)).putShort((short) k[1]);
+      if (k[2] != 0) b.putShort((short) 22).putShort((short) k[1]).putInt(3).putShort((short) k[0]).put(new byte[14]);
+      b.put(ascii("data")).putInt(bytes);
+      for (short s : want) {
+        if (k[0] == 3) b.putFloat(s / 32768f);
+        else if (width == 1) b.put((byte) ((s >> 8) + 128));
+        else for (int i = 0; i < width; i++) b.put((byte) (i < width - 2 ? 0x55 : s >> (i - width + 2) * 8));
+      }
+      Pcm p = Pcm.of(source(b.array()));
+      String what = "wav of " + k[1] + (k[0] == 3 ? " bits, floats" : " bits") + (k[2] == 0 ? "" : ", extensible");
+      boolean good = p.raw() && p.rate == 48000 && p.channels == 2 && p.durationUs() == 20_000 * 1000L / 48 && java.util.Arrays.equals(shorts(rest(p)), want);
+      p.seek(100_000);
+      check(what + ": 16 bits to an app, and from a sample on", good && p.timeUs() == 100_000
+          && java.util.Arrays.equals(shorts(rest(p)), java.util.Arrays.copyOfRange(want, 9600, want.length)), p.most);
+      byte[] cut = java.util.Arrays.copyOf(b.array(), b.capacity() / 2);
+      check(what + ": cut short", rest(Pcm.of(source(cut))).length == (cut.length - 28 - fmt) / (2 * width) * 4, "");
+    }
+    byte[] wav = wav(100);
+    wav[20] = 6;
+    wav[34] = 8;
+    Pcm law = Pcm.of(source(wav));
+    check("wav: A-law is not called PCM", !law.raw() && law.mime.equals("audio/g711-alaw") && java.util.Arrays.equals(rest(law), java.util.Arrays.copyOfRange(wav, 44, wav.length)), law.mime);
+    wav[20] = 2;
+    check("wav: ADPCM has no track", Pcm.of(source(wav)) == null && MediaProbe.extracted(source(wav)) == null, "");
+    wav = wav(100);
+    for (int i = 40; i < 44; i++) wav[i] = 0;
+    check("wav: one whose length was never written has no sound to an extractor, and does to a player", !Pcm.of(source(wav)).more()
+        && pcm(wav, 0).length == 4410, "");
+    java.nio.file.Path media = java.nio.file.Path.of("testapks/composeapp/app/src/main/assets/media");
+    byte[] file = java.nio.file.Files.readAllBytes(media.resolve("mp3.mp3"));
+    Mp4 mp3 = MediaProbe.extracted(source(file));
+    Mp4.Track t = mp3.tracks.get(0);
+    boolean whole = t.offset[0] > 0 && t.offset[t.count - 1] + t.size[t.count - 1] == file.length;
+    for (int i = 0; i < t.count; i++) whole &= MediaProbe.frame(mp3.sample(t, i), 0) != null && (i == 0 || t.offset[i] == t.offset[i - 1] + t.size[i - 1]);
+    String tag = new String(file, 0, (int) t.offset[0], StandardCharsets.ISO_8859_1);
+    byte[] three = java.util.Arrays.copyOfRange(file, (int) t.offset[4], (int) t.offset[7] + 40);
+    java.util.Arrays.fill(three, three.length - 40, three.length, (byte) 0);
+    check("mp3: three frames in a row are no MP3 yet", MediaProbe.extracted(source(three)) == null, "");
+    byte[] apart = new byte[(int) (t.offset[12] - t.offset[4]) + 300];
+    for (int i = 4, to = 0; i < 12; i += 2, to += 100) for (int k = (int) t.offset[i]; k < t.offset[i + 2]; k++) apart[to++] = file[k];
+    check("mp3: nor are pairs of them", MediaProbe.extracted(source(apart)) == null, "");
+    byte[] tiny = java.util.Arrays.copyOf(new byte[] {(byte) 0xff, (byte) 0xf3, 0x10, 0}, 26);
+    System.arraycopy(ascii("Xing"), 0, tiny, 21, 4);
+    check("mp3: a tag that its frame has no room for", MediaProbe.extracted(source(tiny)) == null, "");
+    check("mp3: its frames, without the tag in front", whole && (tag.contains("Info") || tag.contains("Xing")) && t.mime.equals("audio/mpeg"), t.count + " of " + t.durationUs + " us");
+    file = java.nio.file.Files.readAllBytes(media.resolve("aac-lc.adts"));
+    Mp4 adts = MediaProbe.extracted(source(file));
+    t = adts.tracks.get(0);
+    whole = t.offset[t.count - 1] + t.size[t.count - 1] == file.length;
+    for (int i = 1; i < t.count; i++) whole &= t.offset[i] == t.offset[i - 1] + t.size[i - 1] + 7;
+    check("adts: its frames, without their headers", whole && t.offset[0] == 7 && t.mime.equals("audio/mp4a-latm") && t.csd.get(0).length == 2 && t.aacProfile() == 2
+        && t.durationUs == t.count * 1_024_000_000L / t.rate, t.count + " of " + t.durationUs + " us");
+    check("noise is neither", MediaProbe.extracted(source(noise())) == null, "");
   }
 
   /** FLAC is lossless, and a file has the MD5 of its samples. */
@@ -110,16 +188,20 @@ public final class MediaProbeCheck {
         got.length + " samples, " + differ + " wrong, " + still + " silent");
     byte[] boast = java.util.Arrays.copyOf(file, 4096);
     boast[21] |= 1;  // 2^32 samples in 4 KB
-    check("flac: no length is believed that the file has no room for", Flac.of(source(boast)) == null && Flac.extracted(source(boast)) == null, "");
+    check("flac: no length is believed that the file has no room for", Flac.of(source(boast)) == null && MediaProbe.readMs(source(boast)) < 0, MediaProbe.readMs(source(boast)));
+    byte[] longer = java.util.Arrays.copyOf(file, 12 << 20);  // as long as a song, where ten bytes a frame are no limit
+    longer[21] |= 1;
+    check("flac: nor in a longer file", MediaProbe.readMs(source(longer)) < 0, MediaProbe.readMs(source(longer)));
     byte[] high = java.nio.file.Files.readAllBytes(dir.resolve("files/high.mp4"));
     Mp4.Track above = Mp4.read(source(high)).tracks.get(0);
     check("flac: an MP4's of 96 kHz", above.rate == 96000
         && java.util.Arrays.equals(md5(pcm(high, 0)), java.util.Arrays.copyOfRange(above.csd.get(0), 26, 42)), above.rate);
-    Mp4 raw = Flac.extracted(source(file));
-    java.io.ByteArrayOutputStream read = new java.io.ByteArrayOutputStream();
-    for (int i = 0; i < raw.tracks.get(0).count; i++) read.write(raw.sample(raw.tracks.get(0), i));
-    check("flac: an extractor's PCM", java.util.Arrays.equals(java.security.MessageDigest.getInstance("MD5").digest(read.toByteArray()),
-        java.util.Arrays.copyOfRange(file, 26, 42)), raw.tracks.get(0).count);
+    Pcm raw = Pcm.of(source(file));
+    check("flac: an extractor's PCM", java.util.Arrays.equals(java.security.MessageDigest.getInstance("MD5").digest(rest(raw)),
+        java.util.Arrays.copyOfRange(file, 26, 42)), "");
+    raw.seek(333_000);
+    check("flac: and after a seek, from the sample itself", raw.timeUs() == 14685 * 1_000_000L / 44100
+        && raw.size() == (4 * 4608 - 14685) * 4 && java.util.Arrays.equals(shorts(rest(raw)), java.util.Arrays.copyOfRange(all, 14685 * 2, all.length)), raw.timeUs());
     boolean same = true;
     for (int ms : new int[] {1, 599, 100, 333, 95, 0, 450, 600}) {
       same &= java.util.Arrays.equals(pcm(file, ms), java.util.Arrays.copyOfRange(all, ms * 44100 / 1000 * 2, all.length));

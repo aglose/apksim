@@ -14,7 +14,8 @@ final class Flac {
   final long total;
   private long end;  // where the sound ends: before [total] in a file that was cut short, once that is known
   private final long origin;  // the number of the first sample: a file cut out of a longer one can keep the numbers
-  private final int bits, block;  // of a sample; the most samples of a frame, and of every one but the last where that is fixed
+  private final int bits;  // of a sample
+  final int block;  // the most samples of a frame, and of every one but the last where that is fixed
   private final long first;  // where the frames begin
   private MediaProbe.Source in;  // null for frames that come one by one
   private long length;
@@ -45,29 +46,9 @@ final class Flac {
     }
     Flac f = new Flac(in, length, p, h);
     if (f.rate < 1 || f.rate > 384000 || f.bits < 4 || f.block < 1 || f.total < 1) return null;
-    return f.total / f.block > length / 10 ? null : f;  // a frame is ten bytes at least
-  }
-
-  /** A FLAC file as MediaExtractor gives it, as Android's own extractor does: one track of raw PCM. Null for another file. */
-  static Mp4 extracted(MediaProbe.Source in) throws IOException {
-    Flac f = of(in);
-    if (f == null) return null;
-    int step = f.channels * 2, chunk = Math.max(1, 4096 / step);
-    if (f.total > (long) Mp4.SAMPLES_MAX * chunk) return null;
-    Mp4.Track t = new Mp4.Track();
-    t.id = 1;
-    t.mime = "audio/raw";
-    t.rate = f.rate;
-    t.channels = f.channels;
-    t.durationUs = f.total * 1_000_000 / f.rate;
-    for (long at = 0; at < f.total; at += chunk) t.add(at * step, (int) Math.min(chunk, f.total - at) * step, at * 1_000_000 / f.rate, true);
-    return Mp4.of(new MediaProbe.Source() {
-      @Override public long length() { return f.total * step; }
-      @Override public int read(long pos, byte[] b, int off, int len) throws IOException {
-        f.bytes(pos / step, b, off, len);
-        return len;
-      }
-    }, t);
+    if (f.total / f.block > length / 10) return null;  // a frame is ten bytes at least
+    // A damaged header can claim days of a longer file too. More than 16 to 1 is silence, or that: see where the frames end.
+    return f.total * f.channels * f.bits / 8 / 16 > length && f.total / 2 > f.ends() ? null : f;
   }
 
   /** The PCM from a sample on, little-endian: what a file that was cut short lacks is silent. */
@@ -122,12 +103,19 @@ final class Flac {
     at = first;
     size = 0;
     if (in != null && samples == 0 && block > 0) {  // written to a pipe
-      locate(Long.MAX_VALUE);
-      while (frame(length)) samples = start + size;
-      at = first;
-      size = 0;
+      samples = ends();
     }
     total = end = samples;
+  }
+
+  /** The sample after the last frame's. */
+  private long ends() throws IOException {
+    long samples = 0;
+    locate(Long.MAX_VALUE);
+    while (frame(length)) samples = start + size;
+    at = first;
+    size = 0;
+    return samples;
   }
 
   /** The next samples, interleaved, [most] of each channel or fewer, or null at the end. */
