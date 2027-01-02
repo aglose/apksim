@@ -222,6 +222,23 @@ static void textures(void) {
   for (int i = 0; i < 16; i++) memcpy((char *)halves.baseAddress + i / 4 * halves.bytesPerRow + i % 4 * 8, (uint16_t[]){0x3c00, 0x3800, 0, 0x3c00}, 8);
   add(2, @"halves", [UIView new]).layer.contents = halves;
   _own = (Own *)add(3, @"own", [Own new]);
+  // A clipped, fading parent creates a group whose origin differs from the screen.
+  // The left half of the glass must still sample red and the right half blue.
+  UIView *group = add(4, @"group glass", [UIView new]);
+  group.clipsToBounds = YES;
+  group.alpha = 0.5;
+  group.backgroundColor = UIColor.blueColor;
+  UIView *left = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 50, 100)];
+  left.backgroundColor = UIColor.redColor;
+  [group addSubview:left];
+  UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:[UIGlassEffect effectWithStyle:UIGlassEffectStyleClear]];
+  glass.frame = group.bounds;
+  [group addSubview:glass];
+  UIView *material = add(5, @"material", [UIView new]);
+  material.backgroundColor = UIColor.blackColor;
+  UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
+  blur.frame = material.bounds;
+  [material addSubview:blur];
   UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
   [b setTitle:@"Next" forState:UIControlStateNormal];
   b.frame = CGRectMake(20, 100, 80, 40);

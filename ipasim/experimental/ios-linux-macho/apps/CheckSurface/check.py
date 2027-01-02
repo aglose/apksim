@@ -7,10 +7,10 @@ def check(app):
     app.settle()
     app.keep("view")
 
-    def at(name, y=.5):
+    def at(name, y=.5, x=.5):
         w, h, ch, px = app.pixels()
         a, b, c, d = app.find(name).rect
-        row, col = int(b + (d - b) * y), (a + c) // 2
+        row, col = int(b + (d - b) * y), int(a + (c - a) * x)
         return tuple(px[row][col * ch:col * ch + 3])
 
     def expect(name, want, y=.5):
@@ -21,6 +21,12 @@ def check(app):
     expect("two colours", (0, 0, 255), .8)
     expect("half", (127, 255, 127))
     expect("halves", (255, 128, 0))
+    left = at("group glass", x=.25)
+    right = at("group glass", x=.75)
+    app.expect(left[0] > 245 and 132 < left[2] < 160 and right[2] > 245 and 132 < right[0] < 160,
+               f"glass over red and blue in a fading group: {left}, {right}")
+    material = at("material")
+    app.expect(all(190 <= c <= 220 for c in material), f"light material over black: {material}")
     x, y = ((p + q) // 2 for p, q in zip(app.find("Next").rect[:2], app.find("Next").rect[2:]))
     for want in ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 0)):
         expect("own", want)

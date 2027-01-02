@@ -61,6 +61,20 @@ def main() -> None:
         # title width: cs=100pt, ln=102pt -> drift=2.0pt; sym: exact match -> drift=0.0pt
         assert cmp["max_drift_pt"] == 2.0 and cmp["median_drift_pt"] == 1.0, cmp
 
+        # A tablet can be wider than a phone in pixels and still have a smaller scale.
+        assert mod.parse_display("1668x2420 @2x") == (1668, 2420, 2.0)
+        assert mod.parse_display("1206x2622 @3x") == (1206, 2622, 3.0)
+        good = {"name": "good", "nodes": cmp, "pixels": {"masked_diff_pct": 1.0}}
+        assert not mod.gate_failures([good], 1, 2)
+        assert mod.gate_failures([good], None, 1)  # worst node, not median
+        bad = {"name": "bad", "nodes": mod.compare_nodes(cs_nodes, ln_nodes[:1]),
+               "pixels": {"masked_diff_pct": 10.0}}
+        assert len(mod.gate_failures([good, good, bad], 5, 2)) == 2
+        assert len(mod.gate_failures([], 5, 2)) == 2
+        for left, right in [([], []), (cs_nodes, cs_nodes * 2), (cs_nodes * 2, cs_nodes),
+                            (cs_nodes, [dict(cs_nodes[0], text="changed"), cs_nodes[1]])]:
+            assert mod.gate_failures([{"name": "bad", "nodes": mod.compare_nodes(left, right)}], None, 2)
+
     print("ios-parity-unit-check: ok")
 
 

@@ -292,7 +292,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `scripts/launch-both.py` launches an Android APK and an iOS bundle (via `ipasim/ipasim`) concurrently with
   independent control ports, optional `--metro` routing, and sibling teardown on failure or signal.
   `scripts/launch-both-check.py`, `ipasim/scripts/ios-launcher-check.py`, and `ipasim/scripts/ios-xctest-check.py`
-  run in `run-quick-checks.py` with no simulator or APK.
+  run in `run-quick-checks.py` with no simulator or APK. So does `ipasim/scripts/ios-parity-unit-check.py`,
+  which checks the pixel and node comparisons and thresholds of `ipasim/scripts/ios-parity-check.py`.
+  The live comparison needs a Mac with Xcode and the Linux runner in Docker (see `ipasim/README.md`).
 - [Saved comparisons](../conformance.md#compare-saved-test-results-in-ci) use `scripts/conformance.py`
   to pair JUnit cases and produce Markdown and JSON. `--gate` requires every case to pass on both sides.
   `conformance-check.py` covers invalid, incomplete and failing reports without a device.

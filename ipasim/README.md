@@ -89,8 +89,22 @@ python3 scripts/ios-parity-check.py --build-fixture --out work/parity
 
 The first check builds the runners, exercises input, screenshots, streaming and data transfer,
 and cleans up its temporary Simulator pool. The second checks Xcode command construction.
-The third runs the same arm64 Simulator binary on Apple CoreSimulator and the Linux runner,
-comparing screenshots, UI node geometry, accessibility labels, and post-interaction state.
+The third needs both the native runners and the `ipasim:test` image built above. It runs the same
+arm64 Simulator binary on CoreSimulator and Linux, then writes screenshots, difference maps,
+node geometry and interaction results to `work/parity`. For a development build, pass
+`--linux-image apksim-ios-dev --linux-build experimental/ios-linux-macho/build`.
+
+Use `--max-pixel-diff PERCENT` to limit the share of changed pixels at each checkpoint.
+`--max-node-drift POINTS` checks every matched node and fails on missing, extra or relabelled
+nodes. The fixture checks the counter after a tap even without these limits. To compare a
+trusted Simulator build, substitute `--app Example.app` for `--build-fixture`. By default this
+compares its first screen. Pass `--flow flow.json` for an interaction, for example
+
+```json
+{"steps":[{"name":"initial"},{"action":"tap-text","arg":"Next"},{"name":"detail","expect_text":"Details"}]}
+```
+
+
 Use `./ipasim xctest --help` for Xcode test plans. The Linux runner has its own test harness.
 
 For a bug report, include the host and CPU, Xcode and runtime versions where applicable,
