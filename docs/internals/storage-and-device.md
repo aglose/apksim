@@ -96,8 +96,8 @@ live changes. DataSlotTest covers both restarts, repeated opens, corrupt images 
   `scripts/saved-data-check.py` checks it. What ART does is after its data slots, below.
   `Backups`: `data backup DIR [cloud|d2d]` keeps of that copy only what Android's auto backup takes. The framework's `BackupAgent.onFullBackup`
   decides, in the app's own agent where it has one: `dataExtractionRules` (which `ShadowSimPackageParser` reads, as the old parser Robolectric uses does
-  not) or `fullBackupContent`, never caches or `no_backup`, 25 MB to the cloud, the lock-screen flag from `isDeviceSecure`. Its native half
-  (`FullBackup.backupToTar`) is a shadow that takes the file there and then: what has not changed since from
+  not; it reads `localeConfig` too, so `new LocaleConfig(context)` has the app's languages) or `fullBackupContent`, never caches or `no_backup`, 25 MB to the cloud, the lock-screen flag from `isDeviceSecure`. Its native half
+  (`FullBackup.backupToTar`) is a shadow that takes the file there and then: what has not changed since, its log included, from
   the consistent copy, a database with its log of then, and what the agent wrote for this backup from its place, by `FlightRecorder.cloneFile`, which holds a database at one commit. So no live file is opened here, whose close would drop the app's locks.
   A log is taken only with its database. The watchdog counts the agent's time as the app's (`--anr-timeout`), and not the copying. The agent gets a plain `Application`, as in a device's restricted mode, unless `PROPERTY_USE_RESTRICTED_BACKUP_MODE` is
   false, but runs on the main thread of the app's process: one that waits for the main thread hangs. The new phone has an ANDROID_ID of its own; `Build.getSerial()` stays the slot's. No permissions, Settings or /sdcard but the app's own external files.

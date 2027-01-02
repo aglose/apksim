@@ -29,6 +29,11 @@ public final class Agent extends BackupAgentHelper {
   }
 
   @Override
+  public void onCreate() {
+    if (new File(getFilesDir(), "hang-create").exists()) SystemClock.sleep(20_000);
+  }
+
+  @Override
   public void onFullBackup(FullBackupDataOutput data) throws IOException {
     if (new File(getFilesDir(), "hang").exists()) SystemClock.sleep(20_000);
     File own = write("from-the-agent.txt", "quota " + data.getQuota() + ", flags " + data.getTransportFlags());
@@ -49,12 +54,13 @@ public final class Agent extends BackupAgentHelper {
       fresh.enableWriteAheadLogging();
       fresh.execSQL("CREATE TABLE t (n)");
       fresh.execSQL("INSERT INTO t VALUES (9)");
+    } else {
+      fresh.execSQL("INSERT INTO t VALUES (10)");  // at the next backup it was there before, and only its log changes
     }
     // One that was there, made again for this backup.
     File rebuilt = new File(getFilesDir(), "rebuilt.db");
     make(rebuilt, 2);
     super.onFullBackup(data);
-    fresh.execSQL("INSERT INTO t VALUES (10)");
   }
 
   @Override

@@ -167,14 +167,14 @@ final class SavedData {
       if (changed(real, copy)) {
         Files.deleteIfExists(to);  // taken before, in this backup: the last one counts, as in a device's archive
         FlightRecorder.cloneFile(real, to, notes);
-        return Files.size(to);
+        return withLogs(to);
       }
       Files.copy(copy, to, StandardCopyOption.REPLACE_EXISTING);
       for (String log : FlightRecorder.sqlite(copy) ? List.of("-wal", "-journal") : List.<String>of()) {
         Path with = copy.resolveSibling(copy.getFileName() + log);
         if (Files.isRegularFile(with)) Files.copy(with, to.resolveSibling(with.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
       }
-      return Files.size(to);
+      return withLogs(to);
     });
     int left = 0;
     for (String part : List.of("data", "device/" + DEVICE_PROTECTED)) {
@@ -191,8 +191,27 @@ final class SavedData {
     return left;
   }
 
-  /** Whether the file is another than when it was copied. (The log of an open database may be: that one is whole in the copy.) */
+  /** A file of the backup, and the logs that came with it when it is a database: the sink leaves those out when they are offered themselves. */
+  private static long withLogs(Path file) throws IOException {
+    long size = Files.size(file);
+    for (String log : FlightRecorder.sqlite(file) ? List.of("-wal", "-journal") : List.<String>of()) {
+      Path with = file.resolveSibling(file.getFileName() + log);
+      if (Files.exists(with)) size += Files.size(with);
+    }
+    return size;
+  }
+
+  /** Whether the file is another than when it was copied: a database also when only its log is. */
   private static boolean changed(Path file, Path copy) throws IOException {
+    if (differs(file, copy)) return true;
+    for (String log : FlightRecorder.sqlite(copy) ? List.of("-wal", "-journal") : List.<String>of()) {
+      Path now = file.resolveSibling(file.getFileName() + log), then = copy.resolveSibling(copy.getFileName() + log);
+      if (Files.exists(now) ? differs(now, then) : Files.exists(then)) return true;
+    }
+    return false;
+  }
+
+  private static boolean differs(Path file, Path copy) throws IOException {
     return !Files.exists(copy) || Files.size(file) != Files.size(copy) || !Files.getLastModifiedTime(file).equals(Files.getLastModifiedTime(copy));
   }
 

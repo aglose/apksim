@@ -183,12 +183,13 @@ def backups(tmp):
         app.connect()
         check("a new phone: its ANDROID_ID stays", app.shell("settings get secure android_id").strip() == new_id)
         app.quit()
-    with App(tmp, "hangs", "--fresh", "--data-slots", "savea", "--anr-timeout", "2", "--data-file", "files/hang=text:", apk=BACKUP_APK) as app:
-        app.said("settle 30000")  # a launch has longer to answer
-        with contextlib.suppress(OSError):
-            app.send(f"data backup {tmp}/none")
-        code = app.process.wait(15)
-        check("an agent that hangs is an app that does not answer", code == 11 and "Agent.onFullBackup" in app.log.read_text(), (code, app.log.read_text()[-800:]))
+    for file, where in (("hang", "onFullBackup"), ("hang-create", "onCreate")):
+        with App(tmp, file, "--fresh", "--data-slots", "savea", "--anr-timeout", "2", "--data-file", f"files/{file}=text:", apk=BACKUP_APK) as app:
+            app.said("settle 30000")  # a launch has longer to answer
+            with contextlib.suppress(OSError):
+                app.send(f"data backup {tmp}/none")
+            code = app.process.wait(15)
+            check(f"an agent that hangs in {where} is an app that does not answer", code == 11 and f"Agent.{where}" in app.log.read_text(), (code, app.log.read_text()[-800:]))
 
 
 def refused(what, why, slot, *options):

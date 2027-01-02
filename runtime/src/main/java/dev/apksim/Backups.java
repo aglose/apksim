@@ -61,11 +61,12 @@ final class Backups {
     boolean secure = app.getSystemService(android.app.KeyguardManager.class).isDeviceSecure();
     int flags = !cloud ? BackupAgent.FLAG_DEVICE_TO_DEVICE_TRANSFER : secure ? BackupAgent.FLAG_CLIENT_SIDE_ENCRYPTION_ENABLED : 0;
     long quota = cloud ? CLOUD_QUOTA : Long.MAX_VALUE;
-    BackupAgent agent = agent(app, cloud ? CLOUD : DEVICE_TRANSFER, FULL);
     sink = to;
     size = 0;
+    BackupAgent agent = null;
     Watchdog.release();  // the agent is the app's code, and can be what does not answer
     try {
+      agent = agent(app, cloud ? CLOUD : DEVICE_TRANSFER, FULL);
       agent.onFullBackup(new FullBackupDataOutput(quota, flags));
       if (size > quota) {
         agent.onQuotaExceeded(size, quota);
@@ -74,7 +75,7 @@ final class Backups {
     } finally {
       sink = null;
       try {
-        agent.onDestroy();
+        if (agent != null) agent.onDestroy();
       } finally {
         Watchdog.hold();
       }
