@@ -82,6 +82,30 @@ class CallbackExceptionsTest {
     refusal { java.util.List.of(1).forEach(Consumer { MatrixCursor(arrayOf("a")).setNotificationUris(resolver, own) }) }
   }
 
+  private class OwnException(message: String) : RuntimeException(message)
+
+  /** The same, caught right around the platform call rather than around a JDK callback. */
+  @Test
+  fun anAppsExceptionComesOutOfAPlatformMethod() {
+    val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+    val cursor = MatrixCursor(arrayOf("a"))
+    for (thrown in listOf(
+      UnsupportedOperationException("This isn't a hierarchical URI."),
+      AssertionError("own"),
+      InternalError("own"),
+      OwnException("own"),
+    )) {
+      val own = object : AbstractList<Uri>() {
+        override val size = 1
+        override fun get(index: Int): Uri = throw thrown
+      }
+      // Run twice to cover both initial dispatch and the cached PlatformCall path.
+      repeat(2) {
+        assertSame(thrown, assertThrows(thrown.javaClass) { cursor.setNotificationUris(resolver, own) })
+      }
+    }
+  }
+
   @Test
   fun anAppsErrorComesOutOfForEach() {
     for (error in listOf(InternalError("own"), AssertionError("own"), UnsupportedOperationException("own")))

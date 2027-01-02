@@ -491,11 +491,7 @@ final class Cursors {
       case "setNotificationUri" -> notification(vm, s, (Obj) a[0], a[1] == null ? List.of() : List.of(a[1]));
       case "getNotificationUri" -> { return s.uri; }
       case "getNotificationUris" -> { return s.uri == null ? null : new ArrayList<>(s.uris); }
-      case "setNotificationUris" -> {
-        List<Object> all = new ArrayList<>();
-        for (Object uri : (Iterable<?>) vm.bridge.toHost(java.util.Objects.requireNonNull(a[1]), Iterable.class)) all.add(uri);
-        notification(vm, s, (Obj) a[0], all);
-      }
+      case "setNotificationUris" -> notification(vm, s, (Obj) a[0], vm.bridge.items(a[1]));
       case "copyStringToBuffer" -> vm.call(a[1], "copy", "(" + S + ")V", vm.call(self, "getString", "(I)" + S, a[0]));
       case "getExtras" -> { return s.extras == null ? vm.construct(BUNDLE) : s.extras; }
       case "setExtras" -> s.extras = (Obj) a[0];

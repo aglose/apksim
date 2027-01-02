@@ -187,11 +187,16 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   exception itself goes through the JDK, not a wrapper, as framework code also calls such Java code and would see one. An
   exception without a mark has not come out of the guest. For it the type and trace still decide: the engine's are an
   `UnsupportedOperationException` or `AssertionError` of an engine class, and a `VirtualMachineError` other than
-  `OutOfMemoryError` and `StackOverflowError`. What the engine cannot answer also ends the run where the JDK wraps it
-  (`ExecutionException`, `CompletionException`) or keeps it, as `Bridge.fromHost` reports it at once, by the same mark: framework code
-  that reads a list of the app's may pass on an `UnsupportedOperationException` of the app's as it is. The app's code may run
-  on until the main thread looks. Another failure of the engine that a future keeps is not reported. `FaultsTest` (five
-  ways through the JDK) and `CallbackExceptionsTest` on both engines.
+  `OutOfMemoryError` and `StackOverflowError`. Any failure of the engine ends the run where the JDK wraps it
+  (`ExecutionException`, `CompletionException`) or keeps it (`CompletableFuture.handle`), as `Bridge.fromHost` reports
+  every engine failure (other than `AppRestarts.Restart`) at once by the same mark (issue 1834). The app's code may run
+  on until the main thread looks. Platform methods that ART answers in Java may also read an app's object (such as
+  `AbstractCursor.setNotificationUris` reading a `List`), letting an app exception unwrapped by `Bridge.fromHost` or an
+  inherited JDK `Bridge.parent` method leave the platform call; `Bridge.passed` (at `Framework.invoke`, `HostCalls.direct`,
+  and `Vm.thrown`) turns any exception marked as the app's back into a `Vm.Thrown` so the app can catch it right around
+  the platform call while leaving engine failures untouched, and `Bridge.elements` / `Bridge.items` bridge iterator
+  exceptions too (issue 1834). `FaultsTest` (five ways through the JDK, plus platform-passed exceptions across dispatch,
+  `PlatformCall`, `HostCalls.direct`, reflection and siblings) and `CallbackExceptionsTest` on both engines.
 - `GuestStack` makes the trace of an exception from the host's: it drops the engine's frames, by the prefix `dev.apksim.`,
   and puts the interpreted methods in. A trace that the app set itself (`Throwable.setStackTrace`) is returned as it is.
   It went through the same filter, so an app whose package starts with `dev.apksim.`, as the test app's does, lost its

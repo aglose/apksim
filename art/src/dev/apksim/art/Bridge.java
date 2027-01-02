@@ -173,8 +173,25 @@ final class Bridge {
 
   /** The elements of a collection which the library will use as this type. */
   List<Object> elements(Object collection, Class<?> type) {
+    Objects.requireNonNull(collection);
     List<Object> out = new ArrayList<>();
-    for (Object item : (Collection<?>) toHost(Objects.requireNonNull(collection), Collection.class)) out.add(toHost(toGuest(item), type));
+    try {
+      for (Object item : (Collection<?>) toHost(collection, Collection.class)) out.add(toHost(toGuest(item), type));
+    } catch (Throwable t) {
+      throw toGuest(t);
+    }
+    return out;
+  }
+
+  /** The elements of an iterable as the guest sees them. */
+  List<Object> items(Object iterable) {
+    Objects.requireNonNull(iterable);
+    List<Object> out = new ArrayList<>();
+    try {
+      for (Object item : (Iterable<?>) toHost(iterable, Iterable.class)) out.add(toGuest(item));
+    } catch (Throwable t) {
+      throw toGuest(t);
+    }
     return out;
   }
 
@@ -216,7 +233,11 @@ final class Bridge {
   /** What a guest exception is to the host code it passes through, so its catch clauses still match. */
   Throwable thrown(Vm.Thrown t) {
     Object value = t.value instanceof Obj o ? data(o) : t.value;
-    return value instanceof Throwable host && !(host instanceof Vm.Thrown) ? host : t;
+    if (value instanceof Throwable host && !(host instanceof Vm.Thrown)) {
+      vm.stack.note(host);
+      return host;
+    }
+    return t;
   }
 
   RuntimeException toGuest(Throwable t) {
@@ -225,6 +246,22 @@ final class Bridge {
     if (t instanceof Error e) throw e;
     return (RuntimeException) t;
   }
+
+  /**
+   * What a platform method written in Java threw: an exception that came from the guest becomes a {@link Vm.Thrown}
+   * again so the guest can catch it around the platform call; the engine's own stays as it is.
+   */
+  RuntimeException passed(Throwable t) {
+    if (t instanceof AppRestarts.Restart restart) throw restart;
+    if (t instanceof Vm.Thrown thrown) return thrown;
+    if (Boolean.FALSE.equals(vm.stack.failure(t))) return app(t);
+    if (t instanceof RuntimeException e) return e;
+    if (t instanceof Error e) throw e;
+    return sneak(t);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T extends Throwable> RuntimeException sneak(Throwable t) throws T { throw (T) t; }
 
   /** The engine's own limits are not app exceptions. What came out of the guest is known, whatever it passed through since. */
   private boolean own(Throwable t) {
@@ -272,8 +309,10 @@ final class Bridge {
         return element(Vm.ref(result), e.returns);
       } catch (Vm.Thrown t) {
         throw thrown(t);
-      } catch (UnsupportedOperationException t) {
-        // A pool or future would keep this one to itself. The app cannot go on without the call.
+      } catch (AppRestarts.Restart restart) {
+        throw restart;
+      } catch (Throwable t) {
+        // A pool or future would keep this one to itself. The engine's own failure ends the run.
         if (own(t)) vm.threads.fail(t);
         throw t;
       } finally {
@@ -294,7 +333,12 @@ final class Bridge {
         case "toString()Ljava/lang/String;": return vm.binaryName(guest.type) + "@" + Integer.toHexString(Header.hash(guest));
       }
     }
-    Object result = type.callParent(self, e, args);
+    Object result;
+    try { result = type.callParent(self, e, args); }
+    catch (Throwable t) {
+      if (!(t instanceof AppRestarts.Restart) && !own(t)) vm.stack.note(t);
+      throw t;
+    }
     if (result != self && result instanceof HostPeer copy && copy.apksim$guest() == guest) {
       // super.clone() copied the library half together with its link to the original.
       Obj own = vm.cloneObject(guest);
