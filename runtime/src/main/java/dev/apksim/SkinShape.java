@@ -57,8 +57,13 @@ final class SkinShape {
   /** The display's rotation (Surface.ROTATION_*), kept by DeviceControls as it turns the display. */
   static volatile int rotation;
 
-  /** The skin's cutout on the display, NO_CUTOUT when it has none, null with no skin. */
+  /** The skin's cutout on the display, or the one simulated in its place ({@link Cutouts}); NO_CUTOUT when it has none, null with neither. */
   static DisplayCutout cutout() {
+    if (Cutouts.on()) {
+      used = true;
+      int[] d = display();
+      return Cutouts.current().on(d[0], d[1], d[2]);
+    }
     Skinning.Layout l = layout();
     if (l == null) return null;
     int[] c = l.cutout();
@@ -98,7 +103,7 @@ final class SkinShape {
 
   /** A window's insets state as the window manager sends it: the skin's cutout and corners on the display. */
   static void into(InsetsState state) {
-    if (!used && Skinning.current() == null) return;
+    if (!used && Skinning.current() == null && !Cutouts.on()) return;
     DisplayCutout cutout = cutout();
     RoundedCorners corners = corners();
     int[] dd = display();

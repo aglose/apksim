@@ -129,7 +129,7 @@ public final class WriteLease {
           || (a.length == 2 || a.length == 3) && sub.equals("exchanges") || a.length == 3 && sub.equals("detail");
       case "notifications" -> a.length == 1 || sub.equals("actions") || sub.equals("ongoing") && a.length == 2;
       case "launcher" -> a.length == 1 || sub.equals("status") || sub.equals("list") || sub.equals("info");
-      case "device", "window", "keyboard", "permission", "jobs", "rec", "skin", "audio",
+      case "device", "cutout", "window", "keyboard", "permission", "jobs", "rec", "skin", "audio",
           "video", "maxfps", "touchmode", "gaps" -> a.length == 1;
       default -> false;
     };

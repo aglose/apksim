@@ -334,7 +334,7 @@ final class ArtSkin {
     return "ok";
   }
 
-  private static void refreshWindows(Framework fw) {
+  static void refreshWindows(Framework fw) {
     for (Win win : fw.windows.shown()) {
       win.insetsDirty = true;
       win.requestLayout();
@@ -388,7 +388,7 @@ final class ArtSkin {
 
   private static double dbl(Object o) { return o instanceof Number n ? n.doubleValue() : 0; }
 
-  private static int[] turnRect(int x, int y, int w, int h, int q, int fw, int fh) {
+  static int[] turnRect(int x, int y, int w, int h, int q, int fw, int fh) {
     return switch (q & 3) {
       case 1 -> new int[] {y, fw - x - w, h, w};
       case 2 -> new int[] {fw - x - w, fh - y - h, w, h};
@@ -397,14 +397,18 @@ final class ArtSkin {
     };
   }
 
-  /** The camera's {left, top, right, bottom} in the screen's pixels, or null. */
+  /** The camera's {left, top, right, bottom} in the screen's pixels (or those of the cutout simulated at the top), or null. */
   int[] cutout(Framework fw) {
+    ArtCutout.Shape simulated = ArtCutout.of(fw.vm).shape(fw);
+    if (simulated != null) return simulated.rects()[1];
     Layout l = layout(fw);
     return l == null ? null : l.cutout;
   }
 
-  /** Safe insets {left, top, right, bottom} of the active skin's cutout, or null if none. */
+  /** Safe insets {left, top, right, bottom} of the active skin's cutout, or the one simulated in its place; null if none. */
   int[] cutoutSafeInsets(Framework fw) {
+    ArtCutout.Shape simulated = ArtCutout.of(fw.vm).shape(fw);
+    if (simulated != null) return simulated.safe();
     Layout l = layout(fw);
     if (l == null || l.cutout == null) return null;
     int[] c = l.cutout;
@@ -427,14 +431,16 @@ final class ArtSkin {
   }
 
   Obj cutoutObj(Framework fw) {
-    Layout l = layout(fw);
-    if (l == null || l.cutout == null) return null;
+    Obj simulated = ArtCutout.of(fw.vm).object(fw);
+    if (simulated != null) return simulated;
     int[] safe = cutoutSafeInsets(fw);
     if (safe == null) return null;
     Obj out = new Obj(WindowEdges.CUTOUT);
     out.fields = new HashMap<>();
     out.fields.put("safe", safe);
-    out.fields.put("bounds", l.cutout.clone());
+    int[][] rects = new int[4][];
+    for (int i = 0; i < 4; i++) if (safe[i] > 0) rects[i] = cutout(fw);
+    out.fields.put("rects", rects);
     return out;
   }
 

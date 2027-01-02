@@ -14,5 +14,6 @@
         <!-- Opted in to platform back on its own (the application is not): its Back goes to the default callback, which
              does not call onBackPressed, so its override is not what Back runs. -->
         <activity android:name=".Second" android:exported="false" android:enableOnBackInvokedCallback="true" />
+        <activity android:name=".Padded" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

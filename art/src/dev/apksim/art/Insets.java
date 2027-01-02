@@ -37,6 +37,7 @@ final class Insets {
       put(out, 32, 0, top, 0, Math.max(bottom, 64 * Integer.signum(bottom)));
       put(out, 64, 0, top, 0, 0);
     }
+    out.fields.put("sent", true);
     out.fields.put("frame", frame);
     out.fields.put("stable1", WindowEdges.edges(0, top, 0, 0));
     out.fields.put("stable2", WindowEdges.edges(0, 0, 0, bottom));
@@ -56,8 +57,12 @@ final class Insets {
   private static String cutoutAndCorners(Obj insets) {
     StringBuilder b = new StringBuilder(), corners = new StringBuilder();
     if (insets.fields == null) return "";
-    if (insets.fields.get("cutout") instanceof Obj c && c.fields.get("bounds") instanceof int[] r)
-      b.append(" cutout=[").append(r[0]).append(',').append(r[1]).append("][").append(r[2]).append(',').append(r[3]).append("] safe=").append(sides(type(insets, 128)));
+    if (insets.fields.get("cutout") instanceof Obj c && c.fields.get("rects") instanceof int[][] rects) {
+      b.append(" cutout=");
+      for (int[] r : rects)
+        if (r != null) b.append('[').append(r[0]).append(',').append(r[1]).append("][").append(r[2]).append(',').append(r[3]).append(']');
+      b.append(" safe=").append(sides(type(insets, 128)));
+    }
     for (int p = 0; p < 4; p++)
       corners.append(p > 0 ? "," : "").append(insets.fields.get("corner" + p) instanceof Obj c ? c.fields.get("radius") : 0);
     return corners.toString().equals("0,0,0,0") ? b.toString() : b + " corners=" + corners;
@@ -73,8 +78,12 @@ final class Insets {
     return out;
   }
 
-  /** Legacy system window insets: the bars and the keyboard. */
-  static int[] system(Obj insets) { return type(insets, 1 | 2 | 4 | 8); }
+  /**
+   * Legacy system window insets: the bars and the keyboard, and in those the window manager sent the cutout too, as
+   * InsetsState has them. Those set with a WindowInsets.Builder leave it out.
+   */
+  static int[] system(Obj insets) { return type(insets, 1 | 2 | 4 | 8 | (sent(insets) ? 128 : 0)); }
+  static boolean sent(Obj insets) { return insets.fields != null && insets.fields.containsKey("sent"); }
   static Obj consumed(Vm vm, Obj insets) { return (Obj) vm.call(insets, "consumeSystemWindowInsets", "()" + WindowEdges.WINDOW); }
   static boolean isConsumed(Obj insets) { return Integer.valueOf(7).equals(insets.data); }
 }

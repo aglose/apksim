@@ -345,6 +345,10 @@ EOF
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-square.xml -e class dev.apksim.composeapp.DisplayDetailsTest#aSquareDisplayStartsUpright -- --device watch
   python3 scripts/ci-no-skips.py tests/junit-square.xml 1
+  # A cutout from the launch on
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-cutout.xml -e class dev.apksim.composeapp.DisplayDetailsTest#theCutoutIsTheOneSimulated -e cutout hole -- --cutout hole
+  python3 scripts/ci-no-skips.py tests/junit-cutout.xml 1
   # A tablet's wide one
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-wide.xml -e class dev.apksim.composeapp.DisplayDetailsTest#aWideDisplayStartsUpright,dev.apksim.composeapp.DisplayDetailsTest#aGrammaticalGenderLeavesTheDisplay -- --device tablet

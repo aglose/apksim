@@ -79,6 +79,7 @@ final class AdbShell {
       if (line.equals("bars") || line.startsWith("bars ")) return ArtSystemBars.of(app.vm).command(app.vm, line.substring(4).trim());
       if (line.equals("sysfs") || line.startsWith("sysfs ")) return ArtSysfs.of(app.vm).command(line.substring(5).trim());
       if (line.equals("skin") || line.startsWith("skin ")) return ArtSkin.of(app.vm).command(app, line.substring(4).trim());
+      if (line.equals("cutout") || line.startsWith("cutout ")) return ArtCutout.of(app.vm).command(app, line.substring(6));
       if (line.equals("ambient") || line.startsWith("ambient ")) return Commands.ambient(app.vm, line.substring(7).trim());
       if (line.equals("touchmode") || line.startsWith("touchmode ")) {
         String t = line.substring(9).trim();
@@ -525,7 +526,7 @@ final class AdbShell {
               throw new IOException("adb rec does not accept host save paths");
             return command("rec" + (trimmed.isEmpty() ? "" : " " + trimmed)) + "\n";
           }
-          case "ping", "quit", "device", "fold", "bars", "sysfs", "skin", "touchmode", "window", "ambient",
+          case "ping", "quit", "device", "fold", "bars", "sysfs", "skin", "cutout", "touchmode", "window", "ambient",
               "sensor", "thermal", "battery", "debug", "bluetooth", "biometrics", "ble", "health", "location", "locale", "timezone", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "renderer", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",

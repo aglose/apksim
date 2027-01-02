@@ -285,6 +285,8 @@ Common options (each is listed with its values in the README, "Devices and launc
                                 galaxy-a56, galaxy-z-fold7|flip7|trifold, or a size in dp (density 0.75-4)
   --fold open|half|closed       a folding device's posture at launch (closed: its cover display)
   --skin NAME                   a stored device skin drawn around the screen, and its device (docs/skins.md)
+  --cutout hole|tall|double|corner|waterfall
+                                a display with a cutout, as Developer options simulate one
   --activity PKG/.Act           start this activity instead of the launcher one
   --no-activity                 start the app with no activity: its process alone, as for a bind (docs/multi-app.md)
   --launcher                    leaving the app shows a home screen with its icons, shortcuts and widgets (a watch: face, apps, notifications, tiles)
@@ -965,6 +967,10 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       EXTRA+=("-Dapksim.fold=$2"); shift 2 ;;
     # A stored skin (docs/skins.md): its frame around the screen, its cutout and corners told to the app, and its
     # device unless --device names one.
+    # A display with a cutout, as Developer options simulate one (dev.apksim.Cutouts).
+    --cutout)
+      [[ "$2" =~ ^(none|hole|tall|double|corner|waterfall)$ ]] || { echo "apksim: --cutout $2 (none, hole, tall, double, corner or waterfall)" >&2; exit 2; }
+      EXTRA+=("-Dapksim.cutout=$2"); shift 2 ;;
     --skin) EXTRA+=("-Dapksim.skin=$2"); shift 2 ;;
     # The device's kind where its size alone would give another (a custom-size watch or TV): what a skin's kind gives
     # a launch that cannot read the skin store (a beamed instance), and what a replay recorded.
@@ -1382,7 +1388,7 @@ art_warm() {
       --engine|--activity|--appearance|--font-scale|--setting|--location|--biometrics|--bluetooth|--device|--device-kind) i=$((i + 1)) ;;
       --locale|--timezone|--clock|--anim-scale|--feature|--serial|--build|--prop|--permissions|--sensor|--fold|--broadcast) i=$((i + 1)) ;;
       --timeout|--anr-timeout|--max-fps|--wifi|--cellular|--wifi-signal|--network-profile|--network-host|--audio) i=$((i + 1)) ;;
-      --status-bar|--nav-bar|--window|--window-x|--ui-inspect|--gles|--skip-library) i=$((i + 1)) ;;
+      --status-bar|--nav-bar|--cutout|--window|--window-x|--ui-inspect|--gles|--skip-library) i=$((i + 1)) ;;
       # A standby may write Metal's shader cache, which software keeps out of the sandbox.
       --renderer) [[ "${a[i+1]}" != software ]] || return 0; i=$((i + 1)) ;;
       --ez) i=$((i + 2)) ;;
@@ -1712,7 +1718,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
   for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
     case "$e" in
       -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.processes=*|-Dapksim.process=*|-Dapksim.home=*|-Dapksim.glasses=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*|-Dapksim.avdWipe=*) ;;
-      -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
+      -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.cutout=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.aaudio=*|-Dapksim.gles.dir=*|-Dapksim.gles.sdk=*|-Dapksim.gles.installed=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.mic=*|-Dapksim.setting.*) ;;
       # Seeds, broadcasts and properties travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
       -Dapksim.sdcard.*|-Dapksim.dataFile.*|-Dapksim.broadcast.*|-Dapksim.prop.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds, broadcasts and properties over 48 KB"; } ;;

@@ -541,7 +541,7 @@ def suite(args, check):
             "androidKeyStorePrivateKeyKeepsItsCertificateChainAndIsFoundByIt "
             "keystoreKeysWorkWithTheWorkaroundProvidersCiphers "
             "aKeyNoCipherTakesIsRefusedAndAKeyOneTakesWorks"),
-        "DisplayDetailsTest": "theModeCanBeNamed theShapeCoversTheDisplay",
+        "DisplayDetailsTest": "theModeCanBeNamed theShapeCoversTheDisplay theCutoutIsTheOneSimulated",
     })
     check("Watch display details", {
         "DisplayDetailsTest": "aSquareDisplayStartsUpright",

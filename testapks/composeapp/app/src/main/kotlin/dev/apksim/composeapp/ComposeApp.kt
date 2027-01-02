@@ -75,6 +75,7 @@ open class ComposeApp : Application() {
     serialAtCreate = try { Build.getSerial() } catch (e: SecurityException) { null }
     cameraAnyAtCreate = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
     modelAtCreate = Build.MODEL
+    cutoutTopAtCreate = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).cutout?.safeInsetTop ?: 0
     // isEnabled() needs no permission on API 31+ (@RequiresNoPermission), but the app must start whatever a device says.
     bluetoothOnAtCreate = try {
       getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled
@@ -105,6 +106,10 @@ open class ComposeApp : Application() {
     listenForFlags()
     listenForTheDisplay()
   }
+
+  /** How far the display's cutout reaches down in onCreate, 0 without one (DisplayDetailsTest, `--cutout`). */
+  var cutoutTopAtCreate = 0
+    private set
 
   /** The display's rotation at each change since onCreate (DisplayDetailsTest; logged for adb-check.py). */
   val displayRotations = ArrayList<Int>()

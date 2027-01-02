@@ -91,6 +91,7 @@ if [[ -n "$files" ]]; then
   [[ -n "$mac" ]] || has '^scripts/((startup|footprint)-gate|relocate-libs\.java$|store-jars\.py$)' || startup=false
   has '^testapks/composeapp/app/src/main/' || app=false
   if [[ -n "$pr" ]]; then
+    art_re+='|^(runtime/src/main/java/dev/apksim/(Cutouts|SkinShape)\.java|scripts/cutout-check\.py)$'
     # Classic Bluetooth, on lines of its own: two changes to one of the long lines above conflict.
     art_re+='|^runtime/src/main/java/dev/apksim/(ClassicDevices|RfcommSockets)\.java$'
     art_tests_re+='|^testapks/composeapp/app/src/androidTest/kotlin/.*/ClassicBluetoothTest\.kt$'

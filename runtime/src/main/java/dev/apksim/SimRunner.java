@@ -439,6 +439,7 @@ public class SimRunner extends RobolectricTestRunner {
       TimeZones.applyLaunchZone();  // --timezone: the JDK's, android.icu's and user.timezone (Joda-Time)
       // --clock: before the Application and its startup providers run, so nothing they cache saw real time.
       SimClock.applyLaunchOption();
+      Cutouts.applyLaunchOption();
       manifest = AppInfo.fastManifest(manifest);
       RunnerApplication.noteManifest(manifest);  // before Robolectric puts the configured Application in its place
       // --network-profile offline: no network from the start, so Application.onCreate sees none (Host's and tests').

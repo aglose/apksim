@@ -2410,6 +2410,7 @@ final class ArtProcesses implements AutoCloseable {
             if (fold.profileFor(c[1]) != null && fold.angle() != Float.parseFloat(c[3])) fold.command(vm, "angle " + c[3]);
             DisplayControls.command(fw, "rotate", Integer.toString(Integer.parseInt(c[2]) * 90));
           }
+          case "cutout" -> reply = ArtCutout.of(vm).command(vm.framework, arg);
           case "bars" -> reply = ArtSystemBars.of(vm).command(vm, arg);
           case "clock" -> {
             vm.followClock(arg);

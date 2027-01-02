@@ -5507,7 +5507,7 @@ public class Host {
       // edge-to-edge activity window), by its gravity, offsets and margins, then kept on that frame
       // (Gravity.applyDisplay). An axis with no pull to either side (NO_GRAVITY, the default) is centred. On the whole
       // display, a dialog with BOTTOM gravity sat over the navigation bar (issue 506). Not done: the display cutout's
-      // safe area, an IME-inset parent frame and multi-window modes.
+      // safe area for these, an IME-inset parent frame and multi-window modes.
       // A sub-window (a PopupWindow: a panel attached to its activity's window) is placed in the window it is attached
       // to, unless FLAG_LAYOUT_IN_SCREEN, and kept on the display frame all the same, except with FLAG_LAYOUT_NO_LIMITS
       // (a popup with clipping off), whose display frame has no bounds.
@@ -5524,8 +5524,21 @@ public class Host {
       if (!noLimits) Gravity.applyDisplay(gravity, display, out);
       x = out.left;
       y = out.top;
+      // An activity's window that Android keeps off the cutout (layoutInDisplayCutoutMode) is smaller by it, and starts beside it.
+      android.view.DisplayCutout cutout = attached == null && lp.getFitInsetsTypes() == 0 && lp.width == WindowManager.LayoutParams.MATCH_PARENT
+          && lp.height == WindowManager.LayoutParams.MATCH_PARENT ? SkinShape.cutout() : null;
+      if (cutout != null) {
+        x = beside(w - rw, cutout.getSafeInsetLeft(), cutout.getSafeInsetRight(), x);
+        y = beside(h - rh, cutout.getSafeInsetTop(), cutout.getSafeInsetBottom(), y);
+      }
     }
     return new int[] {x, y};
+  }
+
+  /** Where a window that is LESS than the display starts, if that is the cutout's inset at its START, its END or both; else AT. */
+  private static int beside(int less, int start, int end, int at) {
+    if (less <= 0) return at;
+    return less == end ? 0 : less == start || less == start + end ? start : at;
   }
 
   /** ViewRootImpl's copy of a window's attributes, or the params given when it has none. */

@@ -546,6 +546,10 @@ public final class ReplayPlan {
       o.add("--locale");
       o.add(locale);
     }
+    if (d.get("cutout") != null) {
+      o.add("--cutout");
+      o.add(String.valueOf(d.get("cutout")));
+    }
     if (d.get("fontScale") != null) {
       o.add("--font-scale");
       o.add(trim(num(d.get("fontScale"), 1f)));

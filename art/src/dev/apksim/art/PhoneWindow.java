@@ -116,12 +116,23 @@ final class PhoneWindow implements Hosts.Attached {
         window.content.vInsets(inner);
         return insets;
       }
-      window.frame.setPadding(0, padTop, 0, padBottom);
-      if (padTop != 0 || padBottom != 0) {
+      // The content is kept clear of the cutout with the bars, and hears of neither (PhoneWindow.sDefaultContentInsetsApplier).
+      // A window that lies behind one of the bars is padded by the other alone, and hears of what is left of the cutout.
+      int[] cutout = Insets.type(insets, 128), pad = {0, padTop, 0, padBottom};
+      boolean cut = false;
+      for (int i = 0; i < 4; i++) {
+        if (window.decorFits && !status && !nav) pad[i] = Math.max(pad[i], cutout[i]);
+        cut |= cutout[i] > 0 && pad[i] > 0;
+      }
+      padTop = pad[1];
+      padBottom = pad[3];
+      window.frame.setPadding(pad[0], padTop, pad[2], padBottom);
+      if (padTop != 0 || padBottom != 0 || cut) {
         Obj left = new Obj(WindowEdges.WINDOW);
         left.fields = new java.util.HashMap<>(insets.fields);
         if (padTop != 0) left.fields.remove("1");
         if (padBottom != 0) { left.fields.remove("2"); left.fields.remove("8"); }
+        if (cut) ArtCutout.inset(left, pad);
         insets = left;
       }
       super.dispatchApplyWindowInsets(insets);
