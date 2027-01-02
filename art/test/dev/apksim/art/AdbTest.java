@@ -661,6 +661,8 @@ public final class AdbTest {
         shell.run(command);
         expect(!app.behind.away && app.stack.size() == 1 && app.stack.peek() == first && first.resumed);
       }
+      expect(say(shell, "monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1").contains("Events injected: 1"));
+      expect(say(shell, "monkey -p " + pkg + " -c android.intent.category.LEANBACK_LAUNCHER 1").contains("No activities found"));
       int width = app.width, height = app.height;
       for (int turn : new int[]{1, 3, 2, 0, 0}) {
         expect(DisplayControls.command(app, "rotate", Integer.toString(turn * 90)).equals("ok"));

@@ -83,14 +83,13 @@ final class AppRestarts implements AutoCloseable {
 
   private static boolean requestsLauncher(Vm vm, int status) {
     var app = vm.framework;
-    String name = app.manifest.launcherName();
-    if (name == null) return false;
-    var launcher = new Component(app.context.pkg, name);
+    // A television's app may name either of its two.
+    java.util.function.Predicate<Component> launcher = to -> to != null && to.pkg().equals(app.context.pkg) && app.manifest.startedByLauncher(to.name());
     // Intent.makeRestartActivityTask followed by exit or kill before the main queue runs.
     var pending = app.pending.peekLast();
     if (pending != null && pending.info() != null) {
       var intent = Intents.of(pending.intent());
-      if (launcher.equals(intent.component) && (intent.flags & 0x10008000) == 0x10008000) return true;
+      if (launcher.test(intent.component) && (intent.flags & 0x10008000) == 0x10008000) return true;
     }
     if (GuestAlarms.of(vm).restarts(launcher)) return true;
     // ProcessPhoenix kills the original PID from a helper activity, before it dispatches the
@@ -101,7 +100,7 @@ final class AppRestarts implements AutoCloseable {
     Extras extras = Intents.of(top.launched).extras;
     if (extras == null || !Integer.valueOf(Processes.pid()).equals(extras.values.get("phoenix_main_process_pid"))) return false;
     return extras.values.get("phoenix_restart_intents") instanceof ArrayList<?> list && !list.isEmpty()
-        && list.get(0) instanceof Vm.Obj first && first.data instanceof Intents target && launcher.equals(target.component);
+        && list.get(0) instanceof Vm.Obj first && first.data instanceof Intents target && launcher.test(target.component);
   }
 
   // Runs after the guest threads have closed, while database files are still available.

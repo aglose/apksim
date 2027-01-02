@@ -1051,6 +1051,13 @@ final class ArtLauncher {
 
   // ---- Manifest & Guest inspection helpers ----
 
+  private Obj launchIntent(Info info) {
+    String category = fw.manifest == null ? null : fw.manifest.startCategory(info);
+    Obj intent = Intents.launcher(info.name(), fw.context.pkg, category == null ? "android.intent.category.LAUNCHER" : category);
+    Intents.of(intent).flags = 0x10200000; // NEW_TASK | RESET_TASK_IF_NEEDED
+    return intent;
+  }
+
   private record LauncherApp(Info info, String name, String label) {}
 
   private List<LauncherApp> launcherActivities() {
@@ -1131,8 +1138,7 @@ final class ArtLauncher {
     }
     if (match != null) {
       bringTaskToFront(match);
-      Obj intent = Intents.launcher(info.name(), pkg);
-      Intents.of(intent).flags = 0x10200000; // NEW_TASK | RESET_TASK_IF_NEEDED
+      Obj intent = launchIntent(info);
       int mode = info.launchMode();
       Screen top = fw.stack.peek();
       if (mode == 2 && top != null) { // singleTask
@@ -1159,8 +1165,7 @@ final class ArtLauncher {
     leave();
     fw.behind.away = false;
     fw.behind.unlock();
-    Obj intent = Intents.launcher(info.name(), pkg);
-    Intents.of(intent).flags = 0x10200000;
+    Obj intent = launchIntent(info);
     Launches.start(vm, null, intent, -1);
     fw.tick();
   }

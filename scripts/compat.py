@@ -327,7 +327,7 @@ def is_native_activity(descriptor, superclasses):
 
 
 def launcher_components(events):
-    """{start index: has MAIN/LAUNCHER filter} for <activity>/<activity-alias> events from parse_axml(ends=True)."""
+    """{start index: has MAIN/LAUNCHER or LEANBACK_LAUNCHER filter} for <activity>/<activity-alias> events from parse_axml(ends=True)."""
     flags = {}
     stack = []  # [tag, intent MAIN, intent LAUNCHER, component start index or None]
     for i, (tag, attrs) in enumerate(events):
@@ -349,7 +349,7 @@ def launcher_components(events):
                 if parent[0] == "intent-filter":
                     parent[1] = True
                     break
-        elif tag == "category" and attrs.get("name") == "android.intent.category.LAUNCHER":
+        elif tag == "category" and attrs.get("name") in ("android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"):
             for parent in reversed(stack):
                 if parent[0] == "intent-filter":
                     parent[2] = True
