@@ -3,6 +3,7 @@ package dev.apksim.composeapp
 import android.app.GrammaticalInflectionManager
 import android.app.UiAutomation
 import android.content.res.Configuration
+import android.graphics.Insets
 import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
@@ -167,14 +168,18 @@ class DisplayDetailsTest {
     }
   }
 
-  /** `--cutout` from the start, or the `cutout` command's: on the display, and in a window opened with it. */
+  /**
+   * `--cutout NAME` (with `-e cutout NAME`) from the Application's onCreate, and then the `cutout` command's: on the display,
+   * and in a window opened with it, where the system window insets have it too.
+   */
   @Test
   fun theCutoutIsTheOneSimulated() {
-    assumeTrue("set with apksim's `cutout` command", onApksim)
+    assumeTrue("set with apksim's `cutout` command", onApksim || Build.FINGERPRINT.startsWith("apksim/standalone/"))
     val given = shell("apksim cutout").trim()
     val name = given.substringBefore(' ')
-    assertEquals(System.getProperty("apksim.cutout", "none"), name)
+    assertEquals(InstrumentationRegistry.getArguments().getString("cutout") ?: "none", name)
     assertEquals(given, name == "none", display.cutout?.boundingRects.isNullOrEmpty())
+    assertEquals(display.cutout?.safeInsetTop ?: 0, (context.applicationContext as ComposeApp).cutoutTopAtCreate)
     try {
       assertTrue(shell("apksim cutout tall").startsWith("tall "))
       val top = display.cutout!!.safeInsetTop
@@ -182,6 +187,24 @@ class DisplayDetailsTest {
       ActivityScenario.launch(SystemBarsActivity::class.java).use { scenario ->
         scenario.onActivity {
           assertEquals(top, it.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.displayCutout()).top)
+        }
+        shell("apksim cutout waterfall")
+        instrumentation.waitForIdleSync()
+        scenario.onActivity {
+          val insets = it.window.decorView.rootWindowInsets
+          val left = insets.getInsets(WindowInsets.Type.displayCutout()).left
+          assertTrue(left > 0)
+          @Suppress("DEPRECATION")
+          assertEquals(left, insets.systemWindowInsetLeft)
+          @Suppress("DEPRECATION")
+          assertEquals(0, insets.consumeSystemWindowInsets().systemWindowInsetLeft)
+          @Suppress("DEPRECATION")
+          assertEquals(null, insets.consumeSystemWindowInsets().displayCutout)
+          @Suppress("DEPRECATION")
+          assertEquals(left, WindowInsets.Builder(insets).build().systemWindowInsetLeft)
+          // Set by hand they are without it.
+          @Suppress("DEPRECATION")
+          assertEquals(0, WindowInsets.Builder(insets).setSystemWindowInsets(Insets.of(0, 10, 0, 0)).build().systemWindowInsetLeft)
         }
         shell("apksim cutout none")
         instrumentation.waitForIdleSync()

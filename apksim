@@ -1388,7 +1388,7 @@ art_warm() {
       --engine|--activity|--appearance|--font-scale|--setting|--location|--biometrics|--bluetooth|--device|--device-kind) i=$((i + 1)) ;;
       --locale|--timezone|--clock|--anim-scale|--feature|--serial|--build|--prop|--permissions|--sensor|--fold|--broadcast) i=$((i + 1)) ;;
       --timeout|--anr-timeout|--max-fps|--wifi|--cellular|--wifi-signal|--network-profile|--network-host|--audio) i=$((i + 1)) ;;
-      --status-bar|--nav-bar|--window|--window-x|--ui-inspect|--gles|--skip-library) i=$((i + 1)) ;;
+      --status-bar|--nav-bar|--cutout|--window|--window-x|--ui-inspect|--gles|--skip-library) i=$((i + 1)) ;;
       # A standby may write Metal's shader cache, which software keeps out of the sandbox.
       --renderer) [[ "${a[i+1]}" != software ]] || return 0; i=$((i + 1)) ;;
       --ez) i=$((i + 2)) ;;

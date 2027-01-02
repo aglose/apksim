@@ -7,33 +7,30 @@ import java.util.Locale;
 /**
  * A display with a cutout, as Developer options' "Simulate a display with a cutout" makes one ({@code cutout NAME},
  * {@code --cutout NAME}): the emulator's overlays, as the default engine's Cutouts has them. An app here reads a cutout's
- * bounds and never its path, so this holds the bounds of each overlay's path in dp, with its status bar height and curved
- * edges. It stands in for the skin's own ({@link ArtSkin}).
+ * bounds and never its path, so this holds the bounds of each overlay's path in dp, with its curved edges. It stands in for the skin's own ({@link ArtSkin}).
  */
 final class ArtCutout {
   static final String NAMES = "none|hole|tall|double|corner|waterfall";
 
   /** {@code across}: where the hole is between the sides, 0 at the left, 1 in the middle, 2 at the right. */
   private enum Kind {
-    NONE(0, 0, 0, 0, 0, 0, 0, 0, false),
-    HOLE(0, 15.238f, 14.857f, 48.762f, 48.381f, 51.81f, 28, 0, false),
-    TALL(1, -48, 0, 48, 48, 48, 28, 0, false),
-    DOUBLE(1, -72, 0, 72, 32, 48, 28, 0, true),
-    CORNER(2, -48, 0, 0, 48, 48, 28, 0, false),
-    WATERFALL(0, 0, 0, 0, 0, 28, 48, 20, false);
+    NONE(0, 0, 0, 0, 0, 0, false),
+    HOLE(0, 15.238f, 14.857f, 48.762f, 48.381f, 0, false),
+    TALL(1, -48, 0, 48, 48, 0, false),
+    DOUBLE(1, -72, 0, 72, 32, 0, true),
+    CORNER(2, -48, 0, 0, 48, 0, false),
+    WATERFALL(0, 0, 0, 0, 0, 20, false);
 
     final int across;
-    final float left, top, right, bottom, barPortrait, barLandscape, edge;
+    final float left, top, right, bottom, edge;
     final boolean below; // the same again at the bottom
 
-    Kind(int across, float left, float top, float right, float bottom, float barPortrait, float barLandscape, float edge, boolean below) {
+    Kind(int across, float left, float top, float right, float bottom, float edge, boolean below) {
       this.across = across;
       this.left = left;
       this.top = top;
       this.right = right;
       this.bottom = bottom;
-      this.barPortrait = barPortrait;
-      this.barLandscape = barLandscape;
       this.edge = edge;
       this.below = below;
     }
@@ -57,9 +54,10 @@ final class ArtCutout {
 
   boolean on() { return kind != Kind.NONE; }
 
-  /** The overlay's status bar for the way the display is turned, which the cutout's top inset can still raise. */
-  int barPx(Framework fw) {
-    return Math.round((fw.rotation % 2 == 1 ? kind.barLandscape : kind.barPortrait) * fw.dpi / 160f);
+  /** How far the screen curves over the edge at the top, which is there when a waterfall's display is turned. */
+  int edgeTop(Framework fw) {
+    Shape s = shape(fw);
+    return s == null ? 0 : s.waterfall[1];
   }
 
   /** On the display as it is turned now: the cutout is at the top of its natural orientation. Null with none. */

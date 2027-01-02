@@ -107,12 +107,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `SystemBars` raises the visible status bar to at least the cutout's top safe inset. Changing skins resets
   the bar behavior before windows are notified.
   `cutout NAME` and `--cutout NAME` (`Cutouts`; `ArtCutout` on the art engine) put one of the emulator's cutout overlays (Developer
-  options, "Simulate a display with a cutout") on the display without a skin, or over a skin's own: the overlay's path, its status bar
-  height, and `waterfall`'s curved edges. The app is told in the same way; its other processes have it too, and on the default engine
+  options, "Simulate a display with a cutout") on the display without a skin, or over a skin's own: the overlay's path (`hole`'s is in
+  pixels there and here the same size at any density) and `waterfall`'s curved edges. The status bar is as tall as SystemUI makes it
+  (`SystemBarUtils`: 24 dp and a curved top edge, or as far down as the cutout), not the overlay's `status_bar_height`. The app has the
+  cutout from its Application's `onCreate` on, and its system window insets have it too, on both engines. The app is told in the same way; its other processes have it too, and on the default engine
   recordings and replays. It counts from the device's natural orientation, so on a landscape tablet it is at the top. A test run has
-  `--cutout` at each test's setup, and `adb shell apksim cutout`. `scripts/cutout-check.py` (CI, both engines) and
+  `--cutout` at each test's setup, and `adb shell apksim cutout`, whose setting lasts until the next test on the default engine; on ART,
+  where tests share a process, it stays. `scripts/cutout-check.py` (CI, the default engine in the image, both on the Mac) and
   `DisplayDetailsTest` check it.
-  Not done: it is not drawn (a `shot` shows what the app draws there), the streamed status bar's icons do not avoid it on the default
+  Not done: a window's `layoutInDisplayCutoutMode` is applied on neither engine, so every window gets the whole display; other
+  displays (glasses, a `Presentation`) are told of the phone's cutout too; it is not drawn (a `shot` shows what the app draws there), the streamed status bar's icons do not avoid it on the default
   engine, and the resource `status_bar_height`, which the overlays change too, stays as it was (with a skin's camera also). The art
   engine has the bounds but no `getCutoutPath`, as with a skin.
   `skin-window-check.py` checks fractional scaling, both rotations and skin removal.

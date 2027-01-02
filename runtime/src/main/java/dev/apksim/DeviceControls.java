@@ -179,7 +179,7 @@ final class DeviceControls {
     c.changeLocale(locale.toLanguageTag(), before);
   }
 
-  /** Launch options (--appearance, --locale, --font-scale, --cutout), applied before the first activity starts. */
+  /** Launch options (--appearance, --locale, --font-scale), applied before the first activity starts. */
   static void applyLaunchOptions() {
     String appearance = System.getProperty("apksim.appearance");
     if (appearance == null && Device.current().glasses()) appearance = "dark";
@@ -193,7 +193,6 @@ final class DeviceControls {
     Device.configured = true;
     // --font-scale, else the last --setting system:font_scale (set before onCreate too, and reset since by setQualifiers).
     SlotDevice.applyFontScale();
-    Cutouts.set(System.getProperty("apksim.cutout", "none"));  // the launcher refuses another name
     SystemBars.launchOptions();
   }
 

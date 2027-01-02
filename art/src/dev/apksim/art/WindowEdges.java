@@ -65,11 +65,12 @@ final class WindowEdges {
         Obj result = new Obj(WINDOW);
         result.fields = self.fields == null ? new HashMap<>() : new HashMap<>(self.fields);
         int consumed = self.data instanceof Integer n ? n : 0;
-        // The system window insets are the bars and the keyboard.
-        int mask = method.startsWith("consumeDisplay") ? 128 : method.startsWith("consumeStable") ? 0 : 15 | 16 | 32 | 64;
+        // The system window insets are the bars and the keyboard, with the cutout where it counts as one (Insets.system).
+        boolean system = method.startsWith("consumeSystem");
+        int mask = method.startsWith("consumeDisplay") ? 128 : !system ? 0 : 15 | 16 | 32 | 64 | (Insets.sent(self) ? 128 : 0);
         for (int bit = 1; bit <= 512; bit <<= 1)
           if ((mask & bit) != 0) result.fields.remove(Integer.toString(bit));
-        if (mask == 128) result.fields.remove("cutout");
+        if ((mask & 128) != 0) result.fields.remove("cutout");
         if (mask == 0) { result.fields.remove("stable1"); result.fields.remove("stable2"); }
         // Without a cutout or stable insets left, consuming the system part consumes everything.
         result.data = consumed | (mask == 128 ? 1 : mask == 0 ? 2 : 7);
@@ -107,6 +108,7 @@ final class WindowEdges {
         self.fields.put("1", edges((int) e.fields.get("left"), (int) e.fields.get("top"), (int) e.fields.get("right"), 0));
         self.fields.put("2", edges(0, 0, 0, (int) e.fields.get("bottom")));
         self.fields.remove("8");
+        self.fields.remove("sent"); // the builder takes the system bars alone for them from here
         return self;
       }
       case "setStableInsets(" + EDGES + ")" + BUILDER: {
@@ -152,6 +154,7 @@ final class WindowEdges {
         result.fields = self.fields == null ? new HashMap<>() : new HashMap<>(self.fields);
         result.data = self.data;
         result.fields.remove("8");
+        result.fields.remove("sent");
         result.fields.put("1", edges((int) args[0], (int) args[1], (int) args[2], 0));
         result.fields.put("2", edges(0, 0, 0, (int) args[3]));
         return result;

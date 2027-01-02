@@ -37,6 +37,7 @@ final class Insets {
       put(out, 32, 0, top, 0, Math.max(bottom, 64 * Integer.signum(bottom)));
       put(out, 64, 0, top, 0, 0);
     }
+    out.fields.put("sent", true);
     out.fields.put("frame", frame);
     out.fields.put("stable1", WindowEdges.edges(0, top, 0, 0));
     out.fields.put("stable2", WindowEdges.edges(0, 0, 0, bottom));
@@ -77,8 +78,12 @@ final class Insets {
     return out;
   }
 
-  /** Legacy system window insets: the bars and the keyboard. */
-  static int[] system(Obj insets) { return type(insets, 1 | 2 | 4 | 8); }
+  /**
+   * Legacy system window insets: the bars and the keyboard, and in those the window manager sent the cutout too, as
+   * InsetsState has them. Those set with a WindowInsets.Builder leave it out.
+   */
+  static int[] system(Obj insets) { return type(insets, 1 | 2 | 4 | 8 | (sent(insets) ? 128 : 0)); }
+  static boolean sent(Obj insets) { return insets.fields != null && insets.fields.containsKey("sent"); }
   static Obj consumed(Vm vm, Obj insets) { return (Obj) vm.call(insets, "consumeSystemWindowInsets", "()" + WindowEdges.WINDOW); }
   static boolean isConsumed(Obj insets) { return Integer.valueOf(7).equals(insets.data); }
 }

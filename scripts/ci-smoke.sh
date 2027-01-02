@@ -1693,6 +1693,8 @@ replay_lane_journey_skin() {
   # A skin drawn around the screen (docs/skins.md "Drawing"): the cutout and rounded corners the app is told, shot --skin's
   # pixels, a rotation turning both, skin off and an unknown skin refused (the window's clicks are Mac only: --window there).
   python3 "$ROOT/scripts/skin-window-check.py" "$APK" --docker "$IMAGE" --out "$OUT/skin" --port 7510 | tee "$OUT/skin-check.log"
+  # The cutouts of Developer options, without a skin; the ART engine's half runs on the Mac.
+  python3 "$ROOT/scripts/cutout-check.py" --docker "$IMAGE" --port 7511 "$APK" | tee "$OUT/cutout-check.log"
 }
 run_lanes "replay-basic::replay_lane_basic" "signin-scenes::replay_lane_signin_scenes" "cov-crash-profile::replay_lane_cov_crash_profile" \
   "journey-skin::replay_lane_journey_skin"

@@ -47,8 +47,7 @@ final class ArtSystemBars {
 
   int statusPx(Framework fw) {
     if (!hasStatus(fw)) return 0;
-    ArtCutout cutout = ArtCutout.of(fw.vm);
-    int standard = cutout.on() ? cutout.barPx(fw) : Math.round(24 * fw.dpi / 160f);
+    int standard = Math.round(24 * fw.dpi / 160f) + ArtCutout.of(fw.vm).edgeTop(fw);
     return Math.max(standard, ArtSkin.cutoutTop(fw));
   }
 

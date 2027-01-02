@@ -439,6 +439,7 @@ public class SimRunner extends RobolectricTestRunner {
       TimeZones.applyLaunchZone();  // --timezone: the JDK's, android.icu's and user.timezone (Joda-Time)
       // --clock: before the Application and its startup providers run, so nothing they cache saw real time.
       SimClock.applyLaunchOption();
+      Cutouts.applyLaunchOption();
       manifest = AppInfo.fastManifest(manifest);
       RunnerApplication.noteManifest(manifest);  // before Robolectric puts the configured Application in its place
       // --network-profile offline: no network from the start, so Application.onCreate sees none (Host's and tests').
@@ -489,7 +490,6 @@ public class SimRunner extends RobolectricTestRunner {
       if (Device.current().glasses()) ShadowSimDisplayManagerGlobal.overlay("+night");  // as the ui_night_mode setting has it
       Device.configured = true;
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen
-      Cutouts.testSetUp();
       SystemBars.testSetUp();  // no system bars, as before, unless --status-bar/--nav-bar ask for them
       if (Boolean.getBoolean("apksim.logcat")) AdbLog.showOn(System.err);
       // That replaced the log tee failure bundles read (AdbLog): put it back now, not at its watcher's next turn
