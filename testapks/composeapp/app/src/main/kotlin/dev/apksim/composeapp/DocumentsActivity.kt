@@ -96,9 +96,15 @@ class DocumentsActivity : androidx.activity.ComponentActivity() {
   }
 
   /** A picture of the app's own shown by another app: no activity here takes it. SharedProvider throws for the type of one. */
-  private fun viewPicture(name: String) = startActivity(
-    Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://$packageName.shared/$name"), "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-  )
+  private fun viewPicture(name: String) {
+    try {
+      startActivity(
+        Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://$packageName.shared/$name"), "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+      )
+    } catch (_: android.content.ActivityNotFoundException) {
+      // ART throws synchronously when a provider throws for its type, as a device does for an unhandled intent.
+    }
+  }
 
   private fun chooser(text: String?) = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share report")
 

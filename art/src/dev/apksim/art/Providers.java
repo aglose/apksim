@@ -29,7 +29,7 @@ final class Providers {
       "call_log", "android.permission.READ_CALL_LOG", "sms", "android.permission.READ_SMS", "mms", "android.permission.READ_SMS", "mms-sms", "android.permission.READ_SMS");
 
   private record State(Obj context, Obj info) {}
-  private final Map<String, Obj> running = new HashMap<>(); // by class name
+  final Map<String, Obj> running = new HashMap<>(); // by class name
   private final Map<String, Integer> persisted = new LinkedHashMap<>(), granted = new HashMap<>();
 
   static Providers of(Vm vm) { return vm.state(Providers.class, v -> new Providers()); }
@@ -100,11 +100,42 @@ final class Providers {
   }
 
   static String type(Vm vm, GuestUri uri) {
-    Obj remote = remote(vm, uri.authority());
-    if (remote != null) return (String) vm.processes.invokeRemoteProvider(remote, "getType", new Object[]{GuestUri.peer(uri)});
-    Obj provider = findLocal(vm, uri.authority());
-    if (provider != null) return (String) vm.call(provider, "getType", "(" + U + ")" + S, GuestUri.peer(uri));
-    return "media".equals(uri.authority()) ? GuestMedia.type(vm, uri) : null;
+    try {
+      Obj remote = remote(vm, uri.authority());
+      if (remote != null) return (String) vm.processes.invokeRemoteProvider(remote, "getType", new Object[]{GuestUri.peer(uri)});
+      Obj provider = findLocal(vm, uri.authority());
+      if (provider != null) return (String) vm.call(provider, "getType", "(" + U + ")" + S, GuestUri.peer(uri));
+      return "media".equals(uri.authority()) ? GuestMedia.type(vm, uri) : null;
+    } catch (Vm.Thrown e) { // a device's ContentResolver answers null when a provider throws
+      if (!vm.isInstance(e.value, "Ljava/lang/Exception;")) throw e;
+      System.err.println("[apksim] no type for " + uri + ": " + e.getMessage());
+      return null;
+    }
+  }
+
+  /** Copies a content URI's bytes to a host file, creating parent folders only after the stream opens. */
+  static void copyTo(Vm vm, GuestUri uri, java.nio.file.Path out) throws IOException {
+    Obj asset = asset(vm, GuestUri.peer(uri), "r");
+    if (asset == null) throw new FileNotFoundException("Provider returned null for " + uri.text());
+    try {
+      Object in = vm.call(asset, "createInputStream", "()Ljava/io/FileInputStream;");
+      if (in == null) throw new FileNotFoundException("Provider returned null stream for " + uri.text());
+      try {
+        java.nio.file.Files.createDirectories(out.getParent());
+        try (var dest = java.nio.file.Files.newOutputStream(out)) {
+          byte[] buf = new byte[16384];
+          for (int n; (n = (int) vm.call(in, "read", "([BII)I", buf, 0, buf.length)) >= 0; )
+            if (n > 0) dest.write(buf, 0, n);
+        } catch (IOException | RuntimeException e) {
+          try { java.nio.file.Files.deleteIfExists(out); } catch (IOException ignored) {}
+          throw e;
+        }
+      } finally {
+        try { vm.call(in, "close", "()V"); } catch (Vm.Thrown ignored) {}
+      }
+    } finally {
+      try { vm.call(asset, "close", "()V"); } catch (Vm.Thrown ignored) {}
+    }
   }
 
   /** A local clip supplies text through its asset descriptor. Other addresses are pasted as they are. */
