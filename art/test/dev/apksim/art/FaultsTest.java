@@ -244,11 +244,23 @@ public final class FaultsTest {
       } catch (Vm.Thrown t) {
         if (t.value != obsUoe) throw t;
       }
+      try {
+        vm.call(observer, "onChange", onChangeDesc, 0, oobList, 0);
+        throw new AssertionError("ContentObserver.onChange did not throw NoSuchElementException");
+      } catch (Vm.Thrown t) {
+        if (!(t.value instanceof java.util.NoSuchElementException)) throw t;
+      }
 
-      // 4. Sibling: Bridge.elements (Camera / GuestExecutors).
+      // 4. Sibling: Bridge.elements (Camera / GuestExecutors) and FileObserver(List, int) (FileWatch).
       try {
         vm.bridge.elements(oobList, Object.class);
         throw new AssertionError("Bridge.elements did not throw NoSuchElementException");
+      } catch (Vm.Thrown t) {
+        if (!(t.value instanceof java.util.NoSuchElementException)) throw t;
+      }
+      try {
+        vm.construct("Landroid/os/FileObserver;", "(Ljava/util/List;I)V", oobList, FileWatch.ALL);
+        throw new AssertionError("FileObserver(List, int) did not throw NoSuchElementException");
       } catch (Vm.Thrown t) {
         if (!(t.value instanceof java.util.NoSuchElementException)) throw t;
       }
@@ -259,11 +271,20 @@ public final class FaultsTest {
       UnsupportedOperationException hostUoe = new UnsupportedOperationException("exclusion rects");
       Vm.Obj rawRects = Guest.callback("Ljava/util/List;", (name, args) -> { throw new Vm.Thrown(hostUoe); });
       List<?> wrappedRects = java.util.Collections.unmodifiableList((List<?>) vm.bridge.toHost(rawRects, List.class));
+      List<?> wrappedOob = java.util.Collections.unmodifiableList((List<?>) vm.bridge.toHost(oobList, List.class));
       try {
         vm.call(view, "setSystemGestureExclusionRects", setExclDesc, wrappedRects);
         throw new AssertionError("Hosts.invoke did not throw");
       } catch (Vm.Thrown t) {
         if (t.value != hostUoe) throw t;
+      }
+      for (Object badRects : new Object[]{oobList, wrappedOob}) {
+        try {
+          vm.call(view, "setSystemGestureExclusionRects", setExclDesc, badRects);
+          throw new AssertionError("setSystemGestureExclusionRects did not throw NoSuchElementException");
+        } catch (Vm.Thrown t) {
+          if (!(t.value instanceof java.util.NoSuchElementException)) throw t;
+        }
       }
       MethodLink viewLink = new MethodLink(vm, DexFile.methodRef(viewType, "setSystemGestureExclusionRects",
           new String[]{"Ljava/util/List;"}, "V"), MethodLink.VIRTUAL, null);
@@ -277,8 +298,15 @@ public final class FaultsTest {
       } catch (Vm.Thrown t) {
         if (t.value != hostUoe) throw t;
       }
+      try {
+        callDirect.invoke(direct, view, wrappedOob);
+        throw new AssertionError("HostCalls.direct did not throw NoSuchElementException");
+      } catch (Vm.Thrown t) {
+        if (!(t.value instanceof java.util.NoSuchElementException)) throw t;
+      }
 
-      // 6. Sibling: Bridge.parent inherited JDK method (unmodifiable AbstractList.add) inside a Hosts call (View.addFocusables).
+      // 6. Sibling: Bridge.parent inherited JDK method (unmodifiable AbstractList.add) inside a Hosts call (View.addFocusables),
+      // via both Hosts.invoke and direct HostCalls.framework bytecode (exercising HostCalls.passed on unwrapped throws).
       Vm.Obj readOnlyList = new Vm.Obj("Ljava/util/AbstractList;");
       readOnlyList.data = new Dynamic.Target() {
         @Override public boolean matches(String key) { return key.equals("size()I") || key.equals("get(I)Ljava/lang/Object;"); }
@@ -289,6 +317,18 @@ public final class FaultsTest {
       try {
         vm.call(view, "addFocusables", "(Ljava/util/ArrayList;II)V", readOnlyHost, 0, 0);
         throw new AssertionError("addFocusables on unmodifiable AbstractList did not throw");
+      } catch (Vm.Thrown t) {
+        if (!(t.value instanceof UnsupportedOperationException)) throw t;
+      }
+      MethodLink focusLink = new MethodLink(vm, DexFile.methodRef(viewType, "addFocusables",
+          new String[]{"Ljava/util/ArrayList;", "I", "I"}, "V"), MethodLink.VIRTUAL, null);
+      CallCode directFocus = HostCalls.framework(focusLink, view, CallShapes.adapter(CallShapes.of(focusLink.key, true), focusLink, vm));
+      if (directFocus == null) throw new AssertionError("expected HostCalls.framework direct code for addFocusables");
+      var callFocus = java.lang.invoke.MethodHandles.lookup().findVirtual(directFocus.getClass().getSuperclass(), "call",
+          java.lang.invoke.MethodType.methodType(void.class, Object.class, Object.class, int.class, int.class));
+      try {
+        callFocus.invoke(directFocus, view, readOnlyHost, 0, 0);
+        throw new AssertionError("HostCalls.direct addFocusables did not throw");
       } catch (Vm.Thrown t) {
         if (!(t.value instanceof UnsupportedOperationException)) throw t;
       }

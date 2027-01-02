@@ -39,7 +39,7 @@ final class Keyboards {
     List<Object> out = enabled(vm);
     Obj intent = vm.construct("Landroid/content/Intent;", "(" + TEXT + ")V", "android.view.InputMethod");
     Obj manager = (Obj) vm.call(vm.framework.app, "getPackageManager", "()" + MANAGER);
-    for (Object o : (List<?>) Interpreter.identity(vm.call(manager, "queryIntentServices", "(Landroid/content/Intent;I)Ljava/util/List;", intent, 0))) {
+    for (Object o : vm.bridge.items(vm.call(manager, "queryIntentServices", "(Landroid/content/Intent;I)Ljava/util/List;", intent, 0))) {
       Obj service = (Obj) Beans.value((Obj) o, "serviceInfo", "Landroid/content/pm/ServiceInfo;");
       String pkg = (String) Beans.value(service, "packageName", TEXT), type = (String) Beans.value(service, "name", TEXT);
       out.add(info(vm, pkg, type, String.valueOf(vm.call(service, "loadLabel", "(" + MANAGER + ")" + LABEL, manager))));

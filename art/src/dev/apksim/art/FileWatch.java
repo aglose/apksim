@@ -37,7 +37,7 @@ final class FileWatch {
   static Object invoke(Vm vm, Obj self, String method, Object[] a) {
     if (method.startsWith("<init>(")) {
       Watch w = new Watch(a.length > 1 ? (int) a[1] : ALL);
-      if (method.startsWith("<init>(Ljava/util/List;")) for (Object o : (List<?>) Interpreter.identity(a[0])) w.paths.add(path(vm, o));
+      if (method.startsWith("<init>(Ljava/util/List;")) for (Object o : vm.bridge.items(a[0])) w.paths.add(path(vm, o));
       else w.paths.add(path(vm, a[0]));
       self.data = w;
       return null;
