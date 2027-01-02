@@ -1989,13 +1989,16 @@ final class AdbShell {
   }
 
   private int monkey(List<String> a) throws Exception {
-    // monkey -p PKG [-c android.intent.category.LAUNCHER] 1: the usual "launch the app" incantation.
+    // monkey -p PKG [-c android.intent.category.LAUNCHER] 1: the usual "launch the app" incantation. A television's -c
+    // LEANBACK_LAUNCHER starts that activity.
     int i = a.indexOf("-p");
     if (i < 0 || i + 1 >= a.size() || !a.get(i + 1).equals(pkg())) {
       print("** No activities found to run, monkey aborted.\n");
       return 1;
     }
-    Intent in = onMain(() -> app().getPackageManager().getLaunchIntentForPackage(pkg()));
+    boolean leanback = a.contains(Intent.CATEGORY_LEANBACK_LAUNCHER);
+    Intent in = onMain(() -> leanback ? app().getPackageManager().getLeanbackLaunchIntentForPackage(pkg())
+        : app().getPackageManager().getLaunchIntentForPackage(pkg()));
     if (in == null) {
       print("** No activities found to run, monkey aborted.\n");
       return 1;

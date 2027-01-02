@@ -25,6 +25,7 @@ final class DisplayControls {
       throw new IllegalArgumentException("invalid or oversized display: " + name);
     app.profile = p;
     app.tv = p.tv();
+    if (app.manifest != null) app.manifest.tv = app.tv;
     app.width = width;
     app.height = height;
     app.rotation = 0;

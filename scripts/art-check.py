@@ -454,6 +454,15 @@ def facts(cmd):
             got = [line for line in got if not open_question.match(line)]
         check(result.returncode == 0 and sorted(got) == sorted(want), (name, sorted(set(got) ^ set(want)), text[-2000:]))
         print(name, len(got), "facts as a device gives them")
+    # A television's launcher starts the LEANBACK_LAUNCHER activity, a phone's the LAUNCHER one, and each says so in the intent.
+    for name, device, category in (("manifest-fixture", "phone", "LAUNCHER"), ("manifest-fixture-phone-tv", "phone", "LAUNCHER"),
+                                   ("manifest-fixture-phone-tv", "tv", "LEANBACK_LAUNCHER"), ("manifest-fixture-tv", "tv", "LEANBACK_LAUNCHER")):
+        result = subprocess.run([*cmd, "--headless", "--no-network", "--device", device, "--timeout", "40", folder / (name + ".apk")],
+                                capture_output=True, timeout=60)
+        text = result.stderr.decode("utf-8", "replace") + result.stdout.decode("utf-8", "replace")
+        check(result.returncode == 0 and re.search(r"I/manifestfixture.start: .android.intent.category." + category + r"\W", text)
+              and "Alias=alias" in text, (name, device, text[-2000:]))
+        print(name, "on a", device, "starts as", category)
 
 
 def legacy_camera(cmd):

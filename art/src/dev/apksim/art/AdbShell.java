@@ -650,9 +650,10 @@ final class AdbShell {
       }
       case "monkey" -> {
         if (!verb.equals("-p") || !a.get(n - 1).equals("1")
-            || !(n == 4 || n == 6 && a.get(3).equals("-c") && a.get(4).equals("android.intent.category.LAUNCHER"))
+            || !(n == 4 || n == 6 && a.get(3).equals("-c") && (a.get(4).equals("android.intent.category.LAUNCHER") || a.get(4).equals("android.intent.category.LEANBACK_LAUNCHER")))
             || !a.get(2).equals(pkg)) break;
-        command("am start -n " + pkg);
+        String started = start(app, pkg, n == 6 ? a.get(4) : "android.intent.category.LAUNCHER");
+        if (started.startsWith("error")) return "** No activities found to run, monkey aborted.\n";
         return "Events injected: 1\n";
       }
       case "am" -> {
@@ -845,7 +846,10 @@ final class AdbShell {
     return launch(app, found.get(0).info(), link, false, restart);
   }
 
-  static String start(Framework app, String component) {
+  static String start(Framework app, String component) { return start(app, component, app.manifest == null ? null : app.manifest.launcherCategory()); }
+
+  /** COMPONENT as `am start -n` has it, or the package alone: its activity of CATEGORY, as a launcher starts it. */
+  private static String start(Framework app, String component, String category) {
     String pkg = app.context.pkg;
     boolean launcher = component.equals(pkg);
     if (app.manifest == null || !launcher && !component.startsWith(pkg + "/")) return "error: unknown package";
@@ -853,7 +857,7 @@ final class AdbShell {
     if (launcher) {
       Intents wanted = new Intents();
       wanted.action = "android.intent.action.MAIN";
-      wanted.categories = Set.of("android.intent.category.LAUNCHER");
+      wanted.categories = Set.of(category);
       wanted.packageName = pkg;
       var found = Packages.resolve(app.vm, Intents.peer(wanted), ArtManifest.Kind.ACTIVITY, 0);
       if (found.isEmpty()) return "error: no launcher activity";
@@ -864,7 +868,7 @@ final class AdbShell {
       info = app.manifest.component(false, name);
     }
     if (info == null) return "error: activity unavailable";
-    Vm.Obj intent = launcher ? Intents.launcher(info.name(), pkg) : Intents.explicit(pkg, info.name());
+    Vm.Obj intent = launcher ? Intents.launcher(info.name(), pkg, category) : Intents.explicit(pkg, info.name());
     return launch(app, info, intent, launcher, false);
   }
 

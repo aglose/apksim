@@ -44,11 +44,13 @@ final class Intents {
     return peer(intent);
   }
 
-  static Obj launcher(String name, String pkg) {
+  static Obj launcher(String name, String pkg) { return launcher(name, pkg, "android.intent.category.LAUNCHER"); }
+
+  static Obj launcher(String name, String pkg, String category) {
     Obj obj = explicit(pkg, name);
     Intents intent = of(obj);
     intent.action = "android.intent.action.MAIN";
-    intent.categories = new LinkedHashSet<>(Set.of("android.intent.category.LAUNCHER"));
+    intent.categories = new LinkedHashSet<>(Set.of(category));
     intent.packageName = pkg;
     intent.flags = 0x10000000; // FLAG_ACTIVITY_NEW_TASK
     return obj;

@@ -469,6 +469,29 @@ signin="$(drive nodes | grep -oE 'text="signin: [^"]*"')"
 echo "Sign-in (strict): $signin"
 [[ "$signin" == 'text="signin: code=strict7 (instances 1, new intents 3)"' ]] \
   || { echo "a strict sign-in saw a resume before the redirect's intent" >&2; exit 1; }
+# An activity that starts another and finishes in onCreate is not stopped either: it throws if onStop comes without
+# onStart, which ends the app.
+drive 'open apksim://redirect' 'wait 1500' >/dev/null
+redirect="$(drive activity)"
+echo "Redirect: $redirect"
+[[ "$redirect" == *SecondActivity ]] || { echo "an activity that finished in onCreate did not hand over" >&2; exit 1; }
+drive back >/dev/null
+
+# A tapped notification reaches it too: its PendingIntent asks for no result, and taken for a start that does it made a
+# second copy. One that is sent for a result gets it.
+opened="$(drive 'permission grant android.permission.POST_NOTIFICATIONS' 'open apksim://notify?kind=signin' 'wait 1500' 'notifications open last' 'wait 1500')"
+[[ "$opened" == *'opened: Sign in again'* ]] || { echo "no notification to open: $opened" >&2; exit 1; }
+copies="$(drive stack | grep -o SignInActivity | wc -l)"
+[[ "$copies" -eq 1 ]] || { echo "a notification's PendingIntent started a singleTask activity again ($copies in the stack)" >&2; exit 1; }
+drive 'open apksim://crossapp' 'wait until text=Open the peer present 15000' >/dev/null
+# On a busy machine a drag can come before the screen takes one, so again until the button is there.
+for _ in 1 2 3 4 5; do
+  drive nodes | grep -q 'text="Send for a sample"' && break
+  drive 'drag 411 1500 411 300' 'settle 5000 300' >/dev/null
+done
+sent="$(drive 'tap-text Send for a sample' 'wait until text=Choose the sample present 15000' 'tap-text Choose the sample' \
+  'wait until textContains=sample: sent present 15000' nodes back 'wait 800')"
+[[ "$sent" == *'sample: sent for content://'* ]] || { echo "startIntentSenderForResult got no result: $sent" >&2; exit 1; }
 # Activity.recreate() relaunches the activity (issue 410: Robolectric's ActivityController.recreate threw in
 # windowFocusChanged, exit 10); twice in a row is one relaunch, and one from the new activity's onCreate runs after.
 recreated() { drive nodes | grep -oE 'text="recreate: [^"]*"'; }

@@ -731,6 +731,15 @@
                 <data android:scheme="apksim-qa" android:host="web" />
             </intent-filter>
         </activity-alias>
+        <!-- apksim://redirect: an activity that starts another and finishes in onCreate (ci-smoke.sh). -->
+        <activity android:name=".RedirectActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="redirect" />
+            </intent-filter>
+        </activity>
         <!-- App Links for DomainVerificationManager: only the first filter's two domains count (SystemServiceManagersTest). -->
         <activity-alias android:name=".WebLinks" android:targetActivity=".SecondActivity" android:exported="false">
             <intent-filter android:autoVerify="true">

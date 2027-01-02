@@ -917,6 +917,7 @@ public final class Main {
     DisplayControls.device(app, device, environment.deviceKind());
     if (launcher && !child) app.launcher.enable();
     ArtSkin.of(vm).launch(app, environment.skin(), environment.explicitDevice(), environment.deviceKind());
+    if (target != null && activity == null) target = archive.launchTarget(null); // a television has one of its own
     java.util.List<Path> hostPlugins = new java.util.ArrayList<>(plugins);
     GuestPlugins guestPlugins = plugins.isEmpty() ? null : GuestPlugins.take(hostPlugins);
     try (Database databases = app.database;

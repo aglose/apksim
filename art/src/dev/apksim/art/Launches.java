@@ -84,6 +84,17 @@ final class Launches {
     queue(vm, intent, found.get(0).info(), request, from);
   }
 
+  /** Whether a start of INTENT would only bring SCREEN's own activity the intent: startActivityIfNeeded then leaves it with the caller. */
+  static boolean itself(Vm vm, Screen screen, Obj intent) {
+    if (intent == null || (Intents.of(intent).flags & CLEAR_TASK) != 0) return false; // made again
+    Intents i = Intents.of(intent);
+    var found = Packages.resolve(vm, intent, Kind.ACTIVITY, i.component == null ? 0x10000 : 0);
+    if (found.isEmpty() || vm.framework.manifest == null) return false;
+    Info info = found.get(0).info();
+    return vm.framework.manifest.activityTarget(info.name()).equals(screen.now().activity.type)
+        && (info.launchMode() != 0 || (i.flags & SINGLE_TOP) != 0);
+  }
+
   /**
    * Activity.navigateUpTo: FROM and those below it end, down to the one that ASKED names, as it was started (an alias by its
    * own name). ASKED is then started for that one ({@link AppTask.Up}). False when it is not below: then only FROM ends.

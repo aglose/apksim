@@ -2687,8 +2687,8 @@ public class Host {
 
   /**
    * What the instance starts, and `restart` starts again: --activity's activity, else the manifest's first MAIN/LAUNCHER
-   * one (else MAIN/HOME, see AppInfo), with the intent a device gives it: MAIN and its filter's category (LAUNCHER, or
-   * HOME for a home app), or the component alone for an activity with no MAIN filter, as `am start -n` sends. An
+   * one (on a TV MAIN/LEANBACK_LAUNCHER, else MAIN/HOME, see AppInfo), with the intent a device gives it: MAIN and its
+   * filter's category (LAUNCHER, a TV's LEANBACK_LAUNCHER, or HOME for a home app), or the component alone for an activity with no MAIN filter, as `am start -n` sends. An
    * alias stays the component; start() makes its targetActivity.
    */
   private static Intent startIntent() {
@@ -6061,8 +6061,9 @@ public class Host {
           if (SystemLink.linked()) SystemLink.send("empty");
           return Answers.failed("error: no launcher activity");
         }
+        String category = System.getProperty("apksim.startCategory", "");
         Intent intent = new Intent(Intent.ACTION_MAIN)
-            .addCategory(name.equals(System.getProperty("apksim.launcher")) ? Intent.CATEGORY_LAUNCHER : Intent.CATEGORY_HOME)
+            .addCategory("android.intent.category." + (category.isEmpty() ? "HOME" : category))
             .setComponent(new ComponentName(app.getPackageName(), name));
         if (AppInfo.noActivity()) AppClasses.startingLauncher();
         start(name, intent);
