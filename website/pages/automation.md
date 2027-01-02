@@ -61,6 +61,23 @@ title: "Script and automate Android apps: control commands"
     - **macOS sandbox paths:** `shot` and `record` can write to `/tmp` (anywhere outside `$HOME`) or inside apksim's state folder (`~/Library/Application Support/apksim` for an installed release on a Mac). Other paths under `$HOME` return `error:`.
     - **Errors are non-fatal:** a failing command replies `error: ...` and leaves the app running.
 
+## Capture a region as WebP
+
+Use `shot-webp X Y WIDTH HEIGHT MAX_WIDTH QUALITY` to get a crop in the reply without writing a file.
+For example, `shot-webp 20 80 600 400 300 75` takes a 600 × 400 rectangle starting at (20, 80)
+and scales it to 300 × 200. Coordinates start at the top left of the app frame, as for `shot --raw`.
+
+The reply is one line, `ok webp WIDTH HEIGHT BASE64` or `error: ...`. For this example, the line starts
+with `ok webp 300 200`. Decode the last field as Base64 to get the WebP file. With `checked shot-webp`,
+the usual status prefix gives `ok ok webp WIDTH HEIGHT BASE64` or `failed error: ...`.
+With adb enabled, the same example is `adb shell apksim shot-webp 20 80 600 400 300 75`.
+
+All six arguments are integers. The rectangle must fit the current frame and have positive dimensions
+of at most 16,383 pixels each and at most 16,777,216 pixels in total. A width limit of zero keeps the
+original size. A positive limit only shrinks the image, rounding the proportional height to the nearest
+pixel (ties up, minimum one). Quality ranges from 0 to 100. The default engine uses it for lossy WebP.
+ART ignores the quality setting, always encodes lossless WebP and limits output to 8,388,608 pixels.
+
 ## Command reference
 
 | Category | Commands |
@@ -76,7 +93,7 @@ title: "Script and automate Android apps: control commands"
 | **Network** | `network` (status), `network online\|offline\|3g\|lossy`, `network latency MS`, `network bandwidth KBPS`, `network wifi [on\|off\|signal DBM]`, `network cellular [on\|off]`, `network unmatched [clear]`, `network save` |
 | **Device state** | `permission [allow\|deny\|grant NAME\|revoke NAME\|reset]`, `biometrics [enroll\|unenroll\|match\|nomatch\|cancel]`, `bluetooth [on\|off\|toggle]`, `location LAT LNG\|run\|bike\|drive\|gpx FILE\|none`, `camera pattern\|image PATH\|off`, `mic synthetic\|file PATH\|off`, `memory [moderate\|low\|critical]` |
 | **Lifecycle &amp; background** | `open URL` (deep link, as a web page or `am start -a android.intent.action.VIEW -d URL` opens it: an intent filter with `DEFAULT` needs no `BROWSABLE`), `recreate`, `process-death`, `pick FILE...\|/sdcard/PLACE\|cancel` (a picker: files of the machine, or the folder or new file the app asks for on the device's storage), `jobs [run ID]`, `services`, `alarms`, `push key=value...` (FCM), `notifications [open N\|last\|actions N\|reply N TEXT\|ongoing [N]\|clear]` |
-| **Capture &amp; recorder** | `shot FILE.png`, `shot --raw FILE.png`, `shot --skin FILE.png`, `wshot FILE.ppm`, `framewatch FILE` (a feed of raw frames for a window on the same computer: [shared frames](shared-frames.md)), `record start [FILE]\|stop`, `clipboard [set TEXT]`, `rec [on\|off [CHANNEL...]]`, `rec save [SECONDS] [FILE]`, `rec checkpoint now\|every SEC\|off`, `rec clear` |
+| **Capture &amp; recorder** | `shot FILE.png`, `shot --raw FILE.png`, `shot --skin FILE.png`, `shot-webp X Y WIDTH HEIGHT MAX_WIDTH QUALITY` ([WebP crop](#capture-a-region-as-webp)), `wshot FILE.ppm`, `framewatch FILE` (a feed of raw frames for a window on the same computer: [shared frames](shared-frames.md)), `record start [FILE]\|stop`, `clipboard [set TEXT]`, `rec [on\|off [CHANNEL...]]`, `rec save [SECONDS] [FILE]`, `rec checkpoint now\|every SEC\|off`, `rec clear` |
 | **Selectors** | `ui find text=Save visible=true` lists visible matches. `wait until text=Save visible=true enabled=true timeout=5000` waits up to five seconds for a visible, enabled Save control. |
 | **UI hierarchy** | `ui tree [all] [since=REV] [FILE]` (windows, views and Compose layout nodes as one JSON tree), `ui rev`, `ui at X Y` (hit test), `ui node ID`, `ui names on\|off` (composables' names and file:line), `ui recompositions on\|off\|reset`, `ui attributes on\|off`, `nodes tree ids`: [UI inspection](ui-inspection.md) |
 | **Device info** | `info` answers `width=822 height=1782 density=2.0 rotation=0 ... activity=com.example.MainActivity ... name=phone` for programs. New words can be added before `name`, which is the last and may have spaces. |

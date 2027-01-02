@@ -5,6 +5,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Control commands
 
+`shot-webp X Y WIDTH HEIGHT MAX_WIDTH QUALITY` is a read under `WriteLease`. It follows the ordinary
+command path, including `checked` on the control socket and `adb shell apksim shot-webp ...`. The reply
+is one line, `ok webp WIDTH HEIGHT BASE64` or `error: ...`. A successful reply gives the output dimensions
+and the complete WebP file in Base64. See website/pages/automation.md for an example.
+
+Like `shot`, `shot-webp` runs on the main thread in `Host.runCommand` or ART's `Commands.command`.
+Both engines use `WebpRegion` to check the rectangle and compute the scaled dimensions. The default
+engine flushes any deferred raster. `WebpShot` holds the frame lock only while copying the requested
+rows, then uses Android's `Bitmap` to scale the crop and encode lossy WebP. ART crops the composited
+frame and uses `WebPLossless`, which ignores the quality setting. Neither engine needs a temporary file.
+`ControlCheck.webp` and `GraphicsTest.webpShots` cover the default and ART implementations.
+
 Both engines use `AudioTap` for `audiowatch`. After `ok audiowatch` the connection gets PCM
 as `u PRESENTED_US TRACK RATE CHANNELS BASE64` by default. `audiowatch opus` requests Opus
 where available. Each listener has a sender thread and a queue of 1,000 chunks. When the queue
@@ -40,7 +52,9 @@ Robolectric's VelocityTracker, replaced since by `ShadowSimVelocityTracker`, rea
 drag landed up to ~50 px apart before. On a screen slower than 120 fps the moves take longer than MS (a turn each: a
 300 ms drag at 20 fps ~1.8 s), and a drag under the touch slop stays down ~0.5 s, near a long press; `scripts/drag-check.py`, in ci-smoke.sh),
 `wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta|numlock|capslock]` (e.g. `key A 1 ctrl`, `key DEL 5`; the number pad's digits type only with `numlock`), `back`,
-`paste`, `shot file.png` (on round watches, `Host.saveFrame` applies `FrameStream.roundMask` to a private copy, also for first-frame `--shot`), `shot --raw file.png` (all app pixels, including corners), `shot --skin file.png` (in the skin's frame), `wshot file.ppm` (the real window, captured in-process, or its content layers without chrome when WindowServer has no image for a parked canvas window), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
+`paste`, `shot file.png` (on round watches, `Host.saveFrame` applies `FrameStream.roundMask` to a private copy, also for first-frame `--shot`), `shot --raw file.png` (all app pixels, including corners), `shot --skin file.png` (in the skin's frame),
+`shot-webp X Y WIDTH HEIGHT MAX_WIDTH QUALITY` (one rectangle of app pixels in the reply, scaled down to fit MAX_WIDTH unless it is 0),
+`wshot file.ppm` (the real window, captured in-process, or its content layers without chrome when WindowServer has no image for a parked canvas window), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
 (each window's position, size, focus, visibility and owning activity with its lifecycle flags, e.g.
 `.MainActivity{stopped}`), `viewtree [FILE]` (`ViewTree`: every view of every window, indented: class, id name, screen
 position and size, and only what differs from a plain view: invisible/gone, alpha, translate, z, scale, rotation,

@@ -43,6 +43,8 @@ while IFS= read -r f; do
   fi
 done < art/src/runtime-sources.args
 want "scripts/art-os-check.py" "code loader"
+exists scripts/shot_webp.py
+want "scripts/shot_webp.py" "code loader"
 want "scripts/art-serve-check.py" "code loader"
 want "runtime/src/main/java/dev/apksim/FrameStream.java" "code startup loader package"
 want "runtime/src/main/java/dev/apksim/video/AudioTap.java" "code startup loader flutter package"

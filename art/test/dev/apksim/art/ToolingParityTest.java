@@ -196,6 +196,7 @@ public final class ToolingParityTest {
     rec.recordType("abc", false, false);
     rec.recordCommand("clipboard", "set super-secret-clipboard");
     rec.recordCommand("notifications", "reply 1 my-secret-reply");
+    rec.recordCommand("shot-webp", "10 20 100 80 50 75");
     rec.recordCommand("open", "apksim://inspect");
     rec.recordLog("I", "UnitTag", "hello recorder", null);
     rec.recordDb("/data/user/0/dev.apksim.toolingtest/databases/trips.db", "query",
@@ -220,6 +221,7 @@ public final class ToolingParityTest {
       check(input.contains("\"redacted\":true"), "password redacted: " + input);
       check(!input.contains("super-secret-clipboard"), "clipboard excluded");
       check(!input.contains("my-secret-reply") && input.contains("<15 characters>"), "reply redacted: " + input);
+      check(!input.contains("shot-webp"), "shot-webp is not input");
       String logcat = readEntry(z, "logcat.txt");
       check(logcat.contains("I/UnitTag: hello recorder"), logcat);
       String db = readEntry(z, "db.jsonl");

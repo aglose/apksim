@@ -69,7 +69,7 @@ final class ArtWatchdog {
 
   static boolean hostOwned(String verb) {
     return switch (verb) {
-      case "shot", "diff", "rec", "trace", "ui", "stats", "nodes", "viewtree", "insets", "settle" -> true;
+      case "shot", "shot-webp", "diff", "rec", "trace", "ui", "stats", "nodes", "viewtree", "insets", "settle" -> true;
       default -> false;
     };
   }

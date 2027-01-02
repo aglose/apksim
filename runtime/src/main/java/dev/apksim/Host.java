@@ -6168,6 +6168,18 @@ public class Host {
         }
         return "pasted " + n + " characters";
       }
+      case "shot-webp" -> {
+        WebpShot shot;
+        try {
+          shot = new WebpShot(a);
+          shot.region.checkBounds(w, h);
+        } catch (IllegalArgumentException bad) {
+          return Answers.failed("error: " + bad.getMessage());
+        }
+        flushRaster();
+        hw.withLatestFrame(pixels -> shot.copy(pixels, w, h));
+        return shot.answer();
+      }
       case "shot" -> {
         // Plain shots follow the watch display. --raw keeps the entire app framebuffer.
         boolean raw = a.length > 1 && a[1].equals("--raw");

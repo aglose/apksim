@@ -1,7 +1,10 @@
 package dev.apksim.art;
 
+import dev.apksim.WebpRegion;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
 
 /** Pixel and timing checks against real APK bytecode using the framework clock. */
 public final class GraphicsTest {
@@ -976,6 +979,32 @@ public final class GraphicsTest {
     image.flush();
   }
 
+  /** The scratch frame can be reused as soon as the crop has been taken. */
+  private static void webpShots() throws Exception {
+    BufferedImage frame = new BufferedImage(7, 6, BufferedImage.TYPE_INT_ARGB_PRE);
+    int[] colors = {0xffc02010, 0x80ff0000, 0xff20c010, 0xff1020c0};
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) {
+      frame.setRGB(2 + i, 1 + j, colors[j / 2 * 2 + i / 2]);
+    }
+    var original = new WebpShot(new WebpRegion(2, 1, 4, 4, 0, 100));
+    var region = WebpRegion.parse("shot-webp 2 1 4 4 2 30".split(" "));
+    var small = new WebpShot(region);
+    check(original.crop(frame).equals("ok") && small.crop(frame).equals("ok"), "WebP crop");
+    var outside = new WebpShot(new WebpRegion(Integer.MAX_VALUE, 1, 4, 4, 1, 30));
+    check(!outside.crop(frame).equals("ok"), "overflowing crop accepted");
+    int[] expected = frame.getRGB(2, 1, 4, 4, null, 0, 4);
+    Arrays.fill(Bitmaps.pixels(frame), 0);
+    check(Arrays.equals(WebP.read(original.encode()).frames().get(0).argb(), expected), "WebP shared frame or premultiplied colors");
+    byte[] body = small.encode();
+    var decoded = WebP.read(body);
+    check(decoded.width() == 2 && decoded.height() == 2, "WebP scaled dimensions");
+    check(Arrays.equals(decoded.frames().get(0).argb(), colors), "WebP scaled crop or quality loss");
+    String reply = region.answer(body);
+    String prefix = "ok webp 2 2 ";
+    check(reply.startsWith(prefix) && Arrays.equals(body, Base64.getDecoder().decode(reply.substring(prefix.length()))),
+        "WebP one-line reply");
+  }
+
   public static void main(String[] args) throws Exception {
     Vm vm = new Vm(java.util.List.of(), "fixture");
     Object matrix = vm.construct("Landroid/graphics/Matrix;");
@@ -1008,6 +1037,7 @@ public final class GraphicsTest {
     surfaces();
     shadows();
     pictures();
+    webpShots();
     System.out.println("ART graphics checks passed (" + Gles.status() + ")");
   }
 }

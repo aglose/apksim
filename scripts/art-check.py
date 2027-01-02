@@ -27,6 +27,7 @@ from unittest import mock
 
 import art_jdk
 from art_plugin_check import check_guest_plugins, check_plugins
+from shot_webp import check_shot_webp
 
 ROOT = Path(__file__).resolve().parents[1]
 JAR = ROOT / "work/art.jar"
@@ -342,6 +343,7 @@ def launch(command, apk, tmp, *, idle=0, cycles=0, home=False):
                 if "art" in command:
                     send("checked settle 500 5 0", "ok settled")
                     if apk == KEYBOARD:
+                        check_shot_webp(f)
                         send("rec checkpoint now", "checkpoint #")
                         latest = send("rec checkpoint now", "checkpoint #").split()[1]
                         send("rec save 0", "from checkpoint " + latest + ")")

@@ -141,9 +141,48 @@ final class ControlCheck {
     }
   }
 
+  static void webp() throws Exception {
+    String[] command = "shot-webp 1 1 2 3 1 75".split(" ");
+    WebpShot shot = new WebpShot(command);
+    java.nio.ByteBuffer frame = java.nio.ByteBuffer.allocateDirect(4 * 4 * 4);
+    for (int i = 0; i < 16; i++) frame.putInt(i);
+    java.nio.ByteBuffer view = frame.asReadOnlyBuffer().position(7);
+    shot.copy(view, 4, 4);
+    expect("WebP: keep the renderer's cursor and contents", view.position() == 7 && view.getInt(20) == 5);
+    frame.putInt(20, 0);
+    java.nio.ByteBuffer want = java.nio.ByteBuffer.allocate(24);
+    for (int i : new int[] {5, 6, 9, 10, 13, 14}) want.putInt(i);
+    expect("WebP: own just the requested rows", java.util.Arrays.equals(shot.pixels, want.array()));
+    expect("WebP: round halves up", shot.region.outWidth() == 1 && shot.region.outHeight() == 2);
+    WebpRegion thin = new WebpRegion(0, 0, 9, 1, 2, 0);
+    expect("WebP: at least one row", thin.outHeight() == 1);
+    for (int cap : new int[] {0, 7}) {
+      WebpShot full = new WebpShot(("shot-webp 0 1 4 3 " + cap + " 100").split(" "));
+      full.copy(view, 4, 4);
+      expect("WebP: consecutive rows, no upscaling", full.region.outWidth() == 4 && full.region.outHeight() == 3
+          && java.nio.ByteBuffer.wrap(full.pixels).equals(frame.slice(16, 48)));
+    }
+    for (String bad : List.of("1 2 3", "0 0 1 2 0 50 extra", "0 0 -1 2 0 50", "0 0 2 0 1 50",
+        "0 0 1 1 -1 50", "0 0 1 1 0 101", "0 0 1 1 1 -1", "0 0 2.5 1 1 75", "0 0 4097 4096 1 1",
+        "0 0 16384 1 1 1", "2147483647 0 1 1 1 1", "0 2147483647 1 1 0 1", "0 0 2147483648 1 0 0")) {
+      boolean refused = false;
+      try { WebpRegion.parse(("shot-webp " + bad).split(" ")).checkBounds(20000, 20000); }
+      catch (IllegalArgumentException ok) { refused = true; }
+      expect("WebP: refuse " + bad, refused);
+    }
+    WriteLease lease = new WriteLease();
+    lease.admit(new WriteLease.Client(), new String[] {"claim"}, 0);
+    expect("WebP: allowed for readers", lease.admit(new WriteLease.Client(), command, 1) == null);
+    String invalid = shot.region.answer(new byte[0]);
+    expect("WebP: invalid image is a failed command", Answers.isFailed(invalid) && invalid.equals("error: invalid WebP result"));
+    String empty = new WebpShot(command).answer();
+    expect("WebP: no frame is a failed command", Answers.isFailed(empty) && empty.equals("error: no readable frame"));
+  }
+
   public static void main(String[] args) throws Exception {
     handoff();
     screencap();
+    webp();
     log();
     answers();
     expect("an HTTP request line is recognised", Control.looksLikeHttp("POST / HTTP/1.1") && Control.looksLikeHttp("GET /x?y HTTP/1.0"));

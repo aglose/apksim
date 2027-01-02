@@ -1818,6 +1818,11 @@ widgets"). It compiles `scripts/renderer-plugin/` first, so it needs a JDK, with
 
 ## Cross-engine checks
 
+`scripts/shot_webp.py` checks crop dimensions, rejected requests and a final `ping` on one control connection.
+`ci-smoke.sh` runs it on the default engine and compares pixels with `shot --raw`, allowing for lossy compression.
+`art-check.py` runs the command checks on ART's keyboard fixture. Linux decodes the pictures with `libwebp`,
+the Mac with `sips`. Windows reads the dimensions from the WebP headers.
+
 Linux quick checks use the Android fonts already in the runtime dependencies to give the Java2D text tests
 Devanagari, Thai, Arabic, Hebrew and CJK fallback fonts on minimal runners. Only `FontsTest`,
 `DrawingTest` and `MeasuresTest` receive the temporary fontconfig file. A standalone build still uses the host's installed fonts.

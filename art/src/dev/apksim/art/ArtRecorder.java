@@ -241,7 +241,7 @@ final class ArtRecorder {
     if (verb.equals("clipboard") || verb.equals("rec") || verb.equals("ui") || verb.equals("nodes")
         || verb.equals("viewtree") || verb.equals("ping") || verb.equals("stats") || verb.equals("frames")
         || verb.equals("fps") || verb.equals("activity") || verb.equals("stack") || verb.equals("settle")
-        || verb.equals("shot") || verb.equals("trace") || verb.equals("quit")) {
+        || verb.equals("shot") || verb.equals("shot-webp") || verb.equals("trace") || verb.equals("quit")) {
       return;
     }
     List<String> parts = new ArrayList<>();

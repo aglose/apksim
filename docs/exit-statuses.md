@@ -59,9 +59,9 @@ finished a turn of Host's loop for `N` seconds ends the run with status 11. The 
 `[apksim] exit 11: the main thread did not answer for 5006 ms (--anr-timeout 5)`, followed by every thread's name,
 state and stack, the main thread first.
 
-- A quiet app never trips it: a thread waiting for the next message, frame or input is answering. Nor does what Host
-  does on the main thread itself (`settle`, `wait-tree` and `wait until` run between turns; `shot`, `wshot`, `record`, `rec`,
-  `memory`, `selftest`, `diff` and `debug` are not counted against the app).
+- A quiet app never trips it. A thread waiting for the next message, frame or input is answering.
+  `settle`, `wait-tree` and `wait until` run between turns. The watchdog excludes the time Host spends on
+  `shot`, `shot-webp`, `wshot`, `record`, `rec`, `memory`, `selftest`, `diff`, `debug`, `profile` and `trace`.
 - Through the turn that draws the first frame the limit is at least 30 s: a cold launch of a large app translates its classes on that
   thread.
 - Serve and beam sessions run with the default; a session cannot change it.

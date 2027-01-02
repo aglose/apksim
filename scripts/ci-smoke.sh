@@ -274,8 +274,10 @@ run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::a
 # ends with `session_gaps`. A new check goes into the session whose subject it fits, or the shortest; one that compares times
 # or counts pictures goes into `timing`, which has the machine to itself.
 app_session_inspect() {
-start_session inspect 7420 -v "$ROOT/scripts/xvfb-check.sh:/usr/local/bin/Xvfb:ro"
+start_session inspect 7420 -v "$ROOT/scripts/xvfb-check.sh:/usr/local/bin/Xvfb:ro" -v "$ROOT/scripts:/checks:ro"
 python3 "$ROOT/scripts/gpu-check.py" "$PORT"
+# Decode with the image's libwebp (a dependency of WebKitGTK), independent of the host.
+docker exec "$NAME" python3 /checks/shot_webp.py "$PORT"
 python3 "$ROOT/scripts/agent-controls-check.py" "$PORT"
 # The `ui` inspection (docs/ui-inspection.md): the tree of views and Compose layout nodes, XML provenance, ids, `since`,
 # the hit test, node details, composables' names and call sites, recomposition counts, on apksim://inspect.

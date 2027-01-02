@@ -457,8 +457,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   it: only Java crashes, `Crashes`, save one). Checked by `kill -SEGV` of an instance (cold, warm, serve).
 - `Watchdog` (`--timeout SEC`: 124; `--anr-timeout N`, default 5, 0 off: 11 with every thread's stack, docs/exit-statuses.md):
   `Host`'s loop calls `Watchdog.turn(firstFrame)` at a turn's start and after `pace`, and `idle()` before `pace` parks, so a thread
-  waiting for a message is never late; `hold()`/`release()` bracket the host-owned commands (`Watchdog.hostOwned`: shot,
-  wshot, record, rec, memory, selftest, diff, debug). A `settle`/`wait-tree`/`wait until` is answered between turns, so no hold. Off
+  waiting for a message is never late. `hold()` and `release()` bracket the commands in `Watchdog.hostOwned`
+  (`shot`, `shot-webp`, `wshot`, `record`, `rec`, `memory`, `selftest`, `diff`, `debug`, `profile`, `trace`).
+  A `settle`/`wait-tree`/`wait until` is answered between turns, so no hold. Off
   with `--debug` (`-Dapksim.debugInfo`) and a `jdwp` `--jvm` (the launcher adds `-Dapksim.anrTimeout=0`); at least 30 s
   through the whole turn that draws the first frame (#952, cold translation runs on the main thread). Ends with `Standby.haltNow` (no lock the stuck
   thread may hold). Both are read after the hand-off, so warm launches take them. Checked by

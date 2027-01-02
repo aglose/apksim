@@ -775,6 +775,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `windows`, `tasks [PACKAGE]`, `alarms`, `memory [moderate|low|critical]`, `a11y` and `clear-text` also work on ART.
   `backgesture` is a back swipe: an app that opted in to platform back gets its progress, and `start` answers where Back
   would go (`target=app|activity|home`).
+  `shot-webp X Y WIDTH HEIGHT MAX_WIDTH QUALITY` crops the app frame and returns one line,
+  `ok webp WIDTH HEIGHT BASE64` or `error: ...`. A width limit of zero keeps the crop at its original size.
+  ART limits the output to 8,388,608 pixels. It accepts quality values from 0 to 100 but always encodes
+  lossless WebP, so the value has no effect.
   `redraw` draws the current screen and answers with a checksum of its pixels, without writing a file.
   `open URI` can deliver a matching scheme to the current exported singleTop activity. It does not
   open a host browser. Prefix a command with `checked` to get an explicit `ok` or `failed`. Exit status is 0 for completion,

@@ -374,9 +374,9 @@ final class Commands {
       if (response != null) return response;
     }
     if (s == null && !fw.launcher.isShown()
-        && !(verb.equals("shot") && fw.plugins != null && fw.plugins.showingWear())) switch (verb) {
+        && !((verb.equals("shot") || verb.equals("shot-webp")) && fw.plugins != null && fw.plugins.showingWear())) switch (verb) {
       case "back", "backgesture", "key", "tap", "tap-text", "touch", "hover", "wheel", "rotary", "swipe", "drag", "pinch",
-           "type", "type64", "keyboard", "ui", "nodes", "insets", "viewtree", "shot", "redraw", "recreate",
+           "type", "type64", "keyboard", "ui", "nodes", "insets", "viewtree", "shot", "shot-webp", "redraw", "recreate",
            "process-death" -> { return "error: no activity"; }
       case "home", "resume", "lock", "unlock" -> { if (!fw.launcher.enabled()) return "error: no activity"; }
     }
@@ -644,6 +644,7 @@ final class Commands {
       }
       case "insets" -> { return Insets.dump(fw); }
       case "viewtree" -> { return ViewTree.dump(fw); }
+      case "shot-webp" -> { return WebpShot.capture(fw, line); }
       case "shot" -> {
         String trimmed = arg.trim();
         boolean withSkin = false;
