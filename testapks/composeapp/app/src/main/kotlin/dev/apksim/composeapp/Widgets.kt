@@ -131,6 +131,13 @@ class CounterWidgetSettings : Activity() {
         }
       })
       addView(Button(context).apply {
+        text = "Leave them all"
+        isAllCaps = false
+        setOnClickListener {  // one in the home screen's task, which ends it down to that
+          startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("apksim://exit?kind=affinity"), context, ExitActivity::class.java))
+        }
+      })
+      addView(Button(context).apply {
         text = "Save under the help"
         isAllCaps = false
         setOnClickListener {

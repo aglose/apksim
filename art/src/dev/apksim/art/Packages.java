@@ -254,11 +254,14 @@ final class Packages {
     return out;
   }
 
-  /** The taskAffinity of {@code screen}'s activity, or null for none. */
+  /** The taskAffinity of {@code screen}'s activity, or null for none, as the widgets' home screen has. */
   static String affinity(Screen screen) {
-    ArtManifest manifest = screen.fw.manifest;
-    String app = manifest == null || manifest.appInfo() == null ? screen.fw.context.pkg : affinity(manifest.appInfo(), screen.fw.context.pkg);
-    Info info = screen.info;
+    return screen.name().equals(ArtWidgets.HOME) ? null : affinity(screen.fw, screen.info);
+  }
+
+  static String affinity(Framework fw, Info info) {
+    ArtManifest manifest = fw.manifest;
+    String app = manifest == null || manifest.appInfo() == null ? fw.context.pkg : affinity(manifest.appInfo(), fw.context.pkg);
     if (info != null && info.target() != null) {  // an alias has its activity's
       Info target = manifest.component(Kind.ACTIVITY, info.target());
       if (target != null) info = target;

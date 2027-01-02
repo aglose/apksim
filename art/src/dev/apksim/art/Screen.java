@@ -21,6 +21,8 @@ final class Screen {
   Obj intent;
   final Obj launched; // what started it, which starts it again whatever setIntent said since
   AppTask task;
+  AppTask.Border border;
+  boolean answers; // started for a result, or to give another's
   boolean dockOverlays;
   Obj backDispatcher, component, taskDescription, mediaController;
   Object title;

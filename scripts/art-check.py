@@ -522,8 +522,8 @@ def app_facts(cmd):
     """The fixtures that log what a device tells an app about its manifest and in which order results arrive."""
     manifest, seen = ROOT / "testapks/manifest-fixture", 0
 
-    def logged(apk, tag, *options):
-        app = subprocess.run([*cmd, "--headless", "--no-network", "--timeout", "60", *options, apk], capture_output=True, timeout=80)
+    def logged(apk, tag, *options, limit=60):
+        app = subprocess.run([*cmd, "--headless", "--no-network", "--timeout", str(limit), *options, apk], capture_output=True, timeout=limit + 20)
         check(app.returncode == 0, (apk.name, app.returncode, app.stderr[-1500:]))
         return re.findall(rf"^I/{tag}: (.*?)\r?$", app.stderr.decode("utf-8", "replace"), re.M)
 
@@ -543,6 +543,8 @@ def app_facts(cmd):
     print("result-fixture", len(got), "results, resumes and focus changes in a device's order")
     got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.EndsAlias")
     check(got == results["ENDS"], ("result-fixture's ways to end several activities", got, results["ENDS"]))
+    got = logged(ROOT / "testapks/result-fixture/result-fixture.apk", "ResultCheck", "--activity", "dev.apksim.resultfixture.Client$Tasks", limit=180)  # 20 s here
+    check(got == results["TASKS"], ("result-fixture's tasks", got, results["TASKS"]))
 
 
 def device_probe(cmd):

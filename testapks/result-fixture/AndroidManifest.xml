@@ -22,6 +22,16 @@
     <activity android:name=".Client$Ends" android:taskAffinity=":ends" />
     <activity android:name=".Client$Ending" />
     <activity-alias android:name=".EndsAlias" android:targetActivity=".Client$Ends" android:exported="true" />
+    <activity android:name=".Client$Tasks" android:taskAffinity=":tasks" android:exported="true" />
+    <activity android:name=".Client$Plain" />
+    <activity android:name=".Client$Solo" android:launchMode="singleInstance" />
+    <activity android:name=".Client$Single" android:launchMode="singleTask" android:taskAffinity=":single" />
+    <activity android:name=".Client$Alike" android:launchMode="singleTask" />
+    <activity android:name=".Client$Each" android:launchMode="singleInstancePerTask" />
+    <activity android:name=".Client$Paper" android:documentLaunchMode="always" />
+    <activity android:name=".Client$Other" android:taskAffinity=":other" />
+    <activity android:name=".Client$None" android:taskAffinity="" />
+    <activity android:name=".Client$Bare" android:taskAffinity="" />
     <activity android:name=".Client$Mixed" />
     <activity android:name=".Client$Between" />
     <activity android:name=".Client$Cover" />

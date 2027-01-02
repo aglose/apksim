@@ -576,6 +576,16 @@ public class Host {
 
   /** The running instance's activities, bottom first (empty without a Host). Any thread: a copy taken while the loop changes the stack may miss that change. */
   static List<Activity> activities() {
+    return activities(null);
+  }
+
+  /** One that {@link #finishActivities} has taken off the stack and that still hears of its end, and the stack with it, bottom first. Main thread. */
+  private static Activity leaving;
+  private static List<Activity> leavingFrom;
+
+  /** The same, and as it was with A while that one leaves it. */
+  static List<Activity> activities(Activity a) {
+    if (a != null && a == leaving) return new ArrayList<>(leavingFrom);
     Host h = current;
     List<Activity> out = new ArrayList<>();
     if (h == null) return out;
@@ -2978,8 +2988,12 @@ public class Host {
   /** What a `restart` ends beside the activities: a widget's settings ({@link WidgetScreen}). Null until those are used. */
   static Runnable onRestart;
 
-  /** As Activity.finishActivity: what A started for the result REQUEST. A result that one has set is not sent. */
+  /** As Activity.finishActivity: what A started for the result REQUEST. A result that one has set is not sent. Any thread. */
   static void finishChild(Activity a, int request) {
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+      new android.os.Handler(Looper.getMainLooper()).post(() -> finishChild(a, request));
+      return;
+    }
     Throwable by = new Throwable("Activity.finishActivity()");
     current.takeStarts();
     current.asked.removeIf(ask -> ask.start.requestCode == request && ask.by != null && ask.by.get() == a);  // not there yet
@@ -3693,13 +3707,10 @@ public class Host {
     results.finishedAway(done);
   }
 
-  /** Whether one of those that end at the top of STACK was started by the home screen. */
-  private static boolean leadsHome(ActivityResults results, ArrayDeque<ActivityController<? extends Activity>> stack) {
-    for (ActivityController<? extends Activity> c : stack) {
-      if (!c.get().isFinishing()) return false;
-      if (results.fromHome(c)) return true;
-    }
-    return false;
+  private static void leaves(Activity a) {
+    List<Activity> with = a == null ? null : activities();
+    leaving = a;
+    leavingFrom = with;
   }
 
   private void finishActivities(ArrayDeque<ActivityController<? extends Activity>> stack) {
@@ -3710,6 +3721,7 @@ public class Host {
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
       popped = true;
       if (desktop != null) desktop.changed = true;
+      leaves(stack.peek().get());
       ActivityController<? extends Activity> done = stack.pop();
       lastFinished = done.get();
       if (forwards) answerPaused(results, done);
@@ -3743,8 +3755,8 @@ public class Host {
         leadsHome |= results.fromHome(done);
         finishedAway(results, done);
         if (leadsHome && !controls.away() && (below == null || !below.get().isFinishing())) controls.toHome();
-        // One that ends, too, is over the next: with the home screen to come, that one is not in front in between.
-        if (below != null && !(below.get().isFinishing() && (leadsHome || leadsHome(results, stack)))) arrange(new ArrayList<>(stack), controls.away());
+        // One that ends, too, comes next, and says what is in front then: what is below it may wait for its result.
+        if (below != null && !below.get().isFinishing()) arrange(new ArrayList<>(stack), controls.away());
       }
     }
     if (popped && stack.isEmpty()) {
@@ -3762,6 +3774,7 @@ public class Host {
         above++;
         continue;
       }
+      leaves(c.get());
       it.remove();
       if (forwards) answerPaused(results, c);
       withPkg(c.get().getPackageName(), () -> {
@@ -3773,6 +3786,7 @@ public class Host {
       if (ledHome) results.homeUnder(new ArrayList<>(stack), above);
       removed = true;
     }
+    leaves(null);
     // What it covered may now show: under a see-through top, the one below it is paused and visible again (it
     // stayed stopped and hidden until the top finished).
     if (removed) {

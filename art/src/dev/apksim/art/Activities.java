@@ -50,12 +50,24 @@ final class Activities {
         }
         return 0;
       }
-      case "finishActivity(I)V" -> { for (Screen s : List.copyOf(fw.stack)) if (s.caller == screen && s.request == (int) a[0]) cancel(s); }
+      case "finishActivity(I)V" -> {
+        Runnable end = () -> { for (Screen s : List.copyOf(fw.stack)) if (s.caller == screen && s.request == (int) a[0]) cancel(s); };
+        if (vm.threads.isMain()) end.run();
+        else fw.loopers.postMain(end);
+      }
       case "finishAndRemoveTask()V" -> {
-        // The task goes with its root only.
-        Screen root = null;
-        for (Screen s : fw.stack) if (s.task == screen.task && (s == screen || !s.finishing)) root = s;
-        if (root == screen) screen.task.remove(fw);
+        // The task goes with its root only. (One that has finished is no root any more.)
+        List<Screen> in = new ArrayList<>();
+        boolean whole = true;
+        for (Screen s : fw.stack) {
+          if (s.task != screen.task || s.finishing) continue;
+          if (s.border == screen.border) in.add(s);
+          else whole = false;
+        }
+        if (!in.isEmpty() && in.get(in.size() - 1) == screen) {
+          if (whole) screen.task.remove(fw);
+          else for (Screen s : in) if (s == screen) s.finish(); else cancel(s);
+        }
         else screen.finish();  // not by an override of the app's finish()
       }
       case "finishAffinity()V" -> {
@@ -64,8 +76,8 @@ final class Activities {
         // Down to the first of another affinity, as the system's ActivityRecord.finishIfSameAffinity. They send no result they have set.
         String affinity = Packages.affinity(screen);
         boolean below = false;
-        for (Screen s : List.copyOf(fw.stack)) {
-          if (!(below |= s == screen) || s.task != screen.task) continue;
+        for (Screen s : fw.stackOf(screen)) {
+          if (!(below |= s == screen) || s.task != screen.task || s.border != screen.border) continue;
           if (!java.util.Objects.equals(affinity, Packages.affinity(s))) break;
           cancel(s);
         }

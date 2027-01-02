@@ -1,8 +1,12 @@
 package dev.apksim.art;
 
+import dev.apksim.ArtManifest.Info;
+import dev.apksim.ArtManifest.Kind;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** A task outlives a recreation. Its handles never refer to a subsequent launch. */
 final class AppTask {
@@ -44,6 +48,108 @@ final class AppTask {
     if (task == null || task.removed) return new AppTask(++fw.lastTaskId, screen.launched);
     ArtWidgets.joined(fw, task, screen);
     return task;
+  }
+
+  /**
+   * The task a device would have a screen in, where apksim has one for all: what ends several screens keeps to it. As the default
+   * engine's AppTasks.Border, settled as the screen starts.
+   */
+  static final class Border {
+    /** The class of the first one in it, which may be gone, and its affinity, or null. */
+    final String root, affinity;
+    /** A document's, a singleInstance activity's or the widgets' home screen's: no other start looks for it. */
+    final boolean closed;
+
+    Border(String root, String affinity, boolean closed) {
+      this.root = root;
+      this.affinity = affinity;
+      this.closed = closed;
+    }
+  }
+
+  /** One start of a startActivities: each but the first is asked for by what the one before it made. */
+  static final class Turn {
+    final Turn after;
+    Border made;
+    boolean madeAlone;
+
+    Turn(Turn after) { this.after = after; }
+  }
+
+  /** Of the startActivities under way on this thread: the last start so far. */
+  static final ThreadLocal<Turn[]> SEVERAL = new ThreadLocal<>();
+
+  static void several(Runnable starts) {
+    SEVERAL.set(new Turn[1]);
+    try {
+      starts.run();
+    } finally {
+      SEVERAL.remove();
+    }
+  }
+
+  /**
+   * As AOSP's ActivityStarter: that of the one that asked for it, also when that one has finished, or else of the one on top. One
+   * started with NEW_TASK, by a singleInstance one, or a singleTask one not for a result, is in the task whose root has its class,
+   * or else its affinity, or else in a new one; a task with a singleInstance one on top is passed over. MULTIPLE_TASK makes a new
+   * one at once. A document and a singleInstance one have their own.
+   */
+  static Border border(Framework fw, Screen screen, Framework.Start start) {
+    Screen from = start.from();
+    while (from != null && from.parent != null) from = from.parent;
+    Info info = declared(fw, start.info());
+    int flags = Intents.of(screen.launched).flags, mode = info == null ? 0 : info.launchMode();
+    boolean newTask = (flags & Launches.NEW_TASK) != 0;
+    // One that waits for a result has the screen in its own task, also where another than it is to answer.
+    boolean result = from != null && !newTask && (start.request() >= 0 || (flags & Launches.FORWARD) != 0 && from.answers);
+    screen.answers = result;
+    boolean own = !result && Launches.apart(info, flags);
+    boolean closed = home(screen) || !result && mode == 3 || own && Launches.document(info, flags);
+    String name = screen.name(), affinity = home(screen) ? null : Packages.affinity(fw, info);
+    Map<Border, Screen> open = new LinkedHashMap<>();  // the one on top first, each with its top screen
+    for (Screen s : fw.stack) if (s != screen && !s.finishing && s.border != null) open.putIfAbsent(s.border, s);
+    Turn turn = start.turn(), before = turn == null ? null : turn.after;
+    Border by = before != null ? before.made : from == null ? null : from.border;
+    boolean alone = before != null ? before.madeAlone : alone(fw, from), atHome = before == null && from != null && home(from);
+    if (by == null && !open.isEmpty()) {
+      by = open.keySet().iterator().next();
+      atHome = by.root.equals(ArtWidgets.HOME);
+    }
+    boolean looks = newTask || mode >= 2 || alone || atHome;
+    Border in = closed || own ? null : result || !looks ? by : null;
+    if (in == null && !closed && !own) {
+      for (Map.Entry<Border, Screen> entry : open.entrySet()) {
+        Border b = entry.getKey();
+        if (b.closed || alone(fw, entry.getValue())) continue;
+        if (b.root.equals(name)) {
+          in = b;
+          break;
+        }
+        if (in == null && affinity != null && affinity.equals(b.affinity) && mode != 4) in = b;  // (4, singleInstancePerTask, is always a root)
+      }
+    }
+    if (in == null) in = new Border(name, affinity, closed);
+    if (turn != null) {
+      turn.made = in;
+      turn.madeAlone = mode == 3;
+    }
+    return in;
+  }
+
+  /** Whether it is a singleInstance one. */
+  private static boolean alone(Framework fw, Screen screen) {
+    Info info = screen == null ? null : declared(fw, screen.info);
+    return info != null && info.launchMode() == 3;
+  }
+
+  /** Whether it is the home screen with the widgets. */
+  private static boolean home(Screen screen) {
+    return screen.name().equals(ArtWidgets.HOME);
+  }
+
+  /** What the manifest says of it, an alias's activity for the alias. */
+  private static Info declared(Framework fw, Info info) {
+    return info == null || info.target() == null ? info : fw.manifest.component(Kind.ACTIVITY, info.target());
   }
 
   static List<Obj> handles(Vm vm) {
