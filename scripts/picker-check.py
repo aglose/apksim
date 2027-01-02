@@ -100,6 +100,20 @@ def documents(d, folder):
     while (shared := [len(re.findall(re.escape(f"[apksim] shared: {s}"), d.said())) for s in ("trip report words", "from a thread", "plain")]) != [1, 50, 150]:
         assert time.time() < until, f"1, 50 and 150 shares, not {shared}"
         time.sleep(0.2)
+    d.see('text="View picture"', "a picture to view", "tap-text View picture", "wait 1000")
+    until = time.time() + 10
+    while True:
+        said = d.said()
+        viewed = re.findall(r"\[apksim\] viewed: image/png (.+)$", said, re.M)
+        if len(viewed) >= 4:
+            break
+        assert time.time() < until, f"expected 4 viewed pictures, got {viewed}\n{said[-1500:]}"
+        time.sleep(0.2)
+    assert len(viewed) == 4, f"expected 4 viewed pictures, got {viewed}"
+    photos_cmd = {p for p in viewed if p.endswith("/photo.command.png")}
+    assert len(photos_cmd) == 2, f"expected 2 distinct photo.command.png copies, got {photos_cmd}"
+    for picture in ("shared.png", "png.png"):
+        assert any(p.endswith("/" + picture) for p in viewed), f"missing {picture} in {viewed}"
     d.see("no picker is waiting", "no request", "pick cancel")
 
 

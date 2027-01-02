@@ -901,6 +901,8 @@ public final class Main {
     Thread.setDefaultUncaughtExceptionHandler(threads(vm));
     Framework app = vm.framework;
     app.noActivity = noActivity;
+    app.headless = headless || java.awt.GraphicsEnvironment.isHeadless();
+    app.windowMode = windowMode;
     // The child received the current grant set through the launch pipe, including later revocations.
     if (!child || permissions.equals("deny")) app.prompts.policy(permissions);
     app.prompts.hasControl = child || port >= 0 || adbPort >= 0;

@@ -355,9 +355,206 @@ public final class FrameworkCompatibilityTest {
     expect("OVERLAY", modes[modes.length - 1]);
   }
 
+  private static void viewContent() throws Exception {
+    // Mac viewer command and gating rules (tested on every OS, including headless Linux).
+    expect(List.of("/usr/bin/open", "/tmp/a.png"), Launches.viewerCommand("front", "/tmp/a.png"));
+    expect(List.of("/usr/bin/open", "-g", "/tmp/a.png"), Launches.viewerCommand("canvas", "/tmp/a.png"));
+    expect(List.of("/usr/bin/open", "-g", "/tmp/a.png"), Launches.viewerCommand("background", "/tmp/a.png"));
+    expect(true, Launches.shouldOpenViewer(true, false, false, false));
+    expect(false, Launches.shouldOpenViewer(false, false, false, false));
+    expect(false, Launches.shouldOpenViewer(true, true, false, false));
+    expect(false, Launches.shouldOpenViewer(true, false, true, false));
+    expect(false, Launches.shouldOpenViewer(true, false, false, true));
+
+    Apk baseApk = Apk.read(java.nio.file.Path.of("testapks/back-fixture/back-fixture.apk"));
+    dev.apksim.ArtManifest manifest = baseApk.manifest();
+    String pkg = manifest.packageName();
+
+    Vm vm = new Vm(baseApk.files(), pkg);
+    vm.framework.manifest = manifest;
+    vm.framework.launch("Landroid/app/Activity;");
+    manifest.startTag("provider", Map.of("android:name", pkg + ".SharedProvider", "android:authorities", pkg + ".shared"));
+    manifest.endTag("provider");
+    Obj activity = (Obj) vm.framework.stack.element().activity;
+    Obj app = vm.allocate("Landroid/app/Application;");
+    vm.framework.app = app;
+
+    Map<String, String> mimeBySegment = new HashMap<>();
+    mimeBySegment.put("photo.command", "image/png");
+    mimeBySegment.put("..", "image/png");
+    mimeBySegment.put(".png", "image/png");
+    mimeBySegment.put("pic.PNG", "IMAGE/PNG");
+    mimeBySegment.put("pic.jpeg", "image/jpeg");
+    mimeBySegment.put("pic.jpg", "image/jpg");
+    mimeBySegment.put("anim.gif", "image/gif");
+    mimeBySegment.put("pic.webp", "image/webp");
+    mimeBySegment.put("doc.exe", "application/pdf");
+    mimeBySegment.put("note.txt", "text/plain");
+    mimeBySegment.put("clip.mp4", "video/mp4");
+    mimeBySegment.put("missing.png", "image/png");
+
+    java.nio.file.Path providerDir = java.nio.file.Files.createTempDirectory("apksim-view-test-");
+    int[] version = {1};
+    Obj provider = new Obj("Ljava/lang/Object;");
+    provider.data = new Dynamic.Target() {
+      @Override public boolean matches(String key) { return key.startsWith("getType(") || key.startsWith("openAssetFile("); }
+      @Override public Object call(Vm guest, String key, Object[] words) {
+        GuestUri uri = GuestUri.of(words[1]);
+        List<String> segs = uri.segments();
+        String last = segs.isEmpty() ? "" : segs.get(segs.size() - 1);
+        if (key.startsWith("getType(")) {
+          if ("no-type".equals(last)) throw new Vm.Thrown(new UnsupportedOperationException("as the template's getType"));
+          if (last.isEmpty()) return "image/png";
+          return mimeBySegment.getOrDefault(last, "application/octet-stream");
+        }
+        if ("missing.png".equals(last)) throw new Vm.Thrown(new java.io.FileNotFoundException("gone"));
+        String payload = "v" + version[0] + ":" + uri;
+        try {
+          java.nio.file.Path hostFile = providerDir.resolve("view-" + java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+          java.nio.file.Files.writeString(hostFile, payload, java.nio.charset.StandardCharsets.UTF_8);
+          return Descriptors.asset(Descriptors.openHostFile(guest, hostFile, Descriptors.READ), 0, -1);
+        } catch (java.io.IOException e) {
+          throw new java.io.UncheckedIOException(e);
+        }
+      }
+    };
+    Providers.of(vm).running.put(pkg + ".SharedProvider", provider);
+    String auth = "content://" + pkg + ".shared";
+
+    java.util.function.BiFunction<String, String, Obj> viewIntent = (uri, type) -> {
+      Obj i = vm.construct(Intents.TYPE, "(Ljava/lang/String;)V", "android.intent.action.VIEW");
+      if (type == null) vm.call(i, "setData", "(Landroid/net/Uri;)" + Intents.TYPE, GuestUri.parse(uri));
+      else vm.call(i, "setDataAndType", "(Landroid/net/Uri;Ljava/lang/String;)" + Intents.TYPE, GuestUri.parse(uri), type);
+      return i;
+    };
+
+    java.io.PrintStream prevErr = System.err;
+    java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+    try (var workers = vm.threads;
+         java.io.PrintStream capture = new java.io.PrintStream(buf, true, java.nio.charset.StandardCharsets.UTF_8)) {
+      System.setErr(capture);
+
+      // Throwing provider: ContentResolver.getType returns null, PackageManager resolution does not crash, startActivity throws ActivityNotFoundException.
+      Object resolver = vm.call(app, "getContentResolver", "()" + Providers.RESOLVER);
+      expect(null, vm.call(resolver, "getType", "(Landroid/net/Uri;)Ljava/lang/String;", GuestUri.parse(auth + "/no-type")));
+      Object pm = vm.call(app, "getPackageManager", "()" + Packages.PM);
+      Obj throwingWildcard = viewIntent.apply(auth + "/no-type", "image/*");
+      Obj throwingNoType = viewIntent.apply(auth + "/no-type", null);
+      expect(List.of(), vm.call(pm, "queryIntentActivities", "(" + Intents.TYPE + "I)Ljava/util/List;", throwingNoType, 0));
+      expect(null, vm.call(pm, "resolveActivity", "(" + Intents.TYPE + "I)Landroid/content/pm/ResolveInfo;", throwingNoType, 0));
+      for (Obj bad : List.of(throwingWildcard, throwingNoType,
+          viewIntent.apply(auth + "/note.txt", "text/plain"),
+          viewIntent.apply(auth + "/note.txt", "image/*"),
+          viewIntent.apply(auth + "/clip.mp4", "video/mp4"),
+          viewIntent.apply(auth + "/clip.mp4", null),
+          viewIntent.apply(auth + "/missing.png", "image/png"),
+          viewIntent.apply("file:///tmp/photo.png", "image/png"))) {
+        try {
+          Launches.start(vm, activity, bad, -1);
+          throw new AssertionError("expected ActivityNotFoundException for " + bad);
+        } catch (Vm.Thrown e) {
+          expect(true, vm.isInstance(e.value, "Landroid/content/ActivityNotFoundException;"));
+        }
+      }
+      // Explicit package or component targeting something absent stays unhandled.
+      Obj explicitPkg = viewIntent.apply(auth + "/one/photo.command", "image/png");
+      Intents.of(explicitPkg).packageName = "other.pkg";
+      try {
+        Launches.start(vm, activity, explicitPkg, -1);
+        throw new AssertionError("expected ActivityNotFoundException for explicit package");
+      } catch (Vm.Thrown e) {
+        expect(true, vm.isInstance(e.value, "Landroid/content/ActivityNotFoundException;"));
+      }
+      expect(false, buf.toString(java.nio.charset.StandardCharsets.UTF_8).contains("[apksim] viewed:"));
+
+      // Supported types: PNG (wildcard, uppercase, null, leading dots, duplicate basename), JPEG, JPG, GIF, WebP, PDF.
+      String[][] cases = {
+          {auth + "/one/photo.command", "image/*", "image/png", "/photo.command.png"},
+          {auth + "/two/photo.command", "image/*", "image/png", "/photo.command.png"},
+          {auth + "/..", "image/*", "image/png", "/shared.png"},
+          {auth + "/.png", "image/*", "image/png", "/png.png"},
+          {auth, "image/*", "image/png", "/shared.png"},
+          {auth + "/pic.PNG", null, "IMAGE/PNG", "/pic.PNG"},
+          {auth + "/pic.jpeg", "image/*", "image/jpeg", "/pic.jpeg.jpg"},
+          {auth + "/pic.jpg", "image/*", "image/jpg", "/pic.jpg"},
+          {auth + "/anim.gif", "image/gif", "image/gif", "/anim.gif"},
+          {auth + "/pic.webp", "image/*", "image/webp", "/pic.webp"},
+          {auth + "/doc.exe", "application/pdf", "application/pdf", "/doc.exe.pdf"},
+          {auth + "/doc.exe", null, "application/pdf", "/doc.exe.pdf"},
+      };
+      Map<String, String> pathsByUri = new HashMap<>();
+      for (String[] c : cases) {
+        buf.reset();
+        Launches.start(vm, activity, viewIntent.apply(c[0], c[1]), -1);
+        String line = buf.toString(java.nio.charset.StandardCharsets.UTF_8).trim();
+        String prefix = "[apksim] viewed: " + c[2] + " ";
+        if (!line.startsWith(prefix)) throw new AssertionError("expected " + prefix + ", got " + line);
+        String path = line.substring(prefix.length());
+        if (!path.endsWith(c[3])) throw new AssertionError("expected suffix " + c[3] + ", got " + path);
+        expect("v1:" + c[0], java.nio.file.Files.readString(java.nio.file.Path.of(path)));
+        pathsByUri.put(c[0], path);
+      }
+      if (pathsByUri.get(auth + "/one/photo.command").equals(pathsByUri.get(auth + "/two/photo.command")))
+        throw new AssertionError("two URIs with the same basename shared a folder");
+
+      // Re-viewing the same URI replaces its copy at the same path.
+      version[0] = 2;
+      buf.reset();
+      Launches.start(vm, activity, viewIntent.apply(auth + "/one/photo.command", "image/*"), -1);
+      String updated = buf.toString(java.nio.charset.StandardCharsets.UTF_8).trim().substring("[apksim] viewed: image/png ".length());
+      expect(pathsByUri.get(auth + "/one/photo.command"), updated);
+      expect("v2:" + auth + "/one/photo.command", java.nio.file.Files.readString(java.nio.file.Path.of(updated)));
+
+      // Sibling: ACTION_CHOOSER wrapping supported VIEW opens it; wrapping unsupported VIEW logs no viewed: and stays chooser-handled.
+      buf.reset();
+      Obj chooserOk = (Obj) vm.callStatic(Intents.TYPE, "createChooser", "(" + Intents.TYPE + "Ljava/lang/CharSequence;)" + Intents.TYPE,
+          viewIntent.apply(auth + "/pic.webp", "image/*"), "Open with");
+      Launches.start(vm, activity, chooserOk, -1);
+      if (!buf.toString(java.nio.charset.StandardCharsets.UTF_8).contains("[apksim] viewed: image/webp "))
+        throw new AssertionError("chooser did not view picture: " + buf.toString(java.nio.charset.StandardCharsets.UTF_8));
+      buf.reset();
+      Obj chooserBad = (Obj) vm.callStatic(Intents.TYPE, "createChooser", "(" + Intents.TYPE + "Ljava/lang/CharSequence;)" + Intents.TYPE,
+          viewIntent.apply(auth + "/note.txt", "text/plain"), "Open with");
+      Launches.start(vm, activity, chooserBad, -1);
+      String badOut = buf.toString(java.nio.charset.StandardCharsets.UTF_8);
+      if (badOut.contains("[apksim] viewed:") || !badOut.contains("no app to choose from"))
+        throw new AssertionError("unexpected chooser output for unsupported type: " + badOut);
+
+      // Sibling: startActivityForResult views the file and posts RESULT_CANCELED to the caller.
+      buf.reset();
+      Launches.start(vm, activity, viewIntent.apply(auth + "/doc.exe", "application/pdf"), 77);
+      if (!buf.toString(java.nio.charset.StandardCharsets.UTF_8).contains("[apksim] viewed: application/pdf "))
+        throw new AssertionError("startActivityForResult did not view PDF");
+      vm.framework.tick(); // delivers posted RESULT_CANCELED cleanly without error
+
+      // App's own activity wins over host viewer for a supported type (application/pdf).
+      manifest.startTag("activity", Map.of("android:name", pkg + ".OwnViewer", "android:exported", "true"));
+      manifest.startTag("intent-filter", Map.of());
+      manifest.startTag("action", Map.of("android:name", "android.intent.action.VIEW"));
+      manifest.endTag("action");
+      manifest.startTag("category", Map.of("android:name", "android.intent.category.DEFAULT"));
+      manifest.endTag("category");
+      manifest.startTag("data", Map.of("android:scheme", "content", "android:mimeType", "application/pdf"));
+      manifest.endTag("data");
+      manifest.endTag("intent-filter");
+      manifest.endTag("activity");
+      buf.reset();
+      int pendingBefore = vm.framework.pending.size();
+      Launches.start(vm, activity, viewIntent.apply(auth + "/doc.exe", "application/pdf"), -1);
+      expect(pendingBefore + 1, vm.framework.pending.size());
+      expect(false, buf.toString(java.nio.charset.StandardCharsets.UTF_8).contains("[apksim] viewed:"));
+    } finally {
+      System.setErr(prevErr);
+      try (var stream = java.nio.file.Files.walk(providerDir)) {
+        for (java.nio.file.Path p : stream.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.deleteIfExists(p);
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     platformTable();
     providerProcesses();
+    viewContent();
     Vm vm = new Vm(List.of(), "fixture");
     vm.framework.launch("Landroid/app/Activity;");
     Obj app = vm.allocate("Landroid/app/Application;");

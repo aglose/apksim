@@ -53,7 +53,7 @@ final class Launches {
         return;
       }
     }
-    if (found.isEmpty() && shared(vm, i)) { // a chooser tells nobody what became of it
+    if (found.isEmpty() && (viewed(vm, i) || shared(vm, i))) { // a viewer or chooser tells nobody what became of it
       if (from != null && request >= 0) vm.framework.postAnswer(from, new Framework.Result(request, 0, null));
       return;
     }
@@ -103,6 +103,80 @@ final class Launches {
   private static Obj chosen(Intents i) {
     return "android.intent.action.CHOOSER".equals(i.action) && i.extras != null
         && Vm.ref(Extras.values(Extras.peer(i.extras)).get("android.intent.extra.INTENT")) instanceof Obj o && o.data instanceof Intents ? o : null;
+  }
+
+  /**
+   * The app shows one of its own pictures or PDFs ("open with"): a copy goes to the temp folder (and opens on the Mac
+   * outside headless, Beam and the sandbox). The MIME type picks the copy's extension, never the app's file name.
+   */
+  private static boolean viewed(Vm vm, Intents i) {
+    if (i.component != null || i.packageName != null || i.action == null) return false;
+    Intents what = i;
+    if (i.action.equals("android.intent.action.CHOOSER")) {
+      Obj inner = chosen(i);
+      if (inner == null || !Packages.resolve(vm, inner, Kind.ACTIVITY, 0x10000).isEmpty()) return false;
+      what = Intents.of(inner);
+      if (what.component != null || what.packageName != null) return false;
+    }
+    if (!"android.intent.action.VIEW".equals(what.action) || what.data == null || !"content".equals(what.data.scheme())) return false;
+    GuestUri uri = what.data;
+    String type = what.mimeType;
+    if (type == null || type.endsWith("/*")) type = Providers.type(vm, uri);
+    String ext = extensionFor(type);
+    String path = ext == null ? null : copyOut(vm, uri, ext);
+    if (path == null) return false;
+    System.err.println("[apksim] viewed: " + type + " " + path);
+    if (shouldOpenViewer(dev.apksim.HostOs.MAC, vm.framework.headless, Boolean.getBoolean("apksim.beamSandbox"), Boolean.getBoolean("apksim.sandbox"))) {
+      try {
+        new ProcessBuilder(viewerCommand(vm.framework.windowMode, path)).start();
+      } catch (java.io.IOException e) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static String extensionFor(String type) {
+    return type == null ? null : switch (type.toLowerCase(java.util.Locale.ROOT)) {
+      case "image/png" -> ".png";
+      case "image/jpeg", "image/jpg" -> ".jpg";
+      case "image/gif" -> ".gif";
+      case "image/webp" -> ".webp";
+      case "application/pdf" -> ".pdf";
+      default -> null;
+    };
+  }
+
+  static boolean shouldOpenViewer(boolean mac, boolean headless, boolean beam, boolean sandbox) {
+    return mac && !headless && !beam && !sandbox;
+  }
+
+  static List<String> viewerCommand(String windowMode, String path) {
+    // Only an app launched in front may bring another to the front.
+    return "front".equals(windowMode) ? List.of("/usr/bin/open", path) : List.of("/usr/bin/open", "-g", path);
+  }
+
+  /**
+   * A copy of what {@code uri} reads, in the temp folder, its name ending in {@code ext}; null when it cannot be read.
+   * Each address has a folder of its own: two providers' files of one name are two files, and one viewed again replaces its copy.
+   */
+  private static String copyOut(Vm vm, GuestUri uri, String ext) {
+    try {
+      List<String> parts = uri.segments();
+      String name = parts.isEmpty() ? "shared" : parts.get(parts.size() - 1).replace('/', '_').replace('\\', '_');
+      // A leading dot alone does not give a file an extension on the Mac.
+      name = name.replaceFirst("^\\.+", "");
+      if (name.isEmpty()) name = "shared";
+      if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(ext)) name += ext;
+      String folder = java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+      java.nio.file.Path out = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "shared", folder, name);
+      Providers.copyTo(vm, uri, out);
+      return out.toString();
+    } catch (java.io.IOException | RuntimeException e) {
+      if (e instanceof Vm.Thrown t && !vm.isInstance(t.value, "Ljava/lang/Exception;")) throw t;
+      System.err.println("[apksim] cannot read the shared file " + uri + ": " + e.getMessage());
+      return null;
+    }
   }
 
   /** A share sheet, or a share to whichever app takes it: the log has what was shared, as there is no app to give it to. */
