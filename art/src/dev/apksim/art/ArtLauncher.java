@@ -1117,11 +1117,6 @@ final class ArtLauncher {
 
   // ---- Launching app / tasks / shortcuts from launcher ----
 
-  private void newIntent(Screen screen, Obj intent) {
-    if (screen.remote != null) vm.processes.screen(screen, "intent", intent, 0, 0);
-    else vm.call(screen.activity, "onNewIntent", "(" + Intents.TYPE + ")V", intent);
-  }
-
   private void launchFromLauncher(Info info) {
     String pkg = fw.manifest.packageName();
     String targetName = info.target() != null ? info.target() : info.name();
@@ -1151,15 +1146,14 @@ final class ArtLauncher {
             above.add(s);
           }
           for (Screen gone : above) fw.destroy(gone);
-          fw.behind.back();
-          newIntent(targetScreen, intent);
+          Screen same = targetScreen;
+          fw.behind.back(() -> Launches.renew(fw, same, new Framework.Start(intent, info, -1, null), List.of()));
           return;
         }
       }
-      fw.behind.back();
-      if (mode == 1 && fw.stack.peek() != null && fw.stack.peek().name().equals(targetName)) {
-        newIntent(fw.stack.peek(), intent);
-      }
+      fw.behind.back(() -> {
+        if (mode == 1 && top != null && top.name().equals(targetName)) Launches.renew(fw, top, new Framework.Start(intent, info, -1, null), List.of());
+      });
       return;
     }
     leave();
@@ -1187,9 +1181,8 @@ final class ArtLauncher {
       else others.add(s);
     }
     if (moving.isEmpty() || others.isEmpty()) return;
-    fw.stack.clear();
-    fw.stack.addAll(moving);
-    fw.stack.addAll(others);
+    moving.addAll(others);
+    fw.change(s -> { s.clear(); s.addAll(moving); });
   }
 
   private record ShortcutEntry(String id, String label, String longLabel, String activity, boolean enabled, boolean pinned, int place, Obj[] intents) {}

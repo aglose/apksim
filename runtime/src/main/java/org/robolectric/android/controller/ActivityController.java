@@ -22,7 +22,9 @@ package org.robolectric.android.controller;
 //    a device does before onStop: the app hears there that its surface goes. Any other window has none and is kept.
 // 7. A headset's activity that is made again is in the space of the one before (dev.apksim.xr.XrScene.madeAgain).
 // 8. An activity that was started on another display is made again there (stayOn): it moved to the default display.
-// 9. One that finishes while it is made again ends the new one (dev.apksim.TestActivities.madeAgain).
+// 9. A finished activity is not started, resumed or shown any more, as in ActivityThread (handleStartActivity and
+//    performResumeActivity ask mFinished), and the finish of one while it is made again ends the one made in its place.
+//    One that is made again has onPostResume once: performResume calls it, and Robolectric called it again (issue 1845).
 
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O_MR1;
@@ -239,14 +241,28 @@ public class ActivityController<T extends Activity>
           } else if (RuntimeEnvironment.getApiLevel() <= TIRAMISU) {
             activityReflector.performRestart(true, "restart()");
           } else {
-            activityReflector.performRestart(true);
+            // apksim, change 9: onStart on its own, as TransactionExecutor does.
+            activityReflector.performRestart(false);
+            if (!notStarted()) activityReflector.performStart("restart()");
           }
           currentState = LifecycleState.RESTARTED;
         });
     return this;
   }
 
+  /** apksim, change 9: whether the activity has finished before its onStart. It is stopped then: no onStop comes for it. */
+  private boolean notStarted() {
+    if (component.isFinishing()) ReflectionHelpers.setField(Activity.class, component, "mStopped", true);
+    return component.isFinishing();
+  }
+
+  /** apksim, change 9: whether the activity has finished before its onResume, so that it never comes up. */
+  private boolean notResumed() {
+    return component.isFinishing() && !component.isResumed();
+  }
+
   public ActivityController<T> start() {
+    if (notStarted()) return this;  // apksim, change 9
     // Start and stop are tricky cases. Unlike other lifecycle methods such as
     // Instrumentation#callActivityOnPause calls Activity#performPause, Activity#performStop calls
     // Instrumentation#callActivityOnStop internally so the dependency direction is the opposite.
@@ -263,17 +279,20 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> restoreInstanceState(Bundle bundle) {
+    if (currentState == LifecycleState.CREATED && component.isFinishing()) return this;  // apksim, change 9
     transition(
         () -> getInstrumentation().callActivityOnRestoreInstanceState(component, bundle));
     return this;
   }
 
   public ActivityController<T> postCreate(@Nullable Bundle bundle) {
+    if (currentState == LifecycleState.CREATED && component.isFinishing()) return this;  // apksim, change 9
     invokeWhilePaused(() -> activityReflector.onPostCreate(bundle));
     return this;
   }
 
   public ActivityController<T> resume() {
+    if (component.isFinishing()) return this;  // apksim, change 9
     invokeWhilePaused(
         () -> {
           if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
@@ -297,7 +316,7 @@ public class ActivityController<T extends Activity>
    */
   @CanIgnoreReturnValue
   public ActivityController<T> topActivityResumed(boolean isTop) {
-    if (RuntimeEnvironment.getApiLevel() < Q) {
+    if (RuntimeEnvironment.getApiLevel() < Q || notResumed()) {  // apksim, change 9
       return this;
     }
     invokeWhilePaused(
@@ -308,6 +327,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> visible() {
+    if (notResumed()) return this;  // apksim, change 9
     // apksim: its idles are inside the transition (change 3), as handleResumeActivity makes the window visible in the
     // launch's own message: a finish() in onResume waits until the window is shown and focused.
     inTransition(
@@ -341,6 +361,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> windowFocusChanged(boolean hasFocus) {
+    if (hasFocus && notResumed()) return this;  // apksim, change 9
     // apksim: its idles are inside the transition (change 3), as visible()'s.
     inTransition(
         () -> {
@@ -628,7 +649,7 @@ public class ActivityController<T extends Activity>
 
       return this;
     } else {
-      final Activity old = component;
+      final T old = component;
       @SuppressWarnings("unchecked")
       final T recreatedActivity =
           instantiateActivity(
@@ -719,6 +740,7 @@ public class ActivityController<T extends Activity>
 
             // Create lifecycle
             getInstrumentation().callActivityOnCreate(recreatedActivity, outState);
+            if (notStarted()) return;  // apksim, change 9
 
             if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
 
@@ -730,12 +752,12 @@ public class ActivityController<T extends Activity>
 
             getInstrumentation().callActivityOnRestoreInstanceState(recreatedActivity, outState);
             activityReflector.onPostCreate(outState);
+            if (recreatedActivity.isFinishing()) return;  // apksim, change 9
             if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
               activityReflector.performResume();
             } else {
               activityReflector.performResume(true, "configurationChange");
             }
-            activityReflector.onPostResume();
             // TODO: Call visible() too.
             if (RuntimeEnvironment.getApiLevel() >= Q) {
               activityReflector.performTopResumedActivityChanged(true, "configurationChange");
@@ -817,7 +839,6 @@ public class ActivityController<T extends Activity>
     restoreInstanceState(outState);
     postCreate(outState);
     resume();
-    postResume();
     visible();
     windowFocusChanged(true);
     topActivityResumed(true);

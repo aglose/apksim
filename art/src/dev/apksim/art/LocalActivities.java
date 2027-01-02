@@ -106,7 +106,6 @@ final class LocalActivities implements Hosts.Peer {
     vm.framework.stop(child);
     if (!finish && child.saved != null) states.values.put(id, child.saved);
     child.lifecycle.run("Destroy", null);
-    child.childDestroyed = true;
     child.closeWindows();
     return child.window.peer;
   }

@@ -482,6 +482,31 @@ echo "Recreate: $r0 -> $r1 -> $r2"
 [[ "$r0" == 'text="recreate: instances 1, live 1"' && "$r1" == 'text="recreate: instances 2, live 1"' \
    && "$r2" == 'text="recreate: instances 4, live 1"' ]] \
   || { echo "repeated recreate() calls were not one relaunch at a time" >&2; exit 1; }
+# An activity that finishes in a callback gets each one once and in order (issue 1845; LifecycleOrderTest has the other cases):
+# in its onPause while it is made again, which ends the new one, and in its onActivityResult, where no onResume comes after.
+# One that goes up as it is made again ends too, and the parent hears of a cancelled result, as on a device, and then has the intent.
+ordered() { docker logs "$NAME" 2>&1 | sed -n 's/.*Order: \(order.*\)/\1/p' | xargs; }
+drive 'logcat on' 'open apksim://order?order1.resume=recreate&order1.pause=finish' 'wait 2000' >/dev/null
+o0="$(ordered)"
+drive 'open apksim://order?order1.resume=result&order1.result=finish' 'wait 2000' back 'wait 1500' >/dev/null
+o1="$(ordered)"
+drive 'open apksim://order?order1.resume=next&next1.resume=recreate&next1.destroy=parent' 'wait 2500' 'logcat off' >/dev/null
+o2="$(ordered)"
+o2="${o2#"$o1 "}" o1="${o1#"$o0 "}"
+echo "Order: $o0 / $o1 / $o2"
+callbacks() { local a="$1"; shift; printf "$a %s " "$@"; }
+up="create start postCreate resume postResume"
+[[ "$o0 " == "$(callbacks order1 $up pause stop 'destroy*')$(callbacks order2 $up pause stop destroy)" \
+   && "$o1 " == "$(callbacks order1 $up pause stop restart start result stop destroy)" \
+   && "$o2 " == "$(callbacks order1 $up pause stop restart start result newIntent resume postResume)" ]] \
+  || { echo "lifecycle callbacks came twice or out of order" >&2; exit 1; }
+drive back 'wait 1500' >/dev/null
+# finishActivity() of an old instance ends what the one made in its place asked a result of.
+drive 'open apksim://order?order1.resume=recreate&order2.resume=result&next1.restart=child' 'wait 2000' 'open apksim://pin-widget' 'wait 1000' back 'wait 1500' >/dev/null
+top="$(drive stack | tail -1)"
+echo "finishActivity of an old one: $top"
+[[ "$top" == *'.OrderActivity=resumed'* && "$top" != *OrderNextActivity* ]] || { echo "finishActivity() of an activity that was made again ended nothing" >&2; exit 1; }
+drive back 'wait 1500' >/dev/null
 # Constructor-injected Activity via AppComponentFactory survives window resize / configuration change (issue 867).
 injected() { drive nodes | grep -oE 'text="injected: [^"]*"'; }
 drive 'open apksim://injected' 'wait 1500' >/dev/null

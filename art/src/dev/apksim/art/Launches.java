@@ -173,8 +173,7 @@ final class Launches {
       return;
     }
     fw.pause(top);
-    fw.stack.remove(target);
-    fw.stack.push(target);
+    fw.toFront(target);
     renew(fw, target, start, gone);
     if (top != target && !gone.contains(top)) fw.stop(top);
   }
@@ -321,20 +320,23 @@ final class Launches {
 
   /** On the main thread, outside any guest call. */
   static void run(Framework fw, Framework.Start start) {
-    // Its task comes to the front, but the app itself does not unlock the phone (Behind.open).
-    boolean locked = fw.behind.locked;
-    if (!locked) fw.behind.back();
-    run(fw, start, locked);
-    if (locked) fw.behind.cover();
+    if (fw.behind.locked) { // the app itself does not unlock the phone (Behind.open)
+      place(fw, start);
+      fw.behind.cover();
+      return;
+    }
+    // Its task comes to the front: as it was for a prompt, which is a window of the activity there.
+    if (start.info() == null) fw.behind.back();
+    fw.behind.back(() -> place(fw, start));
   }
 
-  private static void run(Framework fw, Framework.Start start, boolean locked) {
+  private static void place(Framework fw, Framework.Start start) {
     Vm vm = fw.vm;
     Intents i = Intents.of(start.intent());
     String access = AccessPrompts.permission(vm, i);
     boolean picks = start.info() == null && access == null && SystemApps.activity(vm, i) != null;
     if (start.info() == null && access == null && !picks && handedOver(vm, i)) return; // the app goes on, as beside a browser's window, and so does the launcher
-    if (fw.behind.away && !locked) { // it has no activity yet, and the launcher was all there is
+    if (fw.behind.away && !fw.behind.locked) { // it has no activity yet, and the launcher was all there is
       fw.launcher.leave();
       fw.behind.away = false;
     }
@@ -380,8 +382,7 @@ final class Launches {
       Screen known = mode >= 2 || (flags & (CLEAR_TOP | REORDER)) != 0 ? find(fw, name) : null;
       if (known != null && (flags & CLEAR_TOP) == 0 && mode < 2) { // REORDER_TO_FRONT keeps the others
         fw.pause(top);
-        fw.stack.remove(known);
-        fw.stack.push(known);
+        fw.toFront(known);
         renew(fw, known, start, List.of());
         fw.stop(top);
         return;
@@ -420,28 +421,25 @@ final class Launches {
     if (start.up() != null && start.up().answered) start.up().parent.results.add(new Framework.Result(0, 0, null));
   }
 
-  /** An activity that is already there gets the intent, below onResume. */
-  private static void renew(Framework fw, Screen screen, Framework.Start start, List<Screen> gone) {
+  /** An activity that is already there gets the intent, below onResume. Behind the lock screen it stays stopped and gets it at once (AOSP 16's ActivityRecord.deliverNewIntentLocked). */
+  static void renew(Framework fw, Screen screen, Framework.Start start, List<Screen> gone) {
     if (!gone.isEmpty()) fw.pause(fw.stack.element());
     else fw.pause(screen);
-    for (Screen s : gone) fw.stack.remove(s);
+    fw.change(s -> s.removeAll(gone));
+    boolean back = !fw.behind.locked;
     if (screen.remote != null) {
       answers(gone, start);
-      fw.deliver(screen);
-      fw.vm.processes.screen(screen, "intent", start.intent(), 0, 0);
-      fw.resume(screen);
+      if (back) fw.deliver(screen);
+      fw.vm.processes.screen(screen, "intent", start.intent(), back ? 1 : 0, 0);
+      if (back) fw.resume(screen);
       for (Screen s : gone) fw.destroy(s);
       return;
     }
-    if (!screen.started) {
-      screen.lifecycle.call("Restart", null);
-      screen.lifecycle.run("Start", null);
-      screen.started = true;
-    }
+    if (back) fw.restart(screen);
     answers(gone, start);
-    fw.deliver(screen);  // what waited for it comes before the intent
+    if (back) fw.deliver(screen);  // what waited for it comes before the intent
     fw.vm.call(screen.activity, "onNewIntent", "(" + Intents.TYPE + ")V", Intents.arrived(fw.vm, start.intent(), fw.vm.loaders.app()));
-    fw.resume(screen);
+    if (back) fw.resume(screen);
     for (Screen s : gone) fw.destroy(s);
     fw.dirty = true;
   }

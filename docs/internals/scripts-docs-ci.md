@@ -153,7 +153,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   crash containment scenarios in one surviving JVM (Beta main-thread crash with `DeathRecipient`
   + `onServiceDisconnected` + cross-app `startActivityForResult` cancellation + pending job
   teardown, `NEW_TASK` revival, `View.onDraw` Trap A/B sync-barrier recovery, and Gamma
-  background-thread crash), a crash whose top frame is a class all three bring, a guest's `recreate()`, dark mode in every window, a device
+  background-thread crash), a crash whose top frame is a class all three bring, a guest's `recreate()`, a start for a result and then the `finish()` by the first instance of a guest's screen that was made again twice, dark mode in every window, a device
   broadcast to receivers that are not exported (also after `restart`), an ordered broadcast through
   `goAsync()` receivers, and one Intent object started twice at a private activity,
   an aborted ordered broadcast, a zone change

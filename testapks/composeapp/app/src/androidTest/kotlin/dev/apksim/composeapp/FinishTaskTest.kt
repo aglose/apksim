@@ -9,8 +9,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -154,6 +156,44 @@ class FinishTaskTest {
     assertEquals(listOf("destroyed 0", "destroyed 1"), settled())
   }
 
+  /** From another thread, which the main one waits for, so that nothing is destroyed before. */
+  private fun onAnother(what: () -> Unit) = instrumentation.runOnMainSync { thread { what() }.join() }
+
+  /** The call has reached the system when it returns (android-17's Activity sets mFinished then), so a start right after joins no activity that goes. */
+  @Test fun whatAnotherThreadEndsIsFinishingAtOnce() {
+    for ((i, call) in listOf<Pair<Int, Activity.() -> Unit>>(1 to { finishAffinity() }, 0 to { finishAndRemoveTask() })) {
+      task(SecondActivity::class.java, SecondActivity::class.java)
+      val task = made[0].taskId
+      var finishing = false
+      onAnother {
+        made[i].call()
+        finishing = made[i].isFinishing
+        app.startActivity(Intent(app, SecondActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+      }
+      assertTrue("activity $i is finishing", finishing)
+      waitFor("the next one") { "resumed 2" in events && destroyed().size == 2 }
+      assertEquals(listOf("destroyed 0", "destroyed 1"), settled())
+      assertEquals(false, made[2].isFinishing)
+      assertNotEquals(task, made[2].taskId)
+      on(2) { finish() }
+      waitFor("its end") { destroyed().size == 3 }
+      made.clear()
+      events.clear()
+    }
+  }
+
+  /** The start is asked for by the activity that goes, without a task of its own. */
+  @Test fun whatTheCallerStartsNextOnAnotherThreadStays() {
+    task(SecondActivity::class.java, SecondActivity::class.java)
+    onAnother {
+      made[0].finishAndRemoveTask()
+      made[0].startActivity(Intent(made[0], SecondActivity::class.java))
+    }
+    waitFor("the next one") { "resumed 2" in events && destroyed().size == 2 }
+    assertEquals(listOf("destroyed 0", "destroyed 1"), settled())
+    assertEquals(false, made[2].isFinishing)
+  }
+
   /** What calls these may have kept the instance from before a rotation: its place in the task is the new one's. */
   @Test fun oneThatWasMadeAgainStillEndsItsTask() {
     for (call in listOf<Activity.() -> Unit>({ finishAffinity() }, { finishAndRemoveTask() }, { finish() })) {
@@ -238,6 +278,17 @@ class FinishTaskTest {
     on(0) {
       finish()
       finishAndRemoveTask()
+    }
+    waitFor("its end") { destroyed().isNotEmpty() }
+    assertEquals(listOf("destroyed 0"), settled())
+    assertEquals(false, made[1].isFinishing)
+  }
+
+  @Test fun aRootThatHasFinishedOnAnotherThreadLeavesTheOthersToo() {
+    task(SecondActivity::class.java, SecondActivity::class.java)
+    onAnother {
+      made[0].finish()
+      made[0].finishAndRemoveTask()
     }
     waitFor("its end") { destroyed().isNotEmpty() }
     assertEquals(listOf("destroyed 0"), settled())

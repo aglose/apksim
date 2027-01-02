@@ -332,21 +332,21 @@ shown 'LifeActivity csrLpTEsrLpTEsrpTEsr'
 # An activity with an affinity of its own is started. There is one stack, so it goes on top of the first one.
 expect 'another task' '-> tapped' 'launcher apps' 'settle 10000 300' 'tap-text Other task'
 shown 'OtherActivity csr'
-# Each of the two comes back as it was, the one tapped, and not a second copy of it. The singleTask one gets the intent.
+# Each of the two comes back as it was, the one tapped, and not a second copy of it. The singleTask one gets the intent, between onStart and onResume.
 expect 'the first task' '-> tapped' 'launcher apps' 'settle 10000 300' 'tap-text Life test'
 shown 'LifeActivity csrLpTEsrLpTEsrpTEsrLpTEsr'
 expect 'the other task again' '-> tapped' 'launcher apps' 'settle 10000 300' 'tap-text Other task'
-shown 'OtherActivity csrLpTIEsr'
+shown 'OtherActivity csrLpTEsIr'
 # By command, as a tap: by label from the app in front, by number from the face, and by class.
 expect 'the entries' '/.LifeActivity "Life test"' 'launcher list'
 expect 'opening one' '-> ok' 'launcher open life test'
 shown 'LifeActivity csrLpTEsrLpTEsrpTEsrLpTEsrLpTEsr'
 number="$(drive 'launcher list' | grep -oE '[0-9]+: [^ ]*OtherActivity' | cut -d: -f1)"
 expect 'and the other' '-> ok' home 'settle 10000 300' "launcher open $number"
-shown 'OtherActivity csrLpTIEsrLpTIEsr'
+shown 'OtherActivity csrLpTEsIrLpTEsIr'
 expect 'another package' 'no such app' 'launcher open other.app/.LifeActivity'
 expect 'by its class' '-> ok' home 'launcher open .OtherActivity'
-shown 'OtherActivity csrLpTIEsrLpTIEsrLpTIEsr'
+shown 'OtherActivity csrLpTEsIrLpTEsIrLpTEsIr'
 expect 'one that is not there' 'no such app' 'launcher open 99'
 expect 'finishing it' '-> tapped' 'tap-text Finish'
 shown 'LifeActivity csrLpTEsrLpTEsrpTEsrLpTEsrLpTEsrLpTEsr'

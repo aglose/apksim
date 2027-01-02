@@ -410,7 +410,9 @@ public class Host {
       slot.stack.addAll(records);
       destroyActivity(c);
       TestActivities.ShadowSimActivity.replaced(old, made.get());
+      TestActivities.ShadowSimActivity.place(old, made);  // for AppTasks.now: elsewhere a relaunch keeps the record
       made.create(state).start().restoreInstanceState(state).postCreate(state).resume().visible();
+      TestActivities.madeAgain(old);
     });
   }
 
@@ -586,7 +588,8 @@ public class Host {
 
   /** The same, and as it was with A while that one leaves it. */
   static List<Activity> activities(Activity a) {
-    if (a != null && a == leaving) return new ArrayList<>(leavingFrom);
+    List<Activity> from = leavingFrom;
+    if (a != null && a == leaving && from != null) return new ArrayList<>(from);
     Host h = current;
     List<Activity> out = new ArrayList<>();
     if (h == null) return out;
@@ -3119,10 +3122,11 @@ public class Host {
         stack.push(running);
       }
       if (up != null && up.answered) stack.stream().filter(c -> c.get() == up.parent()).findFirst().ifPresent(c -> results.answerCancelled(c, delivered, 0));
-      // As ActivityThread: a resumed one is paused around onNewIntent; a stopped one gets it before onRestart.
+      // As TransactionExecutor: a resumed one is paused around onNewIntent, and a stopped one is started before it.
       String runPkg = running.get().getPackageName();
       withPkg(runPkg, () -> {
         if (running.get().isResumed()) running.pause();
+        else if (isStopped(running.get()) && !controls.away()) running.restart();  // it stays stopped while the app is hidden
         results.deliverHeld(running);  // a device sends pending results before new intents
         delivered.setExtrasClassLoader(running.get().getClassLoader());
         if (callerPkg != null) {
@@ -3247,7 +3251,10 @@ public class Host {
             arrange(new ArrayList<>(stack), false);
             AwayActivities.paused(ask);
           }
-          case AwayActivities.NEW_INTENT -> to.newIntent(ask.intent());
+          case AwayActivities.NEW_INTENT -> {
+            if (ask.order()[0] == 1 && isStopped(to.get())) to.restart();  // as in deliverToRunning
+            to.newIntent(ask.intent());
+          }
           case AwayActivities.RESULT -> {
             if (ask.order()[0] == 1 && isStopped(to.get())) to.restart();  // between onStart and onResume, as below
             results.fromStandIn(ask.a(), ask.b(), ask.intent());
@@ -3503,7 +3510,7 @@ public class Host {
     DesktopTasks.Asker asker = DesktopTasks.caller(next);
     Context caller = asker == null ? null : asker.context().get();
     Activity callerActivity = DesktopTasks.activityOf(caller);
-    DesktopTasks.Caller found = callerActivity == null ? null : desktop.findActivity(callerActivity);
+    DesktopTasks.Caller found = callerActivity == null ? null : desktop.findActivity(AppTasks.now(callerActivity));
     DesktopTasks.TaskSlot sourceSlot;
     ArrayDeque<ActivityController<? extends Activity>> source;
     ActivityController<? extends Activity> asking;

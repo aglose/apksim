@@ -5,6 +5,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Point;
+import android.os.Handler;
 import android.os.Looper;
 import android.util.StringBuilderPrinter;
 import android.view.View;
@@ -914,7 +915,12 @@ public final class Bundles {
    * reads its windows now, while they are still there. A screen on its way out cannot change what the test does next.
    */
   static void finishing(Activity a) {
-    if (ON && nodesPending) pendingNodes("as " + a.getClass().getSimpleName() + " finished", a);
+    if (!ON || !nodesPending) return;
+    if (!Looper.getMainLooper().isCurrentThread()) {
+      new Handler(Looper.getMainLooper()).post(() -> finishing(a));  // before its end, which the same thread posts next
+      return;
+    }
+    pendingNodes("as " + a.getClass().getSimpleName() + " finished", a);
   }
 
   // --- the main thread and the log -------------------------------------------------------------------------------

@@ -85,7 +85,8 @@ final class Framework {
   Popups.Toast toast;
   final Commands commands;
   final AccessPrompts prompts;
-  final ArrayDeque<Screen> stack = new ArrayDeque<>();
+  /** Top first. Any thread may read it, and walks it as it was: the main one puts another in its place ({@link #change}). */
+  volatile ArrayDeque<Screen> stack = new ArrayDeque<>();
   final Vm vm;
   final AndroidContext context;
   ArtManifest manifest;
@@ -127,6 +128,15 @@ final class Framework {
     animators = new Animators(vm);
     context = new AndroidContext(vm, packageName);
   }
+
+  /** Every change of the stack, which another thread sees whole or not at all. Main thread. */
+  void change(java.util.function.Consumer<ArrayDeque<Screen>> how) {
+    ArrayDeque<Screen> next = new ArrayDeque<>(stack);
+    how.accept(next);
+    stack = next;
+  }
+
+  void toFront(Screen screen) { change(s -> { s.remove(screen); s.push(screen); }); }
 
   void device(String name) {
     DisplayControls.device(this, name);
@@ -248,6 +258,7 @@ final class Framework {
   void restart(Screen s) {
     if (s.started || s.finishing || s.remote != null) return;
     s.lifecycle.call("Restart", null);
+    if (s.finishing) return; // as ActivityThread.handleStartActivity: one that has finished is not started
     s.lifecycle.run("Start", null);
     s.started = true;
     s.shown(true);
@@ -272,6 +283,7 @@ final class Framework {
       }
       s.saved = null;
       if (front) deliver(s);
+      if (s.finishing) return; // in its onActivityResult
       s.lifecycle.run("Resume", null);
       vm.call(s.activity, "onPostResume", "()V");
       s.resumed = true;
@@ -307,7 +319,7 @@ final class Framework {
     screen.retained = retained;
     screen.lifecycle.kept = kept;
     lastStarted = screen;
-    if (replaced == null) stack.push(screen);
+    if (replaced == null) change(s -> s.push(screen));
     else replace(replaced, screen);
     if (replaced != null) screen.results.addAll(replaced.results); // it hears them before it resumes in front
     if (remote) {
@@ -323,9 +335,9 @@ final class Framework {
         if (saved != null) screen.lifecycle.call("RestoreInstanceState", saved);
         screen.lifecycle.call("PostCreate", saved);
         resume(screen);
-      }
+      } else screen.recreate = false; // only one that was started is made again
     }
-    if (old != null && !screen.finishing && !screen.translucent() && (manifest == null || !manifest.dialog(target))) {
+    if (old != null && !screen.finishing && covers(screen)) {
       // An opaque window also covers activities left visible below a floating one.
       // Instrumentation can temporarily cover the target to stop or finish it. It remains in
       // memory, so defer a post-stop state capture until a replacement actually needs it.
@@ -338,20 +350,25 @@ final class Framework {
     return screen;
   }
 
+  /** Whether nothing below it is seen. */
+  boolean covers(Screen s) { return !s.translucent() && (manifest == null || !manifest.dialog(s.activity.type)); }
+
   /** Keep a covered activity's slot and direct results to its replacement, even for a launch still on the queue. */
   private void replace(Screen old, Screen next) {
-    for (int i = stack.size(); i > 0; i--) {
-      Screen entry = stack.removeFirst();
-      if (entry.caller == old) entry.caller = next;
-      stack.addLast(entry == old ? next : entry);
-    }
+    next.place = old.place; // before the stack has it: another thread may end it from there
+    next.place.set(next);
+    change(s -> {
+      for (int i = s.size(); i > 0; i--) {
+        Screen entry = s.removeFirst();
+        if (entry.caller == old) entry.caller = next;
+        s.addLast(entry == old ? next : entry);
+      }
+    });
     for (int i = pending.size(); i > 0; i--) {
       Start entry = pending.removeFirst();
       if (entry.up != null && entry.up.parent == old) entry.up.parent = next;
       pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next, entry.peerToken, entry.task, entry.turn, entry.up) : entry);
     }
-    next.place = old.place;
-    next.place.set(next);
     next.noHistory = old.noHistory;
     next.peerToken = old.peerToken;
     if (peers != null) peers.replace(old, next);
@@ -378,12 +395,13 @@ final class Framework {
     Object kept = screen.forgotten ? null : screen.lifecycle.keep();
     screen.lifecycle.run("Destroy", null);
     screen.closeWindows();
+    screen.ended = true;
     Screen next = start(new Start(screen.launched, screen.info, screen.request, screen.caller), saved, retained, kept, screen);
     if (covered) {
       pause(next);
       if (!visible) stop(next);
     }
-    if (closing.remove(screen)) screen.finish(); // it finished meanwhile, in its onDestroy for one: the new one goes
+    if (screen.finishing) screen.finish(); // it finished meanwhile, in its onDestroy for one: the new one goes
   }
 
   /** Results reach their activity before it resumes. */
@@ -420,17 +438,39 @@ final class Framework {
 
   /** The stack, top first, and as it was with SCREEN while that one leaves it. */
   List<Screen> stackOf(Screen screen) {
-    return screen == leaving ? leavingFrom : List.copyOf(stack);
+    List<Screen> from = leavingFrom; // another thread may ask
+    return from != null && screen == leaving ? from : List.copyOf(stack);
+  }
+
+  /**
+   * SCREENS, or those in their place, finish. From another thread, too, they are finishing at once, as on a device, so that a
+   * start right after joins none of them. The main one then takes all of them together, and none comes up in between.
+   */
+  void finish(List<Screen> screens) {
+    List<Screen> ending = new ArrayList<>();
+    for (Screen s : screens) {
+      Screen now = s.ending();
+      if (now.finishes()) ending.add(now);
+    }
+    if (ending.isEmpty()) return;
+    if (vm.threads.isMain()) closing.addAll(ending);
+    else loopers.postMain(() -> closing.addAll(ending));
   }
 
   void destroy(Screen screen) {
-    closing.remove(screen); // one that had finished itself goes here with others
+    screen = screen.ending(); // it may have been made again since
+    if (screen.ended) return; // a start that cleared its task, or came back to one below it, was first
     if (vm.bundles != null) vm.bundles.finishing(vm, screen);
     boolean foreground = stack.peek() == screen;
     leavingFrom = List.copyOf(stack);
     leaving = screen;
+    screen.finishing = true;
+    screen.recreate = false;
     pause(screen);
-    stack.remove(screen);
+    Screen gone = screen;
+    change(s -> s.remove(gone));
+    screen.ended = true;
+    screen.place.set(null); // an old one that the app leaks keeps no other
     if (screen.remote != null) {
       if (!screen.remoteEnded) vm.processes.screen(screen, "destroy", null, 0, 0);
       screen.remoteEnded = true;
@@ -442,6 +482,7 @@ final class Framework {
     if (foreground) {
       ime = false;
       Screen next = stack.peek();
+      if (next != null && next.finishing) next.recreate = false; // its configuration changed while it was covered, and it does not come back
       // A child waits for the hub to deliver the result and choose the next activity.
       if (next != null && !next.finishing && !behind.away && (vm.processes == null || !vm.processes.isOther())) {
         if (next.recreate) recreate(next); // its configuration changed while it was covered
@@ -618,8 +659,8 @@ final class Framework {
         modalAttached = false;
         windows.refocus();
       } else if (!pending.isEmpty()) Launches.run(this, pending.remove());
+      else if (!stack.isEmpty() && stack.element().recreate && !behind.away) recreate(stack.element()); // also one that has finished since
       else if (!closing.isEmpty()) destroy(closing.remove());
-      else if (!stack.isEmpty() && stack.element().recreate && !behind.away) recreate(stack.element());
       else if (!loopers.dispatchNanos(nowNanos(), frames == 0 && dirty && !stack.isEmpty())) break;
       AppRestarts.check(vm);
     }

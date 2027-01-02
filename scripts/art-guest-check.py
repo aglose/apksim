@@ -421,12 +421,31 @@ def suite(args, check):
                           "finishAffinityLeavesAnotherTask finishAndRemoveTaskOfTheRootLeavesAnotherTask "
                           "finishAndRemoveTaskOfARootThatHasFinishedLeavesTheOthers anIntentSendersActivityIsInTheTaskOfItsCaller "
                           "anotherThreadMayCallFinishAffinity anotherThreadMayCallFinishAndRemoveTask "
-                          "oneThatWasMadeAgainStillEndsItsTask theResultIsTheOneThatTheCallerHasSet finishAsItIsMadeAgainEndsTheNewOne",
+                          "oneThatWasMadeAgainStillEndsItsTask theResultIsTheOneThatTheCallerHasSet finishAsItIsMadeAgainEndsTheNewOne "
+                          "whatAnotherThreadEndsIsFinishingAtOnce whatTheCallerStartsNextOnAnotherThreadStays aRootThatHasFinishedOnAnotherThreadLeavesTheOthersToo",
         "NavigateUpTest": "aStandardParentIsMadeAgain oneThatWasMadeAgainStillGoesUp anotherThreadGetsTheAnswerToo theNearestOneIsTheParent theUpArrowOfAnEmbeddedOneIsItsParents theUpArrowGoesToTheParentInTheManifest "
                           "whatIsOverTheCallerStays withClearTopWhatIsOverTheCallerGoes "
                           "withSingleTopTheParentGetsTheIntent withoutAParentInTheManifestTheUpArrowDoesNothing "
                           "withoutTheParentOnlyTheCallerEnds "
                           "oneThatHasFinishedStillGoesUpInItsOnDestroy",
+    }, flags=("-e", "startActivities", "true"))
+    check("Lifecycle order", {
+        "LifecycleOrderTest": (
+            "aSplashThatClearsItsTaskAndFinishesInOnResume aSplashThatFinishesFirstAndThenClearsItsTask "
+            "aSplashThatClearsItsTaskInOnCreate aSplashThatClearsItsTaskInOnStart "
+            "aFinishedActivityAboveTheOneThatComesBack finishInOnPauseWhileItIsMadeAgain "
+            "finishInOnStopWhileItIsMadeAgain finishInOnDestroyWhileItIsMadeAgain "
+            "finishOfTheOldOneAfterItWasMadeAgain recreateAndThenFinish recreateAndThenFinishInOnCreate "
+            "finishAndThenRecreate finishInOnActivityResult finishInOnRestart finishInOnNewIntent "
+            "finishInEachCallbackOfItsEnd finishAffinityOfTheOldOneAfterItWasMadeAgain "
+            "finishAndRemoveTaskOfTheOldOneAfterItWasMadeAgain anOldOneKeepsNoneMadeAfterIt finishOfTheWholeTaskAfterARotation "
+            "aNewIntentForAnAppBehindTheHomeScreen aStartOverAnAppBehindTheHomeScreen "
+            "finishAffinityOfTheOldOneEndsThoseBelow finishAffinityInOnStopWhileItIsMadeAgainEndsThoseBelow "
+            "finishAffinityInOnDestroyWhileItIsMadeAgainEndsThoseBelow finishAndRemoveTaskOfTheOldRootEndsThoseAbove "
+            "navigateUpToOfTheOldOneAfterItWasMadeAgain navigateUpToInOnStopWhileItIsMadeAgain navigateUpToInOnDestroyWhileItIsMadeAgain "
+            "finishActivityOfTheOldOne finishActivityOfWhatTheOldOneStarted finishAffinityEndsThoseBelow finishAffinityStopsAtAnotherAffinity "
+            "finishAffinityAfterFinish finishAffinityAfterAStart finishAffinityCancelsTheResultOfOneBelow "
+            "finishAffinityTellsNoneThatEndsOfItsResult finishAndRemoveTaskOfTheRoot finishAndRemoveTaskOfAnother"),
     }, flags=("-e", "startActivities", "true"))
     check("UI Automator app journeys", {
         "upgrade.AppUiAutomatorUpgradeTest": (

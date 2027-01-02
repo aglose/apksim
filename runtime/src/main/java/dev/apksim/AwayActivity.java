@@ -328,7 +328,11 @@ public final class AwayActivity extends Activity {
 
   @Override
   protected void onNewIntent(Intent intent) {
-    tell(AwayActivities.NEW_INTENT, d -> d.writeTypedObject(intent, 0));
+    boolean back = !Host.isStopped(this);  // else the app is hidden, and it gets the intent there
+    tell(AwayActivities.NEW_INTENT, d -> {
+      d.writeInt(back ? 1 : 0);
+      d.writeTypedObject(intent, 0);
+    });
   }
 
   /** What an activity it started for the other one answers: REQUEST is the number that one's own request has there. */

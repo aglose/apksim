@@ -298,6 +298,23 @@ def going_up(tmp):
     app.end()
 
 
+def remote_intent(tmp):
+    """One in another process that starts itself 1.5 s after the phone is locked, or after Home, has the intent once: stopped, or as it comes back."""
+    for command, expected in (("lock", ["new intent"]), ("home", ["restarts", "new intent", "resumed"])):
+        app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".WebActivity")
+        if not app.says("first-frame"):
+            report("an intent after " + command, False, app.log()[-1200:])
+            app.end()
+            continue
+        port = re.search(r"control port (\d+)", app.log())[1]
+        subprocess.run([sys.executable, ROOT / "scripts/drive.py", port, "tap 300 900", "type later", command], capture_output=True, timeout=60)
+        # A second after the intent it finishes.
+        until(lambda: "WebActivity destroyed" in app.log(), 20)
+        had = re.findall(r"WebActivity (restarts|new intent|resumed)", app.log().partition("WebActivity stopped")[2])
+        report("an intent after " + command, had == expected, f"{had}, not {expected}")
+        app.end()
+
+
 def watchdog(tmp):
     """A healthy child can start more slowly than the hub's ANR timeout. A stuck child still times out."""
     from art_jdk import tool
@@ -555,6 +572,7 @@ if __name__ == "__main__":
         no_activity(tmp)
         remote_activity(tmp)
         going_up(tmp)
+        remote_intent(tmp)
         remote_launcher(tmp)
         remote_dialog(tmp)
         screens(tmp)

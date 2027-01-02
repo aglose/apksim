@@ -14,6 +14,7 @@ final class Lifecycle {
   private final Vm vm;
   private Obj manager; // the fragments, from the first use on
   private int state;
+  boolean destroyed; // as Activity.mDestroyed: from just before onDestroy
   Object kept; // the fragments and loaders that the activity before this one kept
 
   Lifecycle(Vm vm, Obj activity, List<Object> applicationCallbacks) {
@@ -57,6 +58,7 @@ final class Lifecycle {
     boolean leaving = event.equals("Pause") || event.equals("Stop") || event.equals("Destroy");
     if (vm.instrumentation != null && event.equals("Create")) vm.instrumentation.activity(vm, activity, "PRE_ON_CREATE");
     notify("Pre" + suffix, state, leaving);
+    if (event.equals("Destroy")) destroyed = true;
     if (leaving) fragments(event, event.equals("Destroy") ? 0 : event.equals("Stop") ? 2 : 3);
     else if (event.equals("Start") && manager != null) vm.call(manager, "executePendingTransactions", "()Z");
     call(event, state);

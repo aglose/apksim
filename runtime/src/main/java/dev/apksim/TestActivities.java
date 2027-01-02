@@ -82,13 +82,13 @@ public final class TestActivities {
     return withWindows(null);
   }
 
-  /** The same, with {@code caller} also while it finishes. */
+  /** The same, with {@code caller} also while it finishes, and in its onDestroy. */
   static List<Activity> withWindows(Activity caller) {
     List<View> views = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");
     List<Activity> out = new ArrayList<>();
     for (View v : new ArrayList<>(views)) {
       Activity a = v == null ? null : activityOf(v);  // null: the main thread removed a window during the copy
-      if (a != null && (a == caller || !a.isFinishing()) && !a.isDestroyed() && !out.contains(a)) out.add(a);
+      if (a != null && (a == caller || !a.isFinishing() && !a.isDestroyed()) && !out.contains(a)) out.add(a);
     }
     return out;
   }
@@ -567,7 +567,9 @@ public final class TestActivities {
   }
 
   static ActivityController<?> controller(Activity a) {
-    return ReflectionHelpers.getField(Shadow.extract(a), "controller");
+    Object shadow = Shadow.extract(a);
+    if (shadow instanceof ShadowSimActivity s && s.place != null) return s.place[0];
+    return ReflectionHelpers.getField(shadow, "controller");
   }
 
   /** Delivers a permission request's answer as Activity.dispatchRequestPermissionsResult does: the next one may be made. */
@@ -576,12 +578,9 @@ public final class TestActivities {
     a.onRequestPermissionsResult(requestCode, permissions, results, deviceId);
   }
 
-  /**
-   * ActivityController has made {@code old} again. When that one finished meanwhile, in its onDestroy for one, the new one goes:
-   * on a turn of its own, as the one below would come up before it hears the result while the stack is being arranged.
-   */
+  /** {@code old} has been made again. When it finished meanwhile, in its onDestroy for one, the new one goes: to the system both are one activity. */
   public static void madeAgain(Activity old) {
-    if (old.isFinishing()) post(() -> ((ShadowSimActivity) Shadow.extract(old)).finish());
+    if (old.isFinishing()) ((ShadowSimActivity) Shadow.extract(old)).finish();
   }
 
   private static void post(Runnable r) {
@@ -716,6 +715,18 @@ public final class TestActivities {
     private android.app.PictureInPictureParams picture;
     private android.view.WindowManager.LayoutParams fullSize;
     private boolean repin;
+    /**
+     * Of a guest's window on the desktop that was made again with another controller: the live one, for all its instances,
+     * so that an old one that an app keeps holds none of those between.
+     */
+    private volatile ActivityController<?>[] place;
+
+    static void place(Activity old, ActivityController<?> made) {
+      ShadowSimActivity was = Shadow.extract(old), now = Shadow.extract((Activity) made.get());
+      ActivityController<?>[] place = was.place == null ? new ActivityController<?>[1] : was.place;
+      place[0] = made;
+      now.place = was.place = place;
+    }
 
     @Implementation
     @Override protected void enterPictureInPictureMode() {
@@ -869,6 +880,7 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void recreate() {
+      if (realActivity.isFinishing()) return;  // as ActivityThread.scheduleRelaunchActivityIfPossible
       if (testRun()) {
         ActivityController<?> c = controller(realActivity);
         if (c == null) {
@@ -879,7 +891,7 @@ public final class TestActivities {
         // and not once that activity is destroyed (ActivityThread drops a relaunch whose record is gone, where
         // Robolectric threw "destroyed already").
         post(() -> ActivityController.whenSettled(() -> {
-          if (!c.get().isDestroyed()) c.recreate();
+          if (!over(c.get())) c.recreate();
         }));
         return;
       }
@@ -1037,6 +1049,11 @@ public final class TestActivities {
     }
   }
 
+  /** Whether no relaunch comes for {@code a}: it is destroyed, or has finished while stopped or before its onStart. */
+  private static boolean over(Activity a) {
+    return a.isDestroyed() || a.isFinishing() && Host.isStopped(a);
+  }
+
   private static boolean recreating;
   private static final java.util.ArrayDeque<Runnable> DEFERRED_RECREATES = new java.util.ArrayDeque<>();
 
@@ -1051,7 +1068,7 @@ public final class TestActivities {
       done.run();  // a recreate() during this relaunch (the old activity's teardown) is a new request
       // Nothing to relaunch when the activity that asked is gone: finished and destroyed (Robolectric's recreate
       // throws there), or already relaunched by something else (a configuration change), as a device merges them.
-      if (c.get() == asker && !asker.isDestroyed() && !Host.recreate(c)) {
+      if (c.get() == asker && !over(asker) && !Host.recreate(c)) {
         System.err.println("[apksim] recreate: " + asker.getClass().getName()
             + " is not in the activity stack; Robolectric's recreate");
         c.recreate();

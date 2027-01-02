@@ -614,17 +614,11 @@ final class AppTasks {
 
   /**
    * Activity.finishAffinity: {@code a} and those below it in its task, down to the first of another affinity, as the
-   * system's ActivityRecord.finishIfSameAffinity. Any thread: they end on the main one.
+   * system's ActivityRecord.finishIfSameAffinity. Any thread: they are finishing at once, as on a device, so that a start
+   * right after joins none of them, and end on the main one.
    */
-  static void finishAffinity(Activity a) {
-    finishAffinity(a, new Throwable("Activity.finishAffinity()"));
-  }
-
-  private static void finishAffinity(Activity caller, Throwable by) {
-    if (!Looper.getMainLooper().isCurrentThread()) {
-      onMain(() -> finishAffinity(caller, by));
-      return;
-    }
+  static void finishAffinity(Activity caller) {
+    Throwable by = new Throwable("Activity.finishAffinity()");
     Activity a = TestActivities.ShadowSimActivity.ending(caller);
     if (AppProcesses.on && AppProcesses.other()) {
       AppProcesses.tellTask(ASK_AFFINITY, a);  // the default one has the task whole
@@ -638,15 +632,8 @@ final class AppTasks {
   }
 
   /** Activity.finishAndRemoveTask: {@code a}, and all over it when it is its task's root, which ends with it then. Any thread, as {@link #finishAffinity}. */
-  static void finishAndRemoveTask(Activity a) {
-    finishAndRemoveTask(a, new Throwable("Activity.finishAndRemoveTask()"));
-  }
-
-  private static void finishAndRemoveTask(Activity caller, Throwable by) {
-    if (!Looper.getMainLooper().isCurrentThread()) {
-      onMain(() -> finishAndRemoveTask(caller, by));
-      return;
-    }
+  static void finishAndRemoveTask(Activity caller) {
+    Throwable by = new Throwable("Activity.finishAndRemoveTask()");
     Activity a = TestActivities.ShadowSimActivity.ending(caller);
     List<Activity> ending = List.of(a);
     if (a.isFinishing()) {
@@ -734,7 +721,12 @@ final class AppTasks {
   /** {@code ending}, top first, finish at once, so none of them comes up in between. {@code caller}, one of them, asked for it. */
   private static void end(Activity caller, List<Activity> ending, Throwable by) {
     if (caller instanceof AwayActivity && ending.size() == 1) return;  // its own process says that it finished, and with what result
-    for (Activity a : ending) ((TestActivities.ShadowSimActivity) Shadow.extract(a)).ended(by, a == caller);
+    // From the bottom up: to the main thread none is on top of one that is to finish next, which would come up.
+    for (int i = ending.size() - 1; i >= 0; i--) {
+      Activity a = ending.get(i);
+      ((TestActivities.ShadowSimActivity) Shadow.extract(a)).ended(by, a == caller);
+    }
+    if (!Looper.getMainLooper().isCurrentThread()) Host.wake();
     DesktopTasks desktop = Host.desktop();
     if (desktop != null) desktop.changed = true;
     if (!TestActivities.testRun()) return;  // Host's loop takes finishing activities off its stack

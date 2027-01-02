@@ -46,6 +46,7 @@ class LeftOpenActivityTest {
     /** Kept across tests, as a page object's or a companion's views are. */
     private val keptRoot by lazy { onView(isRoot()) }
     private var monitor: Any? = null
+    private var callbacks: Application.ActivityLifecycleCallbacks? = null
   }
 
   @Test
@@ -53,7 +54,7 @@ class LeftOpenActivityTest {
     left.clear()
     destroyed.clear()
     started = InstrumentationRegistry.getArguments().getString("startActivities") == "true"
-    ApplicationProvider.getApplicationContext<Application>().registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+    callbacks = object : Application.ActivityLifecycleCallbacks {
       override fun onActivityCreated(a: Activity, b: Bundle?) { left += a }
       override fun onActivityDestroyed(a: Activity) { destroyed += a.javaClass.simpleName }
       override fun onActivityStarted(a: Activity) {}
@@ -61,7 +62,7 @@ class LeftOpenActivityTest {
       override fun onActivityPaused(a: Activity) {}
       override fun onActivityStopped(a: Activity) {}
       override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
-    })
+    }.also { ApplicationProvider.getApplicationContext<Application>().registerActivityLifecycleCallbacks(it) }
     val scenario = ActivityScenario.launch(MainActivity::class.java)
     scenario.onActivity { dialog = AlertDialog.Builder(it).setMessage("Left open").show() }
     onView(withText("Left open")).check(matches(isDisplayed()))
@@ -75,7 +76,11 @@ class LeftOpenActivityTest {
 
   @Test
   fun b_findsThemDestroyed() {
-    assumeTrue(left.isNotEmpty())
+    assumeTrue(Companion.left.isNotEmpty())
+    // They would keep every activity of the tests after these. (Not in an @AfterClass: on ART nothing ends between the tests of a class with one.)
+    ApplicationProvider.getApplicationContext<Application>().unregisterActivityLifecycleCallbacks(callbacks)
+    val left = Companion.left.toList()
+    Companion.left.clear()
     assertEquals(if (started) listOf("MainActivity", "SecondActivity") else listOf("MainActivity"), left.map { it.javaClass.simpleName })
     assertTrue("destroyed: $destroyed", left.all { it.isDestroyed })
     // Top first, as a device's runner finishes them.

@@ -249,12 +249,14 @@ modes_uiautomator() {
     --xml tests/junit-uia-adaptive-realtime.xml -e class "$adaptive" -e uiaEngine true -e uiaAdaptive true -e realtimeClock true \
     -- --uia adaptive --realtime-clock
   python3 scripts/ci-no-skips.py tests/junit-uia-adaptive-realtime.xml 9
-  # --start-activities
+  # --start-activities (without the cases that LifecycleOrderTest says need ART)
+  order=dev.apksim.composeapp.LifecycleOrderTest
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-start.xml -e startActivities true \
-    -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.FinishTaskTest,dev.apksim.composeapp.NavigateUpTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest,dev.apksim.composeapp.ActivityMonitorWaitTest \
+    -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.FinishTaskTest,dev.apksim.composeapp.NavigateUpTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest,dev.apksim.composeapp.ActivityMonitorWaitTest,$order \
+    -e notClass "$order#finishInOnActivityResult,$order#finishOfTheWholeTaskAfterARotation,$order#aNewIntentForAnAppBehindTheHomeScreen,$order#aStartOverAnAppBehindTheHomeScreen,$order#finishActivityOfTheOldOne,$order#finishActivityOfWhatTheOldOneStarted,$order#finishAffinityCancelsTheResultOfOneBelow,$order#finishAffinityTellsNoneThatEndsOfItsResult" \
     -- --start-activities
-  python3 scripts/ci-no-skips.py tests/junit-start.xml 58
+  python3 scripts/ci-no-skips.py tests/junit-start.xml 92
   up=dev.apksim.composeapp.upgrade
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-upgrade-start.xml -e startActivities true \

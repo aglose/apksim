@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Exercises real activity code, callbacks and UI state from the repository's APKs, without an SDK or display. */
 public final class FrameworkTest {
@@ -385,6 +387,26 @@ public final class FrameworkTest {
         || f.stack.element().request != 32) throw new AssertionError("queued launch kept the old caller");
   }
 
+  /** Another thread walks the stack for finishAffinity() while the main one makes the activities again or moves one: it sees each once. */
+  private static void stackOfAnotherThread() throws Exception {
+    Vm vm = launchVm("back", "phone");
+    Framework f = vm.framework;
+    Vm.Obj intent = Intents.explicit(f.context.pkg, f.context.pkg + ".Second");
+    for (int i = 0; i < 2; i++) {
+      Launches.start(vm, f.stack.element().activity, intent, -1);
+      f.tick();
+    }
+    List<Runnable> changes = List.of(f::recreateStack, () -> f.toFront(f.stack.getLast()), () -> f.destroy(f.stack.getLast()));
+    for (Runnable change : changes) {
+      List<Screen> before = List.copyOf(f.stack), seen = new ArrayList<>();
+      var walk = f.stack.iterator();
+      seen.add(walk.next());
+      change.run();
+      while (walk.hasNext()) seen.add(walk.next());
+      if (!seen.equals(before)) throw new AssertionError("a walk of " + before.size() + " activities saw " + seen.size());
+    }
+  }
+
   private static void guestMedia() throws Exception {
     Vm vm = launchVm("back", "phone");
     Framework f = vm.framework;
@@ -454,6 +476,7 @@ public final class FrameworkTest {
     shareRecreation();
     pickerRecreation();
     recreateStack();
+    stackOfAnotherThread();
     guestMedia();
     Framework tags = launchVm("issues", "phone", ".Ids").framework;
     for (int tag : new int[]{1, 158, 1460}) expect(tags.nodes(), "tag " + tag + "\"");

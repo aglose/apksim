@@ -276,18 +276,44 @@ public class IsolationApp extends Activity {
   }
 
   public static final class GuestScreen extends Activity {
+    private static GuestScreen first;
+    private static int made;
+    private TextView state;
+
     @Override protected void onCreate(Bundle saved) {
       super.onCreate(saved);
+      if (saved == null) {
+        first = this;
+        made = 0;
+      }
       String me = shortName(getPackageName());
       LinearLayout layout = new LinearLayout(this);
       layout.setOrientation(LinearLayout.VERTICAL);
       layout.setPadding(6, 4, 6, 4);
-      TextView tv = new TextView(this);
+      TextView tv = state = new TextView(this);
       tv.setTextSize(10f);
-      tv.setText("guestScreen=" + me + " calling=" + getCallingPackage());
+      tv.setText("guestScreen=" + me + " calling=" + getCallingPackage() + " made=" + ++made);
       layout.addView(tv);
       layout.addView(compactButton(this, me + " GuestClose", v -> finish()));
+      addRow(this, layout, me + " GuestRecreate", v -> recreate(), me + " GuestCloseFirst", v -> {
+        first.setResult(9);
+        first.finish();
+      });
+      layout.addView(compactButton(this, me + " GuestAskFirst", v -> first.startActivityForResult(new Intent(this, GuestAnswer.class), 5)));
       setContentView(layout);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      state.append(" asked=" + result + ":" + request + ":" + (data == null ? null : data.getAction()));
+    }
+  }
+
+  public static final class GuestAnswer extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      setResult(8, new Intent(getCallingPackage()));
+      finish();
     }
   }
 

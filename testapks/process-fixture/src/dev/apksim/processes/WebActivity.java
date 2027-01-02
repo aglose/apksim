@@ -128,6 +128,8 @@ public class WebActivity extends Activity {
         if (s.toString().endsWith("climb")) startActivity(new Intent(WebActivity.this, AnswerActivity.class).putExtra("stay", true).putExtra("up", true));
         if (s.toString().endsWith("upwards")) android.util.Log.i("Processes", "WEB up " + navigateUpTo(new Intent(WebActivity.this, AnswerActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)));
         if (s.toString().equals("front")) text.postDelayed(() -> getSystemService(ActivityManager.class).getAppTasks().get(0).moveToFront(), 1500);
+        if (s.toString().equals("later")) text.postDelayed(() -> startActivity(new Intent(WebActivity.this, WebActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("text", "back to")), 1500);
         if (s.toString().equals("again")) startActivity(new Intent(getIntent()).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       }
     });

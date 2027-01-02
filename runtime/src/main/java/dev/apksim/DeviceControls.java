@@ -2117,7 +2117,8 @@ final class DeviceControls {
     c.configurationChange(new Configuration(a.getResources().getConfiguration()),
         a.getResources().getDisplayMetrics(), Host.RELAUNCH);
     TestActivities.ShadowSimActivity.replaced(a, c.get());
-    Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);
+    // One that finished meanwhile ends in the loop: those below come up with what it started and its result, not before.
+    if (!c.get().isFinishing()) Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);
     return true;
   }
 
