@@ -238,7 +238,7 @@ final class Framework {
     }
   }
 
-  private void save(Screen s) {
+  void save(Screen s) {
     if (s.finishing) return;
     s.saved = vm.construct(Extras.BUNDLE);
     s.lifecycle.run("SaveInstanceState", s.saved);
@@ -339,6 +339,52 @@ final class Framework {
     if (tv) windows.touchMode = false;
     if (vm.processes != null && (remote || old != null && old.remote != null)) vm.processes.processStateChanged();
     return screen;
+  }
+
+  /** Rebuild one activity from a versioned checkpoint without non-configuration retained state. */
+  Screen restoreActivity(String className, Obj intent, ArtManifest.Info info, Obj saved, boolean noHistory) {
+    String target = "L" + className.replace('.', '/') + ";";
+    Intents.arrived(vm, intent, vm.loaders.app());
+    Obj activity = Factory.make(vm, ArtManifest.Kind.ACTIVITY, className, intent);
+    if (!vm.isInstance(activity, ACTIVITY)) throw new IllegalArgumentException("Not an Activity: " + target);
+    Screen screen = new Screen(this, activity, intent);
+    screen.task = AppTask.join(this, screen, null);
+    screen.info = info;
+    screen.noHistory = noHistory;
+    lastStarted = screen;
+    stack.push(screen);
+    vm.call(activity, "attachBaseContext", "(Landroid/content/Context;)V", Contexts.activityBase(vm));
+    screen.lifecycle.run("Create", saved);
+    if (!screen.finishing) {
+      screen.lifecycle.run("Start", null);
+      screen.started = true;
+      if (saved != null) vm.call(activity, "onRestoreInstanceState", "(Landroid/os/Bundle;)V", saved);
+      vm.call(activity, "onPostCreate", "(Landroid/os/Bundle;)V", saved);
+    }
+    dirty = true;
+    if (tv) windows.touchMode = false;
+    return screen;
+  }
+
+  /** Finish rebuilding a restored stack: resume the top activity and stop activities covered by an opaque one. */
+  void finalizeRestoredStack() {
+    boolean covered = false;
+    Screen top = null;
+    for (Screen screen : List.copyOf(stack)) {
+      if (screen.finishing) continue;
+      if (top == null) {
+        top = screen;
+        resume(screen);
+        covered = !screen.translucent() && (manifest == null || !manifest.dialog(screen.activity.type));
+      } else if (covered) {
+        stop(screen, true);
+      } else {
+        screen.shown(true);
+        covered = !screen.translucent() && (manifest == null || !manifest.dialog(screen.activity.type));
+      }
+    }
+    dirty = true;
+    tick();
   }
 
   /** Keep a covered activity's slot and direct results to its replacement, even for a launch still on the queue. */

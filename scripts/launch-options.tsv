@@ -102,6 +102,7 @@ option	value	cli	serve	beam	mcp	note
 --replay-dir	value	yes	no: reads a host folder	no: reads a host folder	no: reads a host folder	
 --replay-out	value	yes	no: writes files	no: writes files	no: writes files	
 --replay-secrets	value	yes	no: a launcher's own descriptor	no: a launcher's own descriptor	no: a launcher's own descriptor	
+--restore-checkpoint	value	yes	no: reads a host checkpoint file	no: reads a host checkpoint file	no: reads a host checkpoint file	ART saved-state checkpoint restore (docs/internals/recording.md)
 --sdcard-file	value	yes	yes	yes	yes	
 --sensor	value	yes	no: undecided	no: undecided	no: undecided	
 --serial	value	yes	yes	yes	yes	

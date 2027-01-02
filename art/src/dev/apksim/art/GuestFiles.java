@@ -590,38 +590,62 @@ final class GuestFiles {
    * app gave it: it can lead anywhere in the guest, or nowhere, and is only followed when the app uses it.
    * Stream spilled files and SQL databases in chunks so a snapshot need not fit on the heap. */
   synchronized void save(DataOutput out) throws IOException {
+    saveNodes(out, null, Set.of());
+  }
+
+  /** Live checkpoint snapshot of app-writable storage using the same layout as {@link #save}, checkpointing open SQLite databases before locking storage. */
+  void saveLive(DataOutput out, Database database) throws IOException {
+    if (database == null) {
+      synchronized (this) { saveNodes(out, null, Set.of()); }
+      return;
+    }
+    database.withAllLiveSnapshots(heldHosts -> {
+      synchronized (this) { saveNodes(out, database, heldHosts); }
+    });
+  }
+
+  private void saveNodes(DataOutput out, Database database, Set<java.nio.file.Path> heldHosts) throws IOException {
     byte[] buffer = new byte[64 * 1024];
-    long total = 0;
+    long[] total = new long[1];
     for (var entry : tree.entrySet()) {
       String path = entry.getKey();
       Node n = entry.getValue();
       if (!writable(path) || n.fixed) continue;
-      if (n.host != null) Database.recoverForSave(n.host);
-      long length = n.folder() ? SAVED_FOLDER : n.symlink() ? SAVED_LINK : n.fifo ? SAVED_FIFO : n.host == null ? n.size : n.spill.size();
-      if (length > LIMIT || (total += Math.max(0, length)) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
-      out.writeUTF(path);
-      boolean attrs = n.xattrs != null && !n.xattrs.isEmpty();
-      out.writeInt(attrs ? n.mode | WITH_XATTRS : n.mode);
-      out.writeLong(n.created);
-      out.writeLong(n.modified);
-      out.writeInt((int) length);
-      if (attrs) {
-        out.writeInt(n.xattrs.size());
-        for (var attr : n.xattrs.entrySet()) {
-          out.writeUTF(attr.getKey());
-          out.writeInt(attr.getValue().length);
-          out.write(attr.getValue());
+      if (n.host != null && !heldHosts.contains(n.host)) {
+        if (database != null && database.hasOpen(n.host)) {
+          throw new IOException("cannot checkpoint busy SQLite database: " + path);
         }
+        Database.recoverForSave(n.host);
       }
-      if (n.symlink()) out.writeUTF(n.target);
-      for (int at = 0; at < length;) {
-        int count = Math.min(buffer.length, (int) length - at);
-        n.read(at, buffer, 0, count);
-        out.write(buffer, 0, count);
-        at += count;
-      }
+      writeSavedNode(out, path, n, buffer, total);
     }
     out.writeUTF("");
+  }
+
+  private void writeSavedNode(DataOutput out, String path, Node n, byte[] buffer, long[] total) throws IOException {
+    long length = n.folder() ? SAVED_FOLDER : n.symlink() ? SAVED_LINK : n.fifo ? SAVED_FIFO : n.host == null ? n.size : n.spill.size();
+    if (length > LIMIT || (total[0] += Math.max(0, length)) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
+    out.writeUTF(path);
+    boolean attrs = n.xattrs != null && !n.xattrs.isEmpty();
+    out.writeInt(attrs ? n.mode | WITH_XATTRS : n.mode);
+    out.writeLong(n.created);
+    out.writeLong(n.modified);
+    out.writeInt((int) length);
+    if (attrs) {
+      out.writeInt(n.xattrs.size());
+      for (var attr : n.xattrs.entrySet()) {
+        out.writeUTF(attr.getKey());
+        out.writeInt(attr.getValue().length);
+        out.write(attr.getValue());
+      }
+    }
+    if (n.symlink()) out.writeUTF(n.target);
+    for (int at = 0; at < length;) {
+      int count = Math.min(buffer.length, (int) length - at);
+      n.read(at, buffer, 0, count);
+      out.write(buffer, 0, count);
+      at += count;
+    }
   }
 
   /** Passive snapshot of app-writable storage into a flight-recorder checkpoint data.zip (SlotPack layout). */

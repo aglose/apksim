@@ -715,7 +715,7 @@ def apk_digest(apk):
     return sha.hexdigest()
 
 
-def checkpoint_bundle(data, number):
+def checkpoint_bundle(data, number, engine="apksim"):
     """Copy only the requested activity state and data. The recorder writes in app-accessible
     scratch space. Never give the launcher an arbitrary archive, APK path, HAR or input journal."""
     buf = io.BytesIO()
@@ -729,20 +729,37 @@ def checkpoint_bundle(data, number):
                 raise Fail("unexpected checkpoint in recorder output")
             if not re.fullmatch(r"[a-f0-9]{64}", m.get("apkSha256") or ""):
                 raise Fail("checkpoint lacks its APK digest")
-            # ReplayPlan turns these two free-form device fields into launcher arguments.
-            device = cp["device"]
-            for value in [device.get("timezone", "")] + device.get("features", []):
-                if not isinstance(value, str) or value.startswith("--") or any(ord(c) < 32 for c in value):
-                    raise Fail("bad checkpoint device option")
-            device.pop("launcher", None)
-            manifest = {k: m[k] for k in ("format", "package", "apkSha256", "checkpoint")}
-            out.writestr("manifest.json", json.dumps(manifest, allow_nan=False))
-            # Replay without a HAR would send requests live. Do not reuse any recorded responses.
-            out.writestr("network.har", b'{"log":{"version":"1.2","entries":[]}}')
-            for entry in ("checkpoint/state.bin", "checkpoint/data.zip"):
-                if z.getinfo(entry).file_size + buf.tell() > CHECKPOINT_BYTES:
+            if engine == "art":
+                if cp.get("artStateVersion") != 1:
+                    raise Fail("checkpoint lacks versioned ART saved state")
+                info = z.getinfo("checkpoint/art-state.bin")
+                room = CHECKPOINT_BYTES - buf.tell()
+                if info.file_size > room:
                     raise Fail("checkpoint exceeds 64 MiB")
-                out.writestr(entry, z.read(entry))
+                with z.open(info) as src:
+                    raw_state = src.read(room + 1)
+                if len(raw_state) > room:
+                    raise Fail("checkpoint exceeds 64 MiB")
+                if len(raw_state) < 8 or raw_state[:4] != b"ARTC" or int.from_bytes(raw_state[4:8], "big") != 1:
+                    raise Fail("unsupported ART saved-state format")
+                manifest = {k: m[k] for k in ("format", "package", "apkSha256", "checkpoint")}
+                out.writestr("manifest.json", json.dumps(manifest, allow_nan=False))
+                out.writestr("checkpoint/art-state.bin", raw_state)
+            else:
+                # ReplayPlan turns these two free-form device fields into launcher arguments.
+                device = cp["device"]
+                for value in [device.get("timezone", "")] + device.get("features", []):
+                    if not isinstance(value, str) or value.startswith("--") or any(ord(c) < 32 for c in value):
+                        raise Fail("bad checkpoint device option")
+                device.pop("launcher", None)
+                manifest = {k: m[k] for k in ("format", "package", "apkSha256", "checkpoint")}
+                out.writestr("manifest.json", json.dumps(manifest, allow_nan=False))
+                # Replay without a HAR would send requests live. Do not reuse any recorded responses.
+                out.writestr("network.har", b'{"log":{"version":"1.2","entries":[]}}')
+                for entry in ("checkpoint/state.bin", "checkpoint/data.zip"):
+                    if z.getinfo(entry).file_size + buf.tell() > CHECKPOINT_BYTES:
+                        raise Fail("checkpoint exceeds 64 MiB")
+                    out.writestr(entry, z.read(entry))
     except (zipfile.BadZipFile, TypeError, KeyError, ValueError, AttributeError, RuntimeError, zlib.error) as e:
         raise Fail("invalid checkpoint recording: %s" % e)
     if buf.tell() > CHECKPOINT_BYTES:  # include the zip directory
@@ -992,7 +1009,7 @@ class Server:
                     o, " ".join(sorted(LAUNCH_OPTIONS)), " ".join(sorted(LAUNCH_FLAGS))))
             k += 1
         cmd.append(apk)
-        digest = apk_digest(apk) if self.engine != "art" else None
+        digest = apk_digest(apk)
         return self.start(cmd, apk, digest, tuple(replay_options), window=a.get("window") and self.window)
 
     def start(self, cmd, apk, digest, options, window=False, restored=None, env_extra=None):
@@ -1009,7 +1026,7 @@ class Server:
             if window:
                 i.cursor = "on"
             i.connect()
-            if restored:
+            if restored and i.engine != "art":
                 while True:
                     status = self.act(i, "replay")
                     if status.startswith("replay: matched;"):
@@ -1683,16 +1700,26 @@ class Server:
             if not saving.startswith("saving " + path + " (") or not saving.endswith(", from checkpoint #" + number + ")"):
                 raise Fail("recorder did not select the requested checkpoint")
             while True:
-                status = self.act(i, "rec").partition(" | last save: ")[2]
-                if re.fullmatch(re.escape(path) + r": \d+ KB in \d+ ms", status):
-                    break
-                if status != path + ": writing":
-                    raise Fail("checkpoint save failed or was superseded")
+                rec = self.act(i, "rec")
+                if i.engine == "art":
+                    status = rec.partition(", last save: ")[2]
+                    if status.endswith(")"):
+                        status = status[:-1]
+                    if re.fullmatch(re.escape(path) + r" \(\d+ KB in \d+ ms\)", status):
+                        break
+                    if status != "writing " + path:
+                        raise Fail("checkpoint save failed or was superseded")
+                else:
+                    status = rec.partition(" | last save: ")[2]
+                    if re.fullmatch(re.escape(path) + r": \d+ KB in \d+ ms", status):
+                        break
+                    if status != path + ": writing":
+                        raise Fail("checkpoint save failed or was superseded")
                 time.sleep(0.05)
             data = self.scratchdir.read(name, CHECKPOINT_BYTES)
         finally:
             self.scratchdir.unlink(name)
-        digest, bundle = checkpoint_bundle(data, int(number))
+        digest, bundle = checkpoint_bundle(data, int(number), engine=i.engine)
         if digest != i.apk_digest:
             raise Fail("the APK has changed since launch: launch it again before taking a checkpoint")
         cid = "c%d" % self.next_checkpoint
@@ -1726,9 +1753,17 @@ class Server:
         apk = self.allowed_apk(path)
         if apk != path or apk_digest(apk) != digest:
             raise Fail("restore needs the original, unchanged APK")
-        # The guest can write STATE and the system temp folder on a Mac. Hand ReplayPlan a fresh
+        # The guest can write STATE and the system temp folder on a Mac. Hand the launcher a fresh
         # copy in the server owner's home, outside the guest's writable directories.
         private = os.path.expanduser("~") if sys.platform == "darwin" else None
+        if self.engine == "art":
+            with tempfile.TemporaryDirectory(dir=private, prefix=".mcp-") as folder:
+                recording = os.path.join(folder, "checkpoint.apkrec")
+                with open(recording, "xb") as f:
+                    f.write(bundle)
+                cmd = [self.apksim, "--engine", "art", "--no-network", "--headless", "--no-autofill",
+                       "--control", "auto", "--restore-checkpoint", recording, *options, apk]
+                return self.start(cmd, apk, digest, options, restored=cid)
         with tempfile.TemporaryDirectory(dir=private, prefix=".mcp-") as folder, \
                 tempfile.TemporaryDirectory(dir=self.scratch, prefix="report-") as report:
             recording = os.path.join(folder, "checkpoint.apkrec")
@@ -1885,13 +1920,15 @@ def art_tools():
     import copy
     tools = []
     for name, desc, schema in copy.deepcopy(TOOLS):
-        if name in ("cursor", "claim", "events", "record", "state", "checkpoint", "checkpoints", "restore", "drop_checkpoint"):
+        if name in ("cursor", "claim", "events", "record", "state"):
             continue
         props = schema["properties"]
         if name == "launch":
             desc = "Start a trusted APK offline on ART. Use a preset device or a custom size."
             del props["record"]
             props["options"]["description"] = "Options: " + ", ".join(sorted(ART_OPTIONS))
+        elif name == "restore":
+            desc = "Launch a new offline headless ART instance from a checkpoint with isolated data. Repeat to branch independently."
         elif name == "type":
             props.pop("clear", None)
         elif name == "steps":

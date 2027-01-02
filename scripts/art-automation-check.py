@@ -141,7 +141,116 @@ def compose(folder, apks, native):
         print(f"{len(gles)} software GLES tests passed on ART")
 
 
+    branch_both_engines(folder, app)
+
+
+def mcp_session(engine, apps_dir, state_dir):
+    proc = subprocess.Popen(
+        ["./apksim", "mcp", "--engine", engine, "--apps", str(apps_dir)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, env=dict(os.environ, APKSIM_HOME=str(state_dir), APKSIM_STANDBY="0"),
+    )
+    seq = [0]
+
+    def tool(name, **arguments):
+        seq[0] += 1
+        req = {"jsonrpc": "2.0", "id": seq[0], "method": "tools/call",
+               "params": {"name": name, "arguments": arguments}}
+        proc.stdin.write(json.dumps(req) + "\n")
+        proc.stdin.flush()
+        raw = proc.stdout.readline()
+        if not raw:
+            raise AssertionError((engine, name, "EOF", proc.stderr.read()[-2000:]))
+        reply = json.loads(raw)
+        if reply.get("error"):
+            raise AssertionError((engine, name, reply["error"]))
+        res = reply["result"]
+        return res["content"][0]["text"], bool(res.get("isError"))
+
+    def ok(name, **arguments):
+        text, is_err = tool(name, **arguments)
+        if is_err:
+            raise AssertionError((engine, name, arguments, text))
+        return text
+
+    return proc, tool, ok
+
+
+def branch_both_engines(folder, compose_apk):
+    """Two branches from one checkpoint preserve saved state and SQLite independently, lose process-only state,
+    survive source exit, respect the live instance limit and refuse a changed APK on both engines."""
+    import shutil
+    for engine in ("apksim", "art"):
+        apps = folder / f"branch-{engine}-apps"
+        state = folder / f"branch-{engine}-state"
+        apps.mkdir(parents=True, exist_ok=True)
+        state.mkdir(parents=True, exist_ok=True)
+        apk = apps / "app-debug.apk"
+        shutil.copyfile(compose_apk, apk)
+        proc, tool, ok = mcp_session(engine, apps, state)
+        try:
+            if ok("checkpoints") != "none":
+                raise AssertionError((engine, "expected no checkpoints at start"))
+            ok("launch", apk=str(apk))
+            ok("open_url", url="apksim://faults")
+            ok("tap", text="Add to saved")
+            ok("tap", text="Add to count")
+            cp = ok("checkpoint")
+            if not cp.startswith("checkpoint c1 from a1 "):
+                raise AssertionError((engine, cp))
+            ok("tap", text="Add to saved")
+            restored = ok("restore", checkpoint="c1")
+            if "launched a2 " not in restored or "restored from c1" not in restored:
+                raise AssertionError((engine, restored))
+            b1 = ok("nodes", instance="a2")
+            if "saved: 1" not in b1 or "count: 0" not in b1:
+                raise AssertionError((engine, "saved vs process-only state", b1))
+            if not tool("restore", checkpoint="c1")[1]:
+                raise AssertionError((engine, "expected live instance limit refusal"))
+            ok("tap", instance="a2", text="Add to count")
+            if "saved: 2" not in ok("nodes", instance="a1"):
+                raise AssertionError((engine, "source diverged state lost"))
+            ok("quit", instance="a1")
+            ok("restore", checkpoint="c1")
+            if "count: 1" not in ok("nodes", instance="a2") or "count: 0" not in ok("nodes", instance="a3"):
+                raise AssertionError((engine, "independent branches after source exit failed"))
+            ok("quit", instance="a2")
+            ok("drop_checkpoint", checkpoint="c1")
+            if ok("checkpoints") != "none" or not tool("restore", checkpoint="c1")[1]:
+                raise AssertionError((engine, "dropped checkpoint still restorable"))
+            if "saved: 1" not in ok("nodes", instance="a3"):
+                raise AssertionError((engine, "drop affected live branch"))
+
+            # SQLite database independence across branches.
+            ok("back", instance="a3")
+            ok("tap", instance="a3", text="Trips")
+            ok("tap", instance="a3", text="Italian vacation")
+            cp2 = ok("checkpoint", instance="a3")
+            cid2 = cp2.split()[1]
+            ok("tap", instance="a3", selector="desc=Rename resId=rename-0")
+            a4 = ok("restore", checkpoint=cid2).split()[1]
+            if "Roman vacation" not in ok("nodes", instance=a4):
+                raise AssertionError((engine, "SQLite row not restored"))
+            ok("tap", instance=a4, selector="resId=rename-1")
+            ok("tap", instance="a3", text="Home")
+            ok("tap", instance="a3", text="Trips")
+            if "Tokyo weekend" in ok("nodes", instance=a4) or "Tokyo weekend" not in ok("nodes", instance="a3"):
+                raise AssertionError((engine, "SQLite writes leaked between branch and source"))
+            ok("quit", instance=a4)
+            apk.write_bytes(apk.read_bytes() + b"x")
+            msg, err = tool("restore", checkpoint=cid2)
+            if not err or "unchanged APK" not in msg:
+                raise AssertionError((engine, "changed APK not refused", msg, err))
+            ok("drop_checkpoint", checkpoint=cid2)
+            ok("quit", instance="a3")
+        finally:
+            proc.stdin.close()
+            proc.wait(30)
+    print("MCP checkpoint branching passed on both runtimes")
+
+
 def mcp(folder):
+    import shutil
     requests = [
         ("list", {}),
         ("launch", {"apk": str(KEYBOARD), "options": ["--plugin", "not-allowed.jar"]}),
@@ -183,8 +292,8 @@ def mcp(folder):
         if reply["id"] != i or reply.get("error") or bool(reply["result"].get("isError")) != (i in (2, len(requests))):
             raise AssertionError((i, str(reply)[:300]))
     tools = {tool["name"] for tool in replies[0]["result"]["tools"]}
-    if not {"launch", "inspect", "device"} <= tools or tools & {
-            "claim", "events", "cursor", "record", "checkpoint", "checkpoints", "restore", "drop_checkpoint"}:
+    if not {"launch", "inspect", "device", "checkpoint", "checkpoints", "restore", "drop_checkpoint"} <= tools or tools & {
+            "claim", "events", "cursor", "record", "state"}:
         raise AssertionError(tools)
     for i, expected in [(2, "not allowed"), (3, "not checked"), (5, "tést 入"), (6, "EditText"), (7, "path:"),
                         (len(requests), "bad value for --locale")]:
@@ -196,6 +305,49 @@ def mcp(folder):
         size = tuple(int.from_bytes(image[j:j+4], "big") for j in (16, 20))
         if image[:8] != b"\x89PNG\r\n\x1a\n" or dimensions and size != dimensions:
             raise AssertionError((i, size))
+
+    # Exercise ART MCP checkpoint branching end-to-end (including spaces in APKSIM_HOME).
+    apps = folder / "art-branch-apps"
+    apps.mkdir(parents=True, exist_ok=True)
+    apk = apps / "platform-fixture.apk"
+    shutil.copyfile(Path("testapks/platform-fixture/platform-fixture.apk"), apk)
+    proc, tool, ok = mcp_session("art", apps, state)
+    try:
+        if ok("checkpoints") != "none":
+            raise AssertionError("expected no checkpoints")
+        ok("launch", apk=str(apk), options=["--activity", "dev.apksim.platformfixture.Cycle"])
+        ok("tap", text="Count", count=2)
+        cp = ok("checkpoint")
+        if not cp.startswith("checkpoint c1 from a1 "):
+            raise AssertionError(cp)
+        ok("tap", text="Count")
+        if "c1 from a1" not in ok("checkpoints"):
+            raise AssertionError("c1 missing from checkpoints")
+        restored = ok("restore", checkpoint="c1")
+        if "launched a2 " not in restored or "restored from c1" not in restored:
+            raise AssertionError(restored)
+        log2 = ok("logcat", instance="a2", filter="cycle")
+        if "1 create true 2 null" not in log2 or "1 restore 2" not in log2:
+            raise AssertionError(("a2 did not restore saved state and drop process-only state", log2))
+        if not tool("restore", checkpoint="c1")[1]:
+            raise AssertionError("expected live instance limit refusal")
+        ok("quit", instance="a1")
+        ok("restore", checkpoint="c1")
+        log3 = ok("logcat", instance="a3", filter="cycle")
+        if "1 create true 2 null" not in log3 or "1 restore 2" not in log3:
+            raise AssertionError(("a3 did not survive source exit", log3))
+        ok("quit", instance="a2")
+        apk.write_bytes(apk.read_bytes() + b"x")
+        msg, err = tool("restore", checkpoint="c1")
+        if not err or "unchanged APK" not in msg:
+            raise AssertionError(("changed APK not refused", msg, err))
+        ok("drop_checkpoint", checkpoint="c1")
+        if ok("checkpoints") != "none" or not tool("restore", checkpoint="c1")[1]:
+            raise AssertionError("dropped checkpoint still usable")
+        ok("quit", instance="a3")
+    finally:
+        proc.stdin.close()
+        proc.wait(30)
 
 
 if __name__ == "__main__":

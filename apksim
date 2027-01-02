@@ -1203,6 +1203,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       EXTRA+=("-Dapksim.replay.secrets=$2"); shift 2 ;;
     --replay-dir) EXTRA+=("-Dapksim.replay=$2"); shift 2 ;;
     --replay-out) mkdir -p "$2" && REPLAY_OUT="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.replay.out=$REPLAY_OUT"); shift 2 ;;
+    --restore-checkpoint) RESTORE_CHECKPOINT="$2"; EXTRA+=("-Dapksim.art.restoreCheckpoint=$2"); shift 2 ;;
     # Run a test APK (androidTest build) against the app, as `am instrument -w -r [-e KEY VALUE]...` would.
     --instrument) TEST_APK="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; EXTRA+=("-Dapksim.instrument=$TEST_APK"); TEST_RUN=1; shift 2 ;;
     -e) EXTRA+=("-Dapksim.instrument.$2=$3"); shift 3 ;;
@@ -1406,8 +1407,8 @@ art_warm() {
 # ART on beam must pass through the beam profile below. Neither engine's ordinary standby has that profile.
 BEAM_ART=""
 if [[ "$ENGINE" == art && -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then
-  [[ -z "$STANDBY_SOCK$ART_NATIVE$ART_TRANSLATE$ART_WEBVIEW$ART_DEBUG" ]] || {
-    echo "apksim beam: ART requires a cold launch without native code, WebView or a debugger" >&2; exit 2; }
+  [[ -z "$STANDBY_SOCK$ART_NATIVE$ART_TRANSLATE$ART_WEBVIEW$ART_DEBUG${RESTORE_CHECKPOINT:-}" ]] || {
+    echo "apksim beam: ART requires a cold launch without native code, WebView, a debugger or checkpoint restore" >&2; exit 2; }
   BEAM_ART=1
   APKSIM_STANDBY=0
   NO_NET=1
@@ -1512,6 +1513,9 @@ elif [[ -n "${ENGINE:-}" ]]; then
   fi
   [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && echo "[apksim] the default device profile ($DEFAULT_PROFILE) is not supported by the droidsim engine: left out (--device names one of droidsim's)" >&2
   exec python3 -I "$ROOT/scripts/droidsim-engine.py" "$STATE" ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
+fi
+if [[ -n "${RESTORE_CHECKPOINT:-}" ]]; then
+  echo "--restore-checkpoint is only for --engine art (use apksim replay for the default engine)" >&2; exit 2
 fi
 # Only the default engine uses the Android-specific pilot JARs. ART resolves its own portable plugins.
 if [[ -n "$EXTRA_CP" ]]; then

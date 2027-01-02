@@ -181,10 +181,14 @@ public final class ToolingParityTest {
       out.write("skipme".getBytes(StandardCharsets.UTF_8));
     }
 
+    String noAct = rec.command(fw, "checkpoint now");
+    check(noAct.startsWith("error: no activity"), noAct);
+    fw.launch("Landroid/app/Activity;");
+
     String cp = rec.command(fw, "checkpoint now");
-    check(cp.startsWith("checkpoint #1"), cp);
+    check(cp.startsWith("checkpoint #"), cp);
     String ver = rec.command(fw, "checkpoint verify");
-    check(ver.startsWith("checkpoint #1 ok:"), ver);
+    check(ver.contains(" ok:"), ver);
 
     // Record events after checkpoint (input.jsonl begins at the checkpoint uptime)
     rec.recordTouch(0, 100, 200);
@@ -208,9 +212,11 @@ public final class ToolingParityTest {
     check(Files.isRegularFile(bundle), "bundle written");
 
     try (ZipFile z = new ZipFile(bundle.toFile())) {
+      check(z.getEntry(ArtCheckpoint.ENTRY) != null, ArtCheckpoint.ENTRY);
       String manifest = readEntry(z, "manifest.json");
       check(manifest.contains("\"format\":\"apksim-flight-recording/1\""), manifest);
       check(manifest.contains("\"package\":\"dev.apksim.toolingtest\""), manifest);
+      check(manifest.contains("\"artStateVersion\":1"), manifest);
       String input = readEntry(z, "input.jsonl");
       check(input.contains("\"ev\":\"down\"") && input.contains("\"ev\":\"up\""), input);
       check(input.contains("\"ev\":\"down\",\"x\":100,\"y\":200}"), "first finger has no id: " + input);

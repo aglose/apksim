@@ -64,9 +64,15 @@ final class ArtRecorder {
       int width,
       int height,
       int dpi,
+      int rotation,
+      String appearance,
+      String locale,
+      float fontScale,
+      String timezone,
       byte[] stackJson,
       byte[] stateBin,
-      byte[] dataZip) {}
+      byte[] dataZip,
+      byte[] artStateBin) {}
 
   private final Vm vm;
   private final Path apk;
@@ -438,29 +444,42 @@ final class ArtRecorder {
     }
     if (last == null) {
       if (!beforeInput && f > 0 && now - lastFrameWallMs >= 400) {
-        takeCheckpoint(app, "first");
+        try { takeCheckpoint(app, "first", false); } catch (IOException ignored) {}
       }
       return;
     }
     long elapsed = now - last.wallMs;
     if (elapsed < interval * 1000L) return;
     if (beforeInput) {
-      if (hadInputSinceCheckpoint) takeCheckpoint(app, "before input");
+      if (hadInputSinceCheckpoint) {
+        try { takeCheckpoint(app, "before input", false); } catch (IOException ignored) {}
+      }
       return;
     }
     if (hadInputSinceCheckpoint && now - lastFrameWallMs >= 400 && now - lastInputWallMs >= 400) {
-      takeCheckpoint(app, "periodic");
+      try { takeCheckpoint(app, "periodic", false); } catch (IOException ignored) {}
     }
   }
 
   // ---- checkpoints ----
 
-  private Checkpoint takeCheckpoint(Framework app, String reason) {
+  private Checkpoint takeCheckpoint(Framework app, String reason, boolean strict) throws IOException {
     int id = nextCheckpointId.incrementAndGet();
     long wall = System.currentTimeMillis();
     long up = app.now();
+    byte[] artStateBin = null;
+    if (strict) {
+      artStateBin = ArtCheckpoint.capture(vm, app, apkSha256(), id, wall, up);
+    } else {
+      try {
+        artStateBin = ArtCheckpoint.capture(vm, app, apkSha256(), id, wall, up);
+      } catch (IOException ignored) {
+        // Passive periodic/crash checkpoints fall back to stack names + storage when capture preconditions do not hold.
+      }
+    }
+
     List<String> activities = new ArrayList<>();
-    for (Screen s : app.stack) activities.add(s.name());
+    for (Screen s : app.stack) if (!s.finishing) activities.add(s.name());
     Collections.reverse(activities);
     String qualifiers = Configs.of(vm).description();
 
@@ -471,7 +490,7 @@ final class ArtRecorder {
     sj.endArr().endObj();
     byte[] stackJson = sj.toString().getBytes(StandardCharsets.UTF_8);
 
-    // checkpoint/state.bin: big-endian activity count, then per activity: UTF class name, -1 intent, -1 state
+    // checkpoint/state.bin: default-engine compatible header (activity count, UTF class name, -1 intent, -1 state)
     ByteArrayOutputStream sb = new ByteArrayOutputStream(128);
     try (DataOutputStream dos = new DataOutputStream(sb)) {
       dos.writeInt(activities.size());
@@ -484,14 +503,21 @@ final class ArtRecorder {
     byte[] stateBin = sb.toByteArray();
 
     // checkpoint/data.zip: package + slot/... excluding -shm and -journal
+    if (artStateBin == null) {
+      try { app.context.savePreferences(); } catch (IOException ignored) {}
+    }
     ByteArrayOutputStream dz = new ByteArrayOutputStream(4096);
     try (ZipOutputStream zos = new ZipOutputStream(dz)) {
       vm.storage.writeCheckpointZip(zos, app.context.pkg, app.database);
     } catch (IOException ignored) {}
     byte[] dataZip = dz.toByteArray();
 
+    String appearance = app.context.nightMode == 2 ? "dark" : "light";
+    String locale = Configs.of(vm).locale().toLanguageTag();
+    String tz = TimeZone.getDefault().getID();
     Checkpoint cp = new Checkpoint(id, wall, up, reason, List.copyOf(activities), qualifiers,
-        app.width, app.height, app.dpi, stackJson, stateBin, dataZip);
+        app.width, app.height, app.dpi, app.rotation, appearance, locale, app.fontScale, tz,
+        stackJson, stateBin, dataZip, artStateBin);
     synchronized (checkpoints) {
       checkpoints.add(cp);
       while (checkpoints.size() > 8) checkpoints.remove(0);
@@ -507,6 +533,10 @@ final class ArtRecorder {
   String command(Framework app, String rawArg) {
     String trimmed = rawArg == null ? "" : rawArg.strip();
     if (trimmed.isEmpty() || trimmed.equals("status")) return status(app);
+    int sp = trimmed.indexOf(' ');
+    String verb = sp < 0 ? trimmed : trimmed.substring(0, sp);
+    String rest = sp < 0 ? "" : trimmed.substring(sp + 1).strip();
+    if (verb.equals("save")) return saveCommand(app, rest);
     String[] a = trimmed.split("\\s+");
     return switch (a[0]) {
       case "on", "off" -> {
@@ -544,7 +574,6 @@ final class ArtRecorder {
         synchronized (screens) { screens.clear(); }
         yield "cleared";
       }
-      case "save" -> saveCommand(app, a);
       default -> "error: usage: rec [status | on|off [CHANNEL...] | window S | checkpoint [now|every S|off|verify] | save [SECONDS] [FILE] | clear]";
     };
   }
@@ -553,9 +582,13 @@ final class ArtRecorder {
     if (a.length < 2) return "error: usage: rec checkpoint now|every S|off|verify";
     return switch (a[1]) {
       case "now" -> {
-        Checkpoint cp = takeCheckpoint(app, "manual");
-        yield "checkpoint #" + cp.id + " (" + cp.activities.size() + " activities, data "
-            + ((cp.dataZip.length + 1023) / 1024) + " KB)";
+        try {
+          Checkpoint cp = takeCheckpoint(app, "manual", true);
+          yield "checkpoint #" + cp.id + " (" + cp.activities.size() + " activities, data "
+              + ((cp.artStateBin.length + 1023) / 1024) + " KB)";
+        } catch (IOException e) {
+          yield "error: " + e.getMessage();
+        }
       }
       case "every" -> {
         if (a.length != 3) yield "error: usage: rec checkpoint every SECONDS";
@@ -579,7 +612,15 @@ final class ArtRecorder {
         } catch (IOException e) {
           yield "error: corrupt checkpoint: " + e.getMessage();
         }
-        yield "checkpoint #" + cp.id + " ok: " + String.join(", ", cp.activities) + " data " + files + " files";
+        String stateSummary = String.join(", ", cp.activities);
+        if (cp.artStateBin != null) {
+          try {
+            stateSummary = ArtCheckpoint.verify(vm, cp.artStateBin);
+          } catch (IOException e) {
+            yield "error: corrupt checkpoint: " + e.getMessage();
+          }
+        }
+        yield "checkpoint #" + cp.id + " ok: " + stateSummary + " data " + files + " files";
       }
       default -> "error: usage: rec checkpoint now|every S|off|verify";
     };
@@ -616,16 +657,20 @@ final class ArtRecorder {
     return sb.toString();
   }
 
-  private String saveCommand(Framework app, String[] a) {
+  private String saveCommand(Framework app, String rest) {
     int sec = windowSec;
     String fileArg = null;
-    for (int i = 1; i < a.length; i++) {
-      if (i == 1 && a[i].matches("[0-9]+")) {
-        sec = Math.min(3600, Integer.parseInt(a[i]));
-      } else if (fileArg == null) {
-        fileArg = a[i];
+    if (!rest.isEmpty()) {
+      int sp = rest.indexOf(' ');
+      String first = sp < 0 ? rest : rest.substring(0, sp);
+      if (first.matches("[0-9]+")) {
+        sec = Math.min(3600, Integer.parseInt(first));
+        if (sp >= 0) {
+          String tail = rest.substring(sp + 1).strip();
+          if (!tail.isEmpty()) fileArg = tail;
+        }
       } else {
-        return "error: usage: rec save [SECONDS] [FILE]";
+        fileArg = rest;
       }
     }
     Path dest;
@@ -647,6 +692,9 @@ final class ArtRecorder {
     }
 
     BundleData bundle = snapshotBundle(app, sec, null);
+    if (sec == 0 && bundle.checkpoint == null) {
+      return "error: no checkpoint yet";
+    }
     String cpDesc = bundle.checkpoint == null ? "no checkpoint" : "from checkpoint #" + bundle.checkpoint.id;
     lastSaveNote = "writing " + dest;
     long t0 = System.nanoTime();
@@ -686,9 +734,9 @@ final class ArtRecorder {
       if (crashId != null && crashId.endsWith(".apkrec")) name = crashId;
       Path dest = dir.resolve(name).toAbsolutePath();
       // Ensure a checkpoint exists if none was taken yet so the crash bundle is replayable.
-      synchronized (checkpoints) {
-        if (checkpoints.isEmpty() && !app.stack.isEmpty()) takeCheckpoint(app, "crash");
-      }
+      boolean needCp;
+      synchronized (checkpoints) { needCp = checkpoints.isEmpty() && !app.stack.isEmpty(); }
+      if (needCp) takeCheckpoint(app, "crash", false);
       BundleData bundle = snapshotBundle(app, windowSec, crashText);
       long size = writeBundle(dest, bundle);
       System.err.println("[apksim] rec: crash bundle saved to " + dest + " (" + ((size + 1023) / 1024) + " KB)");
@@ -730,7 +778,7 @@ final class ArtRecorder {
     synchronized (checkpoints) {
       for (int i = checkpoints.size() - 1; i >= 0; i--) {
         Checkpoint c = checkpoints.get(i);
-        if (c.wallMs >= clearedAtMs) { cp = c; if (c.wallMs <= from) break; }
+        if (c.wallMs >= clearedAtMs) { cp = c; if (sec == 0 || c.wallMs <= from) break; }
       }
     }
     long minInputUptime = cp == null ? Long.MIN_VALUE : cp.uptimeMs;
@@ -783,11 +831,14 @@ final class ArtRecorder {
         if (b.checkpoint != null) {
           Checkpoint cp = b.checkpoint;
           m.key("checkpoint").obj()
-              .kv("id", cp.id).kv("uptime", cp.uptimeMs).kv("wall", cp.wallMs).kv("reason", cp.reason)
-              .key("activities").arr();
+              .kv("id", cp.id).kv("uptime", cp.uptimeMs).kv("wall", cp.wallMs).kv("reason", cp.reason);
+          if (cp.artStateBin != null) m.kv("artStateVersion", ArtCheckpoint.VERSION);
+          m.key("activities").arr();
           for (String act : cp.activities) m.str(act);
           m.endArr().key("device").obj()
               .kv("qualifiers", cp.qualifiers).kv("width", cp.width).kv("height", cp.height).kv("dpi", cp.dpi)
+              .kv("rotation", cp.rotation).kv("appearance", cp.appearance).kv("locale", cp.locale)
+              .kv("fontScale", cp.fontScale).kv("timezone", cp.timezone)
               .endObj().endObj();
         }
         if (b.crash != null) m.kv("crash", b.crash);
@@ -832,6 +883,9 @@ final class ArtRecorder {
           putBytes(zos, "checkpoint/stack.json", b.checkpoint.stackJson);
           putBytes(zos, "checkpoint/state.bin", b.checkpoint.stateBin);
           putBytes(zos, "checkpoint/data.zip", b.checkpoint.dataZip);
+          if (b.checkpoint.artStateBin != null) {
+            putBytes(zos, ArtCheckpoint.ENTRY, b.checkpoint.artStateBin);
+          }
         }
       }
       long size = Files.size(tmp);
@@ -897,7 +951,7 @@ final class ArtRecorder {
     while (screens.size() > MAX_SCREEN_FRAMES || (!screens.isEmpty() && screens.peekFirst().wallMs < c)) screens.removeFirst();
   }
 
-  private static String sha256Hex(Path path) {
+  static String sha256Hex(Path path) {
     if (path == null || !Files.isRegularFile(path)) return "0".repeat(64);
     try {
       MessageDigest md = MessageDigest.getInstance("SHA-256");
