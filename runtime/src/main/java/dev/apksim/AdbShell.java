@@ -815,11 +815,6 @@ final class AdbShell {
     return 0;
   }
 
-  /** The property behind each Build field that `getprop` reports. */
-  private static final Map<String, String> BUILD_PROPS = Map.of("MANUFACTURER", "ro.product.manufacturer", "BRAND", "ro.product.brand",
-      "PRODUCT", "ro.product.name", "MODEL", "ro.product.model", "DEVICE", "ro.product.device", "HARDWARE", "ro.hardware",
-      "TYPE", "ro.build.type", "TAGS", "ro.build.tags", "DISPLAY", "ro.build.display.id", "FINGERPRINT", "ro.build.fingerprint");
-
   /** What `getprop` reports: enough for adb, Android Studio and scripts to recognise a booted, debuggable device. */
   static Map<String, String> props() {
     Map<String, String> p = new TreeMap<>();
@@ -859,10 +854,7 @@ final class AdbShell {
     p.put("ro.build.display.id", "apksim");
     p.put("ro.build.fingerprint", "apksim/apksim/apksim_" + d.name() + ":REL/apksim/1:userdebug/test-keys");
     // What --build says the app's Build has, as a device's Build is read from these.
-    DeviceIdentity.buildOptions().forEach((field, value) -> {
-      String name = BUILD_PROPS.get(field);
-      if (name != null) p.put(name, value);
-    });
+    SysProps.ofBuild(DeviceIdentity.buildOptions(), p);
     p.put("apksim.package", String.valueOf(System.getProperty("apksim.package")));
     // An instance started as an AVD (`apksim avd`): its name where an emulator reports it, for tools that read the
     // property rather than the console, and the two by which Android Studio takes a device for a local emulator: a

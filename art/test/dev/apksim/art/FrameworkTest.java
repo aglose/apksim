@@ -266,6 +266,9 @@ public final class FrameworkTest {
     Screen initial = f.stack.element();
     vm.call(initial.activity, "requestPermissions", request, new String[]{camera, contacts}, 1);
     expect(f.command("permission"), "waiting: CAMERA; granted: none");
+    expect(f.command("permission policy screen"), "screen"); // a dialog without a window too
+    expect(f.command("nodes"), "take pictures");
+    expect(f.command("permission policy ask"), "ask");
     if (f.command("nodes").contains("take pictures") || f.context.permission(camera) == 0)
       throw new AssertionError("a pending permission changed the screen or was granted");
     f.command("recreate");

@@ -34,7 +34,7 @@ public final class DescriptorStatusTest {
     var node = ArtProcesses.class.getDeclaredMethod("node");
     node.setAccessible(true);
     var told = new ArtProcesses.Told("test.flags:child", hub.uid(), hub.binders.endpoint(),
-        hub.binders.export((Obj) node.invoke(hub)), "0", List.of(), "", 1, Map.of(), "online", "en-US", 1, 1);
+        hub.binders.export((Obj) node.invoke(hub)), "0", List.of(), "ask", "", 1, Map.of(), "online", "en-US", 1, 1);
     var ctor = ArtProcesses.class.getDeclaredConstructor(Vm.class, ArtProcesses.Told.class, Path.class, List.class);
     ctor.setAccessible(true);
     ArtProcesses child = ctor.newInstance(vm, told, Path.of("unused"), List.of());

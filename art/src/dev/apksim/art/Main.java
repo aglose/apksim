@@ -906,10 +906,10 @@ public final class Main {
     Thread.setDefaultUncaughtExceptionHandler(threads(vm));
     Framework app = vm.framework;
     app.noActivity = noActivity;
-    // The child received the current grant set through the launch pipe, including later revocations.
-    if (!child || permissions.equals("deny")) app.prompts.policy(permissions);
+    // A child got the current grants, including later revocations, and the policy through the launch pipe.
+    if (!child) app.prompts.policy(permissions);
     app.prompts.hasControl = child || port >= 0 || adbPort >= 0;
-    app.prompts.showDialogs = !headless || !app.prompts.hasControl || permissions.equals("screen");
+    app.prompts.showDialogs = !headless || !app.prompts.hasControl;
     manifest.resources = id -> {
       var value = vm.resources.resolve(id, 0);
       return value == null ? 0 : value.data();

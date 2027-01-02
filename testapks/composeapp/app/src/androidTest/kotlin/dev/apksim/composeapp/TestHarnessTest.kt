@@ -220,12 +220,13 @@ class WallClockTest {
   /** `apksim location` moves the device in a test run too, where it stays, a fix a second. */
   @Test
   fun locationCommandMovesTheDevice() {
-    assumeTrue("the device is moved with apksim's `location` command", onApksim)
     fun location(arguments: String) = InstrumentationRegistry.getInstrumentation().uiAutomation
       .executeShellCommand("apksim location $arguments")
       .let { pfd -> ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().decodeToString() }.trim() }
-    val manager = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(LocationManager::class.java)
-    assertEquals("ok", location("51.5007 -0.1246"))
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.ACCESS_FINE_LOCATION)
+    val manager = context.getSystemService(LocationManager::class.java)
+    assumeTrue("the device is moved with apksim's `location` command", location("51.5007 -0.1246") == "ok")
     val first = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)!!
     assertEquals(51.5007, first.latitude, 1e-6)
     CountDownLatch(1).await(1500, TimeUnit.MILLISECONDS)

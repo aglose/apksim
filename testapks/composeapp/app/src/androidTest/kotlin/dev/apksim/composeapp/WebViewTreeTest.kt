@@ -224,9 +224,9 @@ class WebViewTreeTest {
   }
 
   @Test fun theSpaceBetweenInlineElementsIsRead() = page(
-    "<button id=a><span>Sign</span> <span>in</span></button><button id=b><b>Sign </b> <i>out</i></button><button id=c><b>on</b><i>line</i></button><button id=d><span>a<span> <b>b</b> </span>c</span></button>",
+    "<button id=a><span>Sign</span> <span>in</span></button><button id=b><b>Sign </b> <i>out</i></button><button id=c><b>on</b><i>line</i></button><button id=d><span>a<span> <b>b</b> </span>c</span></button><button id=e><span>Sign</span> <span> up</span></button>",
   ) {
-    assertEquals(listOf("Sign in", "Sign out", "online", "a b c"), listOf("a", "b", "c", "d").map { node(it).text.toString() })
+    assertEquals(listOf("Sign in", "Sign out", "online", "a b c", "Sign up"), listOf("a", "b", "c", "d", "e").map { node(it).text.toString() })
   }
 
   @Test fun theFirstLegendOfADisabledFieldsetIsEnabled() = page(

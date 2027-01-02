@@ -42,8 +42,8 @@ IOS_LAUNCH_OPTIONS = {"--ios-backend", "--ios-profile", "--ios-keep", "--ios-dev
 # Device controls: setting -> allowed first words/values. Values are checked against SAFE (no spaces, no paths).
 DEVICE = {"appearance": r"dark|light|toggle", "locale": r"[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*",
           "fontscale": r"[0-9.]+|\+|-", "rotate": r"left|right|portrait|landscape",
-          "location": r"none|run|bike|drive|-?[0-9]+(?:[.][0-9]+)?[ ,]-?[0-9]+(?:[.][0-9]+)?",
-          "network": r"online|offline|3g|lossy|wifi (on|off|toggle|signal -[0-9]{1,3}|signal level [0-4])|cellular (on|off|toggle)", "permission": r"(allow|deny|reset)|(grant|revoke) [A-Za-z0-9_.]+",
+          "location": r"none|walk|run|bike|drive|-?[0-9]+(?:[.][0-9]+)?[ ,]-?[0-9]+(?:[.][0-9]+)?",
+          "network": r"online|offline|3g|lossy|wifi (on|off|toggle|signal -[0-9]{1,3}|signal level [0-4])|cellular (on|off|toggle)", "permission": r"(allow|deny|reset)|(grant|revoke) [A-Za-z0-9_.]+|policy (ask|screen|grant|deny)",
           "timezone": r"[A-Za-z0-9_/+:-]+", "animscale": r"[0-9.]+|toggle", "bluetooth": r"on|off|toggle",
           "biometrics": r"enroll|unenroll|match|nomatch|cancel",
           "device": r"phone|foldable|tablet|desktop|tv|xr|glasses|watch|watch-small|watch-large|pixel-10-pro-fold|galaxy-s25|galaxy-s25-plus|galaxy-s25-ultra|galaxy-a56|galaxy-z-fold7|galaxy-z-flip7|galaxy-z-trifold|iphone|iphone-16|iphone-16-pro|iphone-se|ipad|ipad-air|ipad-pro|[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?", "lock": r"", "unlock": r"",
@@ -1832,7 +1832,7 @@ TOOLS = [
     ("back", "Press Back.", S()),
     ("open_url", "Open a deep link in the app.", S({"url": STR}, ["url"])),
     ("device", "Change the device: appearance dark|light, locale fr-FR, fontscale 1.3, rotate left|right|portrait|landscape, "
-              "network online|offline|3g|lossy, permission allow|deny|grant NAME|revoke NAME|reset, timezone, animscale, "
+              "network online|offline|3g|lossy, permission allow|deny|grant NAME|revoke NAME|reset|policy ask|screen|grant|deny, location LAT,LNG|walk|run|bike|drive|none, timezone, animscale, "
               "bluetooth, biometrics enroll|unenroll|match|nomatch|cancel, device phone|tablet|iphone-16|..., lock, unlock, home, resume, recreate, process-death (background, replace JVM and restore saved task).", S(
         {"setting": {"type": "string", "enum": sorted(DEVICE)}, "value": STR}, ["setting"])),
     ("nodes", "The screen as compact lines: ref \"label\" click|field. text filters by substring; selector lists its "
@@ -1902,7 +1902,7 @@ def art_tools():
             props["action"]["enum"] = ["tree", "at", "node"]
             del props["value"]
         elif name == "device":
-            desc = "Change the simulated display, language, permissions or activity state."
+            desc = "Change the simulated display, language, permissions (allow|deny|grant NAME|revoke NAME|reset|policy ask|screen|grant|deny), location (LAT,LNG|walk|run|bike|drive|none) or activity state."
             props["setting"]["enum"] = list(ART_SETTINGS)
         tools.append((name, desc, schema))
     return tools

@@ -662,7 +662,11 @@ final class PageScripts {
         const both = (a, c) => { const r = [Math.max(a[0], c[0]), Math.max(a[1], c[1]), Math.min(a[2], c[2]), Math.min(a[3], c[3])]; return [r[0], r[1], Math.max(r[0], r[2]), Math.max(r[1], r[3])]; };
         const place = (r, o) => [r.left + o.x, r.top + o.y, r.right + o.x, r.bottom + o.y];
         const hasArea = b => b[2] > b[0] && b[3] > b[1];
-        const words = kids => kids.map((k, i) => (i && (k.first || kids[i - 1].last) ? ' ' : '') + (k.t || k.d || words(k.c || []))).join('');
+        // The space between two of them is there once, also where one of the two brings its own.
+        const words = kids => kids.reduce((t, k, i) => {
+          const w = k.t || k.d || words(k.c || []);
+          return t + (i && (k.first || kids[i - 1].last) && !/\\s$/.test(t) && !/^\\s/.test(w) ? ' ' : '') + (/ $/.test(t) ? w.replace(/^ /, '') : w);
+        }, '');
         // White space alone between two inline elements: no node of its own, but a space in the words of what they are in.
         const spaced = n => { if (n.data.trim() || !n.data) return false; const r = n.ownerDocument.createRange(); r.selectNodeContents(n); return r.getClientRects().length > 0; };
 
@@ -741,7 +745,7 @@ final class PageScripts {
           } else if (!CLOSED.test(kind) || kind === 'button' || kind === 'toggleButton') kids = inside(e, inner);
           if (!seenHere) return kids;
 
-          const off = n !== 'form' && e.disabled === true || e.getAttribute('aria-disabled') === 'true' || n !== 'form' && e.matches(':disabled');  // in a disabled fieldset, but for what is in its first legend
+          const off = n !== 'form' && e.disabled === true || e.getAttribute('aria-disabled') === 'true' || n !== 'form' && e.matches(':disabled') || (n === 'option' || n === 'optgroup') && !!e.closest('select:disabled');  // in a disabled fieldset, but for what is in its first legend
           const control = CONTROL.test(kind);
           const focusable = !off && ((n === 'form' ? -1 : e.tabIndex) >= 0 || e.hasAttribute('tabindex') || e.isContentEditable && kind === 'textField');
           const pointed = s.cursor === 'pointer' && (!e.parentElement || getComputedStyle(e.parentElement).cursor !== 'pointer');

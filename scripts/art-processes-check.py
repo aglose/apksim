@@ -258,6 +258,37 @@ def remote_activity(tmp):
     app.end()
 
 
+def permission_policy(tmp):
+    """`permission policy` is kept by the default process, whichever one's activity is in front, and the others follow."""
+    app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".WebActivity", "--no-network", "--permissions", "deny")
+    if not app.says("first-frame"):
+        report("permission policy startup", False, app.log()[-1200:])
+        app.end()
+        return
+    port = int(re.search(r"control port (\d+)", app.log())[1])
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
+        def ask(command):
+            sock.sendall((command + "\n").encode())
+            return f.readline().decode().strip()
+
+        def answered(what, result, times):
+            line = f"WebActivity asked 7 android.permission.CAMERA {result} {result}"
+            report(what, until(lambda: app.log().count(line) == times, 10), app.log()[-1200:])
+
+        report("the policy of a launch", ask("permission policy") == "deny")
+        ask("tap-text Camera")
+        answered("is that of a process that it starts", -1, 1)
+        report("and can be changed", ask("permission policy ask") == "ask")
+        ask("tap-text Camera")
+        report("a run without a window only waits", until(lambda: "waiting: CAMERA" in ask("permission"), 10) and "Allow" not in ask("nodes"), ask("nodes")[:300])
+        report("`screen` needs no window", ask("permission policy screen") == "screen")
+        report("and the waiting request has a dialog", until(lambda: "Allow" in ask("nodes"), 10), ask("nodes")[:300])
+        report("which `ask` takes away", ask("permission policy ask") == "ask" and until(lambda: "Allow" not in ask("nodes"), 10), ask("nodes")[:300])
+        ask("permission policy grant")
+        answered("a policy that grants answers it", 0, 1)
+    app.quit()
+
+
 def going_up(tmp):
     """navigateUpTo of an activity in :web finds its parent in the default process, and the other way round."""
     # WebActivity finishes on the result and intent. Keep the hub alive until it has forwarded both
@@ -591,6 +622,7 @@ if __name__ == "__main__":
         instrumentation(tmp)
         no_activity(tmp)
         remote_activity(tmp)
+        permission_policy(tmp)
         going_up(tmp)
         remote_intent(tmp)
         remote_launcher(tmp)

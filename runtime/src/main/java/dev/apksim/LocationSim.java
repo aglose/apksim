@@ -61,7 +61,7 @@ public final class LocationSim {
     return answer;
   }
 
-  /** Started at --location, if any: by a test's first command, or as it is set up when a plugin observes the location. */
+  /** Started at --location, if any, by a test's first command. */
   static LocationSim testRun(Application app) {
     LocationSim sim = testRun;
     if (sim == null) {

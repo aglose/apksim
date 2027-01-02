@@ -495,6 +495,25 @@ wait "$SWIPE"
 python3 "$HERE/drive.py" "$PORT" "settle" > /dev/null
 web "a permission it asks for is answered" "tap-text Camera" "WebActivity asked 7 android.permission.CAMERA 0 0"
 answers "and is the app's" "permission status" "CAMERA"
+# `permission policy` is the whole app's, whichever process asks.
+reaches "one that is revoked" "permission revoke CAMERA" ":remote false"
+answers "the policy of a run without a window can be changed" "permission policy screen" "screen"
+python3 "$HERE/drive.py" "$PORT" "tap-text Camera" "settle" > /dev/null
+answers "another process's activity asks in the app's screen then" "nodes" "Allow"
+web "a policy that grants answers that too" "permission policy grant" "WebActivity asked 7 android.permission.CAMERA 0 0"
+reaches "what it granted" "ping" ":remote true"
+answers "one that denies" "permission policy deny" "deny"
+web "its process ends" "$(am "WebActivity --es do kill")" "WebActivity created in"
+for _ in $(seq 1 80); do
+  python3 "$HERE/drive.py" "$PORT" "activity" | grep -q MainActivity && break
+  sleep 0.25
+done
+web "and starts again" "$(am WebActivity)" "WebActivity resumed"
+python3 "$HERE/drive.py" "$PORT" "settle" > /dev/null
+reaches "one that is revoked again" "permission revoke CAMERA" ":remote false"
+web "a process that starts later has the policy" "tap-text Camera" "WebActivity asked 7 android.permission.CAMERA -1 -1"
+answers "and the default one still tells it" "permission policy" "deny"
+python3 "$HERE/drive.py" "$PORT" "permission policy grant" "permission grant CAMERA" > /dev/null
 python3 "$HERE/drive.py" "$PORT" "type stuck" "wait 300" > /dev/null  # its main thread sleeps
 answers "a wait ends though its process is stuck" "wait until text=Nowhere timeout=500" "does not answer"
 python3 "$HERE/drive.py" "$PORT" "settle 15000" "type stuck" "wait 300" > /dev/null

@@ -741,7 +741,7 @@ elements without knowing of pages. It was one empty view before.
   A `display: contents` wrapper has no box to clip its children, even with `overflow: hidden`.
   A wrapper with no area takes the union of its visible children's clipped boxes. Otherwise the crawler would skip the
   whole subtree. Part `screen` checks nested wrappers, a link below the fold and that a paragraph there is not read with its visible group.
-  UiAutomation still receives the node so it can scroll it into view. So does a node that a parent of the WebView cuts off, and `tap-text` passes both by.
+  UiAutomation still receives the node so it can scroll it into view. So does a node that a parent of the WebView cuts off.
 - *Words*: white space alone between two inline elements is no node, but a space in the words of what they are in ("Sign in", not "Signin").
 - *When*: nothing runs in a page until somebody reads the screen. After that the page says once that it has changed (a `MutationObserver`), and is walked again at the next reading.
   So it is when the last tree is older than 100 ms: a script that sets a field's value or a box's tick makes no mutation and no event.

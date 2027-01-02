@@ -87,9 +87,7 @@ final class WaitUntil {
     walk(shown, w, h, n -> {
       if (selector.matches(n)) found.add(n);
     });
-    // A page's nodes may be those from before the tap that is still on its way: the ones that come after it count.
-    boolean before = waking && !timedOut && !found.isEmpty() && found.get(0).host instanceof android.webkit.WebView;
-    if (found.isEmpty() == absent && !(absent && waking) && !before) {
+    if (found.isEmpty() == absent && !(absent && waking)) {
       pending.finish("ok " + ms + (absent ? "" : " " + selector.json(found)));
       return true;
     }

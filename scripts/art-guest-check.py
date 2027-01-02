@@ -482,7 +482,8 @@ def suite(args, check):
             "theSerialLooksLikeADevicesAndIsThereBeforeTheApplicationStarts "
             "aFeatureGivenAtLaunchIsThereBeforeTheApplicationStarts "
             "aDefaultFeatureTakenAwayAtLaunchIsGone bluetoothOffAtLaunchIsOffBeforeTheApplicationStarts "
-            "aBuildFieldGivenAtLaunchIsThereBeforeTheApplicationStarts"),
+            "aBuildFieldGivenAtLaunchIsThereBeforeTheApplicationStarts theShellReadsTheBuildFieldsOfTheLaunch"),
+        "WallClockTest": "locationCommandMovesTheDevice",
         "BuildOverridesTest": "buildTimeAndSecurityPatchHaveTheirDeclaredTypes",
     }, flags=("--serial", "R5CT20ABCDE", "--feature", "android.hardware.camera.any",
               "--feature", "android.hardware.wifi=false", "--bluetooth", "off",
