@@ -2884,6 +2884,7 @@ final class ArtProcesses implements AutoCloseable {
     // Broadcast updated running list & permissions to all peers asynchronously.
     tellRunning();
     permissionsChanged();
+    policyChanged();  // since it was started
     reply.writeInt(0);
     reply.writeStrings(nameArr);
     reply.writeInts(pidArr);

@@ -488,7 +488,7 @@ def suite(args, check):
     }, flags=("--serial", "R5CT20ABCDE", "--feature", "android.hardware.camera.any",
               "--feature", "android.hardware.wifi=false", "--bluetooth", "off",
               "--build", "MODEL=SimPhone9", "--build", "TIME=1704106800123",
-              "--build", "VERSION.SECURITY_PATCH=2024-01-05",
+              "--build", "VERSION.SECURITY_PATCH=2024-01-05", "--prop", "ro.product.model=PropModel", "-e", "prop", "PropModel",
               "-e", "serial", "R5CT20ABCDE", "-e", "feature", "android.hardware.camera.any",
               "-e", "absentFeature", "android.hardware.wifi", "-e", "bluetooth", "off",
               "-e", "model", "SimPhone9", "-e", "buildTime", "1704106800123",

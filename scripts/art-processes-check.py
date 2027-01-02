@@ -286,6 +286,9 @@ def permission_policy(tmp):
         report("which `ask` takes away", ask("permission policy ask") == "ask" and until(lambda: "Allow" not in ask("nodes"), 10), ask("nodes")[:300])
         ask("permission policy grant")
         answered("a policy that grants answers it", 0, 1)
+        ask("tap-text Elsewhere")  # an activity of the default process
+        report("and the default process holds it too", until(lambda: "AnswerActivity" in ask("activity"), 10)
+               and until(lambda: ask("permission") == "waiting: none; granted: CAMERA", 5), ask("permission"))
     app.quit()
 
 

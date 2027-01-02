@@ -97,6 +97,7 @@ class DeviceIdentityTest {
     assertEquals(patch, getprop("ro.build.version.security_patch"))
     assertEquals(time!!.toLong() / 1000, getprop("ro.build.date.utc").toLong())
     args.getString("display")?.let { assertEquals(it, getprop("ro.build.display.id")) }
+    if (args.getString("prop") != null) assertEquals("PropModel", getprop("ro.product.model"))
   }
 
   /**
