@@ -158,3 +158,6 @@ release (`apksim-testapp-VERSION.apk`), in no package. Its `webrtc` module depen
 (Apache 2.0, with libwebrtc, BSD 3-Clause), and ships nowhere.
 
 Running an APK does not change the APK's own license, and apksim's license does not apply to it.
+
+The experimental iOS contributor preview under `ipasim/` has its own third-party notices in
+[ipasim/THIRD-PARTY-NOTICES.md](ipasim/THIRD-PARTY-NOTICES.md).

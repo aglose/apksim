@@ -262,6 +262,10 @@ class StateCheck(unittest.TestCase):
             self.server.t_inspect({"action": "tree"})
         with self.assertRaisesRegex(mcp.Fail, "not supported"):
             self.server.t_record({"action": "status"})
+        before_cmds = len(self.commands)
+        with self.assertRaisesRegex(mcp.Fail, "until is not supported on iOS"):
+            self.server.action("tap", {"ref": "e1", "until": "text=Done"})
+        self.assertEqual(len(self.commands), before_cmds)
 
     def test_ui_tree_error_raises_without_switching_to_flat_nodes(self):
         self.replies["ui-tree mcp visible=true bad=1"] = "error: unknown selector key bad"
@@ -306,20 +310,31 @@ class StateCheck(unittest.TestCase):
         self.server.inst = {}
         seen = []
 
-        def fake_start(cmd, apk, digest, options, window=False, restored=None):
-            seen.append((cmd, apk, digest))
+        def fake_start(cmd, apk, digest, options, window=False, restored=None, env_extra=None):
+            seen.append((cmd, apk, digest, env_extra))
             return "launched"
 
         with patch.object(self.server, "start", side_effect=fake_start):
-            self.server.t_launch({"apk": str(app_bundle), "options": ["--ios-backend", "coresim", "--ios-profile", "diet"]})
+            self.server.t_launch({"apk": str(app_bundle), "options": ["--ios-backend", "coresim", "--ios-profile", "diet", "--location", "-33.87,151.21"]})
             self.server.t_launch({"apk": str(ipa), "options": ["--ios-udid", "11111111-2222-3333-4444-555555555555"]})
             self.server.t_launch({"apk": str(ipa), "fresh": True, "options": ["--ios-udid", "11111111-2222-3333-4444-555555555555"]})
 
         self.assertEqual(seen[0][0][:4], [str(fake_ipasim), "--control", "auto", "--headless"])
         self.assertIn("--fresh", seen[0][0])
+        self.assertIn("--location=-33.87,151.21", seen[0][0])
+        self.assertEqual(seen[0][3], {"APKSIM_HOME": os.path.join(mcp.STATE, "mcp-ios")})
         self.assertNotIn("--fresh", seen[1][0])
         self.assertIn("--fresh", seen[2][0])
         self.assertIsNone(seen[0][2])
+
+        # Passing --apksim (as the `apksim mcp` launcher does) must not replace ipasim/ipasim.
+        with patch.object(mcp, "find_ios_launcher", return_value=str(fake_ipasim)):
+            srv = mcp.Server(SimpleNamespace(apps=[], out=str(self.out), max=1, window=False, apksim="/usr/local/bin/apksim"))
+            self.addCleanup(os.close, srv.outdir.fd)
+            self.addCleanup(os.close, srv.scratchdir.fd)
+            self.addCleanup(srv.shutdown)
+            self.assertEqual(srv.apksim, "/usr/local/bin/apksim")
+            self.assertEqual(srv.ipasim, str(fake_ipasim))
 
         with self.assertRaisesRegex(mcp.Fail, "flight recording"):
             self.server.t_launch({"apk": str(ipa), "record": True})

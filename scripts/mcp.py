@@ -767,7 +767,7 @@ class Server:
         self.shotdir = None  # where the flight recorder saves by default, opened when first needed
         self.max, self.window = args.max, args.window
         self.apksim = args.apksim or os.path.join(ROOT, "apksim")
-        self.ipasim = getattr(args, "ipasim", None) or (args.apksim if getattr(args, "apksim", None) else find_ios_launcher(ROOT))
+        self.ipasim = getattr(args, "ipasim", None) or find_ios_launcher(ROOT)
         self.inst = {}
         self.checkpoints = {}
         self.next_checkpoint = 1
@@ -928,10 +928,16 @@ class Server:
                 raise Fail("--ios-keep: names of services, such as photos,contacts")
             if o == "--ios-udid" and not re.fullmatch(r"[0-9A-Fa-f-]+", v):
                 raise Fail("--ios-udid: simulator UDID (hex and hyphens)")
-            cmd += [o, v]
+            if v.startswith("-"):
+                cmd.append("%s=%s" % (o, v))
+            else:
+                cmd += [o, v]
             k += 2
         cmd.append(apk)
-        return self.start(cmd, apk, None, (), window=a.get("window") and self.window)
+        # Keep MCP's iOS state separate from manual `ipasim/work/state` so `--fresh` cannot wipe manual runs.
+        ios_state = os.path.join(STATE, "mcp-ios")
+        return self.start(cmd, apk, None, (), window=a.get("window") and self.window,
+                          env_extra={"APKSIM_HOME": ios_state})
 
     def t_launch(self, a):
         apk = self.allowed_apk(a.get("apk", ""))
@@ -989,8 +995,10 @@ class Server:
         digest = apk_digest(apk) if self.engine != "art" else None
         return self.start(cmd, apk, digest, tuple(replay_options), window=a.get("window") and self.window)
 
-    def start(self, cmd, apk, digest, options, window=False, restored=None):
+    def start(self, cmd, apk, digest, options, window=False, restored=None, env_extra=None):
         env = dict(os.environ, APKSIM_LOGCAT="1", APKSIM_NO_DEFAULTS="1")
+        if env_extra:
+            env.update(env_extra)
         self.n += 1
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env=env, start_new_session=True)
@@ -1159,6 +1167,8 @@ class Server:
         raise Fail("give ref, text, selector, or x and y")
 
     def action(self, name, a):
+        if "until" in a and self.get(a).ios:
+            raise Fail("until is not supported on iOS")
         for key in ("until", "read"):
             if key in a:
                 v = a[key]

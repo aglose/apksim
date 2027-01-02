@@ -35,7 +35,17 @@ def main():
                  "locale", "timezone", "location", "permissions", "biometrics", "max-fps"):
         parser.add_argument("--" + name)
     parser.add_argument("app", type=Path, metavar="APP")
-    options = parser.parse_args(args)
+    # argparse treats a negative latitude like "-33.87,151.21" as an option flag unless joined with "=".
+    norm_args = []
+    idx = 0
+    while idx < len(args):
+        if args[idx] == "--location" and idx + 1 < len(args) and args[idx + 1].startswith("-") and not args[idx + 1].startswith("--"):
+            norm_args.append("--location=" + args[idx + 1])
+            idx += 2
+        else:
+            norm_args.append(args[idx])
+            idx += 1
+    options = parser.parse_args(norm_args)
     app = options.app.absolute()
     if not app.exists():
         parser.error(f"cannot find {app}")

@@ -52,7 +52,6 @@ IOS_VALUES = {
     "--ios-device-set",
     "--ios-net-proxy",
     "--ios-ca-cert",
-    "--plugin",
 }
 ANDROID_FLAGS = {
     "--no-sandbox",
@@ -209,7 +208,7 @@ def parse_args(argv: list[str]):
                 except ValueError as exc:
                     raise ValueError(f"--timeout takes whole seconds, got {argv[i + 1]!r}") from exc
             android_args += [a, argv[i + 1]]
-            ios_args += [a, argv[i + 1]]
+            ios_args.append(f"{a}={argv[i + 1]}") if argv[i + 1].startswith("-") else ios_args.extend([a, argv[i + 1]])
             i += 2
             continue
         if a in IOS_VALUES:
@@ -391,8 +390,8 @@ def main(argv: list[str]) -> int:
     android_entry = os.path.join(ROOT, "bin", "apksim")
     if not os.path.isfile(android_entry) and os.path.isfile(os.path.join(ROOT, "apksim")):
         android_entry = os.path.join(ROOT, "apksim")
-    apk_launcher = launcher or os.path.realpath(android_entry)
-    ipa_launcher = launcher or os.path.realpath(os.path.join(ROOT, "ipasim", "ipasim"))
+    apk_launcher = os.environ.get("APKSIM_ANDROID_LAUNCHER") or launcher or os.path.realpath(android_entry)
+    ipa_launcher = os.environ.get("APKSIM_IOS_LAUNCHER") or launcher or os.path.realpath(os.path.join(ROOT, "ipasim", "ipasim"))
     try:
         cfg = parse_args(argv)
     except ValueError as e:
