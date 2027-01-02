@@ -242,9 +242,8 @@ class WebViewTreeTest {
     instrumentation.runOnMainSync {
       val parent = web.parent as android.view.ViewGroup
       val density = web.resources.displayMetrics.density
-      val at = web.layoutParams
       parent.removeView(web)
-      parent.addView(android.widget.FrameLayout(web.context).apply { addView(web, android.widget.FrameLayout.LayoutParams(-1, (400 * density).toInt())) }, 0, at.apply { height = (100 * density).toInt() })
+      parent.addView(android.widget.FrameLayout(web.context).apply { addView(web, android.widget.FrameLayout.LayoutParams(-1, (400 * density).toInt())) }, 0, android.widget.LinearLayout.LayoutParams(-1, (100 * density).toInt()))
     }
     node("low") { bounds(it).isEmpty && it.extras.getBoolean("AccessibilityNodeInfo.offscreen") }
     node("top") { !bounds(it).isEmpty }
