@@ -44,6 +44,8 @@ public class Main extends Activity {
     } catch (PackageManager.NameNotFoundException e) {
       throw new IllegalStateException(e);
     }
+    // Not one of the facts: it depends on the device's kind.
+    android.util.Log.i("manifestfixture.start", String.valueOf(getIntent().getCategories()));
     startService(new Intent(this, MainService.class));
     sendBroadcast(new Intent(this, MainReceiver.class));
     text.post(this::recreate);

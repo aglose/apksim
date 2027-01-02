@@ -1051,15 +1051,38 @@ public final class TestActivities {
           super.startIntentSenderForResult(sender, requestCode, fillIn, flagsMask, flagsValues, extraFlags, options);
           return;
         }
-        ReflectionHelpers.callInstanceMethod(org.robolectric.shadows.ShadowPendingIntent.class, Shadow.extract(robo.getPendingIntent()), "send",
-            ReflectionHelpers.ClassParameter.from(Context.class, realActivity), ReflectionHelpers.ClassParameter.from(int.class, 0),
-            ReflectionHelpers.ClassParameter.from(Intent.class, fillIn), ReflectionHelpers.ClassParameter.from(android.app.PendingIntent.OnFinished.class, null),
-            ReflectionHelpers.ClassParameter.from(android.os.Handler.class, null), ReflectionHelpers.ClassParameter.from(String.class, null),
-            ReflectionHelpers.ClassParameter.from(Bundle.class, options), ReflectionHelpers.ClassParameter.from(int.class, requestCode));
+        sendFilledIn(realActivity, robo, fillIn, requestCode, options);
       } catch (RuntimeException e) {
         if (e.getCause() instanceof android.app.PendingIntent.CanceledException c) throw new android.content.IntentSender.SendIntentException(c);
         throw e;
       }
+    }
+
+    /**
+     * As ActivityStarter does with START_FLAG_ONLY_IF_NEEDED: nothing starts, and the caller keeps the intent, when it
+     * is the activity the intent is for and an instance on top takes such an intent; any other start is an ordinary
+     * one. Activity's own asks ActivityTaskManager, not Instrumentation, so the start was lost and the app was told it
+     * had happened.
+     */
+    @Implementation
+    protected boolean startActivityIfNeeded(Intent intent, int requestCode, Bundle options) {
+      if (realActivity.getParent() != null) {
+        throw new UnsupportedOperationException("startActivityIfNeeded can only be called from a top-level activity");
+      }
+      if (requestCode < 0 && wouldGetItself(intent)) return false;
+      android.net.Uri referrer = realActivity.onProvideReferrer();
+      if (referrer != null) intent.putExtra(Intent.EXTRA_REFERRER, referrer);
+      realActivity.startActivityForResult(intent, requestCode, options);
+      return true;
+    }
+
+    private boolean wouldGetItself(Intent intent) {
+      if ((intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0) return false;  // made again
+      ActivityInfo info = intent.resolveActivityInfo(realActivity.getPackageManager(), 0);
+      if (info == null || !info.packageName.equals(realActivity.getPackageName())) return false;
+      String name = info.targetActivity != null ? info.targetActivity : info.name;
+      return name.equals(realActivity.getClass().getName())
+          && (info.launchMode != ActivityInfo.LAUNCH_MULTIPLE || (intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0);
     }
 
     @org.robolectric.util.reflector.ForType(Activity.class)
@@ -1075,6 +1098,14 @@ public final class TestActivities {
   /** Whether no relaunch comes for {@code a}: it is destroyed, or has finished while stopped or before its onStart. */
   private static boolean over(Activity a) {
     return a.isDestroyed() || a.isFinishing() && Host.isStopped(a);
+  }
+
+  private static void sendFilledIn(Context caller, org.robolectric.fakes.RoboIntentSender sender, Intent fillIn, int requestCode, Bundle options) {
+    ReflectionHelpers.callInstanceMethod(org.robolectric.shadows.ShadowPendingIntent.class, Shadow.extract(sender.getPendingIntent()), "send",
+        ReflectionHelpers.ClassParameter.from(Context.class, caller), ReflectionHelpers.ClassParameter.from(int.class, 0),
+        ReflectionHelpers.ClassParameter.from(Intent.class, fillIn), ReflectionHelpers.ClassParameter.from(android.app.PendingIntent.OnFinished.class, null),
+        ReflectionHelpers.ClassParameter.from(android.os.Handler.class, null), ReflectionHelpers.ClassParameter.from(String.class, null),
+        ReflectionHelpers.ClassParameter.from(Bundle.class, options), ReflectionHelpers.ClassParameter.from(int.class, requestCode));
   }
 
   private static boolean recreating;
@@ -1591,6 +1622,22 @@ public final class TestActivities {
     @Implementation
     protected void startActivities(Intent[] intents, Bundle options) {
       AppTasks.several(() -> org.robolectric.util.reflector.Reflector.reflector(ContextImplReflector.class, self).startActivities(intents, options));
+    }
+
+    /** As an activity's: a widget its app hosts from another context starts what its rows open this way. */
+    @Implementation
+    protected void startIntentSender(android.content.IntentSender sender, Intent fillIn, int flagsMask, int flagsValues, int extraFlags, Bundle options)
+        throws android.content.IntentSender.SendIntentException {
+      if (fillIn == null || !(sender instanceof org.robolectric.fakes.RoboIntentSender robo)) {
+        sender.sendIntent(self, 0, fillIn, null, null);
+        return;
+      }
+      try {
+        sendFilledIn(self, robo, fillIn, -1, options);
+      } catch (RuntimeException e) {
+        if (e.getCause() instanceof android.app.PendingIntent.CanceledException c) throw new android.content.IntentSender.SendIntentException(c);
+        throw e;
+      }
     }
 
     /** The package's loader, as on a device: for the app's own, a PathClassLoader (AppLoader). */

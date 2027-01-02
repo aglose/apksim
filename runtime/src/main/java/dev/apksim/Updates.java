@@ -172,7 +172,8 @@ final class Updates {
       @Override
       public void endTag(String tag) {
         if (tag.equals("intent-filter") && filter.contains("android.intent.action.MAIN")
-            && (filter.contains("android.intent.category.LAUNCHER") || filter.contains("android.intent.category.HOME"))) launcher[0] = true;
+            && (filter.contains("android.intent.category.LAUNCHER") || filter.contains("android.intent.category.HOME")
+                || filter.contains("android.intent.category.LEANBACK_LAUNCHER"))) launcher[0] = true;
       }
     });
     return new Manifest(version(head[0], head[1]), head[2], launcher[0]);

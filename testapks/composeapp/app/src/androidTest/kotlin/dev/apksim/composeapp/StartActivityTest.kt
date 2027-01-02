@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -39,6 +40,66 @@ class StartActivityTest {
       assertTrue(SecondActivity.resumed)
       assertEquals(Lifecycle.State.CREATED, scenario.state)
     }
+  }
+
+  /** Activity.startActivityIfNeeded starts another activity; an intent the caller itself would get stays with it. */
+  @Test
+  fun anActivityIsStartedOnlyIfNeeded() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
+    SecondActivity.createdWith = null
+    SecondActivity.resumed = false
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      scenario.onActivity {
+        val itself = Intent(it, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        assertFalse(it.startActivityIfNeeded(itself, -1))
+        assertTrue(it.startActivityIfNeeded(second(it).putExtra("from", "if needed"), -1))
+      }
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+      assertEquals("if needed", SecondActivity.createdWith)
+      assertTrue(SecondActivity.resumed)
+    }
+  }
+
+  /** An activity that finishes in onCreate gets onDestroy next, and the one that started it comes back. */
+  @Test
+  fun anActivityThatFinishesInOnCreateIsNotStarted() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
+    SecondActivity.callbacks.clear()
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      scenario.onActivity { it.startActivity(second(it).putExtra("redirect", true)) }
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+      for (i in 1..50) if ("destroy" !in SecondActivity.callbacks) Thread.sleep(100)
+      assertEquals(listOf("create", "destroy"), SecondActivity.callbacks.toList())
+      for (i in 1..50) if (scenario.state != Lifecycle.State.RESUMED) Thread.sleep(100)
+      assertEquals(Lifecycle.State.RESUMED, scenario.state)
+    }
+  }
+
+  private fun callbacksOf(intent: Intent, act: (ActivityScenario<SecondActivity>) -> Unit = {}): List<String> {
+    SecondActivity.callbacks.clear()
+    ActivityScenario.launch<SecondActivity>(intent).use { scenario ->
+      act(scenario)
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+      for (i in 1..50) if (scenario.state != Lifecycle.State.DESTROYED) Thread.sleep(100)
+      assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+    }
+    return SecondActivity.callbacks.toList()
+  }
+
+  private fun second() = Intent(InstrumentationRegistry.getInstrumentation().targetContext, SecondActivity::class.java)
+
+  /** One that finishes in onStart is not resumed. */
+  @Test
+  fun anActivityThatFinishesInOnStartIsNotResumed() {
+    assertEquals(listOf("create", "start", "postCreate", "stop", "destroy"), callbacksOf(second().putExtra("finishInStart", true)))
+  }
+
+  /** Nor is one started that finishes as it is made again. */
+  @Test
+  fun anActivityThatFinishesAsItIsRecreatedIsNotStarted() {
+    val all = callbacksOf(second().putExtra("once", true)) { s -> s.onActivity { it.recreate() } }
+    assertEquals(listOf("create", "destroy"), all.takeLast(2))
+    assertEquals(listOf("create", "start", "postCreate", "resume", "pause", "stop", "destroy", "create", "destroy"), all)
   }
 
   /** NEW_TASK | CLEAR_TASK (an app restarting itself): a new instance comes up and the old one is destroyed. */
@@ -222,14 +283,17 @@ class StartActivityTest {
   @Test
   fun anIntentSendersFillInIntentReachesTheActivity() {
     assumeTrue(InstrumentationRegistry.getArguments().getString("startActivities") == "true")
-    SecondActivity.createdWith = null
-    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-      scenario.onActivity {
-        val sender = PendingIntent.getActivity(it, 7, Intent(it, SecondActivity::class.java), PendingIntent.FLAG_MUTABLE).intentSender
-        it.startIntentSender(sender, Intent().putExtra("from", "the row"), 0, 0, 0)
+    for (from in listOf("the activity", "the application")) {
+      SecondActivity.createdWith = null
+      ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        scenario.onActivity {
+          val sender = PendingIntent.getActivity(it, 7, Intent(it, SecondActivity::class.java), PendingIntent.FLAG_MUTABLE).intentSender
+          val context = if (from == "the activity") it else it.applicationContext
+          context.startIntentSender(sender, Intent().putExtra("from", from), 0, 0, 0)
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        assertEquals(from, SecondActivity.createdWith)
       }
-      InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-      assertEquals("the row", SecondActivity.createdWith)
     }
   }
 

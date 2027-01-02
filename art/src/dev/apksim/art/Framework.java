@@ -202,7 +202,7 @@ final class Framework {
     if (app == null) application(null);
     String name = descriptor.substring(1, descriptor.length() - 1).replace('/', '.');
     ArtManifest.Info info = manifest == null ? null : manifest.component(false, name);
-    Obj intent = info != null && name.equals(manifest.launcherName()) ? Intents.launcher(name, context.pkg) : Intents.explicit(context.pkg, name);
+    Obj intent = info != null && name.equals(manifest.launcherName()) ? Intents.launcher(name, context.pkg, manifest.launcherCategory()) : Intents.explicit(context.pkg, name);
     launchFlags.forEach((key, value) -> {
       if (value instanceof Boolean b) vm.call(intent, "putExtra", "(Ljava/lang/String;Z)Landroid/content/Intent;", key, bit(b));
       else vm.call(intent, "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", key, value);

@@ -60,7 +60,7 @@ final class Activities {
     String name = method.substring(0, method.indexOf('('));
     switch (method) {
       case "startActivityForResult(" + INTENT + "I)V", "startActivityForResult(" + INTENT + "I" + B + ")V" -> Launches.start(vm, self, (Obj) a[0], (int) a[1]);
-      case "startActivityIfNeeded(" + INTENT + "I)Z", "startActivityIfNeeded(" + INTENT + "I" + B + ")Z" -> { Launches.start(vm, self, (Obj) a[0], (int) a[1]); return 1; }
+      case "startActivityIfNeeded(" + INTENT + "I)Z", "startActivityIfNeeded(" + INTENT + "I" + B + ")Z" -> { if ((int) a[1] < 0 && Launches.itself(vm, screen, (Obj) a[0])) return 0; Launches.start(vm, self, (Obj) a[0], (int) a[1]); return 1; }
       case "startIntentSender(" + PendingIntents.SENDER + INTENT + "III)V" ->
           vm.call(self, "startIntentSenderForResult", "(" + PendingIntents.SENDER + "I" + INTENT + "III)V", a[0], -1, a[1], a[2], a[3], a[4]);
       case "startIntentSender(" + PendingIntents.SENDER + INTENT + "III" + B + ")V" ->

@@ -11,13 +11,15 @@ public final class ArtManifest implements Axml.Visitor {
   /** What android:resource of a <property> names: the id itself is the value. */
   public record ResourceId(int id) {}
 
-  private String pkg, application, launcher, versionName;
+  private String pkg, application, launcher, leanback, versionName;
   private String instrumentation, instrumentationTarget;
   public String instrumentation() { return instrumentation; }
   public String instrumentationTarget() { return instrumentationTarget; }
   private int versionCode, versionCodeMajor;
   private int minSdk = 1, targetSdk = 1, compileSdk;
-  private long best = Long.MIN_VALUE;
+  private long best = Long.MIN_VALUE, bestLeanback = Long.MIN_VALUE;
+  /** Whether the device is a television, whose launcher starts the LEANBACK_LAUNCHER activity. */
+  public boolean tv;
   private int declaredPriority;
   // The platform's Theme.Dialog, Holo, DeviceDefault and Material dialog styles (including Light).
   private static final Set<String> DIALOG_THEMES = Set.of("@0x103000b", "@0x103006f", "@0x1030073",
@@ -311,13 +313,16 @@ public final class ArtManifest implements Axml.Visitor {
       case "intent-filter" -> {
         if (current != null && filter != null) {
           current.filters.add(filter);
-          boolean home = filter.actions.contains("android.intent.action.MAIN")
-              && (filter.categories.contains("android.intent.category.LAUNCHER") || filter.categories.contains("android.intent.category.LEANBACK_LAUNCHER"));
+          boolean main = filter.actions.contains("android.intent.action.MAIN") && current.kind == Kind.ACTIVITY && current.enabled();
           // Within this one APK use AppInfo's order, including priorities from the default resources.
           long rank = declaredPriority * 2L + (filter.categories.contains("android.intent.category.DEFAULT") ? 1 : 0);
-          if (home && current.kind == Kind.ACTIVITY && current.enabled() && rank > best) {
+          if (main && rank > best && filter.categories.contains("android.intent.category.LAUNCHER")) {
             launcher = current.name;
             best = rank;
+          }
+          if (main && rank > bestLeanback && filter.categories.contains("android.intent.category.LEANBACK_LAUNCHER")) {
+            leanback = current.name;
+            bestLeanback = rank;
           }
         }
         filter = null;
@@ -380,7 +385,13 @@ public final class ArtManifest implements Axml.Visitor {
       if (info.target() == null && descriptor(info.name).equals(type)) return info.flag("enableOnBackInvokedCallback", platformBack());
     return platformBack();
   }
-  public String launcherName() { return launcher; }
+  /** What the device's launcher starts. An app for televisions alone has no other, and then that is it on any device. */
+  public String launcherName() { return byLeanback() ? leanback : launcher; }
+
+  private boolean byLeanback() { return leanback != null && (tv || launcher == null); }
+
+  /** The category it is started with. */
+  public String launcherCategory() { return byLeanback() ? "android.intent.category.LEANBACK_LAUNCHER" : "android.intent.category.LAUNCHER"; }
   public String application() { return application == null ? null : descriptor(application); }
 
   /** Whether any declared component targets a process other than the application's default process. */
@@ -397,8 +408,8 @@ public final class ArtManifest implements Axml.Visitor {
   /** The enabled component a launch option names, by full name, .Name or a suffix that only one of them has. */
   public String activityName(String requested) {
     if (requested == null) {
-      if (launcher == null) throw new IllegalArgumentException("no launcher activity, use --activity NAME");
-      return launcher;
+      if (launcherName() == null) throw new IllegalArgumentException("no launcher activity, use --activity NAME");
+      return launcherName();
     }
     String name = requested.startsWith(pkg + "/") ? requested.substring(pkg.length() + 1) : requested;
     if (name.startsWith(".")) name = qualify(name);

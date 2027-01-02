@@ -359,6 +359,8 @@ final class Notifications {
       intent.send(app, 0, fillIn);
       return;
     }
+    // Asked before the app comes to the front, which a cancelled intent does not do.
+    if (shadowOf(intent).isCanceled()) throw new PendingIntent.CanceledException();
     ResolveInfo to = app.getPackageManager().resolveActivity(shadowOf(intent).getSavedIntent(), 0);
     boolean local = to != null && app.getPackageName().equals(to.activityInfo.packageName);
     if (local) toFront.run();

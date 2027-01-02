@@ -31,6 +31,14 @@ package "$OUT/AndroidManifest.xml" manifest-fixture-process.apk
 sed '/<application /,/enableOnBackInvokedCallback="false">/ s/ *android:enableOnBackInvokedCallback="false"//' "$HERE/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
 [[ "$(grep -c 'enableOnBackInvokedCallback="false"' "$OUT/AndroidManifest.xml")" == 1 ]]  # the activity-alias keeps its own
 package "$OUT/AndroidManifest.xml" manifest-fixture-default-back.apk
+# The same app for a television too: its launcher's activity is the alias, below which a phone's is LowLauncher.
+sed '/<activity-alias /,/<\/activity-alias>/ s/category.LAUNCHER/category.LEANBACK_LAUNCHER/' "$HERE/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
+grep -q LEANBACK_LAUNCHER "$OUT/AndroidManifest.xml"
+package "$OUT/AndroidManifest.xml" manifest-fixture-tv.apk
+# One activity for both, as most apps for phones and televisions have.
+sed '/<activity-alias /,/<\/activity-alias>/ s/.*category.LAUNCHER.*/&<category android:name="android.intent.category.LEANBACK_LAUNCHER" \/>/' "$HERE/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
+grep -q 'LAUNCHER.*LEANBACK_LAUNCHER' "$OUT/AndroidManifest.xml"
+package "$OUT/AndroidManifest.xml" manifest-fixture-phone-tv.apk
 # The test APKs: their own classes only.
 tests() {  # SOURCES APK [MANIFEST]
   rm -rf "$OUT/testclasses" "$OUT/dex/classes.dex"

@@ -332,6 +332,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and finishing the top of a recreated stack left nothing on screen. In test runs a finish only brings activities
   up (a test may have launched several side by side), and UiDevice rotation restores each activity's own state
   (Robolectric's instrumentation recreates ActivityScenario's activities itself on `setQualifiers`).
+  An activity that finishes in onCreate gets onDestroy next, with no onStart, onPostCreate, onResume or window, as
+  ActivityThread leaves them out (`ActivityController`'s change 10): an app's main screen that returns early for its
+  introduction crashed in onPostCreate. `StartActivityTest`; `apksim://redirect` in `ci-smoke.sh`.
+  `Activity.startActivityIfNeeded` is a start like the others (`ShadowSimActivity`), but false, with nothing started, for
+  an intent the caller itself would get. It went to ActivityTaskManager, whose stand-in lost it and answered success, so
+  a launcher activity that hands over this way finished and the app ended. Not done: `startNextMatchingActivity` still says there is none.
 - Both plain Back and gesture preview use `keyTarget` before querying a window's back dispatcher. The last root
   can be a hidden, empty or non-focusable overlay with a callback of its own. Sending Back there could leave
   the activity below resumed. A visible, sized, focusable dialog still takes priority over the activity.

@@ -182,11 +182,21 @@ final class AppInfo {
     final String priority;
     boolean main;
     boolean launcher;
+    boolean leanback;
     boolean home;
     boolean dflt;
 
     FilterEntry(String priority) {
       this.priority = priority;
+    }
+
+    /** Whether it has {@code android.intent.category.} and this name, one of the three an activity is started by. */
+    boolean has(String category) {
+      return switch (category) {
+        case "LAUNCHER" -> launcher;
+        case "LEANBACK_LAUNCHER" -> leanback;
+        default -> home;
+      };
     }
   }
 
@@ -315,6 +325,7 @@ final class AppInfo {
             if (curFilter != null) {
               String c = attrs.get(NS + "name");
               if ("android.intent.category.LAUNCHER".equals(c)) curFilter.launcher = true;
+              else if ("android.intent.category.LEANBACK_LAUNCHER".equals(c)) curFilter.leanback = true;
               else if ("android.intent.category.HOME".equals(c)) curFilter.home = true;
               else if ("android.intent.category.DEFAULT".equals(c)) curFilter.dflt = true;
             }
@@ -360,12 +371,20 @@ final class AppInfo {
     long launcherRank = Long.MIN_VALUE;
     ActivityEntry home = null;
     long homeRank = Long.MIN_VALUE;
+    // A television's launcher starts the LEANBACK_LAUNCHER one, and lists an app without one by its LAUNCHER one. An app
+    // for televisions alone may have no other, and then it is what starts on any device.
+    ActivityEntry leanback = null;
+    long leanbackRank = Long.MIN_VALUE;
     for (ActivityEntry a : activityOrder) {
-      long l = mainRank(a, true, arsc);
+      long l = mainRank(a, "LAUNCHER", arsc);
       if (l > launcherRank) { launcher = a; launcherRank = l; }
-      long h = mainRank(a, false, arsc);
+      long h = mainRank(a, "HOME", arsc);
       if (h > homeRank) { home = a; homeRank = h; }
+      long t = mainRank(a, "LEANBACK_LAUNCHER", arsc);
+      if (t > leanbackRank) { leanback = a; leanbackRank = t; }
     }
+    boolean byLeanback = leanback != null && (launcher == null && home == null || Device.peek().tv());
+    if (byLeanback) launcher = leanback;
     // A test run needs none: a library's test APK (KMP androidDeviceTest, a library's androidTest) is its own app.
     boolean testRun = System.getProperty("apksim.instrument") != null;
     // An app that restarted its process comes back at its launcher activity, as its restart helper starts it (issue 658).
@@ -380,9 +399,17 @@ final class AppInfo {
     } else if (start == null) {
       start = home;  // a home app with no launcher entry
     }
+    // Started as a device would: MAIN with its filter's category (launcher, a television's, home), else by component only
+    // (am start -n).
+    String category = start == null ? "" : byLeanback && start == launcher ? "LEANBACK_LAUNCHER"
+        : hasMain(start, "LAUNCHER") ? "LAUNCHER" : hasMain(start, "HOME") ? "HOME"
+        : hasMain(start, "LEANBACK_LAUNCHER") ? "LEANBACK_LAUNCHER" : "";
     // An icon tap can arrive after this process has already started for a service.
     if (none) {
-      if (start != null) System.setProperty("apksim.deferredActivity", start.name);
+      if (start != null) {
+        System.setProperty("apksim.deferredActivity", start.name);
+        System.setProperty("apksim.startCategory", category);
+      }
       else System.clearProperty("apksim.deferredActivity");
       start = null;
     }
@@ -411,9 +438,7 @@ final class AppInfo {
       // The component the intent names: an alias stays the alias, as on a device (the app can tell which one started
       // it); activityClass gives the class to make.
       System.setProperty("apksim.startActivity", start.name);
-      // Started as a device would: MAIN with its filter's category (launcher, home), else by component only (am start -n).
-      System.setProperty("apksim.startCategory", hasMain(start, true) ? "LAUNCHER"
-          : hasMain(start, false) ? "HOME" : "");
+      System.setProperty("apksim.startCategory", category);
       addSeed(seeds, pkg, target(pkg, start));
     }
     else System.clearProperty("apksim.startActivity");  // --no-activity: Host starts none
@@ -503,9 +528,9 @@ final class AppInfo {
   }
 
   /** Whether one of the activity's intent filters has action MAIN and this category. */
-  private static boolean hasMain(ActivityEntry activity, boolean launcher) {
+  private static boolean hasMain(ActivityEntry activity, String category) {
     for (FilterEntry f : activity.filters) {
-      if (f.main && (launcher ? f.launcher : f.home)) return true;
+      if (f.main && f.has(category)) return true;
     }
     return false;
   }
@@ -514,12 +539,12 @@ final class AppInfo {
    * The best rank of the activity's MAIN filters with this category (priority, then CATEGORY_DEFAULT), else Long.MIN_VALUE.
    * A disabled activity or alias is never a candidate: PackageManager leaves it out, and Host would start it anyway.
    */
-  private static long mainRank(ActivityEntry activity, boolean launcher, Resources arsc) {
+  private static long mainRank(ActivityEntry activity, String category, Resources arsc) {
     Long enabled = "false".equals(activity.enabled) ? Long.valueOf(0) : intAttr(activity.enabled, arsc);
     if (enabled != null && enabled == 0) return Long.MIN_VALUE;  // an unresolvable value counts as the default, enabled
     long best = Long.MIN_VALUE;
     for (FilterEntry f : activity.filters) {
-      if (!f.main || !(launcher ? f.launcher : f.home)) continue;
+      if (!f.main || !f.has(category)) continue;
       Long v = intAttr(f.priority, arsc);
       int priority = v == null ? 0 : v.intValue();  // unreadable or unresolvable (a framework resource): 0
       long rank = priority * 2L + (f.dflt ? 1 : 0);

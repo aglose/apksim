@@ -17,11 +17,12 @@ OUT="${OUTDIR:-$(mktemp -d)}"
 [[ -n "${OUTDIR:-}" ]] || trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT"
 fail=0
+DEVICE=phone
 check() {  # NAME PROCESS [EXPECT_SED [GOT_SED]]: what changes in expected.txt for this variant, and what to leave out of the app's facts (ERE)
   local code=0 log="$OUT/$1.log" expect="${3:-s/^//}" got="${4:-s/^//}"
   cp "$SRC/$1.apk" "$OUT/"
-  if [[ -n "${APKSIM:-}" ]]; then APKSIM_LOGCAT=1 $APKSIM --timeout 60 "$1.apk" > "$log" 2>&1 || code=$?
-  else APKSIM_LOGCAT=1 "$ROOT/apksim" --headless --fresh --timeout 60 "$OUT/$1.apk" > "$log" 2>&1 || code=$?; fi
+  if [[ -n "${APKSIM:-}" ]]; then APKSIM_LOGCAT=1 $APKSIM --device "$DEVICE" --timeout 60 "$1.apk" > "$log" 2>&1 || code=$?
+  else APKSIM_LOGCAT=1 "$ROOT/apksim" --headless --fresh --device "$DEVICE" --timeout 60 "$OUT/$1.apk" > "$log" 2>&1 || code=$?; fi
   if ! diff <(grep -v '^#' "$SRC/expected.txt" | sed "s/{process}/$2/g" | sed -E "$expect" | sort) \
       <(sed -n 's/^I\/manifestfixture: //p' "$log" | sed -E "$got" | sort) > "$OUT/$1.diff"; then
     echo "FAIL $1 (exit $code): < what a device gives, > what the app saw:"; grep '^[<>]' "$OUT/$1.diff"
@@ -41,6 +42,18 @@ check manifest-fixture-process dev.apksim.manifestfixture:app
 check manifest-fixture-default-back dev.apksim.manifestfixture \
   's/^backInvoked\.application=false$/backInvoked.application=true/;/^backInvoked\.(LowLauncher|OtherActivity)=/d' \
   '/^backInvoked\.(LowLauncher|OtherActivity)=/d'
+# On a television the LEANBACK_LAUNCHER activity starts, not the LAUNCHER one beside it.
+DEVICE=tv check manifest-fixture-tv dev.apksim.manifestfixture \
+  's/^launch intent=.*/launch intent=.LowLauncher/;s/^launchers=.*/launchers=.LowLauncher -1;/'
+# One activity for both is started as each device's launcher does.
+started() { grep -q "^I/manifestfixture.start: {android.intent.category.$2}" "$OUT/$1.log" || { echo "FAIL $1 on a $DEVICE was not started as $2"; fail=1; }; }
+started manifest-fixture LAUNCHER
+check manifest-fixture-phone-tv dev.apksim.manifestfixture
+started manifest-fixture-phone-tv LAUNCHER
+DEVICE=tv
+check manifest-fixture-phone-tv dev.apksim.manifestfixture
+started manifest-fixture-phone-tv LEANBACK_LAUNCHER
+DEVICE=phone
 code=0 log="$OUT/manifest-fixture-test.log"
 cp "$SRC/manifest-fixture-test.apk" "$OUT/"
 if [[ -n "${APKSIM:-}" ]]; then $APKSIM --instrument manifest-fixture-test.apk -e fixture given manifest-fixture.apk > "$log" 2>&1 || code=$?
